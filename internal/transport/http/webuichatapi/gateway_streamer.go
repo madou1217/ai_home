@@ -216,10 +216,29 @@ func gatewayFailure(code string, status int, fallback string, retryAt int64) err
 	default:
 		if fallback == "chat_upstream_frame_invalid" {
 			message = "上游返回了无法解析的数据帧"
+		} else {
+			message = safeHTTPStatusFallbackMessage(status)
 		}
 		return chatruntime.NewErrorWithMessage(fallback, status, message, nil)
 	}
 	return chatruntime.NewErrorWithMessage("chat_gateway_"+code, status, message, nil)
+}
+
+func safeHTTPStatusFallbackMessage(status int) string {
+	switch status {
+	case http.StatusPaymentRequired:
+		return "上游账号额度、账单或套餐权限不足（402），请检查对应账号状态或切换其他账号/模型"
+	case http.StatusUnauthorized:
+		return "上游鉴权失败（401），请重新登录或刷新对应账号凭据"
+	case http.StatusForbidden:
+		return "上游拒绝了当前账号或模型的访问权限（403），请检查账号权限或切换模型"
+	case http.StatusTooManyRequests:
+		return "上游触发限流（429），请稍后重试或切换其他账号/模型"
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return fmt.Sprintf("上游服务或网络出口暂时不可用（%d），请稍后重试", status)
+	default:
+		return fmt.Sprintf("AIH 网关请求失败（%d）", status)
+	}
 }
 
 type gatewayStreamItem struct {

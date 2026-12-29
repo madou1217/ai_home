@@ -1199,6 +1199,12 @@ func (coordinator *Coordinator) executeAttempt(
 			return attemptOutcome{}, ErrAccountEgressUnavailable
 		}
 		ctx = WithAccountProxyURL(ctx, proxyURL)
+		ctx = WithAccountProxyMeta(
+			ctx,
+			invocation.Route().ProviderID(),
+			invocation.Account().Ref().String(),
+			invocation.Route().EffectiveModel(),
+		)
 	}
 	stream := newAttemptStream(emit, coordinator.clock)
 	observeAccount(ctx, invocation.Account().Ref(), invocation.Account().ProviderID())

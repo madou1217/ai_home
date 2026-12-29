@@ -1633,3 +1633,183 @@ func (m *Manager) RecordNodeOutcome(ctx context.Context, nodeName string, ok boo
 	// selectors whose only node is now on cooldown (must switch to REJECT).
 	_ = m.ReconcileLanes(ctx)
 }
+
+func activePoolLaneForAccount(snap *runtimeSnapshot, ref string) (LaneView, bool) {
+	if snap == nil {
+		return LaneView{}, false
+	}
+	for _, lane := range snap.lanes {
+		if lane.ProxyURL != "" && (lane.SessionSlot == nil || *lane.SessionSlot == 0) && slices.Contains(lane.Accounts, ref) {
+			return lane, true
+		}
+	}
+	return LaneView{}, false
+}
+
+// FailoverAccountLaneOnTransportError 在请求未进入上游业务处理（握手/拨号/EOF/超时）时，
+// 串行冷却故障节点并把受影响车道切换到健康节点；若并发请求在本次尝试开始后已经完成轮换，
+// 则直接复用新节点，避免惊群重复冷却健康节点。
+func (m *Manager) FailoverAccountLaneOnTransportError(
+	ctx context.Context,
+	accountRef string,
+	model string,
+	proxyURL string,
+	reason string,
+	startedAt time.Time,
+) (fromNode string, toNode string, rotated bool) {
+	if m == nil || m.health == nil {
+		return "", "", false
+	}
+	ref := strings.TrimSpace(accountRef)
+	if ref == "" {
+		return "", "", false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	m.failoverMu.Lock()
+	defer m.failoverMu.Unlock()
+
+	if m.lastLaneRotation != nil {
+		if rec, ok := m.lastLaneRotation[ref]; ok &&
+			rec.toNode != "" &&
+			!strings.EqualFold(rec.toNode, "REJECT") &&
+			!startedAt.IsZero() &&
+			rec.at.After(startedAt) {
+			return rec.fromNode, rec.toNode, true
+		}
+	}
+
+	beforeSnap, err := m.loadRuntimeSnapshot(opCtx)
+	if err != nil || beforeSnap == nil || !beforeSnap.ready {
+		return "", "", false
+	}
+	lane, found := activePoolLaneForAccount(beforeSnap, ref)
+	if !found {
+		return "", "", false
+	}
+	if trimmedProxy := strings.TrimSpace(proxyURL); trimmedProxy != "" && strings.TrimSpace(lane.ProxyURL) != trimmedProxy {
+		return "", "", false
+	}
+	fromNode = strings.TrimSpace(lane.ActiveNode)
+	if fromNode == "" || strings.EqualFold(fromNode, "REJECT") || strings.EqualFold(fromNode, "DIRECT") {
+		return "", "", false
+	}
+
+	beforeAccountNodes := make(map[string]string)
+	for _, l := range beforeSnap.lanes {
+		if l.ProxyURL == "" || (l.SessionSlot != nil && *l.SessionSlot != 0) {
+			continue
+		}
+		node := strings.TrimSpace(l.ActiveNode)
+		for _, acc := range l.Accounts {
+			beforeAccountNodes[acc] = node
+		}
+	}
+
+	m.RecordNodeOutcome(opCtx, fromNode, false, "network", ref, strings.TrimSpace(model), 0)
+
+	afterSnap, err := m.loadRuntimeSnapshot(opCtx)
+	if err == nil && afterSnap != nil && afterSnap.ready {
+		if afterLane, ok := activePoolLaneForAccount(afterSnap, ref); ok {
+			toNode = strings.TrimSpace(afterLane.ActiveNode)
+		}
+	}
+
+	usedRotate := false
+	if toNode == "" || toNode == fromNode {
+		usedRotate = true
+		rotatedName := strings.TrimSpace(m.RotateAccountLane(
+			opCtx,
+			ref,
+			fromNode,
+			firstNonEmpty(strings.TrimSpace(reason), "inference_transport_failover"),
+		))
+		if rotatedName != "" {
+			toNode = rotatedName
+			afterSnap, err = m.loadRuntimeSnapshot(opCtx)
+		}
+	}
+
+	if toNode != "" && toNode != fromNode && !strings.EqualFold(toNode, "REJECT") && !strings.EqualFold(toNode, "DIRECT") {
+		if !usedRotate {
+			settle := DefaultSwitchSettleDelay
+			if m.supervisor != nil {
+				settle = m.supervisor.switchSettleDelay
+			}
+			if settle > 0 {
+				select {
+				case <-opCtx.Done():
+				case <-time.After(settle):
+				}
+			}
+		}
+		now := time.Now()
+		if m.now != nil {
+			now = m.now()
+		}
+		if m.lastLaneRotation == nil {
+			m.lastLaneRotation = make(map[string]laneRotationRecord)
+		}
+		m.lastLaneRotation[ref] = laneRotationRecord{
+			fromNode:       fromNode,
+			toNode:         toNode,
+			at:             now,
+			pendingSuccess: true,
+		}
+		if afterSnap != nil && afterSnap.ready {
+			for _, l := range afterSnap.lanes {
+				if l.ProxyURL == "" || (l.SessionSlot != nil && *l.SessionSlot != 0) {
+					continue
+				}
+				afterNode := strings.TrimSpace(l.ActiveNode)
+				if afterNode == "" || strings.EqualFold(afterNode, "REJECT") {
+					continue
+				}
+				for _, acc := range l.Accounts {
+					if beforeNode := beforeAccountNodes[acc]; beforeNode != afterNode {
+						m.lastLaneRotation[acc] = laneRotationRecord{
+							fromNode:       beforeNode,
+							toNode:         afterNode,
+							at:             now,
+							pendingSuccess: true,
+						}
+					}
+				}
+			}
+		}
+		return fromNode, toNode, true
+	}
+	return fromNode, toNode, false
+}
+
+// NoteAccountLaneSuccess 在轮换后的首次请求成功时异步复位新节点的连续失败计数。
+// 正常热路径仅在 failoverMu 下检查单条 pendingSuccess 标志，无额外控制面开销。
+func (m *Manager) NoteAccountLaneSuccess(accountRef string) {
+	if m == nil || m.health == nil {
+		return
+	}
+	ref := strings.TrimSpace(accountRef)
+	if ref == "" {
+		return
+	}
+	m.failoverMu.Lock()
+	rec, ok := m.lastLaneRotation[ref]
+	if !ok || !rec.pendingSuccess || rec.toNode == "" {
+		m.failoverMu.Unlock()
+		return
+	}
+	rec.pendingSuccess = false
+	m.lastLaneRotation[ref] = rec
+	node := rec.toNode
+	m.failoverMu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		m.RecordNodeOutcome(ctx, node, true, "", ref, "", 0)
+	}()
+}

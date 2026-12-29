@@ -186,6 +186,13 @@ type PoolActionResult struct {
 	NodePolicy *NodePolicySummary `json:"nodePolicy,omitempty"`
 }
 
+type laneRotationRecord struct {
+	fromNode       string
+	toNode         string
+	at             time.Time
+	pendingSuccess bool
+}
+
 // Manager 负责在 Go 中提供出口池查询/控制、车道规划、上游地区策略与实测探测能力。
 type Manager struct {
 	viewGeneration       atomic.Uint64
@@ -248,6 +255,9 @@ type Manager struct {
 	maintInFlight *maintenanceCall
 
 	accountMutMu  sync.Mutex
+
+	failoverMu       sync.Mutex
+	lastLaneRotation map[string]laneRotationRecord
 	accountMutMap map[string]*sync.Mutex
 
 	desktopOpMu  sync.Mutex

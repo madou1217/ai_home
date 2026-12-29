@@ -668,8 +668,14 @@ func (handler *Handler) nativeRoundTrip(
 		}
 		started := trail.now()
 		callCtx := accountscope.With(ctx, selection.AccountRef)
+		callCtx = inferencegateway.WithCallerManagedEgressFailover(callCtx)
 		upstream, err := handler.Upstream.RoundTripNative(callCtx, selection.Credential, payload, request.Header, request.Host)
 		if err == nil && upstream != nil && upstream.Body != nil {
+			if inferencegateway.AccountProxyURL(ctx) != "" {
+				if failover, ok := handler.AccountEgress.(inferencegateway.AccountEgressFailover); ok {
+					failover.NoteAccountProxySuccess(selection.AccountRef.String())
+				}
+			}
 			upstream.Body = &admissionBody{ReadCloser: upstream.Body, release: lease.Release}
 			return upstream, inferencegateway.AttemptFailure{}, started, nil
 		}
@@ -689,13 +695,37 @@ func (handler *Handler) nativeRoundTrip(
 		if ctx.Err() != nil {
 			return nil, lastFailure, time.Time{}, nil
 		}
+		rotatedThisAttempt := false
+		if proxyURL := inferencegateway.AccountProxyURL(ctx); proxyURL != "" {
+			if failover, ok := handler.AccountEgress.(inferencegateway.AccountEgressFailover); ok {
+				rotated, _, _, nextProxyURL := failover.FailoverAccountProxy(
+					ctx,
+					inference.ProviderCodex,
+					selection.AccountRef.String(),
+					model,
+					proxyURL,
+					"codex_http_transport",
+					started,
+				)
+				if rotated {
+					rotatedThisAttempt = true
+					if nextProxyURL != "" {
+						ctx = inferencegateway.WithAccountProxyURL(ctx, nextProxyURL)
+					}
+				}
+			}
+		}
 		if attempt+1 >= nativeTransportAttemptsPerAccount || (retryBudget != nil && *retryBudget <= 0) {
 			return nil, lastFailure, time.Time{}, nil
 		}
 		if retryBudget != nil {
 			*retryBudget--
 		}
-		if !waitTransportRetry(ctx, nativeTransportRetryDelay(attempt)) {
+		delay := nativeTransportRetryDelay(attempt)
+		if rotatedThisAttempt {
+			delay = 0
+		}
+		if !waitTransportRetry(ctx, delay) {
 			return nil, lastFailure, time.Time{}, nil
 		}
 	}

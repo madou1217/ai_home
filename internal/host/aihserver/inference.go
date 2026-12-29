@@ -170,7 +170,7 @@ func newInferenceComposition(
 		}
 	}
 	if dependencies.accountEgress != nil {
-		client = newEgressAwareInferenceClient(client, dependencies.httpClient == nil)
+		client = newEgressAwareInferenceClient(client, dependencies.httpClient == nil, dependencies.accountEgress)
 	}
 	// 没有编译期兜底版本：未注入解析器时 Current 为空，适配器不下发身份头。
 	var codexVersions clientversion.Source = clientversion.Static("")
@@ -213,6 +213,9 @@ func newInferenceComposition(
 			Transport:     wrapOutboundTransport(agyTransport),
 			Timeout:       inferenceHTTPTimeout,
 			CheckRedirect: rejectOAuthRedirect,
+		}
+		if dependencies.accountEgress != nil {
+			agyClient = newEgressAwareInferenceClientWithHeaderTimeout(agyClient, true, dependencies.accountEgress, agyFirstByteTimeout)
 		}
 	}
 	agyAdapter, err := agycodeassist.NewAdapterWithWireModels(agyClient, dependencies.clock, dependencies.agyModelWires)

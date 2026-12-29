@@ -72,6 +72,9 @@ func (transport *accountTLSRoundTripper) transportFor(index int, proxyURL string
 			}
 			return parsed, nil
 		}
+		if cloned.TLSHandshakeTimeout == 0 || cloned.TLSHandshakeTimeout > proxyTLSHandshakeTimeout {
+			cloned.TLSHandshakeTimeout = proxyTLSHandshakeTimeout
+		}
 	}
 	transport.byKey[key] = cloned
 	return cloned

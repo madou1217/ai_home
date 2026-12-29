@@ -33,6 +33,8 @@ const (
 	codexWSSurface             = "codex_responses_ws"
 	maxWSHandshakePoolAttempts = 64
 	overflowErrorWriteTimeout  = 250 * time.Millisecond
+	wsProxyDialAttemptTimeout  = 7 * time.Second
+	maxWSEgressFailoverHops    = 2
 )
 
 // HandshakeRetrySelector 是 Selector 的可选扩展端口，用于分离钉选 Phase 0 与回落池 Phase 1、
@@ -442,11 +444,14 @@ func (handler *Handler) connectUpstreamLegacy(
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
 	exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
-	dialCtx, cancelDial := context.WithTimeout(session.Context(), upstreamDialTimeout)
-	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
-	proxyURL, egressErr := handler.resolveAccountProxy(dialCtx, selection.AccountRef())
+	upstream, upstreamResponse, dialErr, egressErr := handler.dialUpstreamWithEgressFailover(
+		session.Context(),
+		selection,
+		route.ModelID().String(),
+		clientHeader,
+		localAuthority,
+	)
 	if egressErr != nil {
-		cancelDial()
 		exchange.Failed("account_egress_unavailable")
 		writeWebSocketError(
 			session.Client(),
@@ -456,16 +461,6 @@ func (handler *Handler) connectUpstreamLegacy(
 		)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
-	if proxyURL != "" {
-		dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
-	}
-	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
-		dialCtx,
-		selection.Credential(),
-		clientHeader,
-		localAuthority,
-	)
-	cancelDial()
 	if dialErr != nil {
 		handler.handleDialFailure(
 			session.Context(),
@@ -879,6 +874,80 @@ func (handler *Handler) runHandshake429RetryLoop(
 	}
 }
 
+func (handler *Handler) dialUpstreamWithEgressFailover(
+	parentCtx context.Context,
+	selection codexwebsocket.Selection,
+	model string,
+	clientHeader http.Header,
+	localAuthority string,
+) (responseswebsocket.Connection, *http.Response, error, error) {
+	resolveCtx, cancelResolve := context.WithTimeout(parentCtx, upstreamDialTimeout)
+	resolveCtx = accountscope.With(resolveCtx, selection.AccountRef())
+	proxyURL, egressErr := handler.resolveAccountProxy(resolveCtx, selection.AccountRef())
+	cancelResolve()
+	if egressErr != nil {
+		return nil, nil, nil, egressErr
+	}
+
+	failover, hasFailover := handler.accountEgress.(inferencegateway.AccountEgressFailover)
+	maxAttempts := 1
+	attemptTimeout := upstreamDialTimeout
+	if proxyURL != "" && hasFailover {
+		maxAttempts = 1 + maxWSEgressFailoverHops
+		attemptTimeout = wsProxyDialAttemptTimeout
+	}
+
+	for hop := 0; hop < maxAttempts; hop++ {
+		started := time.Now()
+		if handler.clock != nil {
+			started = handler.clock()
+		}
+		dialCtx, cancelDial := context.WithTimeout(parentCtx, attemptTimeout)
+		dialCtx = accountscope.With(dialCtx, selection.AccountRef())
+		if proxyURL != "" {
+			dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
+		}
+		upstream, upstreamResponse, dialErr := handler.upstream.Connect(
+			dialCtx,
+			selection.Credential(),
+			clientHeader,
+			localAuthority,
+		)
+		cancelDial()
+		if dialErr == nil && upstream != nil {
+			if proxyURL != "" && hasFailover {
+				failover.NoteAccountProxySuccess(selection.AccountRef().String())
+			}
+			return upstream, upstreamResponse, nil, nil
+		}
+		if dialErr == nil && upstream == nil {
+			dialErr = errors.New("upstream websocket connection is nil")
+		}
+		configErr := errors.Is(dialErr, responseswebsocket.ErrSelfLoop) ||
+			errors.Is(dialErr, responseswebsocket.ErrInvalidEndpoint) ||
+			errors.Is(dialErr, responseswebsocket.ErrUnsupportedCredential)
+		if proxyURL != "" && hasFailover && upstreamResponse == nil && parentCtx.Err() == nil && !configErr {
+			rotated, _, _, nextProxyURL := failover.FailoverAccountProxy(
+				parentCtx,
+				inference.ProviderCodex,
+				selection.AccountRef().String(),
+				model,
+				proxyURL,
+				"codex_ws_dial",
+				started,
+			)
+			if rotated && hop+1 < maxAttempts {
+				if nextProxyURL != "" {
+					proxyURL = nextProxyURL
+				}
+				continue
+			}
+		}
+		return nil, upstreamResponse, dialErr, nil
+	}
+	return nil, nil, context.DeadlineExceeded, nil
+}
+
 func (handler *Handler) dialAndRecordHandshake(
 	parentCtx context.Context,
 	recordCtx context.Context,
@@ -888,11 +957,14 @@ func (handler *Handler) dialAndRecordHandshake(
 	clientHeader http.Header,
 	localAuthority string,
 ) wsDialOutcome {
-	dialCtx, cancelDial := context.WithTimeout(parentCtx, upstreamDialTimeout)
-	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
-	proxyURL, egressErr := handler.resolveAccountProxy(dialCtx, selection.AccountRef())
+	upstream, upstreamResponse, dialErr, egressErr := handler.dialUpstreamWithEgressFailover(
+		parentCtx,
+		selection,
+		route.ModelID().String(),
+		clientHeader,
+		localAuthority,
+	)
 	if egressErr != nil {
-		cancelDial()
 		if parentCtx.Err() != nil {
 			return wsDialOutcome{}
 		}
@@ -906,21 +978,8 @@ func (handler *Handler) dialAndRecordHandshake(
 			},
 		}
 	}
-	if proxyURL != "" {
-		dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
-	}
-	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
-		dialCtx,
-		selection.Credential(),
-		clientHeader,
-		localAuthority,
-	)
-	cancelDial()
 	if dialErr == nil && upstream != nil {
 		return wsDialOutcome{upstream: upstream}
-	}
-	if dialErr == nil && upstream == nil {
-		dialErr = errors.New("upstream websocket connection is nil")
 	}
 
 	// 无论失败分类结果如何，在离开单次握手尝试（更在任何睡眠前）立即有界读取并关闭上游响应体。

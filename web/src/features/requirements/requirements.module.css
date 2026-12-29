@@ -908,7 +908,7 @@
   flex-direction: column;
   gap: 9px;
   padding: 12px;
-  border-radius: var(--hos-radius-xs);
+  border-radius: 10px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-raised);
   cursor: pointer;

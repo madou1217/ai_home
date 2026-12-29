@@ -35,6 +35,7 @@ import SectionCard from '@/components/ui/SectionCard';
 import type { ColumnsType } from 'antd/es/table';
 import { sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
+import { useFlipReorder } from '@/hooks/use-flip-reorder';
 import type { AggregatedProject } from '@/types';
 import type { SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import type { WorkspaceConnector } from '@/features/workspace-connectors/workspace-connectors-model';
@@ -405,6 +406,10 @@ function DeviceRequirementsBoard() {
   useEffect(() => { setStagePage(1); }, [activeStage, stageFilter, query, workspaceFilter]);
   useEffect(() => { setStagePage((page) => Math.min(page, Math.max(1, Math.ceil(stageItems.length / stagePageSize)))); }, [stageItems.length]);
 
+  // 看板卡片位移过渡：统一复用 useFlipReorder + --ease-spring-soft（覆盖跨列迁移与列内排序，表格列表不挂以避免固定列冲突）
+  const requirementFlipSignature = `${view}:${stageFilter}:${filtered.map((item) => item.id).join(',')}`;
+  const kanbanFlipRef = useFlipReorder<HTMLDivElement>(requirementFlipSignature, { spring: true });
+
 
   function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); }
   useEffect(() => {
@@ -747,7 +752,7 @@ function DeviceRequirementsBoard() {
     const isActive = ['queued', 'running', 'waiting'].includes(requirement.status);
     const isPaused = requirement.status === 'paused';
     return (
-      <article key={requirement.id} className={styles.card} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
+      <article key={requirement.id} data-flip-key={requirement.id} className={styles.card} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(requirement); } }}>
         <div className={styles.cardHead}>
           <span className={styles.priorityDot} data-priority={requirement.priority} />
@@ -945,7 +950,7 @@ function DeviceRequirementsBoard() {
                   />
                 </div>
               ) : (
-                <div className={styles.kanbanColumns}>
+                <div ref={kanbanFlipRef} className={styles.kanbanColumns}>
                   {visibleLanes.map((status) => {
                     const items = filtered.filter((item) => item.status === status);
                     return (
@@ -1028,7 +1033,7 @@ function DeviceRequirementsBoard() {
               </Tag>
             </Space>
           </div>
-          <div className={`${styles.stageCardGrid} aih-stagger`}>
+          <div ref={kanbanFlipRef} className={styles.stageCardGrid}>
             {stageItems.length ? stagePageItems.map((item) => renderCard(item)) : (
               <div className={styles.stageEmpty}>
                 <HudStateView compact code="NO_REQUIREMENTS" title="当前阶段暂无需求" />

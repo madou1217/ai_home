@@ -23,6 +23,8 @@ interface RectSnapshot {
 }
 
 export interface FlipReorderOptions {
+  /** 位移缓动读取主题 --ease-spring-soft 令牌（默认 false 保持原减速曲线；reduced-motion 下仍不动画）。 */
+  spring?: boolean;
   /**
    * 'auto'（默认）：小列表逐项 FLIP，长列表自动降级为容器淡入。
    * 'fade'：永远不逐项补间，只在条目顺序真的变了时把容器淡入一次——给表格用
@@ -52,11 +54,13 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
   const previous = useRef<Map<string, RectSnapshot>>(new Map());
   const previousOrder = useRef<string[]>([]);
   const animations = useRef<Animation[]>([]);
+  const lastContainer = useRef<T | null>(null);
   // 不传 signature 时退化为「每次渲染都测量」：用自增序号保证依赖值每帧都变。
   const stamps = useRef(0);
   stamps.current += 1;
   const dep = signature === undefined ? `render:${stamps.current}` : signature;
   const mode = options?.mode ?? 'auto';
+  const useSpringEasing = Boolean(options?.spring);
 
   useLayoutEffect(() => {
     const container = ref.current;
@@ -66,6 +70,13 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
       previousOrder.current = [];
       return undefined;
     }
+    // 容器元素本身切换（如看板总览 ↔ 单阶段网格切换）时旧坐标参照系失效：清空快照按首屏处理。
+    if (lastContainer.current !== container) {
+      lastContainer.current = container;
+      previous.current.clear();
+      previousOrder.current = [];
+    }
+
     // 收起状态的 .aih-reveal（0fr）里的项位置不可信：不测量，等真正展开后再按「新项」处理，
     // 避免解折叠时整列从压扁位置滑出来。先整体查一次，没有收起面板时跳过逐项 closest。
     const hasCollapsedReveal = container.querySelector('.aih-reveal:not(.aih-reveal-open)') !== null;
@@ -123,6 +134,9 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
     for (const animation of animations.current) animation.cancel();
     animations.current = [];
     if (!reduce) {
+      const springEase = useSpringEasing
+        ? (getComputedStyle(document.documentElement).getPropertyValue('--ease-spring-soft').trim() || 'cubic-bezier(0.34, 1.28, 0.64, 1)')
+        : 'cubic-bezier(0.2, 0, 0, 1)';
       for (const point of points) {
         const previousPoint = previous.current.get(point.key);
         if (previousPoint) {
@@ -134,7 +148,7 @@ export function useFlipReorder<T extends HTMLElement = HTMLDivElement>(
               { transform: `translate(${dx}px, ${dy}px)` },
               { transform: 'translate(0, 0)' }
             ],
-            { duration: FLIP_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+            { duration: FLIP_MS, easing: springEase }
           ));
         } else if (previous.current.size > 0) {
           // 首屏（previous 为空）不做入场动画，避免和页面的 stagger 进场叠加。

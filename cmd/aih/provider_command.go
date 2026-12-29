@@ -176,28 +176,66 @@ func runProviderDirectory(ctx context.Context, arguments []string, runtime comma
 	for _, name := range supportedCLINames(catalog) {
 		withCLI[name] = true
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "\x1b[36m▶ Providers\x1b[0m \x1b[90m(%d)\x1b[0m\n\n", len(selected))
+	totalAccounts := 0
 	for _, provider := range selected {
-		count := counts[provider]
-		countText := fmt.Sprintf("\x1b[90m0 accounts\x1b[0m")
-		if count > 0 {
+		totalAccounts += counts[provider]
+	}
+	pal := staticCommandPalette(runtime.stdin, runtime.stdout)
+	if pal.depth == depthNone {
+		// 非 TTY / NO_COLOR：纯文本、列宽按字符数对齐，不输出任何 ANSI 序列。
+		_, _ = fmt.Fprintf(runtime.stdout, "Providers (%d)\n\n", len(selected))
+		for _, provider := range selected {
+			count := counts[provider]
 			suffix := "s"
 			if count == 1 {
 				suffix = ""
 			}
-			countText = fmt.Sprintf("\x1b[32m%d account%s\x1b[0m", count, suffix)
+			cliSuffix := ""
+			if !withCLI[provider] {
+				cliSuffix = " (no native CLI)"
+			}
+			padding := 20 - len(provider)
+			if padding < 2 {
+				padding = 2
+			}
+			_, _ = fmt.Fprintf(runtime.stdout, "  %s%s%d account%s%s\n", provider, strings.Repeat(" ", padding), count, suffix, cliSuffix)
 		}
-		cliSuffix := ""
-		if !withCLI[provider] {
-			cliSuffix = " \x1b[90m(no native CLI)\x1b[0m"
-		}
-		padding := 14 - len(provider)
-		if padding < 0 {
-			padding = 0
-		}
-		_, _ = fmt.Fprintf(runtime.stdout, "  %s%s%s%s\n", provider, strings.Repeat(" ", padding), countText, cliSuffix)
+		_, _ = fmt.Fprintln(runtime.stdout)
+		return nil
 	}
-	_, _ = fmt.Fprintln(runtime.stdout)
+
+	// TTY：与 aih ls / aih ss 同源的圆角自适应面板，静态打印一次退出。
+	geo := pickerFrameGeometry{pal: pal, bodyWidth: 78}
+	innerW := geo.bodyWidth + 2
+	titleStyled := pal.borderRunes('─', 1) + pal.seg(" aih provider ls", lsFgAccent(pal), true) + pal.seg("  Provider 目录 ", lsFgHeading(pal), false)
+	fill := innerW - displayWidth(stripANSI(titleStyled))
+	if fill < 0 {
+		fill = 0
+	}
+	lines := []string{pal.seg("╭", pal.borderFg(), false) + titleStyled + pal.borderRunes('─', fill) + pal.seg("╮", pal.borderFg(), false)}
+	summary := lsChip(pal, fmt.Sprintf("%d 个 Provider", len(selected)), lsFgAccent(pal), lsToneSky, "") + " " +
+		lsChip(pal, fmt.Sprintf("%d 个账号", totalAccounts), lsFgOK(pal), lsToneOK, "")
+	lines = append(lines, geo.wrap(summary, ""), geo.wrap("", ""))
+	labelFg := pal.fgPrefix([3]int{160, 210, 235}, 117, 36)
+	widths := []int{26, 16, geo.bodyWidth - 26 - 16 - 4}
+	lines = append(lines, geo.wrap(lsRenderCells([]string{pal.seg("Provider", labelFg, true), pal.seg("账号", labelFg, true), pal.seg("原生 CLI", labelFg, true)}, widths), pal.surfaceBG()))
+	for _, provider := range selected {
+		nameCell := pal.seg("◆", lsProviderAccent(pal, provider), true) + " " + pal.seg(provider, lsFgHeading(pal), true)
+		count := counts[provider]
+		countCell := lsChip(pal, fmt.Sprintf("%d 个", count), lsFgOK(pal), lsToneOK, "")
+		if count == 0 {
+			countCell = lsChip(pal, "0 个", pal.fgPrefix([3]int{148, 163, 184}, 250, 37), lsToneMuted, "")
+		}
+		cliCell := lsChip(pal, "CLI 可用", lsFgOK(pal), lsToneOK, "")
+		if !withCLI[provider] {
+			cliCell = lsChip(pal, "无原生 CLI", pal.fgPrefix([3]int{148, 163, 184}, 250, 37), lsToneMuted, "")
+		}
+		lines = append(lines, geo.wrap(lsRenderCells([]string{nameCell, countCell, cliCell}, widths), ""))
+	}
+	lines = append(lines, geo.bottomBorder())
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(runtime.stdout, line)
+	}
 	return nil
 }
 

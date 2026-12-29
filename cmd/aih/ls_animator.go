@@ -6,22 +6,20 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"github.com/madou1217/ai_home/internal/runtime/terminalui"
 
 	"golang.org/x/term"
 )
 
 const (
-	lsTickInterval      = 100 * time.Millisecond
-	lsRefreshInterval   = time.Second
-	lsActivityReadEvery = 500 * time.Millisecond
-	lsEscapeDelay       = 500 * time.Millisecond
-	lsPrefixWidth       = 4
-	lsMaxFrameStep      = 4
+	lsTickInterval     = 120 * time.Millisecond
+	lsRefreshInterval  = 2 * time.Second
+	lsActivityInterval = 1 * time.Second
+	lsMaxQueryRunes    = 160
 )
 
 var lsBrailleFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -33,43 +31,16 @@ func (code lsExitCode) Error() string { return "" }
 func (code lsExitCode) ExitCode() int { return int(code) }
 func (code lsExitCode) SilentExit()   {}
 
-type lsRowLayout struct {
-	text   string
-	width  int
-	indent int
-	lines  []terminalui.Line
+type lsLoadResult struct {
+	data       *lsData
+	activities map[string]lsActivity
+	loadedData bool
+	ok         bool
 }
 
-type lsAnimation struct {
-	ctx         context.Context
-	runtime     commandRuntime
-	palette     terminalPalette
-	stdin       *os.File
-	stdout      io.Writer
-	cols        int
-	rows        int
-	load        func() (*lsData, error)
-	query       string
-	editing     bool
-	data        *lsData
-	layouts     []lsRowLayout
-	lastQuery   string
-	offset      int
-	scrollStart int
-	scrollEnd   int
-	scrollTotal int
-	screen      terminalui.Frame
-	paintErr    error
-	frameIdx    []int
-	activities  map[string]lsActivity
-	activityAt  time.Time
-	escPending  bool
-	escDeadline time.Time
-	start       time.Time
-	aiHomeDir   string
-}
-
-// runLSAnimated 在真实 TTY 下接管屏幕；非 TTY 返回 false，由调用方静态输出。
+// runLSAnimated 在真实 TTY 下以圆角自适应面板展示账号列表；非 TTY 返回 false，由调用方静态输出。
+// 重绘遵循 aih ss 同一套底线：首帧只清一次屏，之后只写变化的行并包在 DECSET 2026 中；
+// 无活动状态变化时周期 tick 一个字节都不写，绝不整屏重刷导致闪屏。
 func runLSAnimated(
 	ctx context.Context,
 	runtime commandRuntime,
@@ -86,46 +57,100 @@ func runLSAnimated(
 	if err != nil {
 		return false, nil
 	}
-	restore := func() {
-		_, _ = io.WriteString(runtime.stdout, "\x1b[?2026l\x1b[0m\r\n")
-		_ = term.Restore(int(stdin.Fd()), previous)
-	}
-	defer restore()
 
-	width, height, err := term.GetSize(int(stdin.Fd()))
-	if err != nil || width <= 0 || height <= 0 {
-		width, height = 80, 24
-	}
-	animation := &lsAnimation{
-		ctx:       ctx,
-		runtime:   runtime,
-		palette:   palette,
-		stdin:     stdin,
-		stdout:    runtime.stdout,
-		cols:      width,
-		rows:      height,
-		load:      load,
-		data:      data,
-		start:     time.Now(),
-		aiHomeDir: aiHomeDir,
-	}
-	return true, animation.run()
-}
+	// MakeRaw 后、读键协程前探测 OSC 11 底色，早到的非协议按键字节预置进解码器不丢键。
+	bgRGB, bgOK, earlyKeys := queryTerminalBackground(stdin, runtime.stdout)
+	setPickerTerminalBackground(bgRGB, bgOK)
 
-func (animation *lsAnimation) run() error {
-	keys := make(chan []byte, 8)
-	go animation.readKeys(keys)
-	dataCh := make(chan *lsData, 1)
-	if animation.load != nil {
+	inputCh, stopInput := startPickerInputMode(stdin, earlyKeys, true)
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			stopInput()
+			_ = term.Restore(int(stdin.Fd()), previous)
+			_, _ = io.WriteString(runtime.stdout, "\x1b[0m\x1b[?2004l\x1b[?25h\r\n")
+		})
+	}
+	defer cleanup()
+	_, _ = io.WriteString(runtime.stdout, "\x1b[?2004h\x1b[?25l")
+
+	width, height := terminalSize(runtime.stdout)
+	model := &lsScreenModel{
+		data:          data,
+		activities:    make(map[string]lsActivity),
+		rotationStart: time.Now(),
+		loadedAt:      time.Now(),
+		syncing:       load != nil,
+	}
+
+	var paintErr error
+	var previousLines []string
+	draw := func() {
+		lines, off, page := buildLSFrame(model, width, height, time.Now())
+		model.offset = off
+		model.pageSize = page
+		var body strings.Builder
+		if previousLines == nil {
+			// 首帧与尺寸变化只清一次屏；只写屏幕行，不逐行写 \r\n，杜绝整屏向上滚一行。
+			body.WriteString("\x1b[2J\x1b[H")
+		}
+		for index, line := range lines {
+			if index < len(previousLines) && previousLines[index] == line {
+				continue
+			}
+			fmt.Fprintf(&body, "\x1b[%d;1H%s\x1b[K", index+1, line)
+		}
+		if len(lines) < len(previousLines) {
+			fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(lines)+1)
+		}
+		if body.Len() > 0 {
+			if _, err := io.WriteString(runtime.stdout, "\x1b[?2026h"+body.String()+"\x1b[?2026l"); err != nil {
+				paintErr = err
+			}
+		}
+		previousLines = append(previousLines[:0], lines...)
+	}
+
+	refreshCh := make(chan lsLoadResult, 1)
+	actCh := make(chan map[string]lsActivity, 1)
+	refreshInFlight := false
+	actInFlight := false
+
+	requestRefresh := func() {
+		if load == nil || refreshInFlight {
+			return
+		}
+		refreshInFlight = true
 		go func() {
-			if next, err := animation.load(); err == nil && next != nil {
-				select {
-				case dataCh <- next:
-				case <-animation.ctx.Done():
-				}
+			next, loadErr := load()
+			acts := readLSActivity(aiHomeDir)
+			select {
+			case refreshCh <- lsLoadResult{data: next, activities: acts, loadedData: true, ok: loadErr == nil && next != nil}:
+			case <-ctx.Done():
 			}
 		}()
 	}
+	requestActivity := func() {
+		if actInFlight || strings.TrimSpace(aiHomeDir) == "" {
+			return
+		}
+		actInFlight = true
+		go func() {
+			acts := readLSActivity(aiHomeDir)
+			select {
+			case actCh <- acts:
+			case <-ctx.Done():
+			}
+		}()
+	}
+
+	// 首帧先用只读索引立刻画出来，再后台补额度/凭据镜像与请求中活动。
+	draw()
+	if paintErr != nil {
+		return true, paintErr
+	}
+	requestRefresh()
+	requestActivity()
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP)
@@ -133,391 +158,177 @@ func (animation *lsAnimation) run() error {
 
 	ticker := time.NewTicker(lsTickInterval)
 	defer ticker.Stop()
-	refresh := time.NewTicker(lsRefreshInterval)
-	defer refresh.Stop()
+	refreshTicker := time.NewTicker(lsRefreshInterval)
+	defer refreshTicker.Stop()
+	actTicker := time.NewTicker(lsActivityInterval)
+	defer actTicker.Stop()
+	lastRotationStep := 0
 
-	animation.render(false)
-	for {
-		if animation.paintErr != nil {
-			return animation.paintErr
+	hasActiveAccount := func() bool {
+		for _, activity := range model.activities {
+			if activity.InFlight > 0 {
+				return true
+			}
 		}
+		return false
+	}
+	appendQuery := func(text string) {
+		text = lsCleanLine(text)
+		if text == "" {
+			return
+		}
+		runes := []rune(model.query + text)
+		if len(runes) > lsMaxQueryRunes {
+			runes = runes[:lsMaxQueryRunes]
+		}
+		model.query = string(runes)
+		model.offset = 0
+	}
+
+	for {
 		select {
-		case <-animation.ctx.Done():
-			animation.render(true)
-			return animation.paintErr
+		case <-ctx.Done():
+			return true, paintErr
 		case <-signals:
-			return nil
-		case next := <-dataCh:
-			if next != nil {
-				animation.data = next
+			return true, paintErr
+		case res := <-refreshCh:
+			refreshInFlight = false
+			model.syncing = false
+			if res.ok && res.data != nil {
+				model.data = res.data
+				model.loadedAt = time.Now()
 			}
-			animation.render(false)
-		case chunk := <-keys:
-			if animation.escPending {
-				if len(chunk) >= 2 && chunk[0] == 0x1b && (chunk[1] == '[' || chunk[1] == 'O') {
-					animation.escPending = false
-					animation.handleKeys(chunk)
-					animation.render(false)
-					continue
-				}
-				animation.escPending = false
-				switch animation.applyEscape() {
-				case "quit":
-					animation.render(true)
-					return animation.paintErr
-				}
+			if res.activities != nil {
+				model.activities = res.activities
 			}
-			action := animation.handleKeys(chunk)
-			switch action {
-			case "escape-pending":
-				animation.escPending = true
-				animation.escDeadline = time.Now().Add(lsEscapeDelay)
-			case "escape":
-				if animation.applyEscape() == "quit" {
-					animation.render(true)
-					return animation.paintErr
+			draw()
+		case acts := <-actCh:
+			actInFlight = false
+			if acts != nil {
+				model.activities = acts
+			}
+			draw()
+		case ev, open := <-inputCh:
+			if !open || ev.err != nil {
+				return true, paintErr
+			}
+			if ev.pasted {
+				// 括号粘贴只在筛选输入态进搜索词；非输入态整体忽略，绝不触发 q 等快捷键。
+				if model.editing {
+					appendQuery(ev.text)
+					draw()
 				}
-				animation.render(false)
-			case "quit":
-				animation.render(true)
-				return animation.paintErr
-			case "interrupt":
-				animation.render(true)
-				return lsExitCode(130)
+				continue
+			}
+			if ev.key == "" {
+				continue
+			}
+			switch ev.key {
+			case "ctrl-c":
+				return true, lsExitCode(130)
+			case "enter":
+				if model.editing {
+					model.editing = false
+				}
+			case "esc":
+				switch {
+				case model.help:
+					model.help = false
+				case model.editing:
+					model.editing = false
+					model.query = ""
+					model.offset = 0
+				case model.query != "":
+					model.query = ""
+					model.offset = 0
+				default:
+					draw()
+					return true, paintErr
+				}
+			case "q", "Q":
+				if model.editing {
+					appendQuery(ev.key)
+				} else {
+					draw()
+					return true, paintErr
+				}
+			case "/":
+				if model.editing {
+					appendQuery("/")
+				} else {
+					model.help = false
+					model.editing = true
+				}
+			case "?":
+				if model.editing {
+					appendQuery("?")
+				} else {
+					model.help = !model.help
+					model.offset = 0
+				}
+			case "backspace":
+				if model.editing && model.query != "" {
+					_, size := utf8.DecodeLastRuneInString(model.query)
+					if size <= 0 {
+						size = 1
+					}
+					model.query = model.query[:len(model.query)-size]
+				}
+			case "ctrl-u":
+				model.query = ""
+				model.offset = 0
+			case "up":
+				model.offset--
+			case "down":
+				model.offset++
+			case "pgup":
+				model.offset -= maxInt(1, model.pageSize)
+			case "pgdown":
+				model.offset += maxInt(1, model.pageSize)
+			case "home":
+				model.offset = 0
+			case "end":
+				model.offset = model.scrollTotal
+			case "r":
+				if !model.editing {
+					model.syncing = true
+					requestRefresh()
+				}
+			case "tab", "shift-tab", "left", "right", "other":
+				// 非筛选输入态忽略其它按键；筛选态也忽略 Tab/方向无关键，避免污染搜索词。
 			default:
-				animation.render(false)
+				if model.editing && len([]rune(ev.key)) == 1 {
+					appendQuery(ev.key)
+				}
 			}
+			draw()
 		case <-ticker.C:
-			if animation.escPending && time.Now().After(animation.escDeadline) {
-				animation.escPending = false
-				if animation.applyEscape() == "quit" {
-					animation.render(true)
-					return animation.paintErr
-				}
-			}
-			animation.render(false)
-		case <-refresh.C:
-			if animation.load != nil {
-				// 刷新放到后台：读库/解析额度不能卡住 100ms 的重绘节拍。
-				go func() {
-					if next, err := animation.load(); err == nil && next != nil {
-						select {
-						case dataCh <- next:
-						case <-animation.ctx.Done():
-						}
-					}
-				}()
-			}
-		}
-	}
-}
-
-func (animation *lsAnimation) readKeys(keys chan<- []byte) {
-	buffer := make([]byte, 64)
-	for {
-		count, err := animation.stdin.Read(buffer)
-		if count > 0 {
-			chunk := make([]byte, count)
-			copy(chunk, buffer[:count])
-			select {
-			case keys <- chunk:
-			case <-animation.ctx.Done():
-				return
-			}
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
-func (animation *lsAnimation) handleKeys(chunk []byte) string {
-	text := string(chunk)
-	for len(text) > 0 {
-		if text[0] == 0x1b {
-			if len(text) == 1 {
-				return "escape-pending"
-			}
-			if text[1] == '[' || text[1] == 'O' {
-				start := 2
-				index := start
-				for index < len(text) {
-					if text[index] >= 0x40 && text[index] <= 0x7e {
-						index++
-						break
-					}
-					index++
-				}
-				switch text[start:index] {
-				case "A":
-					animation.scrollBy(-1)
-				case "B":
-					animation.scrollBy(1)
-				case "5~":
-					animation.scrollBy(-animation.pageSize())
-				case "6~":
-					animation.scrollBy(animation.pageSize())
-				case "H":
-					animation.offset = 0
-				case "F":
-					animation.offset = 1 << 30
-				}
-				text = text[index:]
+			newWidth, newHeight := terminalSize(runtime.stdout)
+			if newWidth != width || newHeight != height {
+				width, height = newWidth, newHeight
+				previousLines = nil
+				draw()
 				continue
 			}
-			if len(text) >= 2 {
-				text = text[1:]
-				if animation.editing {
-					animation.editing = false
-					animation.query = ""
-					return "redraw"
-				}
-				if animation.query != "" {
-					animation.query = ""
-					return "redraw"
-				}
-				return "quit"
+			needDraw := false
+			if hasActiveAccount() {
+				model.animFrame++
+				needDraw = true
 			}
-		}
-		if text[0] == 0x03 {
-			return "interrupt"
-		}
-		if animation.editing {
-			switch text[0] {
-			case '\r', '\n':
-				animation.editing = false
-				text = text[1:]
-				continue
-			case 0x7f, 0x08:
-				if animation.query != "" {
-					_, size := utf8.DecodeLastRuneInString(animation.query)
-					animation.query = animation.query[:len(animation.query)-size]
-				}
-				text = text[1:]
-				continue
+			step := int(time.Since(model.rotationStart) / lsRotationStep)
+			if step != lastRotationStep {
+				lastRotationStep = step
+				needDraw = true
 			}
-			rune, size := utf8.DecodeRuneInString(text)
-			if rune == utf8.RuneError && size == 1 {
-				text = text[1:]
-				continue
+			if needDraw {
+				draw()
 			}
-			if rune >= ' ' {
-				animation.query += string(rune)
-			}
-			text = text[size:]
-			continue
-		}
-		switch text[0] {
-		case 'q', 'Q':
-			return "quit"
-		case '/':
-			animation.editing = true
-			text = text[1:]
-			continue
-		}
-		_, size := utf8.DecodeRuneInString(text)
-		if size <= 0 {
-			size = 1
-		}
-		text = text[size:]
-	}
-	return "redraw"
-}
-
-func (animation *lsAnimation) applyEscape() string {
-	if animation.editing || animation.query != "" {
-		animation.editing = false
-		animation.query = ""
-		return "redraw"
-	}
-	return "quit"
-}
-
-func (animation *lsAnimation) pageSize() int {
-	size := animation.rows - 1
-	if size < 1 {
-		size = 1
-	}
-	return size
-}
-
-func (animation *lsAnimation) scrollBy(delta int) {
-	animation.offset += delta
-	if animation.offset < 0 {
-		animation.offset = 0
-	}
-}
-
-func (animation *lsAnimation) statusLine() string {
-	scroll := ""
-	if animation.scrollTotal > 0 {
-		scroll = fmt.Sprintf("%d-%d/%d  ·  ↑↓ 滚动 · PgUp/PgDn 翻页  ·  ", animation.scrollStart+1, animation.scrollEnd, animation.scrollTotal)
-	}
-	if animation.editing {
-		return animation.palette.cyan("/") + animation.query + animation.palette.gray("  Enter 保留 · Esc 清空 · Ctrl+C 退出")
-	}
-	if animation.query != "" {
-		return animation.palette.gray("筛选: " + animation.query + "  ·  " + scroll + "/ 继续输入  ·  Esc 清空  ·  q 退出")
-	}
-	return animation.palette.gray(scroll + "/ 筛选  ·  q/Esc 退出")
-}
-
-func (animation *lsAnimation) render(static bool) {
-	if animation.data == nil || animation.paintErr != nil {
-		return
-	}
-	animation.refreshSize()
-	if animation.lastQuery != animation.query {
-		animation.offset = 0
-	}
-	if animation.activities == nil || time.Since(animation.activityAt) >= lsActivityReadEvery {
-		animation.activities = readLSActivity(animation.aiHomeDir)
-		animation.activityAt = time.Now()
-	}
-	rows := buildLSRows(animation.data, animation.query, animation.palette, !static, animation.start, time.Now())
-	if len(animation.frameIdx) != len(rows) {
-		animation.frameIdx = make([]int, len(rows))
-	}
-	targets := make([]string, len(rows))
-	for index, row := range rows {
-		targets[index] = row.render(animation.prefixFor(row, index, static))
-	}
-	if animation.cols < 4 || animation.rows < 3 {
-		animation.renderSizeHint()
-		return
-	}
-	lines, err := animation.layoutRows(rows, targets)
-	if err != nil {
-		animation.renderSizeHint()
-		return
-	}
-	contentLines := len(lines)
-	statusRows := 0
-	if !static {
-		statusRows = 1
-	}
-	var visible []string
-	var statusLines []terminalui.Line
-	for attempt := 0; attempt < 2; attempt++ {
-		maxContent := animation.rows - statusRows
-		if maxContent < 1 {
-			maxContent = 1
-		}
-		if contentLines <= maxContent {
-			animation.offset = 0
-		} else if animation.offset > contentLines-maxContent {
-			animation.offset = contentLines - maxContent
-		}
-		if animation.offset < 0 {
-			animation.offset = 0
-		}
-		start := animation.offset
-		end := start + maxContent
-		if end > contentLines {
-			end = contentLines
-		}
-		animation.scrollStart, animation.scrollEnd, animation.scrollTotal = start, end, contentLines
-		status := ""
-		if !static {
-			status = animation.statusLine()
-		}
-		statusLines, err = terminalui.Wrap(status, animation.maxWidth(), 0)
-		if err != nil {
-			animation.renderSizeHint()
-			return
-		}
-		visible = append(visible[:0], lines[start:end]...)
-		if len(statusLines) == statusRows {
-			break
-		}
-		statusRows = len(statusLines)
-	}
-	for _, line := range statusLines {
-		visible = append(visible, line.Text)
-	}
-	animation.paintErr = animation.screen.Present(animation.stdout, visible, animation.cols, animation.rows, static)
-	animation.lastQuery = animation.query
-}
-
-// Polling on the existing 100ms tick also covers terminals without SIGWINCH
-// forwarding and keeps the rendering path portable to Windows.
-func (animation *lsAnimation) refreshSize() {
-	fd := int(animation.stdin.Fd())
-	if output, ok := animation.stdout.(interface{ Fd() uintptr }); ok {
-		fd = int(output.Fd())
-	}
-	width, height, err := term.GetSize(fd)
-	if err != nil || width <= 0 || height <= 0 {
-		return
-	}
-	animation.cols, animation.rows = width, height
-}
-
-func (animation *lsAnimation) prefixFor(row lsRow, index int, static bool) string {
-	if row.account == nil {
-		return "  - "
-	}
-	activity, exists := animation.activities[row.provider+":"+row.account.Account.AccountRef]
-	if !exists || activity.InFlight <= 0 {
-		return "  - "
-	}
-	if static {
-		return "  ● "
-	}
-	step := lsFrameStep(activity)
-	if step > 0 {
-		animation.frameIdx[index] = (animation.frameIdx[index] + step) % len(lsBrailleFrames)
-	}
-	return "  " + lsBrailleFrames[animation.frameIdx[index]] + " "
-}
-
-func (animation *lsAnimation) maxWidth() int {
-	if animation.cols > 2 {
-		return animation.cols - 1
-	}
-	return 0
-}
-
-func (animation *lsAnimation) layoutRows(rows []lsRow, targets []string) ([]string, error) {
-	lines := make([]string, 0, len(targets)+1)
-	if len(animation.layouts) != len(targets) {
-		animation.layouts = make([]lsRowLayout, len(targets))
-	}
-	for index, target := range targets {
-		indent := 0
-		if rows[index].account != nil {
-			indent = lsPrefixWidth
-		}
-		layout := &animation.layouts[index]
-		if layout.text != target || layout.width != animation.maxWidth() || layout.indent != indent || layout.lines == nil {
-			wrapped, err := terminalui.Wrap(target, animation.maxWidth(), indent)
-			if err != nil {
-				return nil, err
-			}
-			*layout = lsRowLayout{text: target, width: animation.maxWidth(), indent: indent, lines: wrapped}
-		}
-		for _, part := range layout.lines {
-			lines = append(lines, part.Text)
+		case <-refreshTicker.C:
+			model.syncing = true
+			requestRefresh()
+			draw()
+		case <-actTicker.C:
+			requestActivity()
 		}
 	}
-	return lines, nil
-}
-
-func (animation *lsAnimation) renderSizeHint() {
-	hint := "Terminal too small; enlarge to show accounts."
-	if animation.cols <= len(hint) {
-		hint = "!"
-	}
-	animation.paintErr = animation.screen.Present(animation.stdout, []string{hint}, animation.cols, animation.rows, false)
-}
-
-func lsFrameStep(activity lsActivity) int {
-	step := (activity.Rate + 2) / 3
-	if step < 1 {
-		step = 1
-	}
-	if step > lsMaxFrameStep {
-		step = lsMaxFrameStep
-	}
-	return step
 }

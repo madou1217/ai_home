@@ -40,7 +40,8 @@ func runLSList(ctx context.Context, runtime commandRuntime, options lsOptions) e
 	if err != nil {
 		return err
 	}
-	writeLSStatic(runtime.stdout, data, palette)
+	// 非交互快照保持纯文本，管道/脚本解析稳定，也不会在浅底终端混入硬编码 ANSI 色。
+	writeLSStatic(runtime.stdout, data, terminalPalette{enabled: false})
 	return nil
 }
 
@@ -65,29 +66,35 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 	if strings.TrimSpace(target) == "" {
 		target = "aih ls"
 	}
+	p := staticCommandPalette(os.Stdin, output)
+	accent := p.seg("AI Home Accounts · 列表模式", p.fgPrefix([3]int{110, 225, 255}, 51, 36), true)
+	head := p.seg("Usage:", lsFgHeading(p), true)
+	behavior := p.seg("Behavior:", lsFgHeading(p), true)
+	examples := p.seg("Examples:", lsFgHeading(p), true)
 	_, _ = fmt.Fprintln(output)
-	_, _ = fmt.Fprintln(output, palette.cyan("AI Home List Mode Help"))
+	_, _ = fmt.Fprintln(output, accent)
 	_, _ = fmt.Fprintln(output)
-	_, _ = fmt.Fprintln(output, palette.yellow("Usage:"))
+	_, _ = fmt.Fprintln(output, head)
 	_, _ = fmt.Fprintf(output, "  %s\n", target)
 	_, _ = fmt.Fprintf(output, "  %s <id>\n", target)
 	_, _ = fmt.Fprintln(output, "  aih ls --scope <provider...>")
 	_, _ = fmt.Fprintln(output, "  aih ls --json")
 	_, _ = fmt.Fprintln(output, "  aih <name|glob> ls [id]")
 	_, _ = fmt.Fprintln(output)
-	_, _ = fmt.Fprintln(output, palette.yellow("Behavior:"))
-	_, _ = fmt.Fprintln(output, "  - TTY 下接管屏幕，每 100ms 重绘；每 1s 重建状态与额度。")
-	_, _ = fmt.Fprintln(output, "  - 首帧只读账号索引；凭据/额度/运行态在后台补算。")
-	_, _ = fmt.Fprintln(output, "  - / 筛选：输入即窄化，Enter 保留，Esc 清空；q/Esc 退出，Ctrl+C 退出。")
-	_, _ = fmt.Fprintln(output, "  - ↑/↓ 逐行滚动，PgUp/PgDn 翻页，Home/End 到顶/到底；首屏从顶部开始。")
-	_, _ = fmt.Fprintln(output, "  - 限流/额度/身份/套餐徽章按时间轮换，同一时刻只换一行。")
-	_, _ = fmt.Fprintln(output, "  - 非 TTY（管道/重定向）输出完整快照。")
+	_, _ = fmt.Fprintln(output, behavior)
+	_, _ = fmt.Fprintln(output, "  - TTY 下显示自适应底色圆角面板；首帧只清一次屏，之后逐行增量重绘。")
+	_, _ = fmt.Fprintln(output, "  - 首帧只读账号索引；凭据/额度/运行态在后台异步补算，不阻塞首屏。")
+	_, _ = fmt.Fprintln(output, "  - / 筛选：输入即窄化（支持粘贴），Enter 保留，Esc 清空；无筛选时 Esc/q 退出。")
+	_, _ = fmt.Fprintln(output, "  - ↑/↓ 逐行滚动，PgUp/PgDn 翻页，Home/End 到顶/到底；r 立即刷新；? 打开键位速查。")
+	_, _ = fmt.Fprintln(output, "  - 状态/套餐/身份徽章按全局节拍一次只轮换一行；仅请求中的账号显示 Braille 转圈。")
+	_, _ = fmt.Fprintln(output, "  - 非 TTY（管道/重定向）输出纯文本快照；Ctrl+C 退出返回 130。")
 	_, _ = fmt.Fprintln(output)
-	_, _ = fmt.Fprintln(output, palette.yellow("Examples:"))
+	_, _ = fmt.Fprintln(output, examples)
 	_, _ = fmt.Fprintln(output, "  aih ls")
 	_, _ = fmt.Fprintln(output, "  aih codex ls")
 	_, _ = fmt.Fprintln(output, "  aih codex ls 41")
 	_, _ = fmt.Fprintln(output, "  aih ls --scope codebuddy workbuddy")
 	_, _ = fmt.Fprintln(output, "  aih buddy ls")
 	_, _ = fmt.Fprintln(output, "  aih '*buddy*' ls")
+	_ = palette
 }

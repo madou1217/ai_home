@@ -41,14 +41,19 @@ type pickerInputEvent struct {
 	key    string
 	pasted bool
 	err    error
+	// text 仅在解码器开启 includePaste（如 aih ls 筛选输入态）时携带括号粘贴正文；
+	// 默认 false 保持 aih ss 的原有「只报 pasted、丢弃正文」防误触行为。
+	text string
 }
 
 // pickerInputDecoder 是有状态流式按键解码器，只在单一消费循环里调用（无需锁）。
 type pickerInputDecoder struct {
-	buf        []byte
-	inPaste    bool
-	pasteSince time.Time
-	staleSince time.Time
+	buf          []byte
+	inPaste      bool
+	pasteSince   time.Time
+	includePaste bool
+	pasteText    []byte
+	staleSince   time.Time
 }
 
 func (d *pickerInputDecoder) feed(data []byte, now time.Time) []pickerInputEvent {
@@ -112,25 +117,39 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 	for {
 		if d.inPaste {
 			if idx := bytes.Index(d.buf, []byte(pasteEndSeq)); idx >= 0 {
+				ev := pickerInputEvent{pasted: true}
+				if d.includePaste {
+					d.pasteText = appendPickerPaste(d.pasteText, d.buf[:idx])
+					ev.text = string(d.pasteText)
+				}
+				d.pasteText = nil
 				d.buf = d.buf[idx+len(pasteEndSeq):]
 				d.inPaste = false
 				d.pasteSince = time.Time{}
 				d.staleSince = time.Time{}
-				out = append(out, pickerInputEvent{pasted: true})
+				out = append(out, ev)
 				continue
 			}
 			if !d.pasteSince.IsZero() && now.Sub(d.pasteSince) >= pickerPasteTimeout {
 				// 粘贴结束标记丢失超时：整段残留全部丢弃，只上报一次粘贴事件。
+				ev := pickerInputEvent{pasted: true}
+				if d.includePaste {
+					ev.text = string(d.pasteText)
+				}
+				d.pasteText = nil
 				d.inPaste = false
 				d.pasteSince = time.Time{}
 				d.buf = d.buf[:0]
 				d.staleSince = time.Time{}
-				out = append(out, pickerInputEvent{pasted: true})
+				out = append(out, ev)
 				continue
 			}
-			// O(1) 内存：只保留末尾 len(end)-1 字节以拼接跨包的结束标记。
+			// 默认仍保持 O(1) 内存；仅显式开启 includePaste 时把正文按上限暂存给粘贴事件。
 			keep := len(pasteEndSeq) - 1
 			if len(d.buf) > keep {
+				if d.includePaste {
+					d.pasteText = appendPickerPaste(d.pasteText, d.buf[:len(d.buf)-keep])
+				}
 				copy(d.buf, d.buf[len(d.buf)-keep:])
 				d.buf = d.buf[:keep]
 			}
@@ -261,6 +280,7 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 			case pasteStartSeq:
 				d.inPaste = true
 				d.pasteSince = now
+				d.pasteText = nil
 				continue
 			case "\x1b[A":
 				out = append(out, pickerInputEvent{key: "up"})
@@ -420,6 +440,25 @@ func startPickerInput(file *os.File) (<-chan pickerInputEvent, func()) {
 // startPickerInputInitial 允许把启动期（如 OSC 11 背景探测）期间用户提前按下的非协议字节
 // 预置进同一个流式解码器，避免抢读后丢键。
 func startPickerInputInitial(file *os.File, initial []byte) (<-chan pickerInputEvent, func()) {
+	return startPickerInputMode(file, initial, false)
+}
+
+// appendPickerPaste 限制粘贴暂存正文不超过 32KB，避免异常输入撑大内存。
+func appendPickerPaste(dst, chunk []byte) []byte {
+	const maxPaste = 32 * 1024
+	if len(dst) >= maxPaste {
+		return dst
+	}
+	room := maxPaste - len(dst)
+	if len(chunk) > room {
+		chunk = chunk[:room]
+	}
+	return append(dst, chunk...)
+}
+
+// startPickerInputMode 与 startPickerInputInitial 共用同一输入泵；includePaste=true 时
+// 括号粘贴正文随 pasted 事件返回，供 aih ls 筛选输入使用（绝不作为快捷键逐个触发）。
+func startPickerInputMode(file *os.File, initial []byte, includePaste bool) (<-chan pickerInputEvent, func()) {
 	out := make(chan pickerInputEvent, 64)
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
@@ -433,7 +472,7 @@ func startPickerInputInitial(file *os.File, initial []byte) (<-chan pickerInputE
 	go func() {
 		defer close(doneCh)
 		defer close(out)
-		dec := &pickerInputDecoder{}
+		dec := &pickerInputDecoder{includePaste: includePaste}
 		if len(initial) > 0 {
 			dec.buf = append(dec.buf, initial...)
 		}

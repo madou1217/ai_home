@@ -324,6 +324,11 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		writeUsage(runtime.stdout)
 		return nil
 	}
+	// aih <provider|name|glob> ls：provider 位支持子串与通配选择器（如 buddy、'*buddy*'、'*'），
+	// 必须在「未知根命令」拦截之前分流，否则文档示例 aih '*buddy*' ls 会直接报未识别命令。
+	if len(arguments) >= 2 && (arguments[1] == "ls" || arguments[1] == "list") {
+		return runProviderList(ctx, providerID, arguments[2:], runtime)
+	}
 	// 未知根命令不再回落 Node 入口：给出同一条黄色提示与根用法，退出码 2，
 	// 与 shell 拼写纠正集成保持同一契约。
 	if !isRegisteredProvider(providerID) {
@@ -428,9 +433,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	}
 	if len(arguments) >= 2 && (arguments[1] == "usage" || arguments[1] == "stats" || arguments[1] == "--usage") {
 		return runProviderUsage(ctx, providerID, arguments[2:], runtime)
-	}
-	if len(arguments) >= 2 && arguments[1] == "ls" {
-		return runProviderList(ctx, providerID, arguments[2:], runtime)
 	}
 	if len(arguments) >= 2 && arguments[1] == "login" {
 		return runProviderLogin(ctx, providerID, arguments[2:], runtime)

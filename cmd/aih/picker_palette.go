@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+
+	"golang.org/x/term"
 )
 
 type pickerDepth int
@@ -106,6 +109,24 @@ func currentPickerBackground() ([3]int, bool) {
 func newPickerPalette() pickerPalette {
 	bg, light := currentPickerBackground()
 	return pickerPalette{depth: detectPickerDepth(), bgRGB: bg, lightBG: light}
+}
+
+// staticCommandPalette 给非全屏静态命令（--help、aih provider ls 等）安全探测底色：
+// 非 TTY 或 NO_COLOR 下返回 depthNone 纯文本；TTY 下临时 MakeRaw 做一次短超时 OSC 11 探测并立即恢复 termios，
+// 避免 canonical 模式把 OSC 回复留在行缓冲里污染用户 shell 输入。
+func staticCommandPalette(stdin io.Reader, stdout io.Writer) pickerPalette {
+	if !terminalWriterIsTTY(stdout) {
+		return pickerPalette{depth: depthNone}
+	}
+	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+		if prev, err := term.MakeRaw(int(file.Fd())); err == nil {
+			bg, ok, _ := queryTerminalBackground(file, stdout)
+			_ = term.Restore(int(file.Fd()), prev)
+			setPickerTerminalBackground(bg, ok)
+			return newPickerPalette()
+		}
+	}
+	return newPickerPalette()
 }
 
 func (p pickerPalette) bgBase() [3]int {

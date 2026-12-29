@@ -7,7 +7,9 @@ import (
 	"strings"
 )
 
-// runProviderList 实现 aih <provider> ls [id]。
+// runProviderList 实现 aih <provider|name|glob> ls [id]：
+// provider 位与 aih ls --scope / aih ls <pattern> 共用同一套选择器（精确 → 子串 → 通配符），
+// 因此帮助里写的 `aih buddy ls`、`aih '*buddy*' ls` 与 `aih '*' ls` 都真实可用。
 func runProviderList(ctx context.Context, providerID string, arguments []string, runtime commandRuntime) error {
 	parsed, err := parseLSArguments(arguments)
 	if err != nil {
@@ -17,26 +19,34 @@ func runProviderList(ctx context.Context, providerID string, arguments []string,
 		writeProviderListUsage(runtime.stdout, providerID)
 		return nil
 	}
+	providers, matchErr := matchLSProviders([]string{providerID}, lsProviderNames())
+	if matchErr != nil {
+		return matchErr
+	}
 	if len(parsed.Scope) > 0 {
-		matched, matchErr := matchLSProviders(parsed.Scope, lsProviderNames())
-		if matchErr != nil {
-			return matchErr
+		scopeProviders, scopeErr := matchLSProviders(parsed.Scope, lsProviderNames())
+		if scopeErr != nil {
+			return scopeErr
 		}
-		found := false
-		for _, provider := range matched {
-			if provider == providerID {
-				found = true
-				break
+		inScope := make(map[string]bool, len(scopeProviders))
+		for _, provider := range scopeProviders {
+			inScope[provider] = true
+		}
+		overlap := make([]string, 0, len(providers))
+		for _, provider := range providers {
+			if inScope[provider] {
+				overlap = append(overlap, provider)
 			}
 		}
-		if !found {
+		if len(overlap) == 0 {
 			return fmt.Errorf("%w: --scope %s 与 %s 不重叠", errInvalidCommand, strings.Join(parsed.Scope, " "), providerID)
 		}
+		providers = overlap
 	}
 	if len(parsed.Positional) > 0 && parsed.FilterID == 0 {
 		return fmt.Errorf("%w: 账号 ID 必须是正整数", errInvalidCommand)
 	}
-	return runLSList(ctx, runtime, lsOptions{Providers: []string{providerID}, FilterID: parsed.FilterID, ProviderExplicit: true, JSON: parsed.JSON})
+	return runLSList(ctx, runtime, lsOptions{Providers: providers, FilterID: parsed.FilterID, ProviderExplicit: true, JSON: parsed.JSON})
 }
 
 func writeProviderListUsage(output io.Writer, providerID string) {

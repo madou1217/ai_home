@@ -195,7 +195,7 @@ func resolvePickerLayout(width int) pickerColumnLayout {
 	if width > 240 {
 		width = 240
 	}
-	layout := pickerColumnLayout{status: 4, provider: 12, account: 13, id: 8, updated: 5}
+	layout := pickerColumnLayout{status: 4, provider: 12, account: 13, id: 8, updated: 6}
 	switch {
 	case width >= 150:
 		layout.latest = 54
@@ -512,7 +512,7 @@ func (g pickerFrameGeometry) helpLines() []string {
 	for _, gr := range groups {
 		total += len(gr.items)
 	}
-	lines := []string{boxLine(pickerFieldsetTopBorder(meta, total, subBody+4, p))}
+	lines := []string{boxLine(pickerFieldsetTopBorder(meta, total, "", subBody+4, p))}
 	keyColW := 12
 	if subBody < 56 {
 		keyColW = 11
@@ -652,7 +652,19 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		for _, run := range runs {
 			meta := pickerBucketMetaForRank(run.rank, p)
 			boxCount := run.end - run.start
-			lines = append(lines, boxLine(pickerFieldsetTopBorder(meta, boxCount, subBody+4, p)))
+			quietNote := ""
+			if run.rank == 2 {
+				quietCount := 0
+				for _, row := range visible[run.start:run.end] {
+					if _, ok := pickerQuietDuration(row); ok {
+						quietCount++
+					}
+				}
+				if quietCount > 0 {
+					quietNote = fmt.Sprint(quietCount) + " 安静"
+				}
+			}
+			lines = append(lines, boxLine(pickerFieldsetTopBorder(meta, boxCount, quietNote, subBody+4, p)))
 			lines = append(lines, boxLine(formatPickerTableHeader(subLayout, subBody, p)))
 
 			projectCounts := make(map[string]int)
@@ -737,12 +749,46 @@ func pickerBucketMetaForRank(rank int, p pickerPalette) pickerBucketMeta {
 
 // pickerFieldsetTopBorder 生成 OpenFactory 式标题内嵌的 fieldset 上边框（宽度精确为 width）：
 // ╭─ ◐ 待你处理 ─────────── 2 个 ─╮
-func pickerFieldsetTopBorder(meta pickerBucketMeta, count, width int, p pickerPalette) string {
+const pickerQuietAfter = 15 * time.Minute
+
+// pickerQuietDuration 返回空闲会话的未活动时长；仅 Kind=idle 且有有效时间戳时返回 true。
+func pickerQuietDuration(row persistent.SessionRow) (time.Duration, bool) {
+	if globalSessionState(row).Kind != "idle" {
+		return 0, false
+	}
+	millis := sessionActivityMillis(row)
+	if millis <= 0 {
+		return 0, false
+	}
+	since := time.Since(time.UnixMilli(millis))
+	if since < pickerQuietAfter {
+		return 0, false
+	}
+	return since, true
+}
+
+func quietDurationLabel(since time.Duration) string {
+	mins := int(since.Minutes())
+	if mins < 60 {
+		return fmt.Sprint(mins) + "分"
+	}
+	hours := int(since.Hours())
+	if hours < 24 {
+		return fmt.Sprint(hours) + "时"
+	}
+	return fmt.Sprint(hours/24) + "天"
+}
+
+// pickerFieldsetTopBorder 生成 OpenFactory 式标题内嵌的 fieldset 上边框（宽度精确为 width）。
+func pickerFieldsetTopBorder(meta pickerBucketMeta, count int, extraNote string, width int, p pickerPalette) string {
 	if width < 12 {
 		width = 12
 	}
 	borderSGR := p.fgPrefix([3]int{92, 104, 120}, 240, 90)
 	countText := fmt.Sprint(count) + " 个"
+	if extraNote != "" {
+		countText += " · " + extraNote
+	}
 	plainLeft := meta.icon + " " + meta.title
 	// 结构：╭ + ─ + " " + plainLeft + " " + 填充 + " " + countText + " " + ─ + ╮
 	fixed := 1 + 1 + 1 + displayWidth(plainLeft) + 1 + 1 + displayWidth(countText) + 1 + 1 + 1
@@ -846,7 +892,11 @@ func formatPickerRow(
 		marker = p.seg("> ", p.fgPrefix([3]int{110, 240, 255}, 51, 96), true)
 	}
 	status := globalSessionState(row)
+	quietSince, isQuiet := pickerQuietDuration(row)
 	icon := statusIcon(status, frame, p)
+	if isQuiet && !selected {
+		icon = p.seg("○", p.fgPrefix([3]int{122, 136, 152}, 242, 90), false)
+	}
 	statusCell := icon + strings.Repeat(" ", maxInt(0, layout.status-displayWidth(icon)))
 
 	cells := []string{marker + statusCell}
@@ -879,6 +929,9 @@ func formatPickerRow(
 		title = highlightPickerTitleWithPalette(paddedTitle, titleHighlightPositions(plainTitle, filterQuery), selected, p)
 	} else {
 		fg := p.fgPrefix([3]int{232, 238, 248}, 255, 37)
+		if isQuiet && !selected {
+			fg = p.fgPrefix([3]int{152, 162, 176}, 246, 90)
+		}
 		title = p.seg(paddedTitle, fg, selected)
 	}
 	cells = append(cells, title)
@@ -894,7 +947,16 @@ func formatPickerRow(
 		cells = append(cells, p.seg(padDisplay(truncateDisplay(shortSessionID(row.NativeID), layout.id), layout.id), p.fgPrefix([3]int{130, 145, 165}, 244, 90), false))
 	}
 	if layout.updated > 0 {
-		cells = append(cells, p.seg(padDisplay(truncateDisplay(pickerActivityLabel(row), layout.updated), layout.updated), p.fgPrefix([3]int{150, 165, 185}, 247, 37), false))
+		if isQuiet {
+			qLabel := quietDurationLabel(quietSince)
+			qSGR := p.fgPrefix([3]int{178, 158, 122}, 180, 90)
+			if selected {
+				qSGR = p.fgPrefix([3]int{251, 191, 36}, 214, 33)
+			}
+			cells = append(cells, p.seg(padDisplay(truncateDisplay(qLabel, layout.updated), layout.updated), qSGR, selected))
+		} else {
+			cells = append(cells, p.seg(padDisplay(truncateDisplay(pickerActivityLabel(row), layout.updated), layout.updated), p.fgPrefix([3]int{150, 165, 185}, 247, 37), false))
+		}
 	}
 
 	bg := ""

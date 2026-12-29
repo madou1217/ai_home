@@ -21,7 +21,7 @@ func TestBuildProxyServiceArgsForwardsPorts(t *testing.T) {
 		if reparsed.httpPort != 16152 || reparsed.socksPort != 16153 {
 			t.Fatalf("ports lost in service args: http=%d socks=%d args=%v", reparsed.httpPort, reparsed.socksPort, args)
 		}
-		if reparsed.selector != "us" || reparsed.server != "http://127.0.0.1:9527" || reparsed.managementKeyFile != "/tmp/management.key" {
+		if reparsed.selector != "us" || reparsed.server != "http://127.0.0.1:9527" || reparsed.managementKeyFile != "/tmp/management.key" || !reparsed.exitWithParent {
 			t.Fatalf("unexpected core fields: %+v", reparsed)
 		}
 	})

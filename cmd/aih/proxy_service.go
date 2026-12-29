@@ -125,7 +125,7 @@ func parseProxyServiceOptions(action string, args []string, runtime commandRunti
 
 // buildProxyServiceArgs 把代理入口关键参数完整写进后台服务命令行，避免 install 解析了端口却在落 plist 时丢失。
 func buildProxyServiceArgs(options proxyServeOptions, keyFile string) []string {
-	serviceArgs := []string{"proxy", "serve", "--selector", options.selector, "--management-key-file", keyFile}
+	serviceArgs := []string{"proxy", "serve", "--selector", options.selector, "--management-key-file", keyFile, "--exit-with-parent"}
 	if options.httpPort > 0 {
 		serviceArgs = append(serviceArgs, "--http-port", fmt.Sprint(options.httpPort))
 	}

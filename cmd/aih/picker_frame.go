@@ -185,11 +185,11 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 	bg := ""
 	left := p.seg(leftPlain, p.fgPrefix([3]int{236, 242, 250}, 255, 97), true) +
 		"  " +
-		p.pill("●", "运行中", running, p.fgPrefix([3]int{74, 222, 128}, 78, 32), true, bg) + " " +
-		p.pill("◐", "待你处理", waiting, p.fgPrefix([3]int{251, 191, 36}, 214, 33), true, bg) + " " +
-		p.pill("○", "空闲", idle, p.fgPrefix([3]int{148, 205, 255}, 117, 36), false, bg)
+		p.pillTone("●", "运行中", running, p.fgPrefix([3]int{74, 222, 128}, 78, 32), [3]int{34, 197, 94}, true, bg) + " " +
+		p.pillTone("◐", "待你处理", waiting, p.fgPrefix([3]int{251, 191, 36}, 214, 33), [3]int{245, 158, 11}, true, bg) + " " +
+		p.pillTone("○", "空闲", idle, p.fgPrefix([3]int{148, 205, 255}, 117, 36), [3]int{56, 189, 248}, false, bg)
 	if ended > 0 {
-		left += " " + p.pill("✕", "已结束", ended, p.fgPrefix([3]int{180, 130, 140}, 95, 90), false, bg)
+		left += " " + p.pillTone("✕", "已结束", ended, p.fgPrefix([3]int{180, 130, 140}, 95, 90), [3]int{244, 63, 94}, false, bg)
 	}
 
 	right := ""

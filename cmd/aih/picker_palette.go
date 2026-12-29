@@ -231,18 +231,47 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 		return v.([3]int)
 	}
 	h, s, lOrig := rgbToHSL(rgb)
-	sT := s
-	switch {
-	case s < 0.16:
-		sT = 0.06
-	case s > 0.80:
-		sT = 0.80
-	case s < 0.58:
-		sT = 0.58
+	maxC, minC := rgb[0], rgb[1]
+	if rgb[2] > maxC {
+		maxC = rgb[2]
 	}
-	idealL := 0.74
-	if p.lightBG {
-		idealL = 0.30
+	if rgb[2] < minC {
+		minC = rgb[2]
+	}
+	if rgb[1] > maxC {
+		maxC = rgb[1]
+	}
+	if rgb[1] < minC {
+		minC = rgb[1]
+	}
+	chroma := maxC - minC
+	avg := (rgb[0] + rgb[1] + rgb[2]) / 3
+
+	sT := s
+	minCR := 5.0
+	idealL := 0.70
+	if chroma < 28 {
+		sT = 0.06
+		if p.lightBG {
+			if avg >= 150 {
+				minCR, idealL = 10.0, 0.18
+			} else {
+				minCR, idealL = 5.8, 0.35
+			}
+		} else {
+			if avg >= 150 {
+				minCR, idealL = 10.0, 0.90
+			} else {
+				minCR, idealL = 5.2, 0.66
+			}
+		}
+	} else {
+		sT = clamp01(math.Min(math.Max(s*1.08, 0.62), 0.88))
+		if p.lightBG {
+			minCR, idealL = 5.0, 0.33
+		} else {
+			minCR, idealL = 4.8, 0.70
+		}
 	}
 	base := p.bgBase()
 	bestL := idealL
@@ -256,7 +285,7 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 		if cr > maxCR {
 			maxCR, fallbackL = cr, l
 		}
-		if cr >= 6.2 {
+		if cr >= minCR {
 			diff := math.Abs(l - idealL)
 			if diff < bestDiff {
 				bestDiff, bestL = diff, l
@@ -490,13 +519,26 @@ func (p pickerPalette) keycap(key, bgSGR string) string {
 	}
 }
 
+func (p pickerPalette) pillTintBG(tone [3]int) string {
+	// 白底终端得到同色相 pastel 浅彩胶囊，深色终端得到宝石色轻底胶囊
+	ratio := 0.16
+	if p.lightBG {
+		ratio = 0.13
+	}
+	return p.bgSGR(mixRGB(p.bgBase(), tone, ratio))
+}
+
 func (p pickerPalette) pill(icon, label string, count int, iconSGR string, warnWhenNonZero bool, bgSGR string) string {
+	return p.pillTone(icon, label, count, iconSGR, [3]int{148, 163, 184}, warnWhenNonZero, bgSGR)
+}
+
+func (p pickerPalette) pillTone(icon, label string, count int, iconSGR string, tone [3]int, warnWhenNonZero bool, bgSGR string) string {
 	if count <= 0 {
 		return p.dim(icon + " " + label + " 0")
 	}
 	text := icon + " " + label + " " + fmt.Sprint(count)
 	if p.depth == depth256 || p.depth == depthTruecolor {
-		bg := p.chipBG()
+		bg := p.pillTintBG(tone)
 		return bg + " " + iconSGR + text + p.restoreLineBG(bgSGR)
 	}
 	return p.seg(text, iconSGR, warnWhenNonZero)

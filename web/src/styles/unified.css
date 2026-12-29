@@ -230,8 +230,16 @@
   padding: 0 !important;
 }
 
-/* 贴边表格的分页区补回与卡片一致的内距，避免贴卡片边缘或多层留白 */
-.ant-pro-card.unified-section-card .unified-list-table .ant-table-wrapper .ant-pagination {
+/* 表格分页区统一内距与上下留白：
+ * 1) 普通表格放在带内距的卡片/面板 body 里：给 12px 顶距，底部与左右由外层 16px 内距承担；
+ * 2) ListTable（.unified-list-table 自带边框、内部 body 内距被清零）无论是否包在 SectionCard 里，
+ *    分页条统一四边 16px，避免「模型别名 / 失败与冷却」等页分页直接贴到表格底边。 */
+.ant-table-wrapper .ant-pagination {
+  margin: 12px 0 0 !important;
+  padding: 0 !important;
+}
+
+.unified-list-table .ant-table-wrapper .ant-pagination {
   margin: 0 !important;
   padding: var(--unified-card-padding, var(--space-8, 16px)) !important;
 }

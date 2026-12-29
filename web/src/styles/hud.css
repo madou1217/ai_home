@@ -558,7 +558,13 @@ details > summary:hover {
 .ant-page-header-heading-extra .hos-setting-status-tag,
 .ant-page-header-heading-extra .ant-tag,
 .ant-pro-card-extra .hos-setting-status-tag,
-.ant-pro-card-extra .ant-tag {
+.ant-pro-card-extra .ant-tag,
+.toolkit-panel-header .hos-setting-status-tag,
+.toolkit-panel-header .ant-tag,
+[class*='header-actions'] .hos-setting-status-tag,
+[class*='header-actions'] .ant-tag,
+[class*='headerActions'] .hos-setting-status-tag,
+[class*='headerActions'] .ant-tag {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
@@ -571,7 +577,10 @@ details > summary:hover {
 }
 
 .ant-page-header-heading-extra .hos-setting-status-tag-icon,
-.ant-pro-card-extra .hos-setting-status-tag-icon {
+.ant-pro-card-extra .hos-setting-status-tag-icon,
+.toolkit-panel-header .hos-setting-status-tag-icon,
+[class*='header-actions'] .hos-setting-status-tag-icon,
+[class*='headerActions'] .hos-setting-status-tag-icon {
   font-size: 14px;
 }
 

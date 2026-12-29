@@ -230,9 +230,10 @@
   padding: 0 !important;
 }
 
-/* 贴边表格的分页区补回内距，避免贴卡片边缘 */
+/* 贴边表格的分页区补回与卡片一致的内距，避免贴卡片边缘或多层留白 */
 .ant-pro-card.unified-section-card .unified-list-table .ant-table-wrapper .ant-pagination {
-  padding: var(--hos-space-3, 12px) var(--hos-space-4, 16px) var(--hos-space-4, 16px) var(--hos-space-4, 16px) !important;
+  margin: 0 !important;
+  padding: var(--unified-card-padding, var(--space-8, 16px)) !important;
 }
 
 /* 卡内 Descriptions：外框由卡片承担，仅保留内部分隔线，避免和卡片描边叠加。 */

@@ -113,14 +113,14 @@
 .stagePill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 10px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -131,7 +131,7 @@
 
 .stagePill strong {
   font-family: var(--font-mono);
-  font-size: var(--hos-text-micro);
+  font-size: 12px;
   color: var(--color-heading);
   font-variant-numeric: tabular-nums;
 }
@@ -715,11 +715,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 4px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 32px;
 }
 
 .stagePagination :global(.ant-pagination) {

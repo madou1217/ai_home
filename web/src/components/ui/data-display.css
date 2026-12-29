@@ -76,7 +76,7 @@
 .paginated-list-pagination {
   display: flex;
   justify-content: flex-end;
-  margin-top: var(--hos-space-3-5, 14px);
+  margin-top: var(--unified-section-gap, var(--space-8, 16px));
 }
 
 @media (max-width: 768px) {

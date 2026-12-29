@@ -370,13 +370,15 @@
 .stateBadge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 1px 8px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs);
-  font-size: var(--hos-text-micro);
+  border-radius: 999px;
+  font-size: 12px;
   font-weight: var(--weight-medium);
-  line-height: 18px;
+  line-height: 1;
   white-space: nowrap;
 }
 

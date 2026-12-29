@@ -379,15 +379,15 @@
 .statusStrip :global(.ant-tag) {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: 100%;
-  height: 20px;
+  height: 24px;
   margin: 0 !important;
-  padding: 0 6px;
+  padding: 0 9px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .statusStrip :global(.account-fingerprint-badge) {

@@ -8,6 +8,7 @@ import ManualNodeModal from './ManualNodeModal';
 import NodeChainModal from './NodeChainModal';
 import { matchManualNodes, parseManualContent, removeManualNode, serializeManualNodes, upsertManualNode, type ManualNode } from './manual-nodes';
 import { subscriptionAggregatorAPI } from './subscription-aggregator-api';
+import styles from './SubscriptionAggregator.module.css';
 import type { AggregatorLatency, AggregatorNodeOption, AggregatorProtocolForm, AggregatorSource, AggregatorSourceInput, AggregatorSourceNode } from './types';
 
 const { Text } = Typography;
@@ -301,16 +302,18 @@ export default function SourceNodesDrawer({ source, forms, width = 720, onClose,
           )}
         />
         {rows.length > PAGE_SIZE && (
-          <Pagination
-            size="small"
-            align="end"
-            current={safePage}
-            pageSize={PAGE_SIZE}
-            total={rows.length}
-            showSizeChanger={false}
-            showTotal={(total) => `共 ${total} 个节点 · 第 ${safePage}/${pageCount} 页`}
-            onChange={setPage}
-          />
+          <div className={styles.drawerPagination}>
+            <Pagination
+              size="small"
+              align="end"
+              current={safePage}
+              pageSize={PAGE_SIZE}
+              total={rows.length}
+              showSizeChanger={false}
+              showTotal={(total) => `共 ${total} 个节点 · 第 ${safePage}/${pageCount} 页`}
+              onChange={setPage}
+            />
+          </div>
         )}
       </Space>
       <ManualNodeModal

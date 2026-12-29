@@ -74,9 +74,7 @@ func ReadUnitFile(ctx context.Context, options Options) (UnitFileView, error) {
 	if err == nil {
 		view.Backend = st.Backend
 		view.Running = managedRunning(ctx, options, st)
-		if runtime.GOOS == "windows" && st.Backend != "windows-scm" {
-			view.UnitKind = unitKindForPlatform("windows", st)
-		}
+		view.UnitKind = unitKindForPlatform(runtime.GOOS, st)
 		view.AutoStartEnabled = autoStartEnabledFor(ctx, options, st)
 	}
 
@@ -127,9 +125,7 @@ func BuildDefaultUnitFile(ctx context.Context, options Options) (UnitFileView, e
 		view.Backend = st.Backend
 		view.Exists = st.Installed
 		view.Running = managedRunning(ctx, options, st)
-		if runtime.GOOS == "windows" && st.Backend != "windows-scm" {
-			view.UnitKind = unitKindForPlatform("windows", st)
-		}
+		view.UnitKind = unitKindForPlatform(runtime.GOOS, st)
 		view.AutoStartEnabled = autoStartEnabledFor(ctx, options, st)
 	}
 	return view, nil

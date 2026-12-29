@@ -825,12 +825,14 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100vh - 56px);
+  padding: 20px 24px 0 !important;
   overflow: hidden;
   border-radius: var(--hos-radius-lg, 12px);
 }
 
 .account-runtime-modal .ant-modal-header {
   flex: 0 0 auto;
+  margin-bottom: 12px !important;
 }
 
 .account-runtime-modal .ant-modal-content > .ant-modal-body {
@@ -838,7 +840,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 8px var(--unified-card-padding, 16px) 0 !important;
+  padding: 4px 0 0 !important;
   overflow: hidden;
 }
 
@@ -901,17 +903,18 @@
   z-index: 5;
   justify-content: flex-end;
   gap: 8px;
-  margin: 16px -16px 0;
-  padding: 12px 16px;
+  margin: 16px -24px 0;
+  padding: 12px 24px;
   border-top: 1px solid var(--color-border);
   background: var(--color-bg-elevated, var(--color-surface));
 }
 
 .account-runtime-modal .ant-modal-footer {
   flex: 0 0 auto;
-  margin-top: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border-subtle, var(--color-border));
+  margin: 12px -24px 0 !important;
+  padding: 12px 24px !important;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-elevated, var(--color-surface));
 }
 
 /* =============================================================================
@@ -1242,5 +1245,5 @@
 }
 
 .account-runtime-modal .account-egress-embedded-shell .account-panel-actions {
-  margin: auto -16px 0;
+  margin: auto -24px 0;
 }

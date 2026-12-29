@@ -597,7 +597,39 @@ func (s *Supervisor) launch(ctx context.Context) error {
 	s.interpreter = interpreter
 	s.published = make(map[int64]bool)
 	s.mu.Unlock()
+
+	go s.watchClientConnection(cmd, cli, exitCh)
 	return nil
+}
+
+// watchClientConnection handles the half-open state where the RPC socket is closed but the Node
+// child process is still alive. cmd.Wait() (and therefore OnExit / Runtime recovery) never fires
+// on its own in that state, and Start refuses to replace a running child, so we terminate only
+// this disconnected child to let the standard host-exit recovery publish a fresh generation.
+func (s *Supervisor) watchClientConnection(cmd *exec.Cmd, cli *adapterplugins.Client, exitCh <-chan struct{}) {
+	select {
+	case <-cli.Done():
+	case <-exitCh:
+		return
+	}
+	s.mu.Lock()
+	stopping := s.stopping || s.cmd != cmd || s.client != cli
+	stdin := s.stdin
+	s.mu.Unlock()
+	if stopping || cmd.Process == nil {
+		return
+	}
+	reason := "unknown"
+	if err := cli.Err(); err != nil {
+		reason = err.Error()
+	}
+	if s.options.OnLog != nil {
+		s.options.OnLog("plugin host RPC connection lost while child is still running; recycling child pid=" + strconv.Itoa(cmd.Process.Pid) + " reason=" + reason)
+	}
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	_ = cmd.Process.Kill()
 }
 
 // Stop 优雅关闭宿主子进程：shutdown RPC → 关 stdin → SIGTERM → SIGKILL。

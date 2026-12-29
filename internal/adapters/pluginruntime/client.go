@@ -201,6 +201,18 @@ func (c *Client) Closed() bool {
 	}
 }
 
+// Done closes when the connection shuts down (peer EOF, write timeout, transport fault or Close).
+func (c *Client) Done() <-chan struct{} {
+	return c.closed
+}
+
+// Err returns the shutdown cause recorded by Close/shutdown, or nil while open.
+func (c *Client) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closeErr
+}
+
 // Pending 返回在途调用数与其中挂着反向调用的父调用数（诊断用，不参与调用语义）。
 func (c *Client) Pending() (pending int, parked int) {
 	c.mu.Lock()

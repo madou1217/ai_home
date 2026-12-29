@@ -254,7 +254,11 @@ func (s *Service) RunAccountActivity(ctx context.Context, req accountactivity.Ex
 		return failed("activity_plugin_timeout")
 	}
 	if err != nil {
-		return failed("activity_plugin_execution_failed")
+		return map[string]any{
+			"status":  "error",
+			"error":   "activity_plugin_execution_failed",
+			"message": boundedTaskText(err.Error(), 300),
+		}, nil
 	}
 	var result map[string]any
 	if len(raw) > 32*1024 || json.Unmarshal(raw, &result) != nil || result["schemaVersion"] != float64(1) {

@@ -833,12 +833,12 @@
   flex: 0 0 auto;
 }
 
-.account-runtime-modal .ant-modal-body {
+.account-runtime-modal .ant-modal-content > .ant-modal-body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 8px var(--unified-card-padding, 16px) 0;
+  padding: 8px var(--unified-card-padding, 16px) 0 !important;
   overflow: hidden;
 }
 

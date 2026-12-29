@@ -936,6 +936,7 @@ textarea.ant-input { font-family: var(--font-body); }
 .ant-popover .ant-popover-inner {
   --hud-cut: 6px;
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .ant-popover .ant-popover-arrow::before,
 .ant-dropdown .ant-dropdown-arrow::before { background: var(--color-surface-raised) !important; }

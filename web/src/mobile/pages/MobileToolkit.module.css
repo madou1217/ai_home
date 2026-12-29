@@ -50,6 +50,7 @@
   border: 1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
   background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .errorHead {
@@ -146,6 +147,7 @@
   clip-path: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  border-radius: var(--radius-control, 10px);
 }
 
 .actionButton > span {

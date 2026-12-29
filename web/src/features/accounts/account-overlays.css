@@ -311,6 +311,7 @@
   border: 1px solid color-mix(in srgb, var(--aih-tone) 40%, var(--color-border));
   background: color-mix(in srgb, var(--aih-tone) 5%, var(--hud-panel-bg));
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .auth-job-status--ok { --aih-tone: var(--color-success); --aih-tone-glow: var(--hud-text-glow-success); }

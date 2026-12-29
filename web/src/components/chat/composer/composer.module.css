@@ -977,6 +977,7 @@
   }/* 发送按钮移动端加大到 40px,命中热区够大 */.sendBtn {
     width: 40px;
     height: 40px;
+    border-radius: var(--radius-control, 10px);
   }.composerDockStack {
     margin-bottom: var(--hos-space-2);
     gap: var(--hos-space-2);
@@ -1007,6 +1008,7 @@
   }.sendBtn {
     width: 40px;
     height: 40px;
+    border-radius: var(--radius-control, 10px);
   }
 }
 
@@ -2064,7 +2066,7 @@
     background var(--motion-fast) var(--ease-standard);
 }
 
-.promptPresetCard { width: 100%; color: inherit; font: inherit; text-align: left; }
+.promptPresetCard { width: 100%; color: inherit; font: inherit; text-align: left; border-radius: var(--hos-radius-lg, 12px); }
 
 .promptPresetCard:hover {
   background: var(--color-accent-soft);
@@ -2140,6 +2142,7 @@
 @media (max-width: 768px) {
   .sendBtn {
     --hud-cut: 6px;
+    border-radius: var(--radius-control, 10px);
   }
 }
 

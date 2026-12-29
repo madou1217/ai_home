@@ -655,6 +655,7 @@
 @media (max-width: 1280px) {
   .usage-kpi-rail {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: var(--hos-radius-lg, 12px);
   }
 }
 
@@ -674,6 +675,7 @@
 
   .usage-breakdown-summary {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-radius: var(--hos-radius-lg, 12px);
   }
 }
 
@@ -681,6 +683,7 @@
   .usage-kpi-rail {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-bottom: var(--hos-space-3);
+    border-radius: var(--hos-radius-lg, 12px);
   }
 
   .usage-kpi-item {
@@ -717,6 +720,7 @@
 
   .usage-breakdown-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: var(--hos-radius-lg, 12px);
   }
 }
 

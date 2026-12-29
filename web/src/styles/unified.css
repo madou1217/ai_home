@@ -366,6 +366,7 @@
 /* 骨架屏 ⇄ 真表：冷加载首帧直接渲染骨架屏（无 130ms 空白等待），真表就位不做低透明度闪烁。 */
 .unified-list-table-skeleton {
   animation: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .unified-list-table-fade {

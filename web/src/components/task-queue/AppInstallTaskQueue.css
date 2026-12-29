@@ -531,11 +531,13 @@
 .webui-task-queue-panel {
   --hud-cut: var(--hud-chamfer);
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .webui-task-queue-item {
   --hud-cut: var(--hud-chamfer-sm);
   clip-path: none;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* 状态读数：等宽大写遥测字；进行中 = 青色（成功 / 失败的着色见上方） */

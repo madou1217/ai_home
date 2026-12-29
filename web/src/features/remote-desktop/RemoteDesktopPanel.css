@@ -29,6 +29,7 @@
   max-width: 100%;
   overflow: hidden;
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .remote-desktop-panel .ant-card-body {

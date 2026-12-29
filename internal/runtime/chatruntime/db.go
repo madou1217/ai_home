@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -123,6 +124,9 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 			_ = rawDB.Close()
 			return nil, err
 		}
+	}
+	if err := db.eventLog.ReconcileOnStartup(ctx, rawDB); err != nil {
+		log.Printf("[chatruntime][eventlog] startup reconciliation warning: %v", err)
 	}
 	// A second reader is an optimization, not a new prerequisite for Chat.
 	// Only WAL can serve the batch without starving the writer on commit.

@@ -850,6 +850,55 @@ func (s *Store) compactSessionEventsTx(ctx context.Context, tx *sql.Tx, sessionI
 	return nil
 }
 
+// EventLogMetrics returns an atomic telemetry snapshot for the JSONL EventLog engine.
+func (s *Store) EventLogMetrics() EventLogMetricsSnapshot {
+	if s == nil || s.db == nil {
+		return EventLogMetricsSnapshot{}
+	}
+	return s.db.eventLog.Metrics()
+}
+
+// ReadEventsFromOffset performs Codex-style incremental byte-offset reads on a session event log.
+func (s *Store) ReadEventsFromOffset(ctx context.Context, sessionID string, byteOffset int64, limit int) ([]EventEnvelope, int64, error) {
+	var (
+		events     []EventEnvelope
+		nextOffset int64
+	)
+	err := s.db.withRead(ctx, func(_ *sql.DB) error {
+		var rErr error
+		events, nextOffset, rErr = s.db.eventLog.ReadFromOffset(sessionID, byteOffset, limit)
+		return rErr
+	})
+	return events, nextOffset, err
+}
+
+// SearchSessionEvents streams through a single session's hot/cold event log without holding SQLite locks.
+func (s *Store) SearchSessionEvents(ctx context.Context, sessionID string, query EventSearchQuery) ([]EventSearchMatch, error) {
+	if s == nil || s.db == nil || s.db.eventLog == nil {
+		return []EventSearchMatch{}, nil
+	}
+	return s.db.eventLog.SearchSessionEvents(ctx, sessionID, query)
+}
+
+// SearchSessions searches across multiple session event logs without holding SQLite locks.
+func (s *Store) SearchSessions(ctx context.Context, sessionIDs []string, query EventSearchQuery) ([]EventSearchMatch, error) {
+	if s == nil || s.db == nil || s.db.eventLog == nil {
+		return []EventSearchMatch{}, nil
+	}
+	return s.db.eventLog.SearchSessions(ctx, sessionIDs, query)
+}
+
+// ForkSessionEvents copies a seq prefix from srcSessionID into dstSessionID's hot JSONL and sidecar index.
+func (s *Store) ForkSessionEvents(ctx context.Context, srcSessionID, dstSessionID string, throughSeq int64) (int, error) {
+	var copied int
+	err := s.db.withRead(ctx, func(_ *sql.DB) error {
+		var fErr error
+		copied, fErr = s.db.eventLog.ForkSessionLog(srcSessionID, dstSessionID, throughSeq)
+		return fErr
+	})
+	return copied, err
+}
+
 // 未使用导入防警告检查：保持 maps 可按需使用。
 var _ = maps.Copy[map[string]any, map[string]any]
 var _ = http.StatusOK

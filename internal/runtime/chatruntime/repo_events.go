@@ -189,6 +189,9 @@ func (r *EventRepository) appendRecordingInTx(ctx context.Context, tx *sql.Tx, s
 	if IsTransportEvent(draft.Type) {
 		return EventEnvelope{}, NewError("chat_transport_event_not_persistable", http.StatusUnprocessableEntity, map[string]any{"type": draft.Type})
 	}
+	if r.db.eventLog != nil && !r.db.eventLog.inTx() {
+		return EventEnvelope{}, NewError("chat_event_log_tx_required", http.StatusInternalServerError, nil)
+	}
 	// A derived phase or policy row belongs to the parent metrics/context
 	// step, not a second primary event. Never replace its timing cursor.
 	var timing *stageProjectionTiming
@@ -310,24 +313,9 @@ func (r *EventRepository) List(ctx context.Context, sessionID string, after int6
 	}
 	out := []EventEnvelope{}
 	err := r.db.withRead(ctx, func(_ *sql.DB) error {
-		events, loadErr := r.db.eventLog.readSession(sessionID, false)
-		if loadErr != nil {
-			return loadErr
-		}
-		hasThrough := through != nil && *through >= 0
-		for _, ev := range events {
-			if ev.Seq <= after {
-				continue
-			}
-			if hasThrough && ev.Seq > *through {
-				break
-			}
-			out = append(out, ev)
-			if len(out) >= limit {
-				break
-			}
-		}
-		return nil
+		var loadErr error
+		out, loadErr = r.db.eventLog.readRange(sessionID, after, through, limit)
+		return loadErr
 	})
 	return out, err
 }
@@ -348,17 +336,9 @@ func (r *EventRepository) ListAll(ctx context.Context, sessionID string) ([]Even
 func (r *EventRepository) GetBounds(ctx context.Context, sessionID string) (EventBounds, error) {
 	var out EventBounds
 	err := r.db.withRead(ctx, func(_ *sql.DB) error {
-		events, loadErr := r.db.eventLog.readSession(sessionID, false)
-		if loadErr != nil {
-			return loadErr
-		}
-		out.Count = int64(len(events))
-		if len(events) > 0 {
-			first := events[0].Seq
-			out.FirstSeq = &first
-			out.LastSeq = events[len(events)-1].Seq
-		}
-		return nil
+		var loadErr error
+		out, loadErr = r.db.eventLog.readBounds(sessionID)
+		return loadErr
 	})
 	return out, err
 }

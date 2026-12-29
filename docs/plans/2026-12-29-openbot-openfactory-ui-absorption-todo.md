@@ -5,7 +5,7 @@
 
 ## 当前吸收度结论（诚实口径）
 
-按「我们默认界面里肉眼可见的对方设计语言与交互覆盖度」粗估，目前吸收约 **四成（~40%）**（P1 批次 6 项已全部完成并上线）：
+按「我们默认界面里肉眼可见的对方设计语言与交互覆盖度」粗估，目前吸收约 **五成多（~55%）**（P1 批次 6 项 + P2 批次 9 项已全部完成并上线）：
 - 已经拿到的主要是**底层动效原语**（液态滑块、模糊形态过渡、弹簧回弹、三色主题波纹）和**第 4 轮补上的两处默认首屏**（`aih ss` HUD 面板、`/projects/windows` 会话窗口卡片化）。
 - 还没拿到的是对方最有辨识度的**信息组织与交互结构**：OpenBot 的对话内选项问答/轨迹摘要胶囊/顶栏层次，OpenFactory 的 fieldset 注意力分区框/键帽动作列/停滞分层/键位速查。这些已全部拆成下面可勾选的待办。
 
@@ -14,7 +14,7 @@
 本文件可直接被 AIH 的 Markdown 待办解析器 `parseTaskChecklist` 识别（只抓 `- [ ]` / `- [x]` 行，下方缩进说明和标题不会变成任务）：
 1. 打开 WebUI 的 **Markdown 工作室**：`http://127.0.0.1:9527/ui/studio/markdown-editor`（或终端 `aih md` 打开 Markdown 桌面端，界面相同）。
 2. 点顶部 **「待办」** 切换按钮（这里就是第 2 轮做的 `LiquidSegmented` 液态滑块所在处）。
-3. 点待办列表右上角的 **导入图标**（悬停提示「导入 Markdown 清单」），把**本文件全文**粘贴进去 → 对话框会显示「将导入 32 项，含 20 项已完成」→ 点 **「导入任务」**。
+3. 点待办列表右上角的 **导入图标**（悬停提示「导入 Markdown 清单」），把**本文件全文**粘贴进去 → 对话框会显示「将导入 32 项，含 29 项已完成」→ 点 **「导入任务」**。
 4. 导入后即可在「待办清单」里勾选完成、按「全部 / 待处理 / 已完成」过滤；搜索框输入 `P1`、`OpenBot`、`OpenFactory`、`终端` 可快速过滤某一组。点击任意条目还能在详情里关联/创建到「需求管理」看板。
 5. 注意：待办数据保存在**各自浏览器本地 IndexedDB**，所以导入一次后就在你当前浏览器生效；以后每完成一项，我们会同步更新本文件状态并在这里汇报。
 
@@ -80,27 +80,27 @@
 
 ## 三、第二批增强：P2（质感与信息层级，9 项）
 
-- [ ] [P2·OpenFactory·终端] aih ss 长时间无输出会话的「安静」视觉弱化层
+- [x] [P2·OpenFactory·终端] aih ss 长时间无输出会话的「安静」视觉弱化层（473977d0e）
   - 参考：OpenFactory `Gone quiet, N` 分组与 `No activity for X min` 副文案（截图 `screen-who.png`）。只用现有 `LastActiveAt` 做展示，不改会话业务状态。
   - 落点：`picker_frame.go`（如空闲超过阈值用暗灰字阶与 `○` 弱化标题亮度）。
-- [ ] [P2·OpenFactory·终端] aih ss 数字 1-9 快速跳转项目分组
+- [x] [P2·OpenFactory·终端] aih ss 数字 1-9 快速跳转项目分组（4244e2f1c）
   - 参考：OpenFactory 左栏 `c/f/a/s` 单字母直达手感的纯导航版。
   - 落点：`session_picker.go` 非过滤态按 `1-9` 移动选中到第 N 个可见项目首行，顶部组名旁显示小键帽序号。
-- [ ] [P2·OpenFactory·终端] aih ss 详情区引入「状态图标 + 动作标签 + 摘要 + 右对齐相对时间」行
+- [x] [P2·OpenFactory·终端] aih ss 详情区引入「状态图标 + 动作标签 + 摘要 + 右对齐相对时间」行（41e58032d）
   - 参考：OpenFactory `What happened` 列表行（截图 `screen-task.png`），用于 `d` 展开详情里的最近动态/预览行排版。
   - 落点：`picker_frame.go` 详情渲染函数（仅排版现有 `Preview`/`LastMessage` 数据）。
-- [ ] [P2·OpenFactory·终端] 紧凑用量细横条视觉原语（仅有现成额度数据时启用）
+- [x] [P2·OpenFactory·终端] 紧凑用量细横条视觉原语（仅有现成额度数据时启用）（28b7c1868）
   - 参考：OpenFactory `ACCOUNTS` 栏彩色细横条百分比。无现成数据时不占位、不造伪数据。
-- [ ] [P2·OpenBot·Web] 会话卡片头部模型/运行时胶囊药丸圆角与字重层级统一
+- [x] [P2·OpenBot·Web] 会话卡片头部模型/运行时胶囊药丸圆角与字重层级统一（906445039）
   - 参考：OpenBot 顶栏 `Agent 名 + 角色标签 + 模型选择胶囊` 的三段层次（截图 `20-scene-4s.png`），用于 `SessionWindowCard.tsx` 协议标签与运行时标签的胶囊化。
-- [ ] [P2·OpenBot·Web] 低饱和环境光（aurora）渐变背景原语接入主题令牌
+- [x] [P2·OpenBot·Web] 低饱和环境光（aurora）渐变背景原语接入主题令牌（2a2943622）
   - 参考：OpenBot 卡片周围的柔和紫/暖色环境光晕（只取配色光感，静态 CSS 多层 radial-gradient，无循环动画，reduced-motion 不变）。
   - 落点：`SessionWindows.css` 或 `design-tokens.css`（限定在会话窗口页面试点）。
-- [ ] [P2·OpenBot·聊天] 新消息气泡与反馈徽章一次性弹簧入场动画
+- [x] [P2·OpenBot·聊天] 新消息气泡与反馈徽章一次性弹簧入场动画（5b3d89045）
   - 落点：`MessageBubble.tsx` / `MessageIconActions.tsx`；WAAPI `fill:'none'`，仅新增节点播一次，长列表滚动不重播，遵守 100ms 预算。
-- [ ] [P2·OpenBot·Web] GlobalCommandPalette 命令面板弹簧开合与列表项液态高亮跟随
+- [x] [P2·OpenBot·Web] GlobalCommandPalette 命令面板弹簧开合与列表项液态高亮跟随（374f181c7）
   - 落点：`web/src/components/chat/GlobalCommandPalette.tsx` 及其 CSS（复用 `spring-motion.ts` 曲线与 `useLiquidThumb` 思路）。
-- [ ] [P2·WebUI·看板] 需求看板/列表卡片状态变更的 FLIP 位移与弹簧曲线统一
+- [x] [P2·WebUI·看板] 需求看板/列表卡片状态变更的 FLIP 位移与弹簧曲线统一（fb64913cb）
   - 落点：复用现有 `use-flip-reorder.ts` 与 `--ease-spring-soft`，先核对 `RequirementsBoard` 是否已有位移过渡再补齐。
 
 ## 四、可选与回归保障：P3（3 项）

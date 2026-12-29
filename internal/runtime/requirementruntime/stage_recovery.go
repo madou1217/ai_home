@@ -68,7 +68,19 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 	native, _ := binding["stageNativeTurnId"].(string)
 	obs, _ := binding["requirementStageObserved"].(map[string]any)
 	actual, spec := r.Observed, r.Requested
-	if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
+	planLostUnanchored := r.Stage == "plan" && r.Observed == nil && r.NativeThreadID == "" &&
+		r.Unconfirmed != nil && r.Unconfirmed.Kind == "run.lost" && r.Unconfirmed.NativeThreadID == ""
+	if planLostUnanchored {
+		thread, _ := obs["threadId"].(string)
+		network, netSet := obs["networkAccess"].(bool)
+		if spec.AccountRef == "" || spec.Model == "" || spec.ReasoningEffort == "" || spec.ServiceTier == "" ||
+			thread == "" || thread != str(binding["nativeSessionId"]) || obs["turnId"] != r.TurnID || binding["stageCanonicalTurnId"] == r.TurnID ||
+			obs["accountRef"] != spec.AccountRef || obs["model"] != spec.Model || obs["reasoningEffort"] != spec.ReasoningEffort ||
+			(obs["serviceTier"] != spec.ServiceTier && !(spec.ServiceTier == "default" && (obs["serviceTier"] == nil || obs["serviceTier"] == ""))) ||
+			obs["sandbox"] != "readOnly" || obs["approvalPolicy"] != "never" || !netSet || network {
+			return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
+		}
+	} else if native == "" || strings.TrimSpace(native) != native || binding["stageCanonicalTurnId"] != r.TurnID || obs["threadId"] != r.NativeThreadID || obs["turnId"] != r.TurnID ||
 		!matchesRecordedStage(r, obs) {
 		return "", empty, fmt.Errorf("%w: 账号、模型、权限或原生轮次凭证不匹配", requirements.ErrConflict)
 	}
@@ -85,8 +97,11 @@ func (d *WorkDispatcher) VerifyHeldStage(ctx context.Context, item requirements.
 		return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
 	}
 	if r.Unconfirmed.Kind == "run.lost" {
-		if r.Stage != "do" || event.Type != "run.lost" {
+		if (r.Stage != "do" && !planLostUnanchored) || event.Type != "run.lost" {
 			return "", empty, fmt.Errorf("%w: 待核对事件与原生终态不匹配", requirements.ErrConflict)
+		}
+		if planLostUnanchored {
+			return "", requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 		}
 		return native, requirements.StageRecoveryEvidence{LostRun: &requirements.LostRunRecovery{}}, nil
 	}

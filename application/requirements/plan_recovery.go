@@ -83,7 +83,7 @@ func eligiblePlanDiscardHold(item Requirement, r StageRun) bool {
 		r.LastActivityAt != r.Unconfirmed.At || r.BoundaryTurnID != "" || r.BoundaryParent != "" || r.OutputSummary != "" || r.Verdict != "" ||
 		r.DeferredLoopID != "" || item.SessionID != "" || item.TurnID != "" || item.Progress != 0 ||
 		(item.CurrentStepIndex != 0 && !(item.CurrentStepIndex == -1 && r.Revision == 1 && len(item.StageRuns) == 1)) ||
-		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r)) || r.verifyDispatchIdentity() != nil {
+		len(item.Steps) == 0 || !recoveryTree.MatchString(r.InputBoundarySHA) || (!recoveryTree.MatchString(r.InputBoundaryParent) && !publishedRecoveryInput(item, r)) || (r.verifyDispatchIdentity() != nil && !unanchoredPlanLostRun(r)) {
 		return false
 	}
 	origin, err := item.StageSessionOrigin(r)
@@ -120,6 +120,15 @@ func eligiblePlanDiscardHold(item Requirement, r StageRun) bool {
 	}
 	sha, parent, berr := prev.continuationBoundary()
 	return berr == nil && r.InputBoundarySHA == sha && r.InputBoundaryParent == parent
+}
+
+// unanchoredPlanLostRun identifies a read-only Plan whose turn was lost to a server
+// restart before its native turn anchor (and thus Observed) was persisted. Recovery
+// still requires runtime proof of the observed read-only policy, an idle session,
+// the exact run.lost terminal and an unchanged workspace (changes == 0).
+func unanchoredPlanLostRun(r StageRun) bool {
+	return r.Stage == "plan" && r.Observed == nil && r.NativeThreadID == "" &&
+		r.Unconfirmed != nil && r.Unconfirmed.Kind == "run.lost" && r.Unconfirmed.NativeThreadID == ""
 }
 
 // Verify the original commit's raw tree and parent as well as the current

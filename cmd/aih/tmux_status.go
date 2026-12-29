@@ -367,13 +367,26 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	// Session title: live pane title first, bounded+cached native transcript title fallback.
 	realTitle := terminaltitle.NormalizeObservedTitle(paneTitle, localHostname(), data.Project)
 	if realTitle == "" && data.NativeID != "" {
-		if cache.NativeTitleID == data.NativeID && nowMs-cache.NativeTitleAtMs < 20000 {
+		if cache.NativeTitleID != data.NativeID {
+			cache.NativeTitleID = data.NativeID
+			cache.NativeTitle = ""
+			cache.NativeTitleAtMs = 0
+		}
+		if cache.NativeTitleAtMs != 0 && nowMs-cache.NativeTitleAtMs < 20000 {
 			realTitle = cache.NativeTitle
 		} else {
-			realTitle = lookupStatusNativeTitle(ctx, home, statusHostHome(), data.Provider, data.NativeID, 280*time.Millisecond)
-			cache.NativeTitleID = data.NativeID
-			cache.NativeTitle = realTitle
-			cache.NativeTitleAtMs = nowMs
+			looked := lookupStatusNativeTitle(ctx, home, statusHostHome(), data.Provider, data.NativeID, 900*time.Millisecond)
+			if looked != "" {
+				cache.NativeTitle = looked
+				cache.NativeTitleAtMs = nowMs
+			} else if cache.NativeTitle != "" {
+				// Transient lookup miss: keep last good title and retry after 20s.
+				cache.NativeTitleAtMs = nowMs
+			} else {
+				// Still untitled (e.g. brand-new session): retry next status tick.
+				cache.NativeTitleAtMs = 0
+			}
+			realTitle = cache.NativeTitle
 		}
 	}
 	data.SessionTitle = realTitle

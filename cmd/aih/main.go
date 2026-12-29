@@ -146,6 +146,7 @@ func isCompletionEntry(arguments []string) bool {
 // NotifyContext 只负责取消；单独留一份信号通道，保证 Ctrl+C/SIGTERM 的退出码
 // 不被 context.Canceled 吞成 0/1。
 func execute(args []string, runtime commandRuntime) int {
+	applyCommandTerminalTitle(args, runtime)
 	// Codex takeover is a read/terminate management action. Handle it before
 	// resume and provider launch dispatch so it cannot be parsed as prompt text.
 	if len(args) >= 2 && args[0] == "codex" && args[1] == "takeover" {

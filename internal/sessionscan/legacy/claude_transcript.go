@@ -60,6 +60,28 @@ func (cache *ClaudeTranscriptCache) read(path string) claudeTranscript {
 	return entry
 }
 
+// ReadClaudeSessionTitle 只解析一个 transcript 文件的标题，不读取整个项目或 history.jsonl。
+func ReadClaudeSessionTitle(filePath string) string {
+	file, err := regularnativefile.OpenReader(filePath)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	entry, _ := scanClaudeSession(file)
+	title := entry.title
+	if aiTitle, err := readClaudeAITitle(file, info.Size()); err == nil && aiTitle != "" {
+		title = aiTitle
+	}
+	if title == "" || title == warmupTitle || title == UnnamedTitle {
+		return ""
+	}
+	return title
+}
+
 // If a previously deleted cwd appears it can change both path and title:
 // the reader stops when it has found a title and an existing directory.
 func (entry claudeTranscript) validCwd() bool {

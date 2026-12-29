@@ -258,13 +258,31 @@ func shouldWrapInTmux(runtime commandRuntime, category string, commandArgs []str
 	if value, found := runtime.lookupEnv("AIH_NO_PERSIST"); found && strings.TrimSpace(value) != "" {
 		return false
 	}
-	for _, argument := range commandArgs {
-		switch strings.ToLower(strings.TrimSpace(argument)) {
-		case "--help", "-h", "help", "--version", "-v", "--json", "models", "sessions", "ss", "login", "logout", "account", "config", "update", "install", "--desktop", "--restart-client", "--force-quit-client", "--print", "-p", "exec", "app-server", "mcp", "mcp-server", "serve", "apply", "completion", "proto", "list", "adapters", "--plan", "--dry-run":
-			return false
-		}
+	if hasNonSessionLaunchToken(commandArgs) {
+		return false
 	}
 	return true
+}
+
+var nonSessionLaunchTokens = map[string]bool{
+	"--help": true, "-h": true, "help": true, "--version": true, "-v": true, "--json": true,
+	"models": true, "sessions": true, "ss": true, "login": true, "logout": true,
+	"account": true, "config": true, "update": true, "install": true, "--desktop": true,
+	"--restart-client": true, "--force-quit-client": true, "--print": true, "-p": true,
+	"exec": true, "app-server": true, "mcp": true, "mcp-server": true, "serve": true,
+	"apply": true, "completion": true, "proto": true, "list": true, "adapters": true,
+	"--plan": true, "--dry-run": true,
+}
+
+// hasNonSessionLaunchToken is the shared non-session token rule used by both tmux
+// wrapping and command-title selection, so management invocations stay consistent.
+func hasNonSessionLaunchToken(commandArgs []string) bool {
+	for _, argument := range commandArgs {
+		if nonSessionLaunchTokens[strings.ToLower(strings.TrimSpace(argument))] {
+			return true
+		}
+	}
+	return false
 }
 
 func shellJoin(values []string) string {

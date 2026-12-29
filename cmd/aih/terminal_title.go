@@ -12,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -36,6 +38,7 @@ type providerTitleOptions struct {
 	AccountRef  string
 	AccountID   string
 	Model       string
+	NativeID    string
 	Gateway     bool
 	Arguments   []string
 	Stdout      io.Writer
@@ -94,23 +97,23 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 		ticker := time.NewTicker(rotator.Interval())
 		defer ticker.Stop()
 		lastWritten := ""
-		render := func(event *providerTitleEvent) {
+		render := func(event *providerTitleEvent, forceWrite bool) {
 			if event != nil && event.AccountSwitch != nil {
 				facts.accountSwitched(*event.AccountSwitch)
 			}
-			titleCtx, titleCancel := context.WithTimeout(runCtx, 2*time.Second)
-			titleContext := facts.context(titleCtx, event != nil)
-			titleCancel()
+			titleContext := facts.context(runCtx, event != nil)
 			applyTitleEventNotice(rotator, event, titleContext)
 			title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
-			if title == "" || title == lastWritten {
+			// Ticker renders re-assert the title even when unchanged so an outer
+			// title overwritten by the provider or a profile switch is repaired.
+			if title == "" || (!forceWrite && title == lastWritten) {
 				return
 			}
 			if terminaltitle.Write(opts.Stdout, title) {
 				lastWritten = title
 			}
 		}
-		render(nil)
+		render(nil, true)
 		for {
 			select {
 			case <-runCtx.Done():
@@ -119,14 +122,14 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				return
 			case event := <-wake:
 				// Hook events often coincide with a provider writing its session
-				// title. Drop the native-title cache so the next render can pick
-				// it up immediately instead of waiting for the cache window.
+				// title. Refresh the native-title lookup on the next render, while
+				// keeping the last good title visible until the new one arrives.
 				facts.invalidateNativeTitle()
-				render(&event)
+				render(&event, false)
 			case event := <-opts.SwitchEvents:
-				render(&providerTitleEvent{AccountSwitch: &event})
+				render(&providerTitleEvent{AccountSwitch: &event}, false)
 			case <-ticker.C:
-				render(nil)
+				render(nil, true)
 			}
 		}
 	}()
@@ -139,6 +142,53 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 			watchers.Wait()
 		})
 	}
+}
+
+// startAttachTerminalTitle keeps outer terminal title updates alive while a CLI
+// process attaches to an existing tmux session (for example via aih ss). Unlike
+// initial launch, the pane's previous outer launcher is detached by attach -d, so
+// this attach must own the title for as long as it stays attached.
+func startAttachTerminalTitle(ctx context.Context, runtime commandRuntime, home string, registry *persistent.Registry, socket, name, fallbackDir string) func() {
+	opts := providerTitleOptions{Home: home, Socket: socket, Session: name, Stdout: runtime.stdout}
+	opts.HostHome = strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
+	if opts.HostHome == "" {
+		opts.HostHome, _ = runtime.userHomeDir()
+	}
+	if registry != nil {
+		rCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		entry, found, _ := registry.Get(rCtx, socket, name)
+		cancel()
+		if found {
+			opts.Provider = strings.TrimSpace(entry.Provider)
+			opts.AccountRef = strings.TrimSpace(entry.AccountRef)
+			opts.ProjectPath = strings.TrimSpace(entry.CWD)
+			opts.Gateway = entry.Gateway
+			opts.LaunchToken = strings.TrimSpace(entry.LaunchToken)
+			opts.Arguments = entry.ForwardArgs
+		}
+	}
+	if opts.Provider == "" {
+		opts.Provider = strings.TrimPrefix(socket, "aih-tmux-")
+	}
+	if opts.ProjectPath == "" {
+		opts.ProjectPath = fallbackDir
+	}
+	if opts.ProjectPath == "" {
+		opts.ProjectPath, _ = os.Getwd()
+	}
+	if opts.AccountRef != "" {
+		if dbPath, err := appstate.DatabasePath(home); err == nil {
+			aCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			if cliID, _, ok, _ := appstate.LookupAccountCLIIdentity(aCtx, dbPath, opts.AccountRef); ok && cliID > 0 {
+				opts.AccountID = strconv.FormatInt(cliID, 10)
+			}
+			cancel()
+		}
+	}
+	titleRuntime := withLocalGatewayDefaults(ctx, runtime)
+	opts.BaseURL = lookupOrDefault(titleRuntime.lookupEnv, "AIH_SERVER_BASE_URL", defaultGatewayBaseURL)
+	opts.ManagementKey = lookupOrDefault(titleRuntime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", "")
+	return startProviderTerminalTitle(ctx, opts)
 }
 
 type providerTitleFacts struct {
@@ -160,11 +210,12 @@ type providerTitleFacts struct {
 }
 
 const (
-	titlePaneInterval   = 2 * time.Second
-	titleBindInterval   = 4 * time.Second
-	titleStateInterval  = 10 * time.Second
-	titleUsageInterval  = 30 * time.Second
-	titleNativeInterval = 20 * time.Second
+	titlePaneInterval        = 2 * time.Second
+	titleBindInterval        = 4 * time.Second
+	titleStateInterval       = 10 * time.Second
+	titleUsageInterval       = 30 * time.Second
+	titleNativeInterval      = 20 * time.Second
+	titleNativeRetryInterval = 5 * time.Second
 )
 
 // providerTitleEvent is one hook-driven session event delivered by the
@@ -486,20 +537,91 @@ func (facts *providerTitleFacts) boundNativeID(ctx context.Context, now time.Tim
 func (facts *providerTitleFacts) lookupNativeID(ctx context.Context) string {
 	socket := strings.TrimSpace(facts.opts.Socket)
 	session := strings.TrimSpace(facts.opts.Session)
-	if socket == "" || session == "" {
+	if socket != "" && session != "" {
+		registry, err := persistent.NewRegistry(filepath.Join(facts.opts.Home, "run"))
+		if err == nil {
+			if entry, found, getErr := registry.Get(ctx, socket, session); getErr == nil && found {
+				if id := strings.TrimSpace(entry.NativeID); id != "" {
+					return id
+				}
+			}
+		}
+	}
+	// Non-tmux runs and launch-arg resumes know their native session identity
+	// explicitly; never infer one by project directory or recency.
+	if id := strings.TrimSpace(facts.opts.NativeID); validExplicitNativeID(id) {
+		return id
+	}
+	return resumeSessionIDFromArgs(facts.opts.Provider, facts.opts.Arguments)
+}
+
+func validExplicitNativeID(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) < 8 || strings.HasPrefix(value, "-") {
+		return false
+	}
+	for _, r := range value {
+		if r <= 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// resumeSessionIDFromArgs matches the provider manifest's Resume.WithID argv
+// template against the final launch arguments (for example ["--resume","{sessionId}"]
+// or ["resume","{sessionId}"]) to recover an explicit resume session ID.
+func resumeSessionIDFromArgs(providerID string, args []string) string {
+	definition, ok := lookupProviderDefinition(strings.ToLower(strings.TrimSpace(providerID)))
+	if !ok || definition.NativeBoundary == nil || definition.NativeBoundary.Sessions.Resume == nil {
 		return ""
 	}
-	registry, err := persistent.NewRegistry(filepath.Join(facts.opts.Home, "run"))
-	if err != nil {
+	withID := definition.NativeBoundary.Sessions.Resume.WithID
+	if len(withID) == 0 {
 		return ""
 	}
-	entries, err := registry.List(ctx)
-	if err != nil {
+	if len(withID) == 1 {
+		pre, suf, hasSlot := strings.Cut(withID[0], "{sessionId}")
+		if !hasSlot {
+			return ""
+		}
+		for _, token := range args {
+			if len(token) > len(pre)+len(suf) && strings.HasPrefix(token, pre) && strings.HasSuffix(token, suf) {
+				if candidate := token[len(pre) : len(token)-len(suf)]; validExplicitNativeID(candidate) {
+					return candidate
+				}
+			}
+		}
 		return ""
 	}
-	for _, entry := range entries {
-		if entry.Socket == socket && entry.Session == session {
-			return strings.TrimSpace(entry.NativeID)
+	if withID[len(withID)-1] != "{sessionId}" {
+		return ""
+	}
+	literals := withID[:len(withID)-1]
+	for i := 0; i+len(literals) < len(args); i++ {
+		matched := true
+		for j, lit := range literals {
+			if args[i+j] != lit {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if candidate := strings.TrimSpace(args[i+len(literals)]); validExplicitNativeID(candidate) {
+			return candidate
+		}
+	}
+	// Also accept --flag=<id> when the template is ["--flag", "{sessionId}"].
+	if len(literals) == 1 && strings.HasPrefix(literals[0], "-") {
+		flagEq := literals[0] + "="
+		for _, token := range args {
+			if strings.HasPrefix(token, flagEq) {
+				if candidate := strings.TrimSpace(strings.TrimPrefix(token, flagEq)); validExplicitNativeID(candidate) {
+					return candidate
+				}
+			}
 		}
 	}
 	return ""
@@ -544,7 +666,17 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 	// Hook events are frequent (every tool call); the state snapshot is keyed
 	// by (provider, sessionId, projectPath, projectDirName), so read the exact
 	// file first and only fall back to a directory scan when the key misses.
-	for _, projectPath := range []string{strings.TrimSpace(facts.opts.ProjectPath), ""} {
+	projectPaths := []string{strings.TrimSpace(facts.opts.ProjectPath)}
+	if resolved, err := filepath.EvalSymlinks(projectPaths[0]); err == nil && resolved != projectPaths[0] {
+		projectPaths = append(projectPaths, resolved)
+	}
+	projectPaths = append(projectPaths, "")
+	stateCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer cancel()
+	for _, projectPath := range projectPaths {
+		if stateCtx.Err() != nil {
+			return facts.state
+		}
 		key := sessionevents.StateSessionKey(sessionevents.StateSession{
 			Provider:    provider,
 			SessionID:   nativeID,
@@ -565,7 +697,7 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 	var best sessionevents.SessionState
 	var bestAt int64
 	for _, entry := range entries {
-		if ctx.Err() != nil {
+		if stateCtx.Err() != nil {
 			return facts.state
 		}
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -608,30 +740,47 @@ func (facts *providerTitleFacts) readUsage(ctx context.Context, now time.Time, a
 }
 
 // invalidateNativeTitle forces the next context build to re-read the native
-// session store (hook events are the freshest signal that a title may exist).
+// session store. The last good title stays in nativeTitle so a slow or empty
+// transient read never blanks out a title already on screen.
 func (facts *providerTitleFacts) invalidateNativeTitle() {
 	facts.nativeTitleAt = time.Time{}
-	facts.nativeTitleID = ""
 }
 
 // readNativeTitle covers providers whose TUI does not publish an OSC title
-// (AGY). The scan is bounded: it only runs while the pane title is noise, at
-// most once per native session per cache window.
+// (or whose pane title is currently noise). Only runs while pane title is
+// noise; a non-empty result is cached briefly and an empty result never wipes
+// an already known title for the same native session.
 func (facts *providerTitleFacts) readNativeTitle(ctx context.Context, now time.Time, provider, nativeID string) string {
-	if facts.nativeTitleID == nativeID && !facts.nativeTitleAt.IsZero() && now.Sub(facts.nativeTitleAt) < titleNativeInterval {
+	if facts.nativeTitleID != nativeID {
+		facts.nativeTitleID = nativeID
+		facts.nativeTitle = ""
+		facts.nativeTitleAt = time.Time{}
+	}
+	ttl := titleNativeInterval
+	if facts.nativeTitle == "" {
+		ttl = titleNativeRetryInterval
+	}
+	if !facts.nativeTitleAt.IsZero() && now.Sub(facts.nativeTitleAt) < ttl {
 		return facts.nativeTitle
 	}
-	facts.nativeTitleID = nativeID
 	facts.nativeTitleAt = now
-	facts.nativeTitle = ""
-	title := strings.TrimSpace(sessionread.SessionTitleByID(ctx, sessionread.Options{
+	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	project := ""
+	if strings.TrimSpace(facts.opts.ProjectPath) != "" {
+		project = filepath.Base(filepath.Clean(facts.opts.ProjectPath))
+	}
+	title := strings.TrimSpace(sessionread.SessionTitleByID(readCtx, sessionread.Options{
 		AIHomeDir:   facts.opts.Home,
 		HostHomeDir: facts.opts.HostHome,
+		AccountRef:  facts.opts.AccountRef,
 	}, provider, nativeID))
-	if title == "" || strings.EqualFold(title, "Warmup") {
-		return ""
+	if strings.EqualFold(title, "Warmup") {
+		title = ""
 	}
-	facts.nativeTitle = terminaltitle.Clean(title, terminaltitle.SessionLabelRunes)
+	if normalized := terminaltitle.NormalizeObservedTitle(title, facts.hostname, project); normalized != "" {
+		facts.nativeTitle = normalized
+	}
 	return facts.nativeTitle
 }
 

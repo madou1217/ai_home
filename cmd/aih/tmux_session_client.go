@@ -17,7 +17,8 @@ import (
 )
 
 func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, socket, name string) error {
-	if canExecTmuxClient(runtime, socket) {
+	titleEnabled := providerTerminalTitleEnabled(runtime)
+	if canExecTmuxClient(runtime, socket) && !titleEnabled {
 		return execTmuxClient(cmd)
 	}
 	home, err := resolveAIHomeDir(runtime)
@@ -27,6 +28,16 @@ func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRu
 	registry, err := persistent.NewRegistry(filepath.Join(home, "run"))
 	if err != nil {
 		return err
+	}
+	if titleEnabled {
+		// Keep this process alive (no exec) so it can drive outer terminal title
+		// for the whole attach. Re-check title liveness on detach/session end.
+		titleCtx, cancelTitle := context.WithCancel(ctx)
+		stopTitle := startAttachTerminalTitle(titleCtx, runtime, home, registry, socket, name, cmd.Dir)
+		defer func() {
+			cancelTitle()
+			stopTitle()
+		}()
 	}
 	file, err := registry.OpenTmuxReceipt(socket, name, false)
 	if errors.Is(err, os.ErrNotExist) {

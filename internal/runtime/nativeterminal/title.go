@@ -23,6 +23,7 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, 
 	cache := titleCache{}
 	lastWritten := ""
 	var currentAccount sessionevents.AccountIdentity
+	forceWrite := true
 	for {
 		current, _, err := readEntryPath(home, entry)
 		if err == nil {
@@ -38,7 +39,9 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, 
 			titleContext.AccountID = currentAccount.AccountID
 		}
 		title := rotator.Next(terminaltitle.Build(titleContext), time.Now())
-		if title != "" && title != lastWritten {
+		// Ticker renders re-assert the pane/terminal title even when unchanged so a
+		// provider-written OSC title never permanently hides the carousel.
+		if title != "" && (forceWrite || title != lastWritten) {
 			if entry.Mux != "" {
 				mux := &multiplexer{path: entry.Mux, env: os.Environ()}
 				_, _ = mux.command(ctx, entry.Socket, "select-pane", "-t", entry.Session, "-T", title)
@@ -51,7 +54,9 @@ func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			forceWrite = true
 		case event := <-switchEvents:
+			forceWrite = false
 			currentAccount = event.To
 			cache.usage = terminaltitle.UsageSnapshot{}
 			cache.usageAt = time.Time{}

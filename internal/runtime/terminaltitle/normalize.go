@@ -21,6 +21,7 @@ var observedTitleNoise = map[string]bool{
 	"warmup": true, "未命名会话": true, "thinking": true, "running": true,
 	"working": true, "esc to interrupt": true, "ready": true,
 	"aih": true, "tmux": true, "zsh": true, "bash": true, "fish": true, "sh": true, "node": true,
+	"antigravity cli": true,
 }
 
 // observedTitleGeneric is the provider's default title before it has a topic.
@@ -59,6 +60,7 @@ func NormalizeObservedTitle(value, hostname, project string) string {
 		text = strings.TrimSpace(match[1])
 	}
 	text = strings.TrimSpace(markupPattern.ReplaceAllString(text, " "))
+	text = stripProviderTitlePrefix(text)
 	text = strings.TrimSpace(strings.TrimLeftFunc(text, IsStatusMarker))
 	text = strings.Join(strings.Fields(text), " ")
 	text = trimTitleDecorations(text, project)
@@ -84,6 +86,20 @@ func NormalizeObservedTitle(value, hostname, project string) string {
 		}
 	}
 	return Clean(text, SessionLabelRunes)
+}
+
+// stripProviderTitlePrefix removes a provider's self-branding prefix from its OSC
+// title (for example AGY's "Antigravity CLI · <topic>"): the provider label already
+// has its own title frame, so repeating the brand inside SessionLabel wastes width.
+func stripProviderTitlePrefix(text string) string {
+	trimmed := strings.TrimSpace(text)
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"antigravity cli · ", "antigravity cli - ", "antigravity cli: "} {
+		if strings.HasPrefix(lower, prefix) {
+			return strings.TrimSpace(trimmed[len(prefix):])
+		}
+	}
+	return trimmed
 }
 
 // trimTitleDecorations removes the provider's " | cwd" / " | Ready" suffixes.

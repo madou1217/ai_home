@@ -369,6 +369,9 @@ func SessionTitleByID(ctx context.Context, opts Options, provider, sessionID str
 		}
 		return ""
 	}
+	if title, found := directSessionTitleByID(ctx, opts, norm, id); found {
+		return title
+	}
 	projects, err := ListProjects(ctx, opts, norm)
 	if err != nil {
 		return ""

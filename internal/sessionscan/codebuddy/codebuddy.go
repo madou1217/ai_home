@@ -115,6 +115,18 @@ func (facts sessionFacts) title() string {
 	return facts.fallbackTitle
 }
 
+// ReadSessionTitle 只读单个会话文件的真实标题，不枚举整个项目库。
+// 纯本地命令兜底（/clear、change session …）不作为会话标题返回。
+func ReadSessionTitle(filePath string) string {
+	facts := cachedSessionFacts(filePath)
+	for _, candidate := range []string{facts.customTitle, facts.aiTitle, facts.firstUserText} {
+		if title := compactTitle(candidate); title != "" {
+			return title
+		}
+	}
+	return ""
+}
+
 // ReadProjects 读取该 Provider 所属地区的全部项目与会话。
 func ReadProjects(hostHome, provider string, budget Budget) []Project {
 	projectsByDir := make(map[string]*Project)

@@ -1430,6 +1430,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		FailureLog:         newCodexResponsesFailureLogger(errorLog),
 		Ladders:            modelModalities,
 		ResponseContexts:   responseContextStore,
+		AccountEgress:      inferenceEgressResolver{manager: func() *runtimeegress.Manager { return egressManager }},
 	})
 	if err != nil {
 		_ = inference.Close()
@@ -1836,6 +1837,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			Routes:                 routeObserver,
 			Ladders:                modelModalities,
 			ResponseContexts:       responseContextStore,
+			AccountEgress:          inferenceEgressResolver{manager: func() *runtimeegress.Manager { return egressManager }},
 		},
 	)
 	if err != nil {

@@ -61,10 +61,17 @@ func (l *NodeHealthLedger) CoolingUntilByIdentity(identity string, atMS int64) (
 		return 0, false
 	}
 	at := l.effectiveAtLocked(atMS)
-	if stats.CooldownKind == legacyIPBlockedKind || stats.CooldownUntil <= at {
+	var until int64
+	if stats.CooldownKind != legacyIPBlockedKind && stats.CooldownUntil > at {
+		until = stats.CooldownUntil
+	}
+	if stats.TaskCooldownUntil > at && stats.TaskCooldownUntil > until {
+		until = stats.TaskCooldownUntil
+	}
+	if until <= at {
 		return 0, false
 	}
-	return stats.CooldownUntil, true
+	return until, true
 }
 
 // CoolingCount 统计当前处于冷却状态的节点数。

@@ -46,6 +46,7 @@ type LanePlanSpec struct {
 	Upstream      string   `json:"upstream"`
 	BlockedReason string   `json:"blockedReason"`
 	SessionSlot   int      `json:"sessionSlot"`
+	SlowFallback  bool     `json:"slowFallback,omitempty"`
 }
 
 // AccountPlanInfo 汇总单个绑定出口池的账号规划结论。
@@ -65,6 +66,7 @@ type AccountPlanInfo struct {
 	BlockedReason       string `json:"blockedReason"`
 	SessionLanesReduced bool   `json:"sessionLanesReduced,omitempty"`
 	Downgraded          bool   `json:"downgraded,omitempty"`
+	SlowFallback        bool   `json:"slowFallback,omitempty"`
 }
 
 // PlannedEgressResult 是单次车道规划的完整输出。
@@ -210,6 +212,7 @@ type PlanInput struct {
 	Nodes       []PlannerNode
 	Catalog     []CatalogGroup
 	Blocked     map[string]bool
+	SlowBlocked map[string]bool
 	LaneSlots   int
 	Bindings    []AccountBindingRecord
 	Assignments []AccountEgressAssignment
@@ -368,30 +371,50 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 		}
 
 		allowed := make([]string, 0, len(inScope))
+		slowAllowed := make([]string, 0, len(inScope))
 		scopeNames := make([]string, 0, len(inScope))
 		blockedCount := 0
 		pending := 0
 		denied := 0
 		for _, node := range inScope {
 			scopeNames = append(scopeNames, node.Name)
+			isSlowOnly := false
 			if input.Blocked[node.Name] {
 				blockedCount++
-				continue
+				if !input.SlowBlocked[node.Name] {
+					continue
+				}
+				isSlowOnly = true
 			}
 			if readFailure != "" {
-				denied++
+				if !isSlowOnly {
+					denied++
+				}
 				continue
 			}
 			v, hasV := verdicts[node.Name]
 			if hasV && v.GeoPending {
-				pending++
+				if !isSlowOnly {
+					pending++
+				}
 				continue
 			}
 			if hasV && v.Status == "denied" {
-				denied++
+				if !isSlowOnly {
+					denied++
+				}
+				continue
+			}
+			if isSlowOnly {
+				slowAllowed = append(slowAllowed, node.Name)
 				continue
 			}
 			allowed = append(allowed, node.Name)
+		}
+		slowFallback := false
+		if len(allowed) == 0 && len(slowAllowed) > 0 {
+			allowed = slowAllowed
+			slowFallback = true
 		}
 
 		strategy := "shared"
@@ -441,6 +464,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 			Pending:       pending,
 			BlockedCount:  blockedCount,
 			BlockedReason: blockedReason,
+			SlowFallback:  slowFallback,
 		}
 
 		if strategy == "session" {
@@ -463,6 +487,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 					Upstream:      upstreamID,
 					BlockedReason: blockedReason,
 					SessionSlot:   slot,
+					SlowFallback:  slowFallback,
 				}
 				laneOrder = append(laneOrder, slotKey)
 			}
@@ -485,6 +510,7 @@ func ComputeEgressPlan(ctx context.Context, input PlanInput) PlannedEgressResult
 				Upstream:      upstreamID,
 				BlockedReason: blockedReason,
 				SessionSlot:   -1,
+				SlowFallback:  slowFallback,
 			}
 			lanesMap[key] = lane
 			laneOrder = append(laneOrder, key)

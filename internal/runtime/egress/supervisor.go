@@ -1197,6 +1197,7 @@ func (m *Manager) ProbeDueNodes(ctx context.Context, opts ProbeDueOptions) []Nod
 	if err != nil || len(results) == 0 {
 		return nil
 	}
+	_ = m.ReconcileLanes(ctx)
 	m.EmitChanged("probe")
 	return results
 }

@@ -283,6 +283,16 @@ func (handler *Handler) executeStream(
 			writeStreamFailure(stream, response, http.StatusNotFound, "not_found_error", "The requested model is not available")
 			return
 		}
+		if errors.Is(executionErr, inferencegateway.ErrAccountEgressUnavailable) {
+			writeStreamFailure(
+				stream,
+				response,
+				http.StatusServiceUnavailable,
+				"api_error",
+				"The account network route is unavailable",
+			)
+			return
+		}
 		if inferenceapi.ApplyAdmissionRetryAfter(response.Header(), executionErr) {
 			writeStreamFailure(
 				stream,

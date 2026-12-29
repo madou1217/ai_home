@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/core/requestid"
@@ -101,6 +102,16 @@ func writeExecutionError(
 	}
 	if inferenceapi.IsRouteNotFound(err) {
 		writeAPIError(response, http.StatusNotFound, "invalid_request_error", "model_not_found", "The requested model is not available")
+		return
+	}
+	if errors.Is(err, inferencegateway.ErrAccountEgressUnavailable) {
+		writeAPIError(
+			response,
+			http.StatusServiceUnavailable,
+			"server_error",
+			"account_egress_unavailable",
+			"The account network route is unavailable",
+		)
 		return
 	}
 	if inferenceapi.ApplyAdmissionRetryAfter(response.Header(), err) {

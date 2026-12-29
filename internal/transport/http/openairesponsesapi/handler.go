@@ -315,6 +315,26 @@ func (handler *Handler) executeStream(
 			execution.Finish(streamFailure{status: http.StatusNotFound, code: "model_not_found", message: "The requested model is not available"})
 			return
 		}
+		if errors.Is(executionErr, inferencegateway.ErrAccountEgressUnavailable) {
+			execution.Finish(streamFailure{
+				status:  http.StatusServiceUnavailable,
+				code:    "account_egress_unavailable",
+				message: "The account network route is unavailable",
+			})
+			return
+		}
+		if inferenceapi.ApplyAdmissionRetryAfter(response.Header(), executionErr) {
+			if !execution.stream.Committed() {
+				writeExecutionError(response, request.Context(), executionErr)
+				return
+			}
+			execution.Finish(streamFailure{
+				status:  http.StatusTooManyRequests,
+				code:    "account_temporarily_unavailable",
+				message: "Inference capacity is temporarily unavailable, retry later",
+			})
+			return
+		}
 		execution.Finish(streamFailure{
 			status:  http.StatusServiceUnavailable,
 			code:    "upstream_unavailable",

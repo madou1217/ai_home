@@ -182,6 +182,8 @@ func endpointPoolCandidates(ctx context.Context, home, provider string, account 
 	}
 	candidates := make([]ProxyNode, 0, len(usable))
 	inScope := make([]PlannerNode, 0, len(usable))
+	slowCandidates := make([]ProxyNode, 0, len(usable))
+	slowInScope := make([]PlannerNode, 0, len(usable))
 	for _, node := range usable {
 		id := NodeEntityID(node)
 		if _, ok := allowed[id]; allowed != nil && !ok {
@@ -198,10 +200,18 @@ func endpointPoolCandidates(ctx context.Context, home, provider string, account 
 			decision = decideRuntimeNode(policy, entry, probe)
 		}
 		if decision.Status == "blocked" {
+			if decision.Reason == BlockReasonSlow {
+				slowCandidates = append(slowCandidates, node)
+				slowInScope = append(slowInScope, nodes[i])
+			}
 			continue
 		}
 		candidates = append(candidates, node)
 		inScope = append(inScope, nodes[i])
+	}
+	if len(candidates) == 0 && len(slowCandidates) > 0 {
+		candidates = slowCandidates
+		inScope = slowInScope
 	}
 	if len(candidates) == 0 {
 		return nil, errors.New("egress_pool_no_endpoint_nodes")

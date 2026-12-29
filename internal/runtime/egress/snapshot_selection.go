@@ -3,12 +3,17 @@ package egress
 // Keep tag selection local to one snapshot. An index into the mutable ledger
 // is invalid as soon as a concurrent refresh rebinds, even under reconcileMu.
 type routeChoices struct {
-	positions map[string]int
-	nodes     []NodeSnapshotView
+	positions     map[string]int
+	slowPositions map[string]int
+	nodes         []NodeSnapshotView
 }
 
 func (n *NodeSnapshotView) routable() bool {
 	return n.Enabled && !n.Blocked && !n.Cooling
+}
+
+func (n *NodeSnapshotView) slowOnlyBlocked() bool {
+	return n.Enabled && !n.Cooling && n.Blocked && n.BlockedReason == BlockReasonSlow && n.Probe != nil && n.Probe.OK
 }
 
 // Overlay the global routing gate on this view only. Never store it as
@@ -34,11 +39,17 @@ func (n *NodeSnapshotView) upstreamVerdict(v ExitVerdict) UpstreamVerdictView {
 }
 
 func snapshotChoices(nodes []NodeSnapshotView) routeChoices {
-	c := routeChoices{positions: make(map[string]int, len(nodes)), nodes: nodes}
+	c := routeChoices{
+		positions:     make(map[string]int, len(nodes)),
+		slowPositions: make(map[string]int),
+		nodes:         nodes,
+	}
 	for i := range nodes {
 		n := &nodes[i]
 		if n.routable() {
 			c.positions[n.Name] = i
+		} else if n.slowOnlyBlocked() {
+			c.slowPositions[n.Name] = i
 		}
 	}
 	return c
@@ -46,6 +57,11 @@ func snapshotChoices(nodes []NodeSnapshotView) routeChoices {
 
 func (c routeChoices) available(name string) bool {
 	_, ok := c.positions[name]
+	return ok
+}
+
+func (c routeChoices) availableSlow(name string) bool {
+	_, ok := c.slowPositions[name]
 	return ok
 }
 
@@ -75,6 +91,28 @@ func (c routeChoices) best(allowed []string, avoid map[string]bool, allowReuse b
 	}
 	if best < 0 && allowReuse {
 		best = fallback
+	}
+	if best < 0 && allowed != nil {
+		slowBest, slowFallback := -1, -1
+		considerSlow := func(i int) {
+			pick := &slowBest
+			if avoid[c.nodes[i].Name] {
+				pick = &slowFallback
+			}
+			lat := c.nodes[i].Probe.LatencyMS
+			if *pick < 0 || lat < c.nodes[*pick].Probe.LatencyMS || (lat == c.nodes[*pick].Probe.LatencyMS && i < *pick) {
+				*pick = i
+			}
+		}
+		for _, name := range allowed {
+			if i, ok := c.slowPositions[name]; ok {
+				considerSlow(i)
+			}
+		}
+		if slowBest < 0 && allowReuse {
+			slowBest = slowFallback
+		}
+		best = slowBest
 	}
 	if best < 0 {
 		return ""

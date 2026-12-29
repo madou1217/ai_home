@@ -280,6 +280,14 @@ func (handler *Handler) runCodex429RetryLoop(
 		} else {
 			attemptCtx = runtimecore.ContextWithPriorCooldownReceipt(ctx, runtimecore.CooldownReceipt{})
 		}
+		proxyURL, egressErr := handler.resolveAccountProxy(attemptCtx, selection.AccountRef)
+		if egressErr != nil {
+			reqState.NoteAbort(upstreamretry.AbortReacquireUnavailable)
+			return ctx.Err() != nil
+		}
+		if proxyURL != "" {
+			attemptCtx = inferencegateway.WithAccountProxyURL(attemptCtx, proxyURL)
+		}
 
 		upstream, transportFailure, attemptStarted, admitErr := handler.nativeRoundTrip(
 			attemptCtx,

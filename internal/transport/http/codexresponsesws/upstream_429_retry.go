@@ -80,12 +80,13 @@ type wsTerminalError struct {
 }
 
 type wsDialOutcome struct {
-	upstream        responseswebsocket.Connection
-	fatalConfigErr  bool
-	failure         inferencegateway.AttemptFailure
-	cooldownReceipt runtimecore.CooldownReceipt
-	evidence        upstreamretry.Evidence
-	wsErr           wsTerminalError
+	upstream          responseswebsocket.Connection
+	fatalConfigErr    bool
+	egressUnavailable bool
+	failure           inferencegateway.AttemptFailure
+	cooldownReceipt   runtimecore.CooldownReceipt
+	evidence          upstreamretry.Evidence
+	wsErr             wsTerminalError
 }
 
 func (outcome wsDialOutcome) blocksRouting() bool {
@@ -304,6 +305,7 @@ func (handler *Handler) connectUpstreamForTurn(
 				return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 			}
 			if outcome.fatalConfigErr {
+				exchange.Failed(outcome.wsErr.code)
 				handler.writeTerminalWSError(session, outcome.wsErr)
 				return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 			}
@@ -341,13 +343,14 @@ func (handler *Handler) connectUpstreamForTurn(
 					return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 				}
 				excludePinned = []accountcore.AccountRef{selection.AccountRef()}
-			} else if outcome.rejectsCredential() {
-				// 账号级 401/403：钉选账号可能已失效，但池里其它账号仍然健康，
-				// 把它加入排除集后继续 Phase 1，而不是把第一次鉴权失败直接交给客户端。
+			} else if outcome.rejectsCredential() || (outcome.egressUnavailable && !inferencegateway.StrictPinnedAccount(session.Context())) {
+				// 账号级 401/403 或出口不可用（非严格钉选）：钉选账号暂不可用，
+				// 池里其它账号仍可能健康，把它加入排除集后继续 Phase 1。
 				excludePinned = []accountcore.AccountRef{selection.AccountRef()}
 			} else {
 				// 尚未进入合法 raw HTTP 429 恢复前，任何非 429 或不合格 429（如 503/网络超时/
 				// 硬配额等）都严格保持基线单次握手返回映射错误并终止，不跨账号回落。
+				exchange.Failed(lastErr.code)
 				handler.writeTerminalWSError(session, lastErr)
 				return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 			}
@@ -364,6 +367,7 @@ func (handler *Handler) connectUpstreamForTurn(
 		if poolErr != nil {
 			if turnCtx.Err() == nil {
 				if contacted && lastErr.valid {
+					exchange.Failed(lastErr.code)
 					handler.writeTerminalWSError(session, lastErr)
 				} else {
 					handler.writeSelectionError(exchange, session.Client(), poolErr)
@@ -440,6 +444,21 @@ func (handler *Handler) connectUpstreamLegacy(
 	exchange.Routed("codex", route.AccountRef().String(), route.ModelID().String())
 	dialCtx, cancelDial := context.WithTimeout(session.Context(), upstreamDialTimeout)
 	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
+	proxyURL, egressErr := handler.resolveAccountProxy(dialCtx, selection.AccountRef())
+	if egressErr != nil {
+		cancelDial()
+		exchange.Failed("account_egress_unavailable")
+		writeWebSocketError(
+			session.Client(),
+			http.StatusServiceUnavailable,
+			"account_egress_unavailable",
+			"The account network route is unavailable",
+		)
+		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
+	}
+	if proxyURL != "" {
+		dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
+	}
 	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
 		dialCtx,
 		selection.Credential(),
@@ -516,10 +535,14 @@ func (handler *Handler) runHandshakePoolPhase(
 			return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 		}
 		if outcome.fatalConfigErr {
+			exchange.Failed(outcome.wsErr.code)
 			handler.writeTerminalWSError(session, outcome.wsErr)
 			return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 		}
 		lastErr = outcome.wsErr
+		if outcome.egressUnavailable {
+			continue
+		}
 		if upstreamretry.Eligible(outcome.evidence) {
 			enteredRaw429Recovery = true
 			handler.upstream429Retries.FreezePolicyAtObservation(turnCtx, reqState, outcome.evidence)
@@ -533,6 +556,7 @@ func (handler *Handler) runHandshakePoolPhase(
 		// 账号级 401/403 可以换一个账号重试；其它非 429 失败（503/超时/断连）仍保持
 		// 基线单次握手语义，不把普通故障升级为全池重试。
 		if !outcome.rejectsCredential() && (!enteredRaw429Recovery || !outcome.allowsPoolFailover()) {
+			exchange.Failed(lastErr.code)
 			handler.writeTerminalWSError(session, lastErr)
 			return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 		}
@@ -565,6 +589,7 @@ func (handler *Handler) runHandshakePoolPhase(
 	}
 
 	if contacted && lastErr.valid {
+		exchange.Failed(lastErr.code)
 		handler.writeTerminalWSError(session, lastErr)
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
@@ -865,6 +890,25 @@ func (handler *Handler) dialAndRecordHandshake(
 ) wsDialOutcome {
 	dialCtx, cancelDial := context.WithTimeout(parentCtx, upstreamDialTimeout)
 	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
+	proxyURL, egressErr := handler.resolveAccountProxy(dialCtx, selection.AccountRef())
+	if egressErr != nil {
+		cancelDial()
+		if parentCtx.Err() != nil {
+			return wsDialOutcome{}
+		}
+		return wsDialOutcome{
+			egressUnavailable: true,
+			wsErr: wsTerminalError{
+				valid:   true,
+				status:  http.StatusServiceUnavailable,
+				code:    "account_egress_unavailable",
+				message: "The account network route is unavailable",
+			},
+		}
+	}
+	if proxyURL != "" {
+		dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
+	}
 	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
 		dialCtx,
 		selection.Credential(),

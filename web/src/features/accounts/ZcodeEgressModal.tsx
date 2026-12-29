@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Form, Input, Modal, Popover, Radio, Space, Spin, Tag, Typography, message } from 'antd';
+import { Form, Input, Modal, Popconfirm, Popover, Radio, Spin, Tag, Typography, message } from 'antd';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import PoolScopePicker, { type PoolSelection } from '@/features/egress-upstream/PoolScopePicker';
@@ -7,7 +7,7 @@ import { egressUpstreamAPI } from '@/features/egress-upstream/egress-upstream-ap
 import { applyEgressToAccounts, egressErrorText, egressRequestError } from '@/features/egress-upstream/bulk-egress';
 import { describeProbeResult, poolScopeProblem, resolvePoolScope, sameUpstreamUnbound } from '@/features/egress-upstream/egress-upstream-presentation';
 import type { EgressUpstream, EgressUpstreamView } from '@/features/egress-upstream/types';
-import { ApiOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { ApiOutlined, CloudServerOutlined, DeploymentUnitOutlined, DesktopOutlined, InfoCircleOutlined, LinkOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import { accountsAPI, watchEgressUpstreams } from '@/services/api';
 import { getAccountPrimaryLabel } from '@/features/accounts/AccountBadges';
@@ -43,12 +43,6 @@ interface AccountEgressModalProps {
 }
 
 const DEFAULT_POOL_SELECTION: PoolSelection = { scope: { kind: 'all', groups: [], nodes: [] }, strategy: 'shared' };
-
-const RUNTIME_LED_CLASS = {
-  ready: ' hud-led--ok hud-led--live',
-  error: ' hud-led--err',
-  idle: ''
-} as const;
 
 /**
  * 说明气泡：默认收起的 info 图标，点击才展开。
@@ -128,6 +122,8 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
   const [runtimeError, setRuntimeError] = useState('');
   const [accountRuntimeView, setAccountRuntimeView] = useState<AccountEgressRuntimeView | null>(null);
   const mode = Form.useWatch('mode', form) || 'url';
+  const watchedProxy = Form.useWatch('proxyUrl', form) || '';
+  const [baseline, setBaseline] = useState<{ mode: AccountEgressMode; proxyUrl: string; poolSelection: PoolSelection } | null>(null);
   // 上游判定（节点能否访问该账号的上游、当前网络是否被拒）与出口池节点范围。
   const [upstreamView, setUpstreamView] = useState<EgressUpstreamView | null>(null);
   const [poolSelection, setPoolSelection] = useState<PoolSelection>(DEFAULT_POOL_SELECTION);
@@ -243,13 +239,15 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
         if (cancelled) return;
         if (!response.ok) throw new Error('读取账号出口绑定失败');
         showBinding(response);
-        const current = response.binding;
-        if (current && !current.retired) {
-          form.setFieldsValue({ mode: current.mode as AccountEgressMode, proxyUrl: current.mode === 'url' ? current.proxyUrl : '' });
-          if (current.mode === 'pool') {
-            setPoolSelection({ scope: current.scope || DEFAULT_POOL_SELECTION.scope, strategy: current.strategy || 'shared' });
-          }
-        }
+        const current = response.binding && !response.binding.retired ? response.binding : null;
+        const nextMode = current ? current.mode as AccountEgressMode : 'url';
+        const nextProxy = current && current.mode === 'url' ? current.proxyUrl || '' : '';
+        const nextPool: PoolSelection = current && current.mode === 'pool'
+          ? { scope: current.scope || DEFAULT_POOL_SELECTION.scope, strategy: current.strategy || 'shared' }
+          : DEFAULT_POOL_SELECTION;
+        form.setFieldsValue({ mode: nextMode, proxyUrl: nextProxy });
+        setPoolSelection(nextPool);
+        setBaseline({ mode: nextMode, proxyUrl: nextProxy, poolSelection: nextPool });
       })
       .catch((error) => {
         if (!cancelled) setBindingError(egressRequestError(error, '读取账号出口绑定失败'));
@@ -283,6 +281,12 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
         if (!input) {
           form.setFieldsValue({ mode: 'url', proxyUrl: '' });
           setPoolSelection(DEFAULT_POOL_SELECTION);
+          setBaseline({ mode: 'url', proxyUrl: '', poolSelection: DEFAULT_POOL_SELECTION });
+        } else {
+          const savedPool: PoolSelection = input.mode === 'pool' && input.scope
+            ? { scope: input.scope, strategy: input.strategy || poolSelection.strategy || 'shared' }
+            : DEFAULT_POOL_SELECTION;
+          setBaseline({ mode: input.mode, proxyUrl: input.mode === 'url' ? input.proxyUrl || '' : '', poolSelection: savedPool });
         }
         if (description) message.success(description.text);
         else message.info(input ? '账号出口已保存，未返回应用结果' : '已解除绑定，未返回应用结果');
@@ -316,6 +320,26 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
     await persistBinding({ mode: selectedMode, proxyUrl, ...(scope ? { scope, strategy: poolSelection.strategy } : {}) });
   };
 
+  const sameIdList = (a: string[], b: string[]) => [...a].sort().join('|') === [...b].sort().join('|');
+  const currentDraftProxy = (mode === 'ssh' ? sshId : watchedProxy).trim();
+  const currentScopeNorm = resolvePoolScope(upstream?.nodes || [], poolSelection.scope).scope;
+  const baseScopeNorm = baseline ? resolvePoolScope(upstream?.nodes || [], baseline.poolSelection.scope).scope : currentScopeNorm;
+  const draftDirty = Boolean(baseline) && (
+    mode !== baseline!.mode ||
+    ((mode === 'url' || mode === 'ssh') && currentDraftProxy !== baseline!.proxyUrl.trim()) ||
+    (mode === 'pool' && (
+      currentScopeNorm.kind !== baseScopeNorm.kind ||
+      poolSelection.strategy !== baseline!.poolSelection.strategy ||
+      !sameIdList(currentScopeNorm.nodes || [], baseScopeNorm.nodes || []) ||
+      !sameIdList(currentScopeNorm.groups || [], baseScopeNorm.groups || [])
+    ))
+  );
+  const resetDraft = () => {
+    if (!baseline) return;
+    form.setFieldsValue({ mode: baseline.mode, proxyUrl: baseline.proxyUrl });
+    setPoolSelection(baseline.poolSelection);
+  };
+
   const applyDescription = describeApplyResult(applyResult);
   const runtimeDescription = bindingError || runtimeError || (binding && !runtime?.resolved)
     ? { state: 'idle' as const, text: '出口状态暂不可用' }
@@ -324,37 +348,28 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
 
   const content = (
     <Spin spinning={loading || submitting}>
+      <div className="account-egress-editor">
         {bindingError ? <InlineNote tone="error">读取账号出口绑定失败：{bindingError}，请重新打开。</InlineNote> : null}
-        {binding?.mode === 'pool' || mode === 'pool' ? (
-          <>
-            {liveError ? <Typography.Text type="warning">{liveError}</Typography.Text> : null}
-            <AccountEgressRuntimePanel runtime={accountRuntimeView} loading={loading} />
-          </>
+        <AccountEgressRuntimePanel
+          runtime={accountRuntimeView}
+          loading={loading}
+          statusText={runtimeDescription.text}
+          statusState={runtimeDescription.state}
+          endpoint={resolvedEndpoint}
+          desktopRunning={runtime?.desktopRunning}
+          desktopPid={runtime?.desktopPid}
+          onOpenPool={mode === 'pool' || binding?.mode === 'pool' ? () => {
+            onClose();
+            history.push('/toolkit?panel=egress-pool');
+          } : undefined}
+        />
+        {liveError ? <div className="egress-inline-warn">{liveError}</div> : null}
+        {draftDirty ? (
+          <div className="egress-draft-banner" role="status">
+            <span>有未保存的出口修改，当前运行仍按已生效配置执行</span>
+            <Button type="link" size="small" disabled={loading || submitting} onClick={resetDraft}>放弃修改</Button>
+          </div>
         ) : null}
-        <div className="egress-runtime hud-panel hud-panel--sm">
-          <span className={`egress-runtime-state egress-runtime-state--${runtimeDescription.state}`}>
-            <span className={`hud-led${RUNTIME_LED_CLASS[runtimeDescription.state]}`} aria-hidden="true" />
-            {runtimeDescription.text}
-          </span>
-          {resolvedEndpoint ? (
-            <Typography.Text code className="egress-runtime-endpoint">{resolvedEndpoint}</Typography.Text>
-          ) : null}
-          {runtime?.desktopRunning ? <Tag>桌面端运行中{runtime.desktopPid ? ` · PID ${runtime.desktopPid}` : ''}</Tag> : null}
-          {mode === 'pool' || binding?.mode === 'pool' ? (
-            <Button
-              type="link"
-              size="small"
-              icon={<ApiOutlined />}
-              className="egress-pool-link"
-              onClick={() => {
-                onClose();
-                history.push('/toolkit?panel=egress-pool');
-              }}
-            >
-              查看出口池节点
-            </Button>
-          ) : null}
-        </div>
         {upstreamAccount?.network?.status === 'denied' ? (
           <InlineNote tone="error" description={upstreamAccount.network.detail}>
             当前网络（{upstreamAccount.network.geoText || '本机出口'}）被 {upstream?.host} 拒绝：请检查该账号的出口设置
@@ -382,6 +397,7 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
         <Form form={form} layout="vertical" disabled={loading || submitting || Boolean(bindingError)} initialValues={{ mode: 'url' }}>
           <Form.Item
             name="mode"
+            className="egress-mode-form-item"
             label={(
               <span className="egress-source-label">
                 出口来源
@@ -392,29 +408,34 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
               </span>
             )}
           >
-            <Radio.Group className="aih-choice-tiles">
-              <Space direction="vertical">
+            <Radio.Group className="egress-source-group">
+              <div className="egress-source-grid">
                 {([
-                  ['pool', 'AIH 出口池'],
-                  ['url', usesNativeSettings ? '外部代理地址（HTTP(S)）' : '外部代理地址（HTTP(S) 或 SOCKS5）'],
-                  ['system', '现有系统代理（只读复用）'],
-                  ['tun', '现有外部 TUN（只读复用）'],
-                  ['direct', '直连（不注入账号代理）']
-                ] as const).map(([value, label]) => (
-                  <Radio key={value} value={value} className="egress-choice-tile">
-                    <span className="aih-choice-tile-title">{label}</span>
-                    <EgressHint title={label}>{sourceHints[value]}</EgressHint>
+                  ['pool', 'AIH 出口池', <ApiOutlined />],
+                  ['url', usesNativeSettings ? '代理地址（HTTP）' : '代理地址', <LinkOutlined />],
+                  ['system', '系统代理', <DesktopOutlined />],
+                  ['tun', '外部 TUN', <DeploymentUnitOutlined />],
+                  ['direct', '直连', <ThunderboltOutlined />]
+                ] as Array<[AccountEgressMode, string, ReactNode]>).map(([value, label, icon]) => (
+                  <Radio key={value} value={value} className="egress-source-option">
+                    <span className="egress-source-option-body">
+                      <span className="egress-source-icon" aria-hidden="true">{icon}</span>
+                      <span className="egress-source-title">{label}</span>
+                    </span>
                   </Radio>
                 ))}
                 {binding?.mode === 'ssh' ? (
-                  <Radio value="ssh" className="egress-choice-tile">
-                    <span className="aih-choice-tile-title">SSH 出口（保留当前绑定）</span>
-                    <EgressHint title="SSH 出口">{sourceHints.ssh}</EgressHint>
+                  <Radio value="ssh" className="egress-source-option">
+                    <span className="egress-source-option-body">
+                      <span className="egress-source-icon" aria-hidden="true"><CloudServerOutlined /></span>
+                      <span className="egress-source-title">SSH 出口（当前绑定）</span>
+                    </span>
                   </Radio>
                 ) : null}
-              </Space>
+              </div>
             </Radio.Group>
           </Form.Item>
+          <div className="egress-source-desc">{sourceHints[mode] || sourceHints.pool}</div>
           {/* 出口来源切换会换掉整块表单（池选择器 ↔ 代理地址）：按 mode 重挂一次再淡入。 */}
           <div key={mode} className="aih-fade-in">
             {invalidSsh ? <Typography.Text type="warning">SSH 引用不可用，请在「网络与出口」重新选择，或改用其他来源。</Typography.Text> : null}
@@ -444,6 +465,7 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
             ) : null}
           </div>
         </Form>
+      </div>
     </Spin>
   );
 
@@ -452,14 +474,18 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
       <div>
         {content}
         <div className="account-panel-actions">
-          <Button
-            danger
-            disabled={!binding || loading}
-            loading={submitting}
-            onClick={() => void persistBinding(null)}
+          <Popconfirm
+            title="解除该账号的出口绑定？"
+            description="解除后恢复默认网络设置，下次启动不再注入账号代理。已运行的客户端可能需要重启。"
+            okText="解除绑定"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => void persistBinding(null)}
           >
-            解除绑定
-          </Button>
+            <Button danger className="egress-unbind-btn" disabled={!binding || loading || submitting}>
+              解除绑定
+            </Button>
+          </Popconfirm>
           <Button
             type="primary"
             loading={submitting}
@@ -484,15 +510,17 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
       maskClosable={!submitting}
       onCancel={onClose}
       footer={[
-        <Button
+        <Popconfirm
           key="clear"
-          danger
-          disabled={!binding || loading}
-          loading={submitting}
-          onClick={() => void persistBinding(null)}
+          title="解除该账号的出口绑定？"
+          description="解除后恢复默认网络设置，下次启动不再注入账号代理。"
+          okText="解除绑定"
+          cancelText="取消"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => void persistBinding(null)}
         >
-          解除绑定
-        </Button>,
+          <Button danger disabled={!binding || loading || submitting}>解除绑定</Button>
+        </Popconfirm>,
         <Button key="cancel" disabled={submitting} onClick={onClose}>
           关闭
         </Button>,

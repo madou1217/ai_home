@@ -813,3 +813,407 @@
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
 }
+
+/* =============================================================================
+ * 运行设置 Modal 重构：弹窗适配视口高度、Tab 导航固定、面板底部动作条吸底
+ * ========================================================================== */
+.account-runtime-modal {
+  padding-bottom: 28px;
+}
+
+.account-runtime-modal .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 56px);
+  overflow: hidden;
+  border-radius: var(--hos-radius-lg, 12px);
+}
+
+.account-runtime-modal .ant-modal-header {
+  flex: 0 0 auto;
+}
+
+.account-runtime-modal .ant-modal-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px var(--unified-card-padding, 16px) 0;
+  overflow: hidden;
+}
+
+.account-runtime-modal .ant-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.account-runtime-modal .ant-tabs > .ant-tabs-nav {
+  flex: 0 0 auto;
+  margin-bottom: var(--unified-section-gap, 16px);
+}
+
+.account-runtime-modal .ant-tabs-nav-list {
+  flex-wrap: wrap;
+  column-gap: 20px;
+  row-gap: 0;
+}
+
+.account-runtime-modal .ant-tabs-tab {
+  padding: 8px 0;
+}
+
+.account-runtime-modal .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: 0;
+}
+
+.account-runtime-modal .ant-tabs-content-holder {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  scrollbar-gutter: stable;
+}
+
+.account-runtime-modal .ant-tabs-content {
+  display: block !important;
+}
+
+.account-runtime-modal .ant-tabs-tabpane-hidden {
+  display: none !important;
+}
+
+.account-runtime-modal .account-panel-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 16px -16px 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-elevated, var(--color-surface));
+}
+
+.account-runtime-modal .ant-modal-footer {
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle, var(--color-border));
+}
+
+/* =============================================================================
+ * 出口设置面板重构：紧凑生效摘要卡 + 图标网格来源选择 + 当前来源说明 + 草稿状态
+ * ========================================================================== */
+.account-egress-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.egress-runtime-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-lg, 12px);
+  background: var(--color-surface);
+}
+
+.egress-runtime-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.egress-runtime-card-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.egress-runtime-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+
+.egress-runtime-dot--ready {
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 16%, transparent);
+}
+
+.egress-runtime-dot--error {
+  background: var(--color-danger);
+}
+
+.egress-runtime-card-title {
+  color: var(--color-muted-strong);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.egress-runtime-card-status {
+  color: var(--color-heading);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.egress-runtime-endpoint-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 260px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-xs, 8px);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.egress-runtime-desktop-note {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.egress-runtime-pool-link {
+  flex: 0 0 auto;
+  height: 24px !important;
+  padding: 0 4px !important;
+}
+
+.egress-runtime-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.egress-runtime-meta-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.egress-runtime-meta-label {
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.egress-runtime-meta-value {
+  color: var(--color-heading);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.egress-runtime-meta-value.is-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.egress-runtime-muted {
+  color: var(--color-muted);
+}
+
+.egress-runtime-verdict {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.egress-runtime-verdict--allowed {
+  color: var(--color-success);
+}
+
+.egress-runtime-verdict--denied {
+  color: var(--color-danger);
+}
+
+.egress-runtime-verdict--pending {
+  color: var(--color-warning);
+}
+
+.egress-runtime-lane-warn {
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.egress-inline-warn {
+  margin: -4px 0 10px;
+  color: var(--color-warning);
+  font-size: 12px;
+}
+
+.egress-draft-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 5px 12px;
+  margin-bottom: 12px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.account-egress-editor .egress-source-label .egress-hint-trigger {
+  width: auto;
+  height: auto;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.account-egress-editor .egress-source-label .egress-hint-trigger:hover,
+.account-egress-editor .egress-source-label .egress-hint-trigger:focus-visible {
+  background: transparent;
+  color: var(--color-accent-hover, var(--color-accent));
+}
+
+.account-egress-editor .egress-mode-form-item {
+  margin-bottom: 6px !important;
+}
+
+.account-egress-editor .egress-mode-form-item > .ant-form-item-row > .ant-form-item-control,
+.account-egress-editor .egress-mode-form-item .ant-form-item-control-input,
+.account-egress-editor .egress-mode-form-item .ant-form-item-control-input-content {
+  width: 100%;
+  min-width: 0;
+}
+
+.egress-source-group {
+  display: block;
+  width: 100%;
+}
+
+.egress-source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.egress-source-group .egress-source-option.ant-radio-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: 42px;
+  margin: 0 !important;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control, 10px);
+  background: var(--color-surface-sunken);
+  transition:
+    border-color var(--motion-fast, 120ms) var(--ease-standard),
+    background-color var(--motion-fast, 120ms) var(--ease-standard);
+}
+
+.egress-source-group .egress-source-option.ant-radio-wrapper:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
+  background: var(--color-surface);
+}
+
+.egress-source-group .egress-source-option.ant-radio-wrapper-checked {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 9%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+.egress-source-group .egress-source-option .ant-radio {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 8px 0 0;
+}
+
+.egress-source-group .egress-source-option > span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+}
+
+.egress-source-option-body {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.egress-source-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted-strong);
+  font-size: 14px;
+}
+
+.egress-source-title {
+  overflow: hidden;
+  color: var(--color-heading);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.egress-source-group .egress-source-option.ant-radio-wrapper-checked .egress-source-title,
+.egress-source-group .egress-source-option.ant-radio-wrapper-checked .egress-source-icon {
+  color: var(--color-accent-hover, var(--color-accent));
+  font-weight: 600;
+  text-shadow: none;
+}
+
+.egress-source-desc {
+  margin: 0 0 12px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.account-egress-editor .account-panel-actions .egress-unbind-btn {
+  margin-inline-end: auto !important;
+}
+
+.account-egress-editor .egress-apply {
+  margin-bottom: 12px;
+}
+
+.account-egress-editor .egress-message.ant-typography {
+  margin-bottom: 10px;
+  font-size: 12px;
+}

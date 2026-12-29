@@ -87,12 +87,14 @@ export function AccountRuntimeSettingsModal({
     <Modal
       title={account ? `运行设置 · ${getAccountPrimaryLabel(account)}` : '运行设置'}
       open={open}
-      width={account?.provider === 'codex' ? 980 : 880}
+      className="account-runtime-modal"
+      style={{ top: 28 }}
+      width={account?.provider === 'codex' ? 1000 : 960}
       destroyOnHidden
       onCancel={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
-      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: true }} items={tabs} />
+      <Tabs key={`${account?.provider}:${account?.accountRef}:${initialTab}`} defaultActiveKey={initialTab} animated={{ inkBar: true, tabPane: false }} items={tabs} />
     </Modal>
   );
 }

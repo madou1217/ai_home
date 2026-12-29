@@ -501,3 +501,257 @@
   margin-bottom: var(--space-4);
   font-size: var(--text-xs);
 }
+
+
+
+/* =============================================================================
+ * 出口池节点选择器重构（账号出口弹窗）：策略置顶、工具栏对齐、ISO 地区胶囊、紧凑表格
+ * 仅作用域于 .egress-up-picker 内部，不影响出口池主面板（EgressUpstreamPanel）
+ * ========================================================================== */
+.egress-up-picker {
+  gap: 14px;
+  margin-top: 0;
+}
+
+.egress-up-picker .egress-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.egress-up-picker .egress-picker-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.egress-up-picker .egress-picker-label {
+  flex: 0 0 auto;
+  color: var(--color-muted-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.egress-up-picker .egress-picker-count {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+  color: var(--color-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.egress-up-picker .egress-picker-count[data-emphasis] {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover, var(--color-accent));
+  font-weight: 600;
+}
+
+.egress-up-picker .egress-strategy-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle, var(--color-border));
+  border-radius: var(--radius-control, 10px);
+  background: color-mix(in srgb, var(--color-surface-sunken) 45%, transparent);
+}
+
+.egress-up-picker .egress-strategy-hint {
+  padding-left: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.egress-up-picker .egress-groups-block .egress-up-groups {
+  flex: 1 1 320px;
+  width: auto;
+}
+
+.egress-up-picker .egress-node-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.egress-up-picker .egress-browser-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.egress-up-picker .egress-browser-hint {
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.egress-up-picker .egress-batch-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+}
+
+.egress-up-picker .egress-batch-actions .ant-btn {
+  height: 24px !important;
+  padding: 0 6px !important;
+  font-size: 12px;
+}
+
+.egress-up-picker .egress-filter-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.egress-up-picker .egress-filter-caption {
+  color: var(--color-muted-strong);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.egress-up-picker .egress-search-input.ant-input-affix-wrapper,
+.egress-up-picker .ant-input-affix-wrapper.egress-search-input {
+  width: 250px !important;
+  max-width: 100% !important;
+  height: 32px;
+  border-radius: var(--radius-control, 10px);
+}
+
+@media (max-width: 640px) {
+  .egress-up-picker .egress-search-input.ant-input-affix-wrapper,
+  .egress-up-picker .ant-input-affix-wrapper.egress-search-input {
+    width: 100% !important;
+  }
+}
+
+.egress-up-picker .egress-region-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.egress-up-picker .egress-region-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast, 120ms) var(--ease-standard),
+    background-color var(--motion-fast, 120ms) var(--ease-standard),
+    color var(--motion-fast, 120ms) var(--ease-standard);
+}
+
+.egress-up-picker .egress-region-chip:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
+  color: var(--color-accent-hover, var(--color-accent));
+}
+
+.egress-up-picker .egress-region-chip[data-active] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hover, var(--color-accent));
+  font-weight: 600;
+}
+
+.egress-up-picker .egress-region-chip:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.egress-up-picker .egress-region-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 4px;
+  border-radius: var(--hos-radius-xs, 8px);
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  letter-spacing: 0.03em;
+}
+
+.egress-up-picker .egress-region-chip[data-active] .egress-region-code {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+.egress-up-picker .egress-region-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.egress-up-picker .egress-geo-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.egress-up-picker .egress-table-shell {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-lg, 12px);
+  background: var(--color-surface);
+}
+
+.egress-up-picker .egress-table-shell .egress-up-node-table,
+.egress-up-picker .egress-table-shell .ant-table-wrapper {
+  border-radius: 0;
+}
+
+.egress-up-picker .egress-table-shell .ant-table-wrapper .ant-pagination {
+  margin: 0 !important;
+  padding: 12px 12px 12px !important;
+}
+
+.egress-up-picker .egress-missing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--color-warning);
+  font-size: 12px;
+}
+
+.egress-up-picker .egress-up-summary {
+  padding: 8px 12px;
+  border-radius: var(--radius-control, 10px);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+
+.egress-up-picker .egress-up-summary-text {
+  color: var(--color-text);
+  line-height: 1.5;
+}

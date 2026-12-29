@@ -108,6 +108,7 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 			if facts.shouldApplyNotice(event, time.Now()) {
 				applyTitleEventNotice(rotator, event, titleContext)
 			}
+			rotator.SyncSubagents(titleContext.SubagentsRunning, time.Now())
 			frames := terminaltitle.Build(titleContext)
 			title := ""
 			if tick {
@@ -223,10 +224,14 @@ type providerTitleFacts struct {
 	currentAccountAtMs int64
 	syncAccountAt      time.Time
 	seenNoticeEvents   map[string]time.Time
+	subagentsCount     int
+	subagentsAt        time.Time
+	subagentsKey       string
 }
 
 const (
 	titlePaneInterval        = 2 * time.Second
+	titleSubagentInterval    = 2 * time.Second
 	titleBindInterval        = 4 * time.Second
 	titleStateInterval       = 10 * time.Second
 	titleUsageInterval       = 30 * time.Second
@@ -420,7 +425,7 @@ func (facts *providerTitleFacts) shouldApplyNotice(event *providerTitleEvent, no
 		kind == "turn-updated", kind == "notification":
 		return true
 	}
-	sig := kind + "|" + strings.ToLower(strings.TrimSpace(event.Source)) + "|" + strings.TrimSpace(event.RunID) + "|" + strings.TrimSpace(event.PromptID)
+	sig := kind + "|" + strings.ToLower(strings.TrimSpace(event.EventName)) + "|" + strings.ToLower(strings.TrimSpace(event.Source)) + "|" + strings.TrimSpace(event.RunID) + "|" + strings.TrimSpace(event.PromptID)
 	if facts.seenNoticeEvents == nil {
 		facts.seenNoticeEvents = make(map[string]time.Time, 16)
 	}
@@ -459,6 +464,12 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 	}
 	kind := titleEventKind(event)
 	now := time.Now()
+	if isSubagentTitleEvent(event) {
+		// Pure subagent lifecycle invalidation: SyncSubagents below reconciles
+		// the visible label from the fresh subagent count without touching
+		// question or failure notices.
+		return
+	}
 	switch {
 	case kind == "connected", kind == "statusline-updated", kind == "route-updated",
 		kind == "session-updated", kind == "session-update", kind == "file-changed",
@@ -486,8 +497,19 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 	case strings.Contains(kind, "clear"), strings.Contains(kind, "turn-started"):
 		rotator.ClearNotice()
 	case strings.Contains(kind, "completed"):
-		rotator.Notify("✓ 完成", 4*time.Second, now)
+		if titleContext.SubagentsRunning > 0 {
+			rotator.Notify(terminaltitle.SubagentRunningLabel(titleContext.SubagentsRunning), 12*time.Second, now)
+		} else {
+			rotator.Notify("✓ 完成", 4*time.Second, now)
+		}
 	}
+}
+
+func isSubagentTitleEvent(event *providerTitleEvent) bool {
+	if event == nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(event.EventName)), "subagent")
 }
 
 func firstNonEmptyValue(values ...string) string {
@@ -553,6 +575,11 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 		ContextPct:    stateContextPct(state),
 		Tokens:        stateTokens(state),
 	}
+	accountRefForSubagents := strings.TrimSpace(facts.opts.AccountRef)
+	if facts.currentAccount.AccountRef != "" {
+		accountRefForSubagents = strings.TrimSpace(facts.currentAccount.AccountRef)
+	}
+	result.SubagentsRunning = facts.readSubagentsRunning(ctx, now, provider, nativeID, state, accountRefForSubagents, forceState)
 	if facts.currentAccount.AccountID != "" {
 		result.AccountID = facts.currentAccount.AccountID
 	}
@@ -901,29 +928,37 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 	projectPaths = append(projectPaths, "")
 	stateCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
 	defer cancel()
+	var bestHit sessionevents.SessionState
+	hasHit := false
 	for _, projectPath := range projectPaths {
 		if stateCtx.Err() != nil {
 			return facts.state
 		}
-		key := sessionevents.StateSessionKey(sessionevents.StateSession{
+		path := sessionevents.StateFilePath(facts.opts.Home, sessionevents.StateSession{
 			Provider:    provider,
 			SessionID:   nativeID,
 			ProjectPath: projectPath,
 		})
-		if key == "" {
+		if path == "" {
 			continue
 		}
-		if state, ok := readTitleStateFile(filepath.Join(dir, key+".json"), provider, nativeID); ok {
-			facts.state = state
-			return facts.state
+		if state, ok := readTitleStateFile(path, provider, nativeID); ok {
+			if !hasHit || betterTitleState(state, bestHit) {
+				bestHit = state
+				hasHit = true
+			}
 		}
+	}
+	if hasHit {
+		facts.state = bestHit
+		return facts.state
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return facts.state
 	}
 	var best sessionevents.SessionState
-	var bestAt int64
+	hasBest := false
 	for _, entry := range entries {
 		if stateCtx.Err() != nil {
 			return facts.state
@@ -931,12 +966,23 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		if state, ok := readTitleStateFile(filepath.Join(dir, entry.Name()), provider, nativeID); ok && state.LastEventAt >= bestAt {
-			best, bestAt = state, state.LastEventAt
+		if state, ok := readTitleStateFile(filepath.Join(dir, entry.Name()), provider, nativeID); ok {
+			if !hasBest || betterTitleState(state, best) {
+				best, hasBest = state, true
+			}
 		}
 	}
 	facts.state = best
 	return facts.state
+}
+
+func betterTitleState(candidate, current sessionevents.SessionState) bool {
+	candHasTurn := strings.TrimSpace(candidate.TurnState) != ""
+	currHasTurn := strings.TrimSpace(current.TurnState) != ""
+	if candHasTurn != currHasTurn {
+		return candHasTurn
+	}
+	return candidate.LastEventAt >= current.LastEventAt
 }
 
 func readTitleStateFile(path, provider, nativeID string) (sessionevents.SessionState, bool) {
@@ -952,7 +998,48 @@ func readTitleStateFile(path, provider, nativeID string) (sessionevents.SessionS
 		strings.TrimSpace(state.Session.SessionID) != nativeID {
 		return sessionevents.SessionState{}, false
 	}
+	if sessionevents.IsNonTurnIdleSnapshot(state.TurnState, state.LastEvent) {
+		state.TurnState = ""
+	}
 	return state, true
+}
+
+// readSubagentsRunning combines hook lifecycle tracking from the session
+// state snapshot with direct on-disk subagent transcript inspection. Taking
+// the larger of the two avoids double counting a subagent seen by both.
+func (facts *providerTitleFacts) readSubagentsRunning(ctx context.Context, now time.Time, provider, nativeID string, state sessionevents.SessionState, accountRef string, force bool) int {
+	hookCount := 0
+	nowMs := now.UnixMilli()
+	for _, ts := range state.ActiveSubagents {
+		if ts > 0 && (nowMs <= ts || nowMs-ts <= 15*60*1000) {
+			hookCount++
+		}
+	}
+	if nativeID == "" {
+		return hookCount
+	}
+	key := provider + "|" + nativeID + "|" + strings.TrimSpace(accountRef)
+	if !force && key == facts.subagentsKey && !facts.subagentsAt.IsZero() && now.Sub(facts.subagentsAt) < titleSubagentInterval {
+		if hookCount > facts.subagentsCount {
+			return hookCount
+		}
+		return facts.subagentsCount
+	}
+	subCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	diskCount := sessionread.ActiveSubagentCount(subCtx, sessionread.Options{
+		AIHomeDir:   facts.opts.Home,
+		HostHomeDir: facts.opts.HostHome,
+		AccountRef:  accountRef,
+	}, provider, nativeID, now)
+	cancel()
+	facts.subagentsKey = key
+	facts.subagentsAt = now
+	if hookCount > diskCount {
+		facts.subagentsCount = hookCount
+	} else {
+		facts.subagentsCount = diskCount
+	}
+	return facts.subagentsCount
 }
 
 func (facts *providerTitleFacts) readUsage(ctx context.Context, now time.Time, accountRef string) terminaltitle.UsageSnapshot {

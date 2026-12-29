@@ -115,6 +115,12 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 				result.Question = state.Question.Question
 			}
 			result.TurnState = state.TurnState
+			nowMs := time.Now().UnixMilli()
+			for _, ts := range state.ActiveSubagents {
+				if ts > 0 && (nowMs <= ts || nowMs-ts <= 15*60*1000) {
+					result.SubagentsRunning++
+				}
+			}
 			if state.Error != nil {
 				result.ErrorMessage = state.Error.Message
 			}

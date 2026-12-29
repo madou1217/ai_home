@@ -17,10 +17,11 @@ type Rotator struct {
 	interval time.Duration
 	index    int
 
-	notice          string
-	noticeUntil     time.Time
-	noticeAttention bool
-	announcement    announcement
+	notice           string
+	noticeUntil      time.Time
+	noticeAttention  bool
+	announcement     announcement
+	subagentsRunning int
 }
 
 // NewRotator builds a rotator with the default 4s interval.
@@ -84,6 +85,40 @@ func (r *Rotator) ClearNotice() {
 	r.notice = ""
 	r.noticeUntil = time.Time{}
 	r.noticeAttention = false
+}
+
+const subagentNoticePrefix = "↳ 子任务运行中"
+
+// SyncSubagents reconciles subagent progress on every render: it replaces a
+// stale completion notice when subagents are still active and clears only its
+// own subagent notice once none remain, leaving question/failure notices intact.
+func (r *Rotator) SyncSubagents(count int, now time.Time) {
+	if r == nil {
+		return
+	}
+	changed := count != r.subagentsRunning
+	r.subagentsRunning = count
+	isSubagentNotice := strings.HasPrefix(r.notice, subagentNoticePrefix)
+	if count <= 0 {
+		if isSubagentNotice {
+			r.ClearNotice()
+		}
+		return
+	}
+	if r.noticeAttention && now.Before(r.noticeUntil) {
+		return
+	}
+	label := SubagentRunningLabel(count)
+	if isSubagentNotice {
+		r.notice = label
+		if now.After(r.noticeUntil) {
+			r.noticeUntil = now.Add(DefaultRotateInterval)
+		}
+		return
+	}
+	if changed || r.notice == "✓ 完成" {
+		r.Notify(label, 2*DefaultRotateInterval, now)
+	}
 }
 
 // Next advances to the next rotation slot and returns its title text (or "").

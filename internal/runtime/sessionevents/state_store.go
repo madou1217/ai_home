@@ -54,30 +54,32 @@ type StateError struct {
 
 // SessionState 是持久化在 run/provider-session-state/<sha256>.json 的运行态快照。
 type SessionState struct {
-	Version        int            `json:"version"`
-	Session        StateSession   `json:"session"`
-	Revision       int64          `json:"revision"`
-	LastEventAt    int64          `json:"lastEventAt"`
-	TurnState      string         `json:"turnState"`
-	Question       *StateQuestion `json:"question"`
-	Error          *StateError    `json:"error"`
-	Retry          map[string]any `json:"retry"`
-	Statusline     map[string]any `json:"statusline"`
-	Route          map[string]any `json:"route"`
-	LastEvent      *LastEventInfo `json:"lastEvent"`
-	RecentEventIds []string       `json:"recentEventIds"`
+	Version         int              `json:"version"`
+	Session         StateSession     `json:"session"`
+	Revision        int64            `json:"revision"`
+	LastEventAt     int64            `json:"lastEventAt"`
+	TurnState       string           `json:"turnState"`
+	ActiveSubagents map[string]int64 `json:"activeSubagents,omitempty"`
+	Question        *StateQuestion   `json:"question"`
+	Error           *StateError      `json:"error"`
+	Retry           map[string]any   `json:"retry"`
+	Statusline      map[string]any   `json:"statusline"`
+	Route           map[string]any   `json:"route"`
+	LastEvent       *LastEventInfo   `json:"lastEvent"`
+	RecentEventIds  []string         `json:"recentEventIds"`
 }
 
 // StateEvent 是状态机接收的标准化输入事件。
 type StateEvent struct {
-	EventID        string         `json:"eventId"`
-	Session        StateSession   `json:"session"`
-	CorrelationID  string         `json:"correlationId"`
-	Source         string         `json:"source"`
-	Type           string         `json:"type"`
-	Revision       int64          `json:"revision"`
-	At             int64          `json:"at"`
-	Payload        map[string]any `json:"payload"`
+	EventID       string         `json:"eventId"`
+	Session       StateSession   `json:"session"`
+	CorrelationID string         `json:"correlationId"`
+	Source        string         `json:"source"`
+	Type          string         `json:"type"`
+	EventName     string         `json:"eventName,omitempty"`
+	Revision      int64          `json:"revision"`
+	At            int64          `json:"at"`
+	Payload       map[string]any `json:"payload"`
 }
 
 // ApplyResult 描述状态更新的结果。
@@ -160,18 +162,19 @@ func normalizeStateSession(session StateSession) StateSession {
 }
 
 var eventTypeAlias = map[string]string{
-	"session:opened":            "session-opened",
-	"session:closed":            "session-closed",
-	"session:turn-started":      "turn-started",
-	"session:turn-updated":      "turn-updated",
-	"session:turn-completed":    "turn-completed",
-	"session:turn-failed":       "turn-failed",
-	"session:turn-interrupted":  "turn-interrupted",
-	"session:question-opened":   "question-opened",
-	"session:question-cleared":  "question-cleared",
-	"session:retry-status":      "retry-updated",
+	"session:opened":             "session-opened",
+	"session:closed":             "session-closed",
+	"session:updated":            "session-updated",
+	"session:turn-started":       "turn-started",
+	"session:turn-updated":       "turn-updated",
+	"session:turn-completed":     "turn-completed",
+	"session:turn-failed":        "turn-failed",
+	"session:turn-interrupted":   "turn-interrupted",
+	"session:question-opened":    "question-opened",
+	"session:question-cleared":   "question-cleared",
+	"session:retry-status":       "retry-updated",
 	"session:statusline-updated": "statusline-updated",
-	"session:route-updated":     "route-updated",
+	"session:route-updated":      "route-updated",
 }
 
 func normalizeStateEventType(rawType string) string {
@@ -307,6 +310,7 @@ func (store *StateStore) normalizeEventLocked(input StateEvent) StateEvent {
 		CorrelationID: bounded(input.CorrelationID, 128),
 		Source:        source,
 		Type:          eventType,
+		EventName:     bounded(input.EventName, 64),
 		Revision:      revision,
 		At:            at,
 		Payload:       payload,
@@ -449,8 +453,22 @@ func applyStateTransition(previous *SessionState, event StateEvent, maxRecentEve
 		next.Route = deepCloneMap(payload)
 	}
 
+	applySubagentStateTransition(next, event)
+
 	if event.Revision > next.Revision {
 		next.Revision = event.Revision
+	}
+	if previous.LastEvent == nil {
+		switch event.Type {
+		case "session-opened", "session-closed", "turn-started", "turn-updated",
+			"turn-completed", "turn-failed", "turn-interrupted",
+			"question-opened", "question-cleared":
+		default:
+			// A non-lifecycle event (e.g. SessionStart source=compact mapped to
+			// session-updated) opening a fresh state file must not manufacture
+			// an "idle" turn state that can outrank an active "working" snapshot.
+			next.TurnState = ""
+		}
 	}
 	if event.At > next.LastEventAt {
 		next.LastEventAt = event.At
@@ -474,6 +492,106 @@ func applyStateTransition(previous *SessionState, event StateEvent, maxRecentEve
 	}
 	next.RecentEventIds = recent
 	return next
+}
+
+const (
+	subagentStateTTLMs  int64 = 15 * 60 * 1000
+	maxTrackedSubagents       = 32
+)
+
+// applySubagentStateTransition tracks hook-reported subagent lifecycles without
+// letting subordinate completions overwrite the main session's turn state,
+// question or error. Entries expire by last-seen time so a crashed subagent
+// can never pin a session as busy forever.
+func applySubagentStateTransition(next *SessionState, event StateEvent) {
+	if event.Type == "session-opened" || event.Type == "session-closed" {
+		next.ActiveSubagents = nil
+		return
+	}
+	nowMs := event.At
+	if len(next.ActiveSubagents) > 0 {
+		for key, ts := range next.ActiveSubagents {
+			if ts <= 0 || (nowMs > ts && nowMs-ts > subagentStateTTLMs) {
+				delete(next.ActiveSubagents, key)
+			}
+		}
+		if len(next.ActiveSubagents) == 0 {
+			next.ActiveSubagents = nil
+		}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(event.EventName)) {
+	case "subagentstart":
+		if next.ActiveSubagents == nil {
+			next.ActiveSubagents = make(map[string]int64, 4)
+		}
+		next.ActiveSubagents[subagentStateKey(event.Payload)] = nowMs
+		for len(next.ActiveSubagents) > maxTrackedSubagents {
+			oldestKey := ""
+			var oldestAt int64
+			for key, ts := range next.ActiveSubagents {
+				if oldestKey == "" || ts < oldestAt {
+					oldestKey = key
+					oldestAt = ts
+				}
+			}
+			delete(next.ActiveSubagents, oldestKey)
+		}
+	case "subagentstop":
+		removeSubagentStateKey(next.ActiveSubagents, event.Payload)
+	default:
+		if event.Type == "turn-updated" && len(next.ActiveSubagents) > 0 {
+			if key := subagentIDFromPayload(event.Payload); key != "" {
+				if _, ok := next.ActiveSubagents[key]; ok {
+					next.ActiveSubagents[key] = nowMs
+				}
+			}
+		}
+	}
+	if len(next.ActiveSubagents) == 0 {
+		next.ActiveSubagents = nil
+	}
+}
+
+func subagentIDFromPayload(payload map[string]any) string {
+	for _, field := range []string{"agent_id", "agentId", "agentID", "task_id", "taskId", "tool_use_id", "toolUseId"} {
+		if value := bounded(anyToText(payload[field]), 128); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func subagentStateKey(payload map[string]any) string {
+	if key := subagentIDFromPayload(payload); key != "" {
+		return key
+	}
+	return "unknown"
+}
+
+func removeSubagentStateKey(set map[string]int64, payload map[string]any) {
+	if len(set) == 0 {
+		return
+	}
+	if key := subagentIDFromPayload(payload); key != "" {
+		delete(set, key)
+		return
+	}
+	if _, ok := set["unknown"]; ok {
+		delete(set, "unknown")
+		return
+	}
+	oldestKey := ""
+	var oldestAt int64
+	for key, ts := range set {
+		if oldestKey == "" || ts < oldestAt {
+			oldestKey = key
+			oldestAt = ts
+		}
+	}
+	if oldestKey != "" {
+		delete(set, oldestKey)
+	}
 }
 
 func normalizeStateError(payload map[string]any) *StateError {
@@ -566,6 +684,31 @@ func (store *StateStore) drainPendingLocked(correlationID string, session StateS
 		event.CorrelationID = correlationID
 		store.applyLocked(event)
 	}
+}
+
+// StateFilePath returns the hashed snapshot path on disk for session.
+func StateFilePath(aiHomeDir string, session StateSession) string {
+	home := strings.TrimSpace(aiHomeDir)
+	key := StateSessionKey(session)
+	if home == "" || key == "" {
+		return ""
+	}
+	return filepath.Join(home, "run", stateDirName, sha256Hex(key)+".json")
+}
+
+// IsNonTurnIdleSnapshot reports whether an "idle" turnState was synthesized by a
+// non-turn lifecycle event (session-updated / compact SessionStart) rather than a
+// real idle turn transition, so readers must not let it outrank an active turn.
+func IsNonTurnIdleSnapshot(turnState string, lastEvent *LastEventInfo) bool {
+	if lastEvent == nil || !strings.EqualFold(strings.TrimSpace(turnState), "idle") {
+		return false
+	}
+	eventType := strings.ToLower(strings.TrimSpace(lastEvent.Type))
+	if eventType == "session-updated" || eventType == "session:updated" {
+		return true
+	}
+	return eventType == "session-opened" &&
+		strings.EqualFold(strings.TrimSpace(lastEvent.Source), "compact")
 }
 
 func (store *StateStore) stateFilePath(key string) string {
@@ -775,6 +918,12 @@ func cloneSessionState(src *SessionState) *SessionState {
 	copyState.Statusline = deepCloneMap(src.Statusline)
 	copyState.Route = deepCloneMap(src.Route)
 	copyState.RecentEventIds = append([]string{}, src.RecentEventIds...)
+	if src.ActiveSubagents != nil {
+		copyState.ActiveSubagents = make(map[string]int64, len(src.ActiveSubagents))
+		for k, v := range src.ActiveSubagents {
+			copyState.ActiveSubagents[k] = v
+		}
+	}
 	return &copyState
 }
 
@@ -848,4 +997,3 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
-

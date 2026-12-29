@@ -245,6 +245,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		CorrelationID: correlationID,
 		Source:        normalized.Event.Source,
 		Type:          normalized.Event.Type,
+		EventName:     normalized.Event.EventName,
 		Revision:      revision,
 		At:            normalized.Event.At,
 		Payload:       normalized.Event.Payload,
@@ -331,7 +332,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	})
 
 	runtimeRecovered := false
-	if normalized.Event.Type == "session:turn-completed" && accountRef != "" && handler.runtimeRecoverer != nil {
+	if normalized.Event.Type == "session:turn-completed" && !subordinateCompletionEvents[normalized.Event.EventName] && accountRef != "" && handler.runtimeRecoverer != nil {
 		runtimeRecovered = handler.runtimeRecoverer.RecoverOnHookSuccess(
 			request.Context(),
 			normalized.Session.Provider,

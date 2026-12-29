@@ -40,7 +40,7 @@ var eventTypeByName = map[string]string{
 	"AppServerTurnCompleted":       "session:turn-completed",
 	"StopFailure":                  "session:turn-failed",
 	"AfterAgent":                   "session:turn-completed",
-	"SubagentStop":                 "session:turn-completed",
+	"SubagentStop":                 "session:turn-updated",
 	"TeammateIdle":                 "session:turn-updated",
 	"InstructionsLoaded":           "session:updated",
 	"ConfigChange":                 "session:updated",
@@ -313,6 +313,9 @@ func ResolveHookEventType(eventName, provider string, payload map[string]any) st
 		}
 		return "session:turn-completed"
 	}
+	if normalizedName == "sessionstart" && strings.EqualFold(anyText(payload["source"]), "compact") {
+		return "session:updated"
+	}
 	if mapped, ok := eventTypeByName[eventName]; ok {
 		return mapped
 	}
@@ -472,6 +475,12 @@ func normalizeEventPayload(eventName string, payload map[string]any) map[string]
 		errText := boundedText(firstText(anyScalarText(payload["errorMessage"]), anyScalarText(payload["error"])), 4096)
 		if errText != "" {
 			result["error"] = errText
+		}
+	}
+
+	for _, field := range []string{"agent_id", "agentId", "agent_type", "agentType", "task_id", "taskId", "tool_use_id", "toolUseId"} {
+		if value := boundedText(anyText(payload[field]), 128); value != "" {
+			result[field] = value
 		}
 	}
 

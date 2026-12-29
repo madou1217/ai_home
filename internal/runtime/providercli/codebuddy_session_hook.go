@@ -9,7 +9,7 @@ import (
 )
 
 // codebuddySessionHookEvents 是需要注入官方会话归属上报的事件。
-var codebuddySessionHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop"}
+var codebuddySessionHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop"}
 
 // ensureCodebuddySessionUsageHooks 把 AIH 官方会话 hook 合并进 CodeBuddy 家族实际使用的
 // settings.json（解析软链到宿主共享文件，保留用户其它 hook）。

@@ -46,13 +46,14 @@ type Context struct {
 	RouteModel     string
 
 	// Session state facts written by provider hooks.
-	Question     string
-	TurnState    string
-	ErrorMessage string
-	RetryAttempt int
-	RetryMax     int
-	ContextPct   *float64
-	Tokens       int64
+	SubagentsRunning int
+	Question         string
+	TurnState        string
+	ErrorMessage     string
+	RetryAttempt     int
+	RetryMax         int
+	ContextPct       *float64
+	Tokens           int64
 }
 
 // Frame is one complete title text. Attention frames pin the title instead of
@@ -76,6 +77,9 @@ func Build(ctx Context) []Frame {
 	}
 
 	add(Clean(ctx.SessionLabel, SessionLabelRunes), false)
+	if ctx.SubagentsRunning > 0 {
+		add(SubagentRunningLabel(ctx.SubagentsRunning), false)
+	}
 
 	provider := strings.TrimSpace(ctx.ProviderLabel)
 	if provider == "" {
@@ -150,6 +154,15 @@ func Build(ctx Context) []Frame {
 		add(fmt.Sprintf("%d tokens", ctx.Tokens), false)
 	}
 	return frames
+}
+
+// SubagentRunningLabel is the shared label used for both the carousel frame
+// and the immediate hook notice while child agents are still running.
+func SubagentRunningLabel(count int) string {
+	if count <= 1 {
+		return subagentNoticePrefix + " ×1"
+	}
+	return fmt.Sprintf("%s ×%d", subagentNoticePrefix, count)
 }
 
 func formatUsageFrame(entry UsageFrame) string {

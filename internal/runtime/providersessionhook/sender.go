@@ -63,6 +63,7 @@ var (
 		"projectDirName", "project_dir_name", "cwd", "turn_id", "turnId", "prompt_id", "promptId",
 		"invocationNum", "executionNum", "stepIdx", "timestamp", "at",
 		"eventName", "hookEventName", "hook_event_name", "event", "source",
+		"agent_id", "agentId", "agent_type", "agentType", "task_id", "taskId", "tool_use_id", "toolUseId",
 	}
 	// safeBooleanFields 是 Provider hook 里需要原样转发的布尔判定；不含任何内容字段。
 	safeBooleanFields   = []string{"fullyIdle", "continuationActive"}
@@ -186,7 +187,7 @@ func buildReceiverBody(parsed parsedArgs, stdin []byte, getenv func(string) stri
 	payload := sanitizePayload(source)
 	if (parsed.provider == "codex" || parsed.provider == "claude") && (parsed.eventName == "PreToolUse" || parsed.eventName == "PostToolUse" || parsed.eventName == "PostToolUseFailure") {
 		payload = map[string]any{}
-		for _, field := range []string{"session_id", "sessionId", "cwd", "transcript_path", "transcriptPath", "turn_id", "turnId", "prompt_id", "promptId", "tool_use_id", "toolUseId", "tool_name", "toolName", "hook_event_name", "timestamp", "at"} {
+		for _, field := range []string{"session_id", "sessionId", "cwd", "transcript_path", "transcriptPath", "turn_id", "turnId", "prompt_id", "promptId", "tool_use_id", "toolUseId", "tool_name", "toolName", "hook_event_name", "agent_id", "agentId", "agent_type", "agentType", "timestamp", "at"} {
 			copySafeScalar(source, payload, field)
 		}
 	}

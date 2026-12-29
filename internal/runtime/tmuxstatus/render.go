@@ -238,6 +238,11 @@ func renderDefaultLeft(cfg Config, d Data) string {
 		}
 	}
 	provider := strings.TrimSpace(d.Provider)
+	if strings.TrimSpace(d.Harness) == "" {
+		if ap := strings.TrimSpace(d.AccountProvider); ap != "" {
+			provider = ap
+		}
+	}
 	if provider == "" {
 		provider = "aih"
 	}

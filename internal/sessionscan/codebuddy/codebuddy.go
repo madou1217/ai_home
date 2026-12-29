@@ -244,6 +244,10 @@ func readProjectDir(budget Budget, projectDir, dirName, provider string) ([]Sess
 		if sessionID == "" {
 			continue
 		}
+		info, statErr := os.Stat(filePath)
+		if statErr != nil || info.Size() == 0 {
+			continue
+		}
 		facts := cachedSessionFacts(filePath)
 		if projectPath == "" && facts.projectPath != "" {
 			projectPath = facts.projectPath

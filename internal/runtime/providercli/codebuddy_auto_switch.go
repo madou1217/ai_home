@@ -271,7 +271,7 @@ func (proxy *codebuddyAutoSwitchProxy) serveChat(
 		}
 		until := proxy.rateLimitUntil(limitedBody, classification, observedAt)
 		proxy.recordCooldown(account, model, classification.Kind(), until)
-		next, switched, earliest := proxy.nextAccount(ctx, model)
+		next, switched, earliest := proxy.nextAccount(ctx, account.ref, model)
 		if switched {
 			proxy.logf(
 				"429 自动换号：%s #%s → %s #%s（模型 %s）",
@@ -281,6 +281,11 @@ func (proxy *codebuddyAutoSwitchProxy) serveChat(
 				next.displayID,
 				autoSwitchModelLabel(model),
 			)
+			continue
+		}
+		if next.ref != "" {
+			// Another concurrent request already switched away from the 429'd
+			// account to a healthy one; retry on it without switching again.
 			continue
 		}
 		if !earliest.IsZero() {
@@ -378,14 +383,42 @@ func (proxy *codebuddyAutoSwitchProxy) forward(
 	return proxy.client.Do(request)
 }
 
+func (proxy *codebuddyAutoSwitchProxy) accountInCooldown(
+	ctx context.Context,
+	ref accountcore.AccountRef,
+	model string,
+	now time.Time,
+) bool {
+	proxy.mu.RLock()
+	until := proxy.inMemory[autoSwitchCooldownKey(ref, model)]
+	proxy.mu.RUnlock()
+	if until.After(now) {
+		return true
+	}
+	if proxy.registry != nil && strings.TrimSpace(model) != "" {
+		if route, err := runtimecore.NewModelRoute(ref, model); err == nil {
+			if eligibility, eligErr := proxy.registry.CheckEligibility(ctx, route); eligErr == nil &&
+				eligibility.Status() != runtimecore.EligibilityAvailable {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // nextAccount 返回下一个健康账号；若没有健康账号则返回最早冷却到期时间。
 func (proxy *codebuddyAutoSwitchProxy) nextAccount(
 	ctx context.Context,
+	failedRef accountcore.AccountRef,
 	model string,
 ) (autoSwitchAccount, bool, time.Time) {
 	proxy.switchMu.Lock()
 	defer proxy.switchMu.Unlock()
 	now := proxy.now()
+	if current := proxy.currentAccount(); current.ref != "" && current.ref != failedRef &&
+		!proxy.accountInCooldown(ctx, current.ref, model, now) {
+		return current, false, time.Time{}
+	}
 	usable, earliest, err := proxy.loadCandidates(ctx, model, now)
 	if err != nil {
 		proxy.logf("读取自动换号候选失败: %v", err)

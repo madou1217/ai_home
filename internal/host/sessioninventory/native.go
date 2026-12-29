@@ -605,6 +605,7 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 			Session     sessionevents.StateSession `json:"session"`
 			LastEventAt int64                      `json:"lastEventAt"`
 			TurnState   string                     `json:"turnState"`
+			LastEvent   *sessionevents.LastEventInfo `json:"lastEvent"`
 		}
 		if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
 			return
@@ -614,12 +615,18 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 		if providerID == "" || sessionID == "" || strings.EqualFold(state.TurnState, "closed") {
 			return
 		}
+		turnState := state.TurnState
+		if sessionevents.IsNonTurnIdleSnapshot(turnState, state.LastEvent) {
+			// Keep the record for managedIDs ownership checks, but do not let a
+			// compact/session-updated snapshot overwrite an active working turn.
+			turnState = ""
+		}
 		sessions[index] = nativeStateSession{
 			Provider:    providerID,
 			ID:          sessionID,
 			CWD:         strings.TrimSpace(state.Session.ProjectPath),
 			LastEventAt: state.LastEventAt,
-			TurnState:   state.TurnState,
+			TurnState:   turnState,
 		}
 	})
 	if ctx.Err() != nil {

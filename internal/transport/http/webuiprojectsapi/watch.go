@@ -772,23 +772,34 @@ type runtimeStateFile struct {
 	LastEventAt int64  `json:"lastEventAt"`
 	TurnState   string `json:"turnState"`
 	LastEvent   struct {
-		Type string `json:"type"`
-		At   int64  `json:"at"`
+		Type   string `json:"type"`
+		Source string `json:"source"`
+		At     int64  `json:"at"`
 	} `json:"lastEvent"`
 }
 
-// readProjectRuntimeState 读取全部 hook 状态文件，产出运行中的会话 key。
+// readProjectRuntimeState 读取全部 hook 状态文件，按会话聚合最新状态后产出运行中的会话 key。
 //
 // 运行态 key 与前端 getSessionRunKey 一致：provider:sessionId:projectDirName。
-// 只有 working/waiting 且最近 10 分钟有事件才算运行中；否则崩溃残留的 working
-// 会让界面永远转圈。
+// 只有会话最新一条有效轮次状态为 working/waiting 且最近 10 分钟有事件才算运行中；
+// 否则崩溃残留的 working 或不同 projectPath 的旧文件会让界面永远转圈。
 func readProjectRuntimeState(dir string, now time.Time) ([]string, int64) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return []string{}, 0
 	}
+	type aggregatedState struct {
+		provider       string
+		sessionID      string
+		projectDirName string
+		turnState      string
+		lastEventAt    int64
+		orderAt        int64
+		bestDirName    string
+		providerDirs   map[string]string
+	}
 	nowMS := now.UnixMilli()
-	seen := make(map[string]bool, len(entries))
+	latestBySession := make(map[string]aggregatedState, len(entries))
 	latestLifecycleAt := int64(0)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -814,14 +825,67 @@ func readProjectRuntimeState(dir string, now time.Time) ([]string, int64) {
 		if eventAt > latestLifecycleAt && isRuntimeLifecycleEvent(state.LastEvent.Type) {
 			latestLifecycleAt = eventAt
 		}
-		if !isRuntimeActiveTurn(state.TurnState) {
+		turnState := strings.ToLower(trimSpace(state.TurnState))
+		if turnState == "" {
 			continue
 		}
-		if state.LastEventAt <= 0 || nowMS-state.LastEventAt > watchRuntimeStaleAfter.Milliseconds() {
+		eventType := strings.ToLower(trimSpace(state.LastEvent.Type))
+		if turnState == "idle" &&
+			(eventType == "session-updated" ||
+				eventType == "session:updated" ||
+				(eventType == "session-opened" &&
+					strings.EqualFold(trimSpace(state.LastEvent.Source), "compact"))) {
 			continue
 		}
-		key := provider + ":" + sessionID + ":" + trimSpace(state.Session.ProjectDirName)
-		seen[key] = true
+		dedupKey := provider + "\x00" + sessionID
+		if codebuddyfamilystorage.IsFamilyProvider(provider) {
+			dedupKey = "codebuddy-family\x00" + sessionID
+		}
+		dirName := trimSpace(state.Session.ProjectDirName)
+		prev, exists := latestBySession[dedupKey]
+		providerDirs := prev.providerDirs
+		if providerDirs == nil {
+			providerDirs = make(map[string]string, 2)
+		}
+		if existingDir, seenProv := providerDirs[provider]; !seenProv || existingDir == "" {
+			providerDirs[provider] = dirName
+		}
+		bestDirName := prev.bestDirName
+		if dirName != "" {
+			bestDirName = dirName
+		}
+		if !exists || eventAt > prev.orderAt || (eventAt == prev.orderAt && state.LastEventAt >= prev.lastEventAt) {
+			prev = aggregatedState{
+				provider:       provider,
+				sessionID:      sessionID,
+				projectDirName: dirName,
+				turnState:      turnState,
+				lastEventAt:    state.LastEventAt,
+				orderAt:        eventAt,
+				bestDirName:    bestDirName,
+				providerDirs:   providerDirs,
+			}
+		} else {
+			prev.bestDirName = bestDirName
+			prev.providerDirs = providerDirs
+		}
+		latestBySession[dedupKey] = prev
+	}
+	seen := make(map[string]bool, len(latestBySession))
+	for _, best := range latestBySession {
+		if !isRuntimeActiveTurn(best.turnState) {
+			continue
+		}
+		if best.lastEventAt <= 0 || nowMS-best.lastEventAt > watchRuntimeStaleAfter.Milliseconds() {
+			continue
+		}
+		for prov, dirName := range best.providerDirs {
+			if dirName == "" {
+				dirName = best.bestDirName
+			}
+			key := prov + ":" + best.sessionID + ":" + dirName
+			seen[key] = true
+		}
 	}
 	keys := make([]string, 0, len(seen))
 	for key := range seen {

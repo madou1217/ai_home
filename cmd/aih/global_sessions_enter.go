@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
@@ -175,8 +176,18 @@ func enrichNativeResumeRow(ctx context.Context, runtime commandRuntime, row pers
 	}
 	aiHomeDir, err := resolveAIHomeDir(runtime)
 	if err == nil && strings.TrimSpace(aiHomeDir) != "" && strings.TrimSpace(row.AccountRef) == "" && !row.Gateway {
-		if owners := sessionownership.LoadNative(aiHomeDir, row.Provider); owners != nil {
-			row.AccountRef = strings.TrimSpace(owners[strings.TrimSpace(row.NativeID)])
+		if codebuddyfamilystorage.IsFamilyProvider(row.Provider) {
+			if prov, ref, ok := bestCodeBuddyOwnerRecord(ctx, aiHomeDir, row.NativeID); ok {
+				row.AccountRef = ref
+				if !strings.EqualFold(prov, row.Provider) {
+					row.AccountProvider = prov
+				}
+			}
+		}
+		if strings.TrimSpace(row.AccountRef) == "" {
+			if owners := sessionownership.LoadNative(aiHomeDir, row.Provider); owners != nil {
+				row.AccountRef = strings.TrimSpace(owners[strings.TrimSpace(row.NativeID)])
+			}
 		}
 	}
 	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
@@ -235,8 +246,62 @@ func claudeSessionModel(ctx context.Context, aiHomeDir, hostHomeDir, accountRef,
 // resume 回落到 Provider 默认账号和 config.toml 的默认值。账号只对 Native
 // Direct 行生效；Gateway 行的账号由服务端池决定，不能把 accountRef 当成
 // 原生账号位。
+func bestCodeBuddyOwnerRecord(ctx context.Context, aiHomeDir, sessionID string) (string, string, bool) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return "", "", false
+	}
+	records := sessionownership.LoadAllRecordsContext(ctx, aiHomeDir)
+	prio := func(provider string) int {
+		switch strings.ToLower(strings.TrimSpace(provider)) {
+		case "codebuddycn":
+			return 0
+		case "workbuddycn":
+			return 1
+		case "workbuddy":
+			return 2
+		case "codebuddy":
+			return 3
+		default:
+			return 4
+		}
+	}
+	var bestProv string
+	var best sessionownership.Record
+	for _, candidateProv := range []string{"codebuddycn", "workbuddycn", "workbuddy", "codebuddy"} {
+		rec, ok := records[candidateProv][id]
+		if !ok || rec.AccountRef == "" {
+			continue
+		}
+		if best.AccountRef == "" {
+			bestProv, best = candidateProv, rec
+			continue
+		}
+		if rec.AccountRef == best.AccountRef {
+			if prio(candidateProv) < prio(bestProv) ||
+				(prio(candidateProv) == prio(bestProv) && rec.UpdatedAt > best.UpdatedAt) {
+				bestProv, best = candidateProv, rec
+			}
+			continue
+		}
+		if rec.UpdatedAt > best.UpdatedAt ||
+			(rec.UpdatedAt == best.UpdatedAt && prio(candidateProv) < prio(bestProv)) {
+			bestProv, best = candidateProv, rec
+		}
+	}
+	if best.AccountRef == "" {
+		return "", "", false
+	}
+	return bestProv, best.AccountRef, true
+}
+
 func nativeResumeArguments(row persistent.SessionRow, threadID string) []string {
 	provider := strings.TrimSpace(row.Provider)
+	if !row.Gateway {
+		if ap := strings.TrimSpace(row.AccountProvider); ap != "" {
+			provider = ap
+		}
+	}
 	args := make([]string, 0, 10)
 	args = append(args, provider)
 	if !row.Gateway {

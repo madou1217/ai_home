@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
@@ -42,8 +43,6 @@ var ErrUnsupportedPlatform = errors.New("autostart_platform_unsupported")
 // ErrServiceLabelRequired 表示调用方没给出服务 label，无法定位受管作业。
 var ErrServiceLabelRequired = errors.New("autostart_label_required")
 
-// ErrSCMAccessDenied 表示当前 Windows 进程缺少管理员权限，无法操作 Windows SCM。
-var ErrSCMAccessDenied = errors.New("autostart_windows_scm_access_denied")
 
 // ServiceRestartCommand 是"在受管服务内重启进程"的唯一实现点，避免平台事实
 // 在多个包里各推导一遍。
@@ -80,6 +79,10 @@ func Start(ctx context.Context, options Options) error {
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if launchdProgramArgsDiffer(options) {
+			_, err := InstallWithMode(ctx, options, false)
+			return err
+		}
 		if options.Role == RoleClipboard {
 			_, err := startClipboardLaunchd(ctx, options, false)
 			return err
@@ -87,15 +90,11 @@ func Start(ctx context.Context, options Options) error {
 		if options.Role == RoleServer || (options.Role == "" && options.Label == DefaultLabel) {
 			return startServerLaunchd(ctx, launchdDomain()+"/"+options.Label)
 		}
-		_, err := run(ctx, "launchctl", "kickstart", launchdDomain()+"/"+options.Label)
-		return err
+		return startLaunchdService(ctx, options)
 	case "linux":
 		_, err := run(ctx, "systemctl", "--user", "start", options.Label+".service")
 		return err
 	case "windows":
-		if handled, err := tryStartWindowsSCM(ctx, options); handled {
-			return err
-		}
 		_, err := run(ctx, "schtasks", "/Run", "/TN", options.Label)
 		return err
 	default:
@@ -172,8 +171,6 @@ type Options struct {
 	// NodeBinary 是显式指定的 node 可执行文件绝对路径；为空时只通过 PATH 解析。
 	// 显式指定时会把其目录补进服务 PATH，保证运行时仍能执行 node。
 	NodeBinary string
-	// PreferTaskScheduler 在 Windows 上跳过 SCM 直接使用计划任务（schtasks）。
-	PreferTaskScheduler bool
 }
 
 // ErrProjectedHome 表示操作目标位于账号投影或临时登录 HOME。
@@ -195,7 +192,7 @@ type Status struct {
 	// Strategy 记录本次安装实际走的路径，便于排查"重启为什么慢/为什么卡"：
 	// in_place = 同一作业内重启进程；reinstall = 注销后重新注册。
 	Strategy string `json:"strategy,omitempty"`
-	// Backend 记录底层服务管理器（launchd / systemd-user / windows-scm / windows-schtasks / windows-startup-folder）。
+	// Backend 记录底层服务管理器（launchd / systemd-user / windows-schtasks / windows-startup-folder）。
 	Backend string `json:"backend,omitempty"`
 	// LingerEnabled 仅在 Linux systemd --user 下有意义，反映 loginctl Linger 状态。
 	LingerEnabled *bool  `json:"lingerEnabled,omitempty"`
@@ -405,52 +402,16 @@ func isExecutableFile(path string) bool {
 func serviceArgs(options Options) []string {
 	server, args := serverCommand(options)
 	command := append([]string{server}, args...)
-	if options.Role == RoleClipboard {
-		// launchd must observe the resident owner's exit. The app wrapper
-		// also appends a parent-watch flag that the Clipboard CLI does not accept.
-		return command
-	}
-	// macOS TCC attributes Screen Recording and Accessibility to the job's
-	// responsible process. A stable launcher keeps that identity across server
-	// upgrades, so the user grants the permissions once instead of on every
-	// rebuild.
-	if app := stableApp(options); app != "" {
-		command = append(command, "--exit-with-parent")
-		return append([]string{app, "--service", "--"}, command...)
-	}
-	if launcher := stableLauncher(options); launcher != "" {
-		return append([]string{launcher, "--"}, command...)
+	if runtime.GOOS == "darwin" {
+		// macOS TCC 只认一个责任主体：固定 bundle id 且固定 designated requirement
+		// 的 canonical AI Home.app。绝不回退到按路径各记一条的 aih-launch 或裸二进制。
+		wrapped := append([]string{macTCCAppExecutable(options), "--service", "--"}, command...)
+		if targetSupportsExitWithParent(server) {
+			wrapped = append(wrapped, "--exit-with-parent")
+		}
+		return wrapped
 	}
 	return command
-}
-
-// stableApp returns the AI Home.app executable when it is installed. The app is
-// the preferred TCC owner because it is a foreground bundle: the system can list
-// it and prompt for Screen Recording and Accessibility without manual path entry.
-func stableApp(options Options) string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	candidate := filepath.Join(options.Home, "apps", "AI Home.app", "Contents", "MacOS", "ai-home")
-	info, err := os.Stat(candidate)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return ""
-	}
-	return candidate
-}
-
-// stableLauncher returns the rarely changed parent process installed beside the
-// AIH home. It is optional: installs without it keep running the server directly.
-func stableLauncher(options Options) string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	candidate := filepath.Join(options.Home, "bin", "aih-launch")
-	info, err := os.Stat(candidate)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return ""
-	}
-	return candidate
 }
 
 func serverCommand(options Options) (string, []string) {
@@ -510,6 +471,9 @@ func InstallWithMode(ctx context.Context, options Options, force bool) (Status, 
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if _, err := desktopbuild.EnsureMacTCCApp(ctx, options.HostHome, options.ServerBinary); err != nil {
+			return Status{}, err
+		}
 		return installLaunchd(ctx, options, force)
 	case "linux":
 		return installSystemd(ctx, options)
@@ -566,10 +530,8 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 		_, err := run(ctx, "systemctl", "--user", "stop", unit)
 		return err
 	case "windows":
-		if handled, err := tryStopWindowsSCM(ctx, options); handled {
-			return err
-		}
 		_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
+		stopWindowsManagedProcessTrees(ctx, options)
 		return nil
 	default:
 		return ErrUnsupportedPlatform
@@ -881,6 +843,9 @@ func Restart(ctx context.Context, options Options) (Status, error) {
 
 func restartLaunchd(ctx context.Context, options Options) (Status, error) {
 	target := launchdDomain() + "/" + options.Label
+	if launchdProgramArgsDiffer(options) {
+		return InstallWithMode(ctx, options, true)
+	}
 	if options.Role == RoleClipboard {
 		return startClipboardLaunchd(ctx, options, true)
 	}
@@ -913,9 +878,6 @@ func restartSystemd(ctx context.Context, options Options) (Status, error) {
 }
 
 func restartWindows(ctx context.Context, options Options) (Status, error) {
-	if status, handled, err := tryRestartWindowsSCM(ctx, options); handled {
-		return status, err
-	}
 	_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
 	// /End 对控制台程序是 TerminateProcess，返回即进程已消失；留一点窗口给句柄释放。
 	time.Sleep(500 * time.Millisecond)
@@ -1208,26 +1170,41 @@ func buildWindowsLauncher(options Options) []byte {
 	}
 	serveScript, _, _, _, _, _ := windowsPaths(options)
 	commandLine := windowsQuote(comspec) + " /d /s /c " + windowsQuote(serveScript)
-	// 启动器必须幂等：登录触发、开机触发（S4U）、看门狗三条路径都跑这一份脚本，
-	// 已在运行的实例不能再起第二个（端口冲突会让后起的实例失败并刷日志）。
-	// 守卫**失败即放行**：开机极早期 WMI 偶发不可用，不能因此静默不启动。
+
 	lines := []string{
 		"Option Explicit",
-		"Dim shell, wmi, procs, hasServer",
+		"Dim shell, wmi, procs, hasServer, p",
 		"hasServer = False",
 		"On Error Resume Next",
-		"Set wmi = GetObject(" + windowsQuote(`winmgmts:\\.\root\cimv2`) + ")",
-		"Set procs = wmi.ExecQuery(" + windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'") + ")",
-		"If Err.Number = 0 Then",
-		"  If procs.Count > 0 Then hasServer = True",
-		"End If",
+		"Set wmi = GetObject(" + windowsQuote("winmgmts:root\\cimv2") + ")",
+	}
+	if options.Role == RoleServer || (options.Role == "" && options.Label == DefaultLabel) {
+		lines = append(lines,
+			"Set procs = wmi.ExecQuery("+windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'")+")",
+			"If Err.Number = 0 Then",
+			"  If procs.Count > 0 Then hasServer = True",
+			"End If",
+		)
+	} else {
+		lines = append(lines,
+			"Set procs = wmi.ExecQuery("+windowsQuote("SELECT CommandLine FROM Win32_Process WHERE Name='cmd.exe'")+")",
+			"If Err.Number = 0 Then",
+			"  For Each p In procs",
+			"    If Not IsNull(p.CommandLine) Then",
+			"      If InStr(p.CommandLine, "+windowsQuote(serveScript)+") > 0 Then hasServer = True",
+			"    End If",
+			"  Next",
+			"End If",
+		)
+	}
+	lines = append(lines,
 		"Err.Clear",
 		"On Error GoTo 0",
 		"If hasServer Then WScript.Quit 0",
-		"Set shell = CreateObject(" + windowsQuote("WScript.Shell") + ")",
-		"shell.Run " + windowsQuote(commandLine) + ", 0, False",
+		"Set shell = CreateObject("+windowsQuote("WScript.Shell")+")",
+		"shell.Run "+windowsQuote(commandLine)+", 0, False",
 		"",
-	}
+	)
 	return []byte(strings.Join(lines, crlf))
 }
 
@@ -1248,7 +1225,7 @@ func windowsScheduledTask(options Options) WindowsScheduledTaskDescriptor {
 		DataDir:                   options.Home,
 		LogFile:                   options.LogFile,
 		BestEffortSettingsCommand: "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd -MultipleInstances IgnoreNew; Set-ScheduledTask -TaskName " + psSingleQuote(options.Label) + " -Settings $s | Out-Null",
-		Preferred:                 options.PreferTaskScheduler,
+		Preferred:                 true,
 	}
 }
 
@@ -1274,19 +1251,9 @@ func (task WindowsScheduledTaskDescriptor) registrationArgsWithRunLevel(highest 
 }
 
 func installWindows(ctx context.Context, options Options) (Status, error) {
-	scmFallbackNote := ""
-	if !options.PreferTaskScheduler {
-		if scmStatus, ok, scmErr := tryInstallWindowsSCM(ctx, options); ok {
-			return scmStatus, nil
-		} else if errors.Is(scmErr, ErrSCMAccessDenied) {
-			scmFallbackNote = "Windows SCM requires Administrator privileges; fell back to Task Scheduler (schtasks)."
-		}
-	}
 	serveScript, marker, startupDir, startupScript, legacyStartupScript, taskLauncher := windowsPaths(options)
+	_ = os.Remove(filepath.Join(options.Home, "run", "windows-scm-"+sanitizeWindowsLabel(options.Label)+".json"))
 	if err := os.MkdirAll(filepath.Dir(serveScript), 0700); err != nil {
-		return Status{}, err
-	}
-	if err := os.MkdirAll(filepath.Dir(options.LogFile), 0700); err != nil {
 		return Status{}, err
 	}
 	if err := atomicWrite(serveScript, buildWindowsServeScript(options), 0600); err != nil {
@@ -1314,10 +1281,7 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 		// Older installs used a .cmd wrapper, which Explorer runs with a console.
 		_ = os.Remove(legacyStartupScript)
 		status, statusErr := statusWindows(options)
-		if scmFallbackNote != "" {
-			status.Strategy = "startup_folder_fallback"
-			status.Remediation = scmFallbackNote
-		}
+		status.Strategy = "startup_folder_fallback"
 		return status, statusErr
 	}
 	// schtasks defaults stop the task on battery and when the machine goes idle;
@@ -1336,16 +1300,16 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 		return Status{}, err
 	}
 	status, statusErr := statusWindows(options)
-	if scmFallbackNote != "" {
-		status.Strategy = "schtasks_fallback"
-		status.Remediation = scmFallbackNote
-	}
 	return status, statusErr
 }
 
 func uninstallWindows(ctx context.Context, options Options) error {
-	_, _ = tryUninstallWindowsSCM(ctx, options)
+	_ = os.Remove(filepath.Join(options.Home, "run", "windows-scm-"+sanitizeWindowsLabel(options.Label)+".json"))
 	serveScript, marker, _, startupScript, legacyStartupScript, taskLauncher := windowsPaths(options)
+	_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
+	if runtime.GOOS == "windows" {
+		stopWindowsManagedProcessTrees(ctx, options)
+	}
 	for _, file := range []string{serveScript, marker, startupScript, legacyStartupScript, taskLauncher} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1357,9 +1321,6 @@ func uninstallWindows(ctx context.Context, options Options) error {
 }
 
 func statusWindows(options Options) (Status, error) {
-	if scmStatus, ok, _ := tryQueryWindowsSCM(options); ok {
-		return scmStatus, nil
-	}
 	serveScript, marker, _, startupScript, _, _ := windowsPaths(options)
 	status := Status{Supported: true, Label: options.Label, Backend: "windows-schtasks"}
 	if _, err := os.Stat(marker); err == nil {
@@ -1396,6 +1357,7 @@ func uninstallSystemd(ctx context.Context, options Options) error {
 		return err
 	}
 	_, _ = run(ctx, "systemctl", "--user", "daemon-reload")
+	_, _ = run(ctx, "systemctl", "--user", "reset-failed", options.Label+".service")
 	return nil
 }
 

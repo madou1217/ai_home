@@ -29,20 +29,40 @@ func (r *EventRepository) projectionParent(ctx context.Context, sid string, seq 
 	if p.Previous == "" || p.Previous == p.Turn || held.ParentTurn == held.TurnID {
 		return stageControlMismatch()
 	}
-	return r.db.withRead(ctx, func(db *sql.DB) error {
-		var n int
-		err := db.QueryRowContext(ctx, `SELECT count(*), COALESCE(MAX(e.run_id), '') FROM chat_runtime_events a JOIN chat_runtime_events e ON a.session_id=e.session_id
-			WHERE e.session_id=? AND e.seq=? AND e.type='turn.completed' AND e.turn_id=? AND a.seq<e.seq
-			AND a.type IN ('session.runtime.bound','session.runtime.rebound')
-			AND json_extract(a.payload_json,'$.runtimeBinding.stageCanonicalTurnId')=e.turn_id
-			AND json_extract(a.payload_json,'$.runtimeBinding.nativeSessionId')=?
-			AND json_extract(a.payload_json,'$.runtimeBinding.stageNativeTurnId')=?`, sid, seq, held.ParentTurn, p.Thread, p.Previous).Scan(&n, previousRun)
+	return r.db.withRead(ctx, func(_ *sql.DB) error {
+		all, err := r.db.eventLog.readSession(sid, false)
 		if err != nil {
 			return err
 		}
-		if n != 1 || *previousRun == "" {
+		var end *EventEnvelope
+		for i := range all {
+			if all[i].Seq == seq && all[i].Type == "turn.completed" && all[i].TurnID == held.ParentTurn {
+				end = &all[i]
+				break
+			}
+		}
+		if end == nil || end.RunID == "" {
 			return stageControlMismatch()
 		}
+		n := 0
+		for _, a := range all {
+			if a.Seq >= end.Seq {
+				break
+			}
+			if a.Type != "session.runtime.bound" && a.Type != "session.runtime.rebound" {
+				continue
+			}
+			b, _ := a.Payload["runtimeBinding"].(map[string]any)
+			if b["stageCanonicalTurnId"] == end.TurnID &&
+				b["nativeSessionId"] == p.Thread &&
+				b["stageNativeTurnId"] == p.Previous {
+				n++
+			}
+		}
+		if n != 1 {
+			return stageControlMismatch()
+		}
+		*previousRun = end.RunID
 		return nil
 	})
 }

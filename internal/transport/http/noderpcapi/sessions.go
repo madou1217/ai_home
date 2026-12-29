@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 const canonicalSessionLimit = 500
@@ -374,7 +375,10 @@ func (handler *Handler) readCanonicalSessionAndItems(
 		}
 	}
 
-	timelineItems := readTimelineEventsFromSQLite(ctx, db, sessionRef, cappedLimit)
+	timelineItems := readTimelineEventsFromJSONL(handler.aiHomeDir, sessionRef, cappedLimit)
+	if len(timelineItems) == 0 {
+		timelineItems = readTimelineEventsFromSQLite(ctx, db, sessionRef, cappedLimit)
+	}
 	if len(timelineItems) > 0 {
 		return meta, timelineItems, true
 	}
@@ -382,6 +386,85 @@ func (handler *Handler) readCanonicalSessionAndItems(
 		return meta, fallback, true
 	}
 	return meta, []map[string]any{}, true
+}
+
+func readTimelineEventsFromJSONL(aiHomeDir, sessionRef string, cappedLimit int) []map[string]any {
+	events, err := chatruntime.ReadSessionEventsFromDir(aiHomeDir, sessionRef)
+	if err != nil || len(events) == 0 {
+		return nil
+	}
+	firstSeq := make(map[string]int64)
+	for _, ev := range events {
+		if ev.ItemID == "" || !strings.HasPrefix(ev.Type, "timeline.item.") {
+			continue
+		}
+		if prev, ok := firstSeq[ev.ItemID]; !ok || ev.Seq < prev {
+			firstSeq[ev.ItemID] = ev.Seq
+		}
+	}
+	if len(firstSeq) == 0 {
+		return nil
+	}
+	type keySeq struct {
+		id  string
+		seq int64
+	}
+	keys := make([]keySeq, 0, len(firstSeq))
+	for id, seq := range firstSeq {
+		keys = append(keys, keySeq{id: id, seq: seq})
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].seq != keys[j].seq {
+			return keys[i].seq > keys[j].seq
+		}
+		return keys[i].id < keys[j].id
+	})
+	if len(keys) > cappedLimit {
+		keys = keys[:cappedLimit]
+	}
+	selected := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		selected[k.id] = struct{}{}
+	}
+	order := make([]string, 0, len(keys))
+	itemsByID := make(map[string]map[string]any, len(keys))
+	for _, ev := range events {
+		if !strings.HasPrefix(ev.Type, "timeline.item.") {
+			continue
+		}
+		if _, ok := selected[ev.ItemID]; !ok {
+			continue
+		}
+		switch ev.Type {
+		case "timeline.item.delta":
+			id := stringFromAny(ev.Payload["itemId"])
+			chunk, _ := ev.Payload["chunk"].(string)
+			if cur, exists := itemsByID[id]; exists && cur != nil {
+				curContent, _ := cur["content"].(string)
+				cur["content"] = curContent + chunk
+			}
+		case "timeline.item.started", "timeline.item.updated", "timeline.item.completed":
+			rawItem, _ := ev.Payload["item"].(map[string]any)
+			if rawItem == nil {
+				continue
+			}
+			id := stringFromAny(rawItem["id"])
+			if id == "" {
+				continue
+			}
+			if _, exists := itemsByID[id]; !exists {
+				order = append(order, id)
+			}
+			itemsByID[id] = rawItem
+		}
+	}
+	out := make([]map[string]any, 0, len(order))
+	for _, id := range order {
+		if item := itemsByID[id]; item != nil {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func readTimelineEventsFromSQLite(ctx context.Context, db *sql.DB, sessionRef string, cappedLimit int) []map[string]any {

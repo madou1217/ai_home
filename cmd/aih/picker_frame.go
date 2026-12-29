@@ -294,6 +294,9 @@ func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
 		cols := len(items)
 		// colW = (bodyWidth - 列间 gutter) / cols，保证每行总宽恰好铺满 bodyWidth。
 		gutter := 2
+		if cols == 6 && g.bodyWidth >= 112 {
+			gutter = 3
+		}
 		colW := (g.bodyWidth - gutter*(cols-1)) / cols
 		if colW < 6 {
 			colW = 6
@@ -450,14 +453,17 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	visible := state.visibleRows()
 	p := geo.pal
 
-	lines := make([]string, 0, len(visible)+24)
+	lines := make([]string, 0, len(visible)+28)
 	selectedLine := 3
 	lines = append(lines, geo.topBorder())
 	lines = append(lines, geo.attentionLine(state))
 	lines = append(lines, geo.actionLine(state))
+	lines = append(lines, geo.wrap("", ""))
+	selectedLine = len(lines) - 1
 
 	if state.help {
 		lines = append(lines, geo.helpLines()...)
+		lines = append(lines, geo.wrap("", ""))
 		for _, line := range geo.actionBarLines(state) {
 			lines = append(lines, line)
 		}
@@ -474,6 +480,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		} else {
 			emptyText = "当前没有活跃的持久会话。"
 		}
+		lines = append(lines, geo.wrap("", ""))
 		lines = append(lines, geo.wrap("  "+p.dim(emptyText), ""))
 	} else {
 		// 内部 fieldset 框：外框内缩进 1 列留白，子框左右各 1px 对称边框，内部表头/行与列严格同宽对齐。
@@ -507,7 +514,10 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			}
 		}
 
-		for _, run := range runs {
+		for runIdx, run := range runs {
+			if runIdx > 0 {
+				lines = append(lines, geo.wrap("", ""))
+			}
 			meta := pickerBucketMetaForRank(run.rank, p)
 			boxCount := run.end - run.start
 			quietNote := ""
@@ -559,6 +569,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 
 	if state.detail {
 		if row := state.current(); row != nil {
+			lines = append(lines, geo.wrap("", ""))
 			lines = append(lines, geo.wrap(p.seg("详情", p.fgPrefix([3]int{110, 225, 255}, 51, 36), true), ""))
 			lines = append(lines, geo.wrap("  "+p.dim("最近动态"), ""))
 			for _, ev := range pickerDetailEvents(*row) {
@@ -585,8 +596,10 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		}
 	}
 	if state.toast != "" {
+		lines = append(lines, geo.wrap("", ""))
 		lines = append(lines, geo.wrap(p.seg("● "+state.toast, p.fgPrefix([3]int{120, 230, 220}, 81, 36), false), ""))
 	}
+	lines = append(lines, geo.wrap("", ""))
 	for _, line := range geo.actionBarLines(state) {
 		lines = append(lines, line)
 	}

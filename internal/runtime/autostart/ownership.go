@@ -77,11 +77,7 @@ func OwnedRegistration(ctx context.Context, o Options) (Registration, error) {
 	if runtime.GOOS == "windows" {
 		// The status UI permits a scheduler fallback on SCM access denial. A
 		// destructive uninstall must never interpret that fallback as absence.
-		_, exists, e := QueryWindowsSCMService(o)
 		blocked := errors.New("无法排除 Windows 受管服务，请先用原注册入口卸载并核实权限：" + o.Label)
-		if e != nil || exists {
-			return result, blocked
-		}
 		script, marker, _, startup, legacy, launcher := windowsPaths(o)
 		scm := filepath.Join(o.Home, "run", "windows-scm-"+sanitizeWindowsLabel(o.Label)+".json")
 		for _, p := range []string{scm, marker, script, startup, legacy, launcher} {
@@ -125,12 +121,7 @@ func OwnedRegistration(ctx context.Context, o Options) (Registration, error) {
 		} else if e == nil || !missingClipboardLaunchdJob(raw, e, o.Label) {
 			return result, conflict
 		}
-		args = plist.ProgramArguments
-		if len(args) > 3 && args[0] == stableApp(o) && args[1] == "--service" && args[2] == "--" {
-			args = args[3:]
-		} else if len(args) > 2 && args[0] == stableLauncher(o) && args[1] == "--" {
-			args = args[2:]
-		}
+		args = unwrapManagedServiceArgs(plist.ProgramArguments)
 	case "linux":
 		// AIH writes one quoted token per argument. Reject overrides and
 		// ambiguous syntax rather than interpreting arbitrary systemd commands.

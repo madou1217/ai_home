@@ -37,6 +37,7 @@ type managedSession struct {
 	closed   bool
 	// stripForeignReasoning：本会话上次由另一个账号服务，完整上下文里的加密推理需剥离。
 	stripForeignReasoning bool
+	turnReconnectUsed     bool
 	relayEffort           inference.ReasoningEffort
 	// clientReaderStarted 在首次进入 429 握手等待时惰性启动唯一客户端读泵，
 	// 以便在不取消 coder/websocket.Read 上下文的前提下即时感知客户端断开，同时
@@ -263,6 +264,30 @@ func (session *managedSession) Other(
 	return session.Client()
 }
 
+// tryClaimTurnReconnect atomically consumes the single write-timeout reconnect
+// allowance for the current turn.
+func (session *managedSession) tryClaimTurnReconnect() bool {
+	if session == nil {
+		return false
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.turnReconnectUsed {
+		return false
+	}
+	session.turnReconnectUsed = true
+	return true
+}
+
+func (session *managedSession) resetTurnReconnect() {
+	if session == nil {
+		return
+	}
+	session.mu.Lock()
+	session.turnReconnectUsed = false
+	session.mu.Unlock()
+}
+
 // Cancel 解除两个泵的阻塞读取。
 func (session *managedSession) Cancel() {
 	if session != nil && session.cancel != nil {
@@ -329,8 +354,9 @@ type pumpResult struct {
 	// modelSwitch is set when a completed serial turn starts with another
 	// model. The client socket stays open; the handler replaces the upstream
 	// model-bound connection and replays this full frame.
-	modelSwitch []byte
-	model       string
+	modelSwitch    []byte
+	reconnectFrame []byte
+	model          string
 }
 
 // pumpClientToUpstream validates serial model binding, then applies the same
@@ -455,21 +481,32 @@ func (handler *Handler) pumpClientToUpstream(
 			return
 		}
 		turn.set(lease)
-		evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
-		evidence.ObserveRequest(payload)
-		evidence.Flush(session.Context())
+		rawPayload := append([]byte(nil), payload...)
+		outbound := payload
 		if session.stripForeignReasoning {
-			payload = stripForeignReasoning(payload)
+			outbound = stripForeignReasoning(outbound)
 		}
 		if err := writeMessage(
 			session.Context(),
 			upstream,
 			messageType,
-			handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String(), observer.route.AccountRef().String()),
+			handler.prepareBoundClientFrame(outbound, observer.model, observer.route.ModelID().String(), observer.route.AccountRef().String()),
 		); err != nil {
+			if session.Context().Err() == nil && !observer.Committed() && session.tryClaimTurnReconnect() {
+				observer.cancelUnwritten()
+				results <- pumpResult{
+					source:         pumpSourceClient,
+					reconnectFrame: rawPayload,
+					model:          observer.model,
+				}
+				return
+			}
 			results <- resultFromRead(pumpSourceUpstream, err, true)
 			return
 		}
+		evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
+		evidence.ObserveRequest(payload)
+		evidence.Flush(session.Context())
 	}
 }
 
@@ -576,6 +613,7 @@ func pumpUpstreamToClient(
 		delivery.Finish(0, "websocket", "")
 		if ended && !terminal {
 			observer.markDelivered()
+			session.resetTurnReconnect()
 		}
 		if terminal {
 			// 官方 Codex 客户端在失败或 incomplete 终态后丢弃当前

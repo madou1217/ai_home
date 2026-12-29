@@ -16,6 +16,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
+	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 const (
@@ -420,6 +421,7 @@ func (handler *Handler) deleteCanonicalSession(ctx context.Context, sessionID st
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	_ = chatruntime.RemoveSessionEventLog(handler.aiHomeDir, sessionID)
 
 	if hasAttachments {
 		// A failed attempt leaves a durable ticket for canonical maintenance.

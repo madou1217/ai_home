@@ -180,6 +180,10 @@ type routeExecution struct {
 	// admissionRejection 保留最后一次真实准入拒绝，供整轮汇合时给出精确原因与
 	// Retry-After，而不是被压平成配置里的默认退避秒数。
 	admissionRejection *admission.Rejection
+	egressUnavailable  bool
+	egressProvider     string
+	egressAccountRef   string
+	egressModel        string
 }
 
 // requestPoolRetryPermit 把账号池第二轮限制在一次外部 Execute 调用内。
@@ -321,6 +325,7 @@ func (coordinator *Coordinator) Execute(
 	}
 	plan, err := coordinator.routes.Resolve(ctx, request)
 	if err != nil {
+		gatewaytraffic.From(ctx).Failed(coordinatorErrorCode(err, ctx.Err()))
 		emitRequestFailure(ctx, RequestFailure{
 			Surface: "canonical:" + string(request.ClientProtocol()),
 			Model:   request.Model(),
@@ -332,11 +337,7 @@ func (coordinator *Coordinator) Execute(
 		return ErrInvalidRoutePlan
 	}
 	if err := coordinator.executePlan(ctx, request, plan, emit); err != nil {
-		code := "inference_failed"
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "deadline_exceeded"
-		}
-		gatewaytraffic.From(ctx).Failed(code)
+		gatewaytraffic.From(ctx).Failed(coordinatorErrorCode(err, ctx.Err()))
 		// 客户端主动断开（Canceled）不是网关失败：不写失败事件，避免刷屏；
 		// 服务端截止时间（DeadlineExceeded）仍然保留，属于可追查异常。
 		if !errors.Is(err, context.Canceled) {
@@ -349,6 +350,31 @@ func (coordinator *Coordinator) Execute(
 		return err
 	}
 	return nil
+}
+
+func coordinatorErrorCode(err error, ctxErr error) string {
+	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(ctxErr, context.Canceled):
+		return "client_canceled"
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctxErr, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, ErrAccountEgressUnavailable):
+		return "account_egress_unavailable"
+	case errors.Is(err, ErrNoRoutableAccount):
+		return "no_available_account"
+	case errors.Is(err, ErrRequestNotRepresentable):
+		return "unsupported_parameter"
+	case errors.Is(err, ErrUnsupportedRouteCapabilities):
+		return "unsupported_capabilities"
+	case errors.Is(err, ErrEffortBindingNoRoute):
+		return "effort_binding_no_route"
+	case errors.Is(err, ErrRouteNotFound):
+		return "model_not_found"
+	}
+	if _, ok := admission.AsRejection(err); ok {
+		return admission.CodeAccountTemporarilyUnavailable
+	}
+	return "inference_failed"
 }
 
 // executePlan 顺序尝试支持请求能力的候选，并保留最后一个安全失败。
@@ -370,6 +396,8 @@ func (coordinator *Coordinator) executePlan(
 	var pendingFailure *attemptStream
 	var concurrencyExhausted bool
 	var admissionRejection *admission.Rejection
+	var egressUnavailable bool
+	var egressProvider, egressAccountRef, egressModel string
 	accountFailures := newRequestAccountFailureRecorder(
 		coordinator.attempts,
 	)
@@ -434,6 +462,12 @@ func (coordinator *Coordinator) executePlan(
 			}
 			if execution.admissionRejection != nil {
 				admissionRejection = execution.admissionRejection
+			}
+			if execution.egressUnavailable {
+				egressUnavailable = true
+				egressProvider = execution.egressProvider
+				egressAccountRef = execution.egressAccountRef
+				egressModel = execution.egressModel
 			}
 			if errors.Is(err, ErrRequestNotRepresentable) {
 				// 预检失败是候选级的客户端错误：不记账号失败，继续试其它协议候选。
@@ -510,6 +544,12 @@ func (coordinator *Coordinator) executePlan(
 			return admissionRejection
 		}
 		return admission.NewTransientError(admission.ReasonAccountSaturated, admissionRetryAfter())
+	}
+	if egressUnavailable && pendingFailure == nil {
+		if egressProvider != "" || egressAccountRef != "" {
+			gatewaytraffic.From(ctx).Routed(egressProvider, egressAccountRef, egressModel)
+		}
+		return ErrAccountEgressUnavailable
 	}
 	return finishExhaustedPlan(pendingFailure)
 }
@@ -806,6 +846,8 @@ func (coordinator *Coordinator) executeRouteRound(
 	// admissionSaturated 记录本次扫描是否至少有一次候选仅因并发上限被挡下。
 	admissionSaturated := false
 	var admissionRejection *admission.Rejection
+	egressUnavailable := false
+	var egressProvider, egressAccountRef, egressModel string
 	attempted := 0
 	session, err := coordinator.beginRouteSession(ctx, request, route, upstream)
 	if err != nil {
@@ -837,6 +879,10 @@ func (coordinator *Coordinator) executeRouteRound(
 					sawRawHTTP429:        sawRawHTTP429,
 					concurrencyExhausted: errors.Is(err, accountrouting.ErrConcurrencyExhausted) || admissionSaturated,
 					admissionRejection:   admissionRejection,
+					egressUnavailable:    egressUnavailable,
+					egressProvider:       egressProvider,
+					egressAccountRef:     egressAccountRef,
+					egressModel:          egressModel,
 				}, nil
 			}
 			// 征召中断发生在任何写出之前，已记录的真实上游失败仍然可交付。
@@ -881,6 +927,27 @@ func (coordinator *Coordinator) executeRouteRound(
 			emit,
 			accountFailures,
 		)
+		if errors.Is(err, ErrAccountEgressUnavailable) {
+			egressUnavailable = true
+			egressProvider = string(invocation.Route().ProviderID())
+			egressAccountRef = invocation.Account().Ref().String()
+			egressModel = invocation.Route().EffectiveModel()
+			if recruited.SourceExhausted() {
+				return routeExecution{
+					pendingFailure:       pendingFailure,
+					poolExhausted:        true,
+					onlyDeferred:         attempted > 0 && onlyDeferred,
+					sawRawHTTP429:        sawRawHTTP429,
+					concurrencyExhausted: admissionSaturated,
+					admissionRejection:   admissionRejection,
+					egressUnavailable:    true,
+					egressProvider:       egressProvider,
+					egressAccountRef:     egressAccountRef,
+					egressModel:          egressModel,
+				}, nil
+			}
+			continue
+		}
 		if errors.Is(err, errAdmittedAccountUnavailable) {
 			// Admission is local, not an upstream attempt or account failure.
 			continue
@@ -902,6 +969,10 @@ func (coordinator *Coordinator) executeRouteRound(
 						sawRawHTTP429:        sawRawHTTP429,
 						concurrencyExhausted: true,
 						admissionRejection:   rejection,
+						egressUnavailable:    egressUnavailable,
+						egressProvider:       egressProvider,
+						egressAccountRef:     egressAccountRef,
+						egressModel:          egressModel,
 					}, nil
 				}
 				continue
@@ -913,6 +984,10 @@ func (coordinator *Coordinator) executeRouteRound(
 				sawRawHTTP429:        sawRawHTTP429,
 				concurrencyExhausted: true,
 				admissionRejection:   rejection,
+				egressUnavailable:    egressUnavailable,
+				egressProvider:       egressProvider,
+				egressAccountRef:     egressAccountRef,
+				egressModel:          egressModel,
 			}, nil
 		}
 		attempted++
@@ -958,18 +1033,26 @@ func (coordinator *Coordinator) executeRouteRound(
 		}
 		if session.SourceExhausted() {
 			return routeExecution{
-				pendingFailure: pendingFailure,
-				poolExhausted:  true,
-				onlyDeferred:   onlyDeferred,
-				sawRawHTTP429:  sawRawHTTP429,
+				pendingFailure:    pendingFailure,
+				poolExhausted:     true,
+				onlyDeferred:      onlyDeferred,
+				sawRawHTTP429:     sawRawHTTP429,
+				egressUnavailable: egressUnavailable,
+				egressProvider:    egressProvider,
+				egressAccountRef:  egressAccountRef,
+				egressModel:       egressModel,
 			}, nil
 		}
 	}
 	return routeExecution{
-		pendingFailure: pendingFailure,
-		poolExhausted:  false,
-		onlyDeferred:   attempted > 0 && onlyDeferred,
-		sawRawHTTP429:  sawRawHTTP429,
+		pendingFailure:    pendingFailure,
+		poolExhausted:     false,
+		onlyDeferred:      attempted > 0 && onlyDeferred,
+		sawRawHTTP429:     sawRawHTTP429,
+		egressUnavailable: egressUnavailable,
+		egressProvider:    egressProvider,
+		egressAccountRef:  egressAccountRef,
+		egressModel:       egressModel,
 	}, nil
 }
 
@@ -1116,6 +1199,12 @@ func (coordinator *Coordinator) executeAttempt(
 			return attemptOutcome{}, ErrAccountEgressUnavailable
 		}
 		ctx = WithAccountProxyURL(ctx, proxyURL)
+		ctx = WithAccountProxyMeta(
+			ctx,
+			invocation.Route().ProviderID(),
+			invocation.Account().Ref().String(),
+			invocation.Route().EffectiveModel(),
+		)
 	}
 	stream := newAttemptStream(emit, coordinator.clock)
 	observeAccount(ctx, invocation.Account().Ref(), invocation.Account().ProviderID())

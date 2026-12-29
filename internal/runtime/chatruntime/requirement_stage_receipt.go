@@ -67,7 +67,7 @@ func (r *EventRepository) StageTerminal(ctx context.Context, s *Session, cmd *Co
 	if receipt.StageOutcomeUnknown(s) {
 		return receipt, nil
 	}
-	err = r.db.withRead(ctx, func(db *sql.DB) error { return receipt.readItems(ctx, db, cmd) })
+	err = r.db.withRead(ctx, func(_ *sql.DB) error { return receipt.readItems(r.db.eventLog, cmd) })
 	if err != nil {
 		return StageReceipt{}, err
 	}
@@ -82,42 +82,33 @@ func StageDerivedReport(payload, detail map[string]any) bool {
 
 // Stream only submission metadata, final reports and child identities. No
 // tool output, command or delta body is needed to prove ended activity.
-func (receipt *StageReceipt) readItems(ctx context.Context, db queryRunner, cmd *Command) error {
-	rows, err := db.QueryContext(ctx, `
-    SELECT seq, type, item_id, turn_id, run_id, json_extract(source_json, '$.provider'),
-      json_extract(payload_json, '$.submissionCommandId'),
-      json_extract(payload_json, '$.item.id'), json_extract(payload_json, '$.item.turnId'),
-      json_extract(payload_json, '$.item.kind'), json_extract(payload_json, '$.item.status'),
-      CASE WHEN json_extract(payload_json, '$.item.kind') = 'subagent'
-        OR (type!='timeline.item.updated' AND json_extract(payload_json, '$.item.kind') IN ('message','plan'))
-        THEN payload_json END
-    FROM chat_runtime_events WHERE session_id=? AND seq>? AND seq<? AND (
-      type IN ('turn.queued','turn.started','turn.completed','turn.interrupted','turn.failed','run.lost')
-      OR (turn_id=? AND run_id=? AND type IN ('timeline.item.started','timeline.item.updated','timeline.item.completed'))
-    ) ORDER BY seq`,
-		receipt.SessionID, cmd.AcceptedSeq, receipt.Seq, receipt.TurnID, receipt.RunID)
+func (receipt *StageReceipt) readItems(el *EventLog, cmd *Command) error {
+	all, err := el.readSession(receipt.SessionID, false)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	queued, started := false, false
 	pending := map[string]string{}
 	// Match the timeline's creation order, not the order in which open
 	// messages happened to be closed during settlement.
 	reports := map[string]int{}
-	for rows.Next() {
-		var seq int64
-		var event, eventTurn, run, provider string
-		var id, submit, innerID, turn, kind, status, payload sql.NullString
-		if err := rows.Scan(&seq, &event, &id, &eventTurn, &run, &provider, &submit, &innerID, &turn, &kind, &status, &payload); err != nil {
-			return err
+	for _, ev := range all {
+		if ev.Seq <= cmd.AcceptedSeq || ev.Seq >= receipt.Seq {
+			continue
 		}
-		if eventTurn != receipt.TurnID || run != receipt.RunID || provider != receipt.Source.Provider {
+		isBoundary := ev.Type == "turn.queued" || ev.Type == "turn.started" || ev.Type == "turn.completed" ||
+			ev.Type == "turn.interrupted" || ev.Type == "turn.failed" || ev.Type == "run.lost"
+		isItem := ev.TurnID == receipt.TurnID && ev.RunID == receipt.RunID &&
+			(ev.Type == "timeline.item.started" || ev.Type == "timeline.item.updated" || ev.Type == "timeline.item.completed")
+		if !isBoundary && !isItem {
+			continue
+		}
+		if ev.TurnID != receipt.TurnID || ev.RunID != receipt.RunID || ev.Source.Provider != receipt.Source.Provider {
 			return stageControlMismatch()
 		}
-		switch event {
+		switch ev.Type {
 		case "turn.queued":
-			if queued || submit.String != cmd.CommandID {
+			if queued || asString(ev.Payload["submissionCommandId"]) != cmd.CommandID {
 				return stageControlMismatch()
 			}
 			queued = true
@@ -131,10 +122,15 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db queryRunner, cmd 
 		case "turn.completed", "turn.failed", "turn.interrupted", "run.lost":
 			return stageControlMismatch()
 		}
-		if !queued || id.String == "" || id.String != innerID.String || turn.String != receipt.TurnID {
+		raw, _ := ev.Payload["item"].(map[string]any)
+		innerID := asString(raw["id"])
+		turn := asString(raw["turnId"])
+		kind := asString(raw["kind"])
+		status := asString(raw["status"])
+		if !queued || ev.ItemID == "" || ev.ItemID != innerID || turn != receipt.TurnID {
 			return stageControlMismatch()
 		}
-		item := TimelineItem{ID: id.String, TurnID: turn.String, Kind: kind.String, Status: status.String}
+		item := TimelineItem{ID: ev.ItemID, TurnID: turn, Kind: kind, Status: status}
 		// Only requested for a sealed historical projection failure. A start,
 		// update or uncertain completion is present, not an entirely lost item.
 		if ids := receipt.tools.Original.ShellIDs; ids != nil && item.Kind == "shell" {
@@ -145,38 +141,34 @@ func (receipt *StageReceipt) readItems(ctx context.Context, db queryRunner, cmd 
 			if prior := pending[item.ID]; prior != "" && prior != item.Kind {
 				return stageControlMismatch()
 			}
-			if event != "timeline.item.completed" {
+			if ev.Type != "timeline.item.completed" {
 				pending[item.ID] = item.Kind
 			} else {
 				delete(pending, item.ID)
 				if !knownToolStatus(item.Status) {
 					receipt.tools.UnknownCount++
 					if receipt.tools.FirstUnknownSeq == 0 {
-						receipt.tools.FirstUnknownSeq = seq
+						receipt.tools.FirstUnknownSeq = ev.Seq
 					}
 				}
 			}
 		}
-		if payload.Valid {
-			body := parseJSONObject(payload.String)
-			raw, _ := body["item"].(map[string]any)
+		includePayload := kind == "subagent" || (ev.Type != "timeline.item.updated" && (kind == "message" || kind == "plan"))
+		if includePayload {
 			item, err = itemFromMap(raw)
 			if err != nil {
 				return err
 			}
 			if item.Kind != "subagent" {
-				if err := receipt.recordReport(reports, event, item, StageDerivedReport(body, item.Detail)); err != nil {
+				if err := receipt.recordReport(reports, ev.Type, item, StageDerivedReport(ev.Payload, item.Detail)); err != nil {
 					return err
 				}
 				continue
 			}
-		} else if !exec || event != "timeline.item.completed" {
+		} else if !exec || ev.Type != "timeline.item.completed" {
 			continue
 		}
 		receipt.Items = append(receipt.Items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if !queued || !started && receipt.Type == "turn.completed" {
 		return stageControlMismatch()

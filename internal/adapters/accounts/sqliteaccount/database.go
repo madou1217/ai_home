@@ -124,6 +124,11 @@ func Open(ctx context.Context, options OpenOptions) (*Store, error) {
 			_ = db.Close()
 			return nil, err
 		}
+	} else {
+		// Short-lived CLI processes (including resident __tmux-pane wrappers)
+		// should release idle aih.db/WAL/SHM handles instead of pinning checkpoints.
+		store.db.SetMaxIdleConns(1)
+		store.db.SetConnMaxIdleTime(30 * time.Second)
 	}
 	return store, nil
 }

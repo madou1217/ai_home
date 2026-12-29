@@ -15,6 +15,7 @@
   padding: 7px 10px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .ssh-config-toolbar-info {
@@ -66,6 +67,7 @@
   border: 1px solid var(--color-danger);
   color: var(--color-danger);
   font-size: var(--hos-text-micro);
+  border-radius: var(--radius-control, 10px);
 }
 
 .ssh-config-retry {
@@ -80,7 +82,7 @@
 
 /* 紧凑卡片：一行身份 + 一行元数据，动作收在右侧 */
 .ssh-config-card-list {
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .ssh-config-card.ant-card {
@@ -89,6 +91,7 @@
   min-width: 0;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .ssh-config-card.ant-card > .ant-card-body {
@@ -176,6 +179,7 @@
   font-size: 10px;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  border-radius: 999px;
 }
 
 .ssh-config-mode-pill--jump {
@@ -242,6 +246,7 @@
   border: 1px solid color-mix(in srgb, var(--color-accent) 18%, var(--color-border));
   background: color-mix(in srgb, var(--color-accent) 4%, var(--color-surface-sunken));
   transition: border-color 0.18s ease, background-color 0.18s ease;
+  border-radius: 999px;
 }
 
 .ssh-config-card.ant-card:hover .ssh-config-meta-chip--chain {
@@ -254,6 +259,7 @@
   border: 1px dashed var(--color-border);
   cursor: default;
   transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+  border-radius: 999px;
 }
 
 .ssh-config-meta-chip--clickable:hover {
@@ -428,6 +434,7 @@
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
   overflow-wrap: anywhere;
+  border-radius: var(--radius-control, 10px);
 }
 
 @media (prefers-reduced-motion: reduce) {

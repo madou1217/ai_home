@@ -14,7 +14,7 @@ import (
 
 // shutdownHardCeiling 从优雅关闭开始（首次退出信号或管理端 cancel）算起的绝对退出上限。
 // 必须小于 launchd plist 的 ExitTimeOut(45s) 与新实例 AcquireAccountWriterLease 的等待上限(45s)，
-// 确保旧进程在 launchd 强杀 aih-launch 包装器之前自行退出，新实例随即拿到 writer 租约。
+// 确保旧进程在 launchd 强杀 AI Home.app 服务包装器之前自行退出，新实例随即拿到 writer 租约。
 const shutdownHardCeiling = 42 * time.Second
 
 // writerLeaseCloseWindow 是显式关闭 writer 租约（等待 l.mu / 活跃 Guard.Do）的时间上限。

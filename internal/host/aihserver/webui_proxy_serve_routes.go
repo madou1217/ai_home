@@ -29,5 +29,9 @@ func buildWebUIProxyServeRoutes(dependencies webuiRouteDependencies) ([]webuiRou
 		{Pattern: "GET " + webuiproxyserveapi.ServicePath, Handler: handler},
 		{Pattern: "POST " + webuiproxyserveapi.ServiceInstallPath, Handler: handler},
 		{Pattern: "POST " + webuiproxyserveapi.ServiceUninstallPath, Handler: handler},
+		{Pattern: "POST " + webuiproxyserveapi.ServiceControlPath, Handler: handler},
+		{Pattern: "GET " + webuiproxyserveapi.ServiceUnitPath, Handler: handler},
+		{Pattern: "GET " + webuiproxyserveapi.ServiceUnitDefaultPath, Handler: handler},
+		{Pattern: "POST " + webuiproxyserveapi.ServiceUnitSavePath, Handler: handler},
 	}, nil
 }

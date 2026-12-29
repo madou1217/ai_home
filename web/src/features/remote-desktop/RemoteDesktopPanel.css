@@ -29,6 +29,7 @@
   max-width: 100%;
   overflow: hidden;
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .remote-desktop-panel .ant-card-body {
@@ -50,7 +51,7 @@
   display: grid;
   grid-template-columns: minmax(220px, 1.25fr) minmax(220px, 1fr);
   align-items: start;
-  gap: 12px 14px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   flex: 1 1 520px;
   min-width: 0;
 }
@@ -85,7 +86,7 @@
 .remote-desktop-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 @media (max-width: 1199.98px) {
@@ -96,7 +97,7 @@
 
 @media (max-width: 767.98px) {
   .remote-desktop-metrics {
-    gap: var(--space-3);
+    gap: var(--space-6);
   }
 
   .remote-desktop-metric {

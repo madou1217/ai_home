@@ -129,7 +129,8 @@ func (m *Manager) TaskNodeBlocked(policy NodePolicy, node ProxyNode) bool {
 		ledger := m.health
 		ledger.mu.Lock()
 		if stats := ledger.byIdentity[entry.NodeID]; stats != nil && stats.Endpoint == entry.Identity {
-			if stats.CooldownKind != legacyIPBlockedKind && stats.CooldownUntil > ledger.now() {
+			now := ledger.now()
+			if (stats.CooldownKind != legacyIPBlockedKind && stats.CooldownUntil > now) || stats.TaskCooldownUntil > now {
 				ledger.mu.Unlock()
 				return true
 			}

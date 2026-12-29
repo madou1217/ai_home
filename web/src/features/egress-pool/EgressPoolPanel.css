@@ -32,7 +32,7 @@
 .egress-pool-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: var(--space-4);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: start;
 }
 
@@ -440,6 +440,7 @@
   padding: 12px 14px;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+  border-radius: var(--radius-control, 10px);
 }
 
 .egress-policy-head {
@@ -456,7 +457,7 @@
 .egress-policy-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .egress-policy-item {

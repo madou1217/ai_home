@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Card, Input, InputNumber, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
+import { Card, Input, InputNumber, Popconfirm, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
   CheckCircleOutlined,
   CloudServerOutlined,
+  ControlOutlined,
   DeploymentUnitOutlined,
   DisconnectOutlined,
   PlayCircleOutlined,
@@ -21,12 +22,13 @@ import {
   type ProxyServeFabricPath,
   type ProxyServeFabricPeer,
   type ProxyServeService,
+  type ProxyServiceControlAction,
+  type ProxyServiceUnitView,
   type ProxyServeSSHConnection,
   type ProxyServeView
 } from './proxy-serve-api';
 import './ProxyServePanel.css';
 
-const POLL_INTERVAL_MS = 5000;
 
 type ProxyTransport = 'server' | 'ssh-peer' | 'fabric';
 
@@ -45,6 +47,32 @@ function formatStartedAt(value?: number) {
     minute: '2-digit',
     second: '2-digit'
   });
+}
+
+function platformLabel(platform?: string) {
+  switch (platform) {
+    case 'darwin': return 'macOS';
+    case 'linux': return 'Linux';
+    case 'windows': return 'Windows';
+    default: return '当前系统';
+  }
+}
+
+function backendLabel(service?: ProxyServeService | null) {
+  switch (service?.backend) {
+    case 'launchd': return 'launchd（plist）';
+    case 'systemd-user': return 'systemd --user（.service）';
+    case 'windows-schtasks': return 'Windows 计划任务';
+    case 'windows-startup-folder': return 'Windows 启动项';
+    default: return service?.backend || '系统服务';
+  }
+}
+
+function unitEditorTitle(unit?: ProxyServiceUnitView | null) {
+  if (unit?.platform === 'darwin') return 'macOS launchd plist（XML）';
+  if (unit?.platform === 'linux') return 'Linux systemd user unit（INI）';
+  if (unit?.platform === 'windows') return 'Windows 服务启动脚本（计划任务 / 服务调用）';
+  return '服务单元文件';
 }
 
 /**
@@ -86,8 +114,14 @@ function ProxyServeWorkspace() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [service, setService] = useState<ProxyServeService | null>(null);
-  const [serviceDraft, setServiceDraft] = useState<{ selector: string; socks5: boolean }>();
+  const [serviceDraft, setServiceDraft] = useState<{ selector: string; socks5: boolean; httpPort: number; socksPort: number }>();
   const [serviceError, setServiceError] = useState('');
+  const [unitOpen, setUnitOpen] = useState(false);
+  const [unitView, setUnitView] = useState<ProxyServiceUnitView | null>(null);
+  const [unitDraft, setUnitDraft] = useState('');
+  const [unitDirty, setUnitDirty] = useState(false);
+  const [unitBusy, setUnitBusy] = useState('');
+  const [unitError, setUnitError] = useState('');
   const [sshError, setSSHError] = useState('');
 
   const session = view?.session;
@@ -104,7 +138,8 @@ function ProxyServeWorkspace() {
   // A saved login task is independent of the one-shot entry. Never overwrite
   // its pinned node or SOCKS setting when editing the temporary listener.
   const serviceOptions = serviceDraft || (service?.installed
-    ? { selector: service.selector || '', socks5: !service.noSocks } : { selector, socks5 });
+    ? { selector: service.selector || '', socks5: !service.noSocks, httpPort: service.httpPort || 6152, socksPort: service.socksPort || 6153 }
+    : { selector, socks5, httpPort: 6152, socksPort: 6153 });
   const serviceProblem = serviceOptions.selector ? candidates.issue(serviceOptions.selector) : '请选择常驻出口';
   const startProblem = remoteMode ? (!remoteSelector.trim() ? '请输入远端选择器' : '') : localProblem;
   const portConflict = socks5 && (httpPort || 6152) === (socksPort || 6153);
@@ -177,20 +212,20 @@ function ProxyServeWorkspace() {
     void load();
   }, [load]);
 
-  // 子进程可能自行退出（租约续期失败/出口不可用）；页面可见时轻量轮询状态。
+  // 遵循 WebUI 无轮询约定：只在页面重新可见或窗口聚焦时同步状态。
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !busy && !loading) void refreshView();
-    }, POLL_INTERVAL_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && !busy && !loading) void refreshView();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || busy || loading) return;
+      void refreshView();
+      void proxyServeAPI.serviceStatus(target).then(setService).catch(() => {});
     };
-    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
     };
-  }, [busy, loading, refreshView]);
+  }, [busy, loading, refreshView, target]);
 
   // 已保存的 SSH 连接被删除时清空对等选择，避免提交已知无效连接。
   useEffect(() => {
@@ -261,7 +296,7 @@ function ProxyServeWorkspace() {
   };
 
   const start = async () => {
-    if (!isCurrent() || startProblem || portConflict || busy || loading || running || service?.loaded) return;
+    if (!isCurrent() || startProblem || portConflict || busy || loading || running || service?.running) return;
     if (peerMode && !peer) {
       message.warning('请选择 SSH 对等节点');
       return;
@@ -345,7 +380,7 @@ function ProxyServeWorkspace() {
   };
 
   const installService = async () => {
-    if (!isCurrent() || serviceProblem || !service || running || busy || loading) return;
+    if (!isCurrent() || serviceProblem || running || busy || loading) return;
     if (remoteMode) {
       message.warning('常驻服务只支持本机 Server 来源');
       return;
@@ -353,7 +388,12 @@ function ProxyServeWorkspace() {
     setBusy('service-install');
     setServiceError('');
     try {
-      const next = await proxyServeAPI.installService({ selector: serviceOptions.selector, noSocks: !serviceOptions.socks5 }, target);
+      const next = await proxyServeAPI.installService({
+        selector: serviceOptions.selector,
+        noSocks: !serviceOptions.socks5,
+        httpPort: serviceOptions.httpPort,
+        socksPort: serviceOptions.socks5 ? serviceOptions.socksPort : 0
+      }, target);
       if (!isCurrent()) return;
       setService(next);
       setServiceDraft(undefined);
@@ -385,6 +425,72 @@ function ProxyServeWorkspace() {
       message.error(text);
     } finally {
       setBusy('');
+    }
+  };
+
+  const controlService = async (action: ProxyServiceControlAction) => {
+    if (!isCurrent() || busy) return;
+    setBusy('service-ctl-' + action);
+    setServiceError('');
+    try {
+      const next = await proxyServeAPI.controlService(action, target);
+      if (!isCurrent()) return;
+      setService(next);
+      if (action === 'start') message.success('常驻服务已启动');
+      else if (action === 'stop') message.success('常驻服务已停止（服务与配置已保留）');
+      else if (action === 'restart') message.success('常驻服务已重启');
+      else if (action === 'enable') message.success('已开启登录自启');
+      else message.success('已关闭登录自启（不会中断正在运行的进程）');
+    } catch (controlError) {
+      if (!isCurrent()) return;
+      const text = describeProxyServeError(controlError);
+      setServiceError(text);
+      message.error(text);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const openUnitEditor = async (useDefault?: boolean) => {
+    if (unitBusy) return;
+    setUnitOpen(true);
+    setUnitBusy(useDefault ? 'default' : 'load');
+    setUnitError('');
+    try {
+      const next = useDefault ? await proxyServeAPI.serviceUnitDefault(target) : await proxyServeAPI.serviceUnit(target);
+      if (!isCurrent()) return;
+      setUnitView(next);
+      setUnitDraft(next.content || '');
+      setUnitDirty(false);
+      if (useDefault) {
+        message.info('已载入默认模板到编辑器，点击「保存并应用」后才会写入生效');
+      }
+    } catch (loadErr) {
+      if (!isCurrent()) return;
+      setUnitError(describeProxyServeError(loadErr));
+    } finally {
+      setUnitBusy('');
+    }
+  };
+
+  const saveUnit = async (apply: boolean) => {
+    if (unitBusy) return;
+    setUnitBusy('save');
+    setUnitError('');
+    try {
+      const nextService = await proxyServeAPI.saveServiceUnit(unitDraft, apply, target);
+      if (!isCurrent()) return;
+      setService(nextService);
+      setServiceDraft(undefined);
+      const latest = await proxyServeAPI.serviceUnit(target).catch(() => null);
+      if (latest && isCurrent()) setUnitView(latest);
+      setUnitDirty(false);
+      message.success(apply ? '服务单元已保存并按当前运行状态应用' : '服务单元已保存到文件（未重载运行状态）');
+    } catch (saveErr) {
+      if (!isCurrent()) return;
+      setUnitError(describeProxyServeError(saveErr));
+    } finally {
+      setUnitBusy('');
     }
   };
 
@@ -440,7 +546,7 @@ function ProxyServeWorkspace() {
       ) : null}
       {!running && startProblem ? <InlineNote tone="warning">{startProblem}。未更改原选择。</InlineNote> : null}
       {running && activeProblem ? <InlineNote tone="warning">入口仍在监听。{activeProblem}。</InlineNote> : null}
-      {!running && service?.loaded ? <InlineNote tone="warning">常驻服务已加载，请先移除常驻服务再启动临时入口。</InlineNote> : null}
+      {!running && service?.running ? <InlineNote tone="warning">常驻服务正在运行，请先停止常驻服务再启动临时入口。</InlineNote> : null}
       {session?.error === 'proxy_control_unavailable' && running ? <InlineNote tone="warning">常驻控制通道不可用，看台可能显示另一个入口。</InlineNote> : null}
       {sshError && peerMode ? <InlineNote tone="warning">SSH 连接读取失败：{sshError}</InlineNote> : null}
       {fabricError && fabricMode ? <InlineNote tone="warning">Fabric 拓扑读取失败：{fabricError}</InlineNote> : null}
@@ -777,41 +883,90 @@ function ProxyServeWorkspace() {
           </Space>
         }
         extra={
-          <Tag bordered={false} color={service?.installed ? (service.loaded ? 'success' : 'warning') : 'default'}>
-            {service?.installed ? (service.loaded ? '已加载' : '已安装未加载') : '未安装'}
-          </Tag>
+          <Space size={8} wrap>
+            {service?.installed ? (
+              <Tag bordered={false}>{platformLabel(service.platform)} · {backendLabel(service)}</Tag>
+            ) : null}
+            <Tag bordered={false} color={service?.running ? 'success' : service?.installed ? 'default' : 'default'}>
+              {service?.running ? '运行中' : service?.installed ? '已停止' : '未安装'}
+            </Tag>
+          </Space>
         }
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            安装为 launchd / systemd --user / Windows 登录任务，登录后自动运行
-            <code> aih proxy serve</code>；不会修改系统代理或创建 TUN。
+            按当前系统自动适配服务管理器：macOS 管理 launchd plist，Linux 管理 systemd --user unit，Windows 管理计划任务 / 服务启动脚本。
+            启停与自启开关均保留服务与配置，不会修改系统代理或创建 TUN。
           </Typography.Text>
           {remoteMode ? (
             <InlineNote tone="info">
-              常驻服务只使用本机 Server 来源；SSH / Fabric 对等入口需要手动启动，不写入登录任务。
+              常驻服务只使用本机 Server 来源；SSH / Fabric 对等入口需要手动启动，不写入系统服务单元。
             </InlineNote>
           ) : null}
           {serviceError ? <InlineNote tone="error">常驻服务状态读取或操作失败：{serviceError}</InlineNote> : null}
           {service?.installed ? (
             <div className="proxy-serve-meta">
-              <span>
-                选择器：<code>{service.selector || '未记录'}</code>
-              </span>
-              <span>SOCKS5：{service.noSocks ? '关闭' : '开启'}</span>
-              {service.pid ? <span>PID：{service.pid}</span> : null}
-              {service.log ? (
-                <span>
-                  日志：<code>{service.log}</code>
-                </span>
-              ) : null}
+              <span>Label：<code>{service.label || 'com.meadeo.ai_home.proxy'}</code></span>
+              <span>选择器：<code>{service.selector || '未记录'}</code></span>
+              <span>HTTP 端口：<code>{service.httpPort || 6152}</code></span>
+              <span>SOCKS5：{service.noSocks ? '关闭' : ('开启（端口 ' + (service.socksPort || 6153) + '）')}</span>
+              <span>登录自启：{service.autoStartEnabled ? '已开启' : '已关闭'}</span>
+              {service.pid ? <span>PID：<code>{service.pid}</code></span> : null}
+              {service.file ? <span>单元文件：<code>{service.file}</code></span> : null}
+              {service.log ? <span>日志：<code>{service.log}</code></span> : null}
             </div>
+          ) : null}
+          {service?.installed ? (
+            <Space wrap size={12}>
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                loading={busy === 'service-ctl-start'}
+                disabled={Boolean(busy || service.running || remoteMode)}
+                onClick={() => void controlService('start')}
+              >
+                启动
+              </Button>
+              <Button
+                icon={<StopOutlined />}
+                loading={busy === 'service-ctl-stop'}
+                disabled={Boolean(busy || !service.running || remoteMode)}
+                onClick={() => void controlService('stop')}
+              >
+                停止
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                loading={busy === 'service-ctl-restart'}
+                disabled={Boolean(busy || remoteMode)}
+                onClick={() => void controlService('restart')}
+              >
+                重启
+              </Button>
+              <Space size={6}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>登录自启</Typography.Text>
+                <Switch
+                  checked={Boolean(service.autoStartEnabled)}
+                  loading={busy === 'service-ctl-enable' || busy === 'service-ctl-disable'}
+                  disabled={Boolean(busy || remoteMode)}
+                  onChange={(checked) => void controlService(checked ? 'enable' : 'disable')}
+                />
+              </Space>
+              <Button
+                icon={<ControlOutlined />}
+                loading={unitBusy === 'load'}
+                disabled={Boolean(unitBusy || remoteMode)}
+                onClick={() => void (unitOpen ? setUnitOpen(false) : openUnitEditor(false))}
+              >
+                {unitOpen ? '收起服务单元编辑' : '查看 / 编辑服务单元文件'}
+              </Button>
+            </Space>
           ) : null}
           <div className="proxy-serve-controls">
             <label className="proxy-serve-field">
               <span>常驻出口选择器</span>
               <Select
-                style={{ minWidth: 320, maxWidth: '100%' }}
+                style={{ minWidth: 260, maxWidth: '100%' }}
                 value={serviceOptions.selector || undefined}
                 options={candidates.options} showSearch optionFilterProp="label"
                 onChange={(value) => setServiceDraft({ ...serviceOptions, selector: value })}
@@ -823,29 +978,38 @@ function ProxyServeWorkspace() {
               <span>同时提供 SOCKS5</span>
               <Switch checked={serviceOptions.socks5} disabled={remoteMode} onChange={(value) => setServiceDraft({ ...serviceOptions, socks5: value })} />
             </label>
+            <label className="proxy-serve-field">
+              <span>HTTP 端口</span>
+              <InputNumber
+                min={1024} max={65535}
+                value={serviceOptions.httpPort}
+                disabled={remoteMode}
+                onChange={(value) => setServiceDraft({ ...serviceOptions, httpPort: Number(value) || 6152 })}
+              />
+            </label>
+            {serviceOptions.socks5 ? (
+              <label className="proxy-serve-field">
+                <span>SOCKS5 端口</span>
+                <InputNumber
+                  min={1024} max={65535}
+                  value={serviceOptions.socksPort}
+                  disabled={remoteMode}
+                  onChange={(value) => setServiceDraft({ ...serviceOptions, socksPort: Number(value) || 6153 })}
+                />
+              </label>
+            ) : null}
           </div>
           {serviceProblem && (running || serviceProblem !== startProblem) ? <InlineNote tone="warning">常驻出口：{serviceProblem}</InlineNote> : null}
-          <Space>
+          <Space wrap>
             <Button
-              type="primary"
+              type={service?.installed ? 'default' : 'primary'}
               icon={<CloudServerOutlined />}
               loading={busy === 'service-install'}
-              disabled={Boolean(busy || loading || running || !service || serviceProblem || remoteMode || !view?.cliAvailable)}
+              disabled={Boolean(busy || loading || running || serviceProblem || remoteMode || !view?.cliAvailable)}
               onClick={() => void installService()}
             >
-              {service?.installed ? '更新常驻配置' : '安装常驻服务'}
+              {service?.installed ? '按上方参数更新并安装' : '安装常驻服务'}
             </Button>
-            {service?.installed ? (
-              <Button
-                danger
-                icon={<StopOutlined />}
-                loading={busy === 'service-uninstall'}
-                disabled={Boolean(busy || loading)}
-                onClick={() => void uninstallService()}
-              >
-                移除常驻服务
-              </Button>
-            ) : null}
             <Button
               icon={<ReloadOutlined />}
               loading={busy === 'service-refresh'}
@@ -854,10 +1018,70 @@ function ProxyServeWorkspace() {
             >
               刷新状态
             </Button>
+            {service?.installed ? (
+              <Popconfirm
+                title="确认卸载并删除服务单元文件？"
+                description="只是想暂停或关闭自启请用「停止」和「登录自启」开关，不需要卸载。"
+                okText="确认卸载"
+                cancelText="保留服务"
+                onConfirm={() => void uninstallService()}
+              >
+                <Button danger type="text" loading={busy === 'service-uninstall'} disabled={Boolean(busy || loading)}>
+                  卸载常驻服务
+                </Button>
+              </Popconfirm>
+            ) : null}
           </Space>
-          {service?.installed && running ? (
+          {unitOpen ? (
+            <div className="proxy-serve-unit-box">
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
+                  <strong>{unitEditorTitle(unitView)}</strong>
+                  {unitView?.path ? <Typography.Text code copyable={{ text: unitView.path }}>{unitView.path}</Typography.Text> : null}
+                </Space>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  直接编辑系统服务单元原文。Label 必须与本服务一致，不支持通过此处覆盖其它服务。
+                  「保存并应用」会按当前运行状态重载（原本未运行则只落盘不启动），失败自动回滚原内容；「仅保存文件」只写盘不重启。
+                </Typography.Text>
+                {unitError ? <InlineNote tone="error">单元文件操作失败：{unitError}</InlineNote> : null}
+                <Input.TextArea
+                  className="proxy-serve-unit-editor"
+                  value={unitDraft}
+                  rows={16}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    setUnitDraft(e.target.value);
+                    setUnitDirty(true);
+                  }}
+                />
+                <Space wrap>
+                  <Button size="small" icon={<ReloadOutlined />} loading={unitBusy === 'load'} disabled={Boolean(unitBusy)} onClick={() => void openUnitEditor(false)}>
+                    读取磁盘最新内容{unitDirty ? '（放弃未保存修改）' : ''}
+                  </Button>
+                  <Button size="small" loading={unitBusy === 'default'} disabled={Boolean(unitBusy)} onClick={() => void openUnitEditor(true)}>
+                    载入默认模板
+                  </Button>
+                  <Button size="small" loading={unitBusy === 'save'} disabled={Boolean(unitBusy)} onClick={() => void saveUnit(false)}>
+                    仅保存文件
+                  </Button>
+                  <Popconfirm
+                    title="保存并应用服务单元修改？"
+                    description="正在运行的服务会被安全重载；若失败会自动回滚到之前内容。"
+                    okText="保存并应用"
+                    cancelText="取消"
+                    onConfirm={() => void saveUnit(true)}
+                  >
+                    <Button size="small" type="primary" loading={unitBusy === 'save'} disabled={Boolean(unitBusy || !unitDraft.trim())}>
+                      保存并应用
+                    </Button>
+                  </Popconfirm>
+                </Space>
+              </Space>
+            </div>
+          ) : null}
+          {service?.running && running ? (
             <InlineNote tone="warning">
-              常驻服务与页面上的「入口会话」会争用租约和端口，请只保留其中一种运行方式。
+              常驻服务正在运行，与页面上的临时「入口会话」会争用出口租约，建议同一时刻只保留一种运行方式。
             </InlineNote>
           ) : null}
         </Space>

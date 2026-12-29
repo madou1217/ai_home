@@ -408,6 +408,21 @@ func (observer *turnObserver) CredentialObservation() accountcredentials.Credent
 	return observer.observation
 }
 
+// cancelUnwritten clears an active turn before any client output or upstream
+// frame delivery occurs so the turn can be replayed on a fresh upstream
+// connection without emitting a false interruption event.
+func (observer *turnObserver) cancelUnwritten() {
+	if observer == nil {
+		return
+	}
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	observer.active = false
+	observer.generate = false
+	observer.delivering = false
+	observer.turnContext = nil
+}
+
 // finishTurn 原子清除当前轮，并返回它是否是真实生成请求。
 func (observer *turnObserver) finishTurn() (bool, context.Context, error) {
 	observer.mu.Lock()

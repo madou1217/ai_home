@@ -667,12 +667,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 12px;
   font-size: 12px;
+  line-height: 1;
   color: var(--color-muted-strong);
   background: transparent;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs);
+  border-radius: 999px;
   cursor: pointer;
   transition:
     color var(--motion-fast) var(--ease-standard),

@@ -268,14 +268,10 @@ func (r *SessionRepository) getTx(ctx context.Context, tx *sql.Tx, sessionID str
 	return scanSessionRow(querySessionByID(ctx, tx, sessionID))
 }
 
-// Only unbound Work rows need an event lookup. The (session_id, seq) index
-// lets SQLite read backwards to the last turn without loading tool payloads,
-// hydrating snapshots or surfacing empty sessions created by prewarming.
-const unboundFailureSQL = `CASE WHEN state = 'idle' AND ` + nativeSessionIDExpr + ` IS NULL THEN
+// Only unbound Work rows need an event lookup. SQLite checks submit presence;
+// EventLog checks whether the last turn boundary ended in failure.
+const unboundSubmitSQL = `CASE WHEN state = 'idle' AND ` + nativeSessionIDExpr + ` IS NULL THEN
 	EXISTS (SELECT 1 FROM chat_runtime_commands c WHERE c.session_id = chat_runtime_sessions.session_id AND c.type = 'turn.submit')
-	AND COALESCE((SELECT e.type IN ('turn.failed', 'run.lost') AND NULLIF(TRIM(e.turn_id), '') IS NOT NULL
-		FROM chat_runtime_events e WHERE e.session_id = chat_runtime_sessions.session_id
-		AND e.type IN ` + turnBoundaryTypesSQL + ` ORDER BY e.seq DESC LIMIT 1), 0)
 	ELSE 0 END`
 
 func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter) ([]Session, error) {
@@ -300,7 +296,7 @@ func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter)
 	hasExactNative := addEq(nativeSessionIDExpr, filter.NativeSessionID)
 	failureColumn := "0"
 	if byProject && !hasExactNative {
-		failureColumn = unboundFailureSQL
+		failureColumn = unboundSubmitSQL
 	}
 
 	where := ""
@@ -329,13 +325,15 @@ func (r *SessionRepository) List(ctx context.Context, filter ListSessionsFilter)
 		defer rows.Close()
 		out = []Session{}
 		for rows.Next() {
-			var failed bool
-			s, err := scanSessionRow(rows, &failed)
+			var hasSubmit bool
+			s, err := scanSessionRow(rows, &hasSubmit)
 			if err != nil {
 				return err
 			}
 			if s != nil {
-				s.UnboundFailure = failed && !stageOwnedSession(s)
+				if hasSubmit && !stageOwnedSession(s) {
+					s.UnboundFailure = r.db.eventLog.lastTurnBoundaryFailed(s.SessionID)
+				}
 				out = append(out, *s)
 			}
 		}
@@ -360,6 +358,7 @@ func (r *SessionRepository) Delete(ctx context.Context, sessionID string) (*Sess
 		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_runtime_sessions WHERE session_id = ?`, sess.SessionID); err != nil {
 			return err
 		}
+		r.db.eventLog.stageDelete(sess.SessionID)
 		deleted = sess
 		return nil
 	})

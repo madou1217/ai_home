@@ -157,6 +157,7 @@
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-soft) 72%, transparent);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .pn-layer-name {
@@ -212,6 +213,7 @@
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-soft) 72%, transparent);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pn-strategy[data-status='unavailable'] {
@@ -276,6 +278,7 @@
   padding: var(--space-5);
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-soft) 72%, transparent);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pn-upstream-head {

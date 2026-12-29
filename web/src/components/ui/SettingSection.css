@@ -104,7 +104,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(180px, auto);
   align-items: start;
-  gap: var(--space-6);
+  gap: var(--space-8);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;

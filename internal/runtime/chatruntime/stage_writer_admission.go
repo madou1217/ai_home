@@ -53,7 +53,15 @@ func (db *Database) withStageWriterLocked(ctx context.Context, timing *stageProj
 		reusable = true
 		return true, err
 	}
-	defer tx.Rollback()
+	db.eventLog.beginTx()
+	var undo *txUndo
+	committed := false
+	defer func() {
+		if !committed {
+			db.eventLog.abortTx(undo)
+			_ = tx.Rollback()
+		}
+	}()
 	// Restore inside the acquired transaction so normal statements and
 	// commit keep their original busy policy. No retry past this point.
 	timing.enter("restore")
@@ -63,9 +71,15 @@ func (db *Database) withStageWriterLocked(ctx context.Context, timing *stageProj
 	if err := fn(tx); err != nil {
 		return false, err
 	}
+	undo, err = db.eventLog.flushTx()
+	if err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
+	committed = true
+	db.eventLog.commitTx(undo)
 	reusable = true
 	return false, nil
 }

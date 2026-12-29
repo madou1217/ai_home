@@ -14,36 +14,48 @@ func (r *EventRepository) checkParentFailures(ctx context.Context, s *Session, s
 	if len(imports) == 0 {
 		return nil
 	}
-	return r.db.withRead(ctx, func(db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT i.item_id, i.source_json,
-    json_extract(i.payload_json,'$.item.id'), json_extract(i.payload_json,'$.item.turnId'),
-    json_extract(i.payload_json,'$.item.kind'), json_extract(i.payload_json,'$.item.status'),
-    json_extract(i.payload_json,'$.item.detail'), json_type(i.payload_json,'$.stageSettlement')
-    FROM chat_runtime_events e JOIN chat_runtime_events i
-    ON i.session_id=e.session_id AND i.run_id=e.run_id AND i.turn_id=e.turn_id AND i.seq<e.seq
-    WHERE e.session_id=? AND e.seq=? AND e.type='turn.completed' AND e.turn_id=? AND e.run_id!=''
-    AND i.type='timeline.item.completed' AND i.item_id IN (
-       SELECT item_id FROM chat_runtime_events WHERE session_id=? AND seq>? AND seq<? AND turn_id=?
-       AND type='timeline.item.completed' AND json_extract(payload_json,'$.item.status')='failed'
-    )`, s.SessionID, seq, held.ParentTurn, s.SessionID, seq, held.Seq, held.ParentTurn)
+	return r.db.withRead(ctx, func(_ *sql.DB) error {
+		all, err := r.db.eventLog.readSession(s.SessionID, false)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, source string
-			var item, turn, kind, status, detail, derived sql.NullString
-			if err := rows.Scan(&id, &source, &item, &turn, &kind, &status, &detail, &derived); err != nil {
-				return err
+		var end *EventEnvelope
+		failedIDs := map[string]struct{}{}
+		for i := range all {
+			ev := &all[i]
+			if ev.Seq == seq && ev.Type == "turn.completed" && ev.TurnID == held.ParentTurn && ev.RunID != "" {
+				end = ev
 			}
-			src := parseJSONObject(source)
-			if imports[id] == nil || src["provider"] != s.Provider || src["runtimeId"] != sessionEventSource(s).RuntimeID || derived.Valid || item.String != id || turn.String != held.ParentTurn || kind.String != "shell" || status.String != "failed" || !CanonicalJSONEquals(parseJSONObject(detail.String), imports[id]) {
+			if ev.Seq > seq && ev.Seq < held.Seq && ev.TurnID == held.ParentTurn && ev.Type == "timeline.item.completed" {
+				item, _ := ev.Payload["item"].(map[string]any)
+				if item["status"] == "failed" && ev.ItemID != "" {
+					failedIDs[ev.ItemID] = struct{}{}
+				}
+			}
+		}
+		if end == nil {
+			return stageControlMismatch()
+		}
+		expectedRuntimeID := sessionEventSource(s).RuntimeID
+		for _, ev := range all {
+			if ev.Seq >= end.Seq {
+				break
+			}
+			if ev.RunID != end.RunID || ev.TurnID != end.TurnID || ev.Type != "timeline.item.completed" {
+				continue
+			}
+			if _, wanted := failedIDs[ev.ItemID]; !wanted {
+				continue
+			}
+			item, _ := ev.Payload["item"].(map[string]any)
+			detail, _ := item["detail"].(map[string]any)
+			_, hasDerived := ev.Payload["stageSettlement"]
+			if imports[ev.ItemID] == nil || ev.Source.Provider != s.Provider || ev.Source.RuntimeID != expectedRuntimeID ||
+				hasDerived || item["id"] != ev.ItemID || item["turnId"] != held.ParentTurn || item["kind"] != "shell" ||
+				item["status"] != "failed" || !CanonicalJSONEquals(detail, imports[ev.ItemID]) {
 				return stageControlMismatch()
 			}
-			delete(imports, id)
-		}
-		if err := rows.Err(); err != nil {
-			return err
+			delete(imports, ev.ItemID)
 		}
 		if len(imports) != 0 {
 			return stageControlMismatch()

@@ -93,7 +93,7 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 		return nil, fmt.Errorf("创建 AIH 数据目录失败: %w", err)
 	}
 	path := filepath.Join(root, "aih.db")
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开需求数据库失败: %w", err)

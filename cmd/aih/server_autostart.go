@@ -116,8 +116,7 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		if err := writeJSONDocument(runtime.stdout, desc.WindowsScheduledTask); err != nil {
 			return true, err
 		}
-		_, _ = fmt.Fprintln(runtime.stdout, "\n## Windows SCM")
-		return true, writeJSONDocument(runtime.stdout, desc.WindowsSCM)
+		return true, nil
 	default:
 		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
 		if err != nil {
@@ -272,7 +271,6 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		if parsed.label != "" {
 			opts.Label = parsed.label
 		}
-		opts.PreferTaskScheduler = parsed.preferSchtasks
 		return autostart.BuildRoleOptions(role, opts, parsed.roleArgs)
 	}
 	home, err := projectedhome.ResolveAIHome(runtime.lookupEnv, runtime.userHomeDir)
@@ -327,7 +325,6 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		Home:                home,
 		HostHome:            hostHome,
 		ServerBinary:        cliBinary,
-		PreferTaskScheduler: parsed.preferSchtasks,
 	}
 	return autostart.BuildRoleOptions(role, base, roleArgs)
 }

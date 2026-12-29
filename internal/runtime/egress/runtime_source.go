@@ -127,9 +127,13 @@ func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error 
 		return errors.New("egress_pool_server_config_read_failed")
 	}
 	blocked := make(map[string]bool)
+	slowBlocked := make(map[string]bool)
 	for _, s := range snap.snapshots {
 		if !s.routable() {
 			blocked[s.Name] = true
+			if s.slowOnlyBlocked() {
+				slowBlocked[s.Name] = true
+			}
 		}
 	}
 	laneSlots := DefaultLaneSlots
@@ -140,7 +144,7 @@ func (m *Manager) compilePlan(ctx context.Context, snap *runtimeSnapshot) error 
 	snap.plan = ComputeEgressPlan(ctx, PlanInput{
 		AIHomeDir: m.aiHomeDir, Accounts: snap.accounts, Overrides: snap.overrides,
 		Nodes: snap.plannerNode, membership: &snap.membership,
-		Blocked: blocked, LaneSlots: laneSlots, Bindings: snap.bindings,
+		Blocked: blocked, SlowBlocked: slowBlocked, LaneSlots: laneSlots, Bindings: snap.bindings,
 		Assignments: snap.assignments, Evidence: m.evidence, NowMS: snap.plannedAt,
 	})
 	return snap.assignLaneSlots(m.aiHomeDir)

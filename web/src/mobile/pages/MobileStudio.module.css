@@ -8,6 +8,7 @@
   border: 1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
   color: var(--color-danger);
   font-size: 13px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .sessionThumb {
@@ -23,6 +24,7 @@
   color: var(--color-faint);
   font-family: var(--font-mono);
   font-size: 12px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .sessionThumb img { width: 100%; height: 100%; object-fit: cover; }
@@ -78,6 +80,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 
 .stageImage {
@@ -106,6 +109,7 @@
   color: var(--hos-white);
   font-size: 15px;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .stagePreviewButton:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .stageEmpty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px; text-align: center; color: var(--color-muted); }
@@ -142,6 +146,7 @@
   background: var(--color-surface-sunken);
   color: var(--color-faint);
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .output img { width: 100%; height: 100%; object-fit: cover; }
 .output span { position: absolute; right: 2px; bottom: 2px; font-family: var(--font-mono); font-size: 10px; color: var(--color-text); }
@@ -169,6 +174,7 @@
   font-weight: 600;
   clip-path: none;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
 .button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
@@ -176,7 +182,7 @@
 .buttonDanger { border-color: color-mix(in srgb, var(--color-danger) 55%, transparent); background: color-mix(in srgb, var(--color-danger) 12%, transparent); color: var(--color-danger); }
 
 /* ---- 修订印样（单列） ---- */
-.gallery { display: flex; flex-direction: column; border: 1px solid var(--color-border); }
+.gallery { display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: var(--radius-control, 10px); }
 .frame {
   display: flex;
   align-items: stretch;
@@ -226,6 +232,7 @@
   color: var(--color-muted-strong);
   font-size: 14px;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .frameActionButton:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .frameActionButton:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -245,6 +252,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   color: var(--color-faint);
+  border-radius: var(--radius-control, 10px);
 }
 .frameThumb img { width: 100%; height: 100%; object-fit: cover; }
 .frameIndex { position: absolute; left: 2px; top: 2px; font-family: var(--font-mono); font-size: 10px; color: var(--color-accent); text-shadow: var(--hud-text-glow); }
@@ -287,6 +295,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 .sourceThumb img { width: 100%; height: 100%; object-fit: cover; }
 .sourceThumb button {
@@ -315,6 +324,7 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .routeMode { color: var(--color-accent); font-weight: 700; }
 .routeModel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -338,6 +348,7 @@
   font-size: 18px;
   clip-path: none;
   cursor: pointer;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .send:disabled { opacity: 0.4; box-shadow: none; cursor: not-allowed; }
 .sendBusy :global(.anticon) { animation: studio-pulse 1s ease-in-out infinite; }
@@ -348,7 +359,7 @@
 .params :global(.ant-select),
 .params :global(.ant-input-number) { width: 100%; }
 
-.modelList { display: flex; flex-direction: column; border: 1px solid var(--color-border); }
+.modelList { display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: var(--radius-control, 10px); }
 .modelRow {
   display: flex;
   flex-direction: column;
@@ -377,6 +388,7 @@
   border: 1px solid var(--color-border);
   color: var(--color-faint);
   font-size: 11px;
+  border-radius: var(--radius-control, 10px);
 }
 .capabilities span[data-active='true'] { border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-border)); color: var(--color-accent); }
 
@@ -392,6 +404,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 .assetThumb img { width: 100%; height: 100%; object-fit: cover; }
 .assetLabel { flex: 1; min-width: 0; overflow: hidden; font-family: var(--font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -405,6 +418,7 @@
   background: var(--color-surface-raised);
   color: var(--color-muted-strong);
   cursor: pointer;
+  border-radius: 8px;
 }
 .iconButton:focus-visible,
 .preset:focus-visible,
@@ -424,6 +438,7 @@
   color: var(--color-accent);
   font-size: 13px;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .fileButton input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .note { margin: 0; color: var(--color-muted); font-family: var(--font-prose); font-size: 12px; line-height: 1.5; }
@@ -438,6 +453,7 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 
 .blockers { display: flex; flex-direction: column; gap: 4px; color: var(--color-warning); font-family: var(--font-prose); font-size: 12px; }
@@ -458,4 +474,5 @@
     border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     opacity var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }

@@ -20,8 +20,11 @@ const (
 	legacyIPBlockedKind = "ip_blocked"
 	freeLimitCooldownMS = 15 * 60 * 1000
 	gateCooldownMS      = 2 * 60 * 1000
-	networkCooldownMS   = 60 * 1000
-	maxNodeCooldownMS   = 30 * 60 * 1000
+	networkCooldownMS     = 60 * 1000
+	maxNodeCooldownMS     = 30 * 60 * 1000
+	taskNetworkKind       = "task_network"
+	taskNetworkCooldownMS = 60 * 1000
+	maxTaskCooldownMS     = 5 * 60 * 1000
 )
 
 var failureKindCooldowns = map[string]int64{
@@ -56,9 +59,11 @@ type NodeHealthStats struct {
 	LastSuccessAt       int64                         `json:"lastSuccessAt"`
 	LastFailureAt       int64                         `json:"lastFailureAt"`
 	LastFailureKind     string                        `json:"lastFailureKind"`
-	CooldownUntil       int64                         `json:"cooldownUntil"`
-	CooldownKind        string                        `json:"cooldownKind"`
-	LegacyCooldownKind  string                        `json:"legacyCooldownKind,omitempty"`
+	CooldownUntil           int64                         `json:"cooldownUntil"`
+	CooldownKind            string                        `json:"cooldownKind"`
+	TaskCooldownUntil       int64                         `json:"taskCooldownUntil,omitempty"`
+	TaskConsecutiveFailures int64                         `json:"taskConsecutiveFailures,omitempty"`
+	LegacyCooldownKind      string                        `json:"legacyCooldownKind,omitempty"`
 	LegacyCooldownUntil int64                         `json:"legacyCooldownUntil,omitempty"`
 	Probe               *ProbeFact                    `json:"probe"`
 	Geo                 *GeoLocation                  `json:"geo"`
@@ -446,6 +451,10 @@ func (l *NodeHealthLedger) recordProbe(name string, expected *RuntimeNodeEntry, 
 	} else if !ok && reportFailure {
 		l.pushEventLocked(HealthEvent{Type: "probe_failed", Node: name, Reason: errText})
 	}
+	if ok {
+		stats.TaskCooldownUntil = 0
+		stats.TaskConsecutiveFailures = 0
+	}
 	l.mu.Unlock()
 	return true
 }
@@ -537,6 +546,8 @@ func (l *NodeHealthLedger) ClearCooldown(name string) bool {
 	stats.CooldownUntil = 0
 	stats.CooldownKind = ""
 	stats.ConsecutiveFailures = 0
+	stats.TaskCooldownUntil = 0
+	stats.TaskConsecutiveFailures = 0
 	l.pushEventLocked(HealthEvent{Type: "recovered", Node: name, Reason: "manual"})
 	l.mu.Unlock()
 	_ = l.Save()
@@ -793,6 +804,8 @@ func (l *NodeHealthLedger) RecordSuccess(name string, accountRef string) {
 	stats.Uses++
 	stats.Successes++
 	stats.ConsecutiveFailures = 0
+	stats.TaskCooldownUntil = 0
+	stats.TaskConsecutiveFailures = 0
 	stats.LastUsedAt = at
 	stats.LastSuccessAt = at
 	noteAccountUsageLocked(stats, accountRef, at)
@@ -814,6 +827,60 @@ func (l *NodeHealthLedger) RecordFailure(name string, kind string, accountRef st
 	trimmedKind := strings.TrimSpace(kind)
 	if trimmedKind == legacyIPBlockedKind {
 		return 0
+	}
+	if trimmedKind == taskNetworkKind {
+		l.mu.Lock()
+		entry, found := l.entryByNameLocked(name)
+		if !found {
+			l.mu.Unlock()
+			return 0
+		}
+		stats := l.byIdentity[entry.healthKey()]
+		if stats == nil {
+			stats = emptyNodeHealthStats()
+			l.byIdentity[entry.healthKey()] = stats
+		}
+		at := l.now()
+		stats.Uses++
+		stats.Failures++
+		stats.TaskConsecutiveFailures++
+		if stats.FailuresByKind == nil {
+			stats.FailuresByKind = make(map[string]int64)
+		}
+		stats.FailuresByKind[taskNetworkKind]++
+		stats.LastUsedAt = at
+		stats.LastFailureAt = at
+		stats.LastFailureKind = taskNetworkKind
+		noteAccountUsageLocked(stats, accountRef, at)
+
+		expShift := stats.TaskConsecutiveFailures - 1
+		if expShift < 0 {
+			expShift = 0
+		}
+		if expShift > 3 {
+			expShift = 3
+		}
+		cooldownMS := int64(taskNetworkCooldownMS) << expShift
+		if retryAfterMS > cooldownMS {
+			cooldownMS = retryAfterMS
+		}
+		if cooldownMS > int64(maxTaskCooldownMS) {
+			cooldownMS = int64(maxTaskCooldownMS)
+		}
+		if until := at + cooldownMS; until > stats.TaskCooldownUntil {
+			stats.TaskCooldownUntil = until
+		}
+		l.pushEventLocked(HealthEvent{
+			Type:       "task_cooldown",
+			Node:       name,
+			Kind:       taskNetworkKind,
+			CooldownMS: cooldownMS,
+			AccountRef: strings.TrimSpace(accountRef),
+			Model:      strings.TrimSpace(model),
+		})
+		l.mu.Unlock()
+		_ = l.Save()
+		return cooldownMS
 	}
 	baseMS, ok := failureKindCooldowns[trimmedKind]
 	if !ok || baseMS <= 0 {

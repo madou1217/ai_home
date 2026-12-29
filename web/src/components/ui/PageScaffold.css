@@ -5,7 +5,7 @@
   position: relative;
   overflow: hidden;
   margin-top: 12px;
-  padding: 13px 18px;
+  padding: 14px 18px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
   background:
     linear-gradient(
@@ -23,6 +23,7 @@
   transition:
     border-color var(--motion-base) var(--ease-standard),
     box-shadow var(--motion-base) var(--ease-standard);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .hos-page-banner[data-banner-accent='violet'] { --banner-accent: var(--hud-violet, #a855f7); }
@@ -145,6 +146,7 @@
   color: var(--banner-accent, var(--color-accent));
   box-shadow: inset 0 0 12px color-mix(in srgb, var(--banner-accent, var(--color-accent)) 18%, transparent);
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .hos-reticle-ring {
@@ -242,6 +244,7 @@
   .hos-page-banner {
     margin-top: 8px;
     padding: 10px 12px;
+    border-radius: var(--hos-radius-lg, 12px);
   }
 
   .hos-page-banner-art {
@@ -251,6 +254,7 @@
   .hos-page-reticle {
     width: 32px;
     height: 32px;
+    border-radius: var(--hos-radius-lg, 12px);
   }
 
   .hos-page-reticle svg {

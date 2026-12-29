@@ -113,21 +113,6 @@ const chatRuntimeSchemaSQL = `
     updated_at INTEGER NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS chat_runtime_events (
-    event_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES chat_runtime_sessions(session_id) ON DELETE CASCADE,
-    seq INTEGER NOT NULL,
-    schema TEXT NOT NULL,
-    type TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    turn_id TEXT,
-    run_id TEXT,
-    item_id TEXT,
-    source_json TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
-    UNIQUE(session_id, seq)
-  );
-
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_sessions_project_activity
     ON chat_runtime_sessions(project_path, updated_at DESC, session_id);
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_commands_session_status
@@ -136,14 +121,6 @@ const chatRuntimeSchemaSQL = `
     ON chat_runtime_queue(session_id, state, position);
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_interactions_pending
     ON chat_runtime_interactions(session_id, state);
-  CREATE INDEX IF NOT EXISTS idx_chat_runtime_events_replay
-    ON chat_runtime_events(session_id, seq);
-  -- Find the first seq per item and page through IDs without reading historical tool output.
-  CREATE INDEX IF NOT EXISTS idx_chat_runtime_timeline_items
-    ON chat_runtime_events(session_id, item_id, seq, type) WHERE item_id IS NOT NULL;
-  -- Imported sessions may have thousands of items but no measured turn at all.
-  CREATE INDEX IF NOT EXISTS idx_chat_runtime_turn_boundaries
-    ON chat_runtime_events(session_id, seq) WHERE type IN ` + turnBoundaryTypesSQL + `;
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_attachments_session
     ON chat_runtime_attachments(session_id, created_at);
   CREATE TABLE IF NOT EXISTS chat_runtime_migrations (

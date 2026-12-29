@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,7 +27,7 @@ const (
 	sqliteBusyTimeoutMS       = 5000
 	legacyAgyMessageMigration = "agy_message_item_id_v1"
 	legacyAgyNativeMigration  = "agy_message_native_item_id_v1"
-	schemaReadyMigration      = "chat_runtime_schema_ready_v5"
+	schemaReadyMigration      = "chat_runtime_schema_ready_v6"
 )
 
 var (
@@ -38,6 +39,7 @@ var (
 type Database struct {
 	sqlDB      *sql.DB
 	path       string
+	eventLog   *EventLog
 	mu         sync.Mutex
 	clock      func() int64
 	closed     bool
@@ -110,9 +112,10 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 	hardenDBPermissions(trimmed)
 
 	db := &Database{
-		sqlDB: rawDB,
-		path:  trimmed,
-		clock: clock,
+		sqlDB:    rawDB,
+		path:     trimmed,
+		eventLog: newEventLog(filepath.Dir(trimmed)),
+		clock:    clock,
 	}
 	if !db.isSchemaReady(ctx) {
 		if err := db.withTx(ctx, func(tx *sql.Tx) error {
@@ -121,6 +124,9 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 			_ = rawDB.Close()
 			return nil, err
 		}
+	}
+	if err := db.eventLog.ReconcileOnStartup(ctx, rawDB); err != nil {
+		log.Printf("[chatruntime][eventlog] startup reconciliation warning: %v", err)
 	}
 	// A second reader is an optimization, not a new prerequisite for Chat.
 	// Only WAL can serve the batch without starving the writer on commit.
@@ -149,6 +155,9 @@ func (d *Database) Close() error {
 		}
 	}
 	d.closeErr = d.closeDirectoryLocked()
+	if d.eventLog != nil {
+		d.closeErr = errors.Join(d.closeErr, d.eventLog.Close())
+	}
 	if d.sqlDB != nil {
 		d.closeErr = errors.Join(d.closeErr, d.sqlDB.Close())
 	}
@@ -186,19 +195,28 @@ func (d *Database) withTxLocked(ctx context.Context, fn func(tx *sql.Tx) error) 
 	if err != nil {
 		return err
 	}
+	d.eventLog.beginTx()
+	var undo *txUndo
 	committed := false
 	defer func() {
 		if !committed {
+			d.eventLog.abortTx(undo)
 			_ = tx.Rollback()
 		}
 	}()
 	if err := fn(tx); err != nil {
 		return err
 	}
+	var flushErr error
+	undo, flushErr = d.eventLog.flushTx()
+	if flushErr != nil {
+		return flushErr
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	committed = true
+	d.eventLog.commitTx(undo)
 	return nil
 }
 
@@ -428,6 +446,14 @@ func migrateLegacyAgyMessageItemIDs(ctx context.Context, tx *sql.Tx, now int64) 
 	if err != nil || applied {
 		return err
 	}
+	exists, err := tableExistsTx(ctx, tx, "chat_runtime_events")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		_, err = tx.ExecContext(ctx, `INSERT INTO chat_runtime_migrations (id, applied_at) VALUES (?, ?)`, legacyAgyMessageMigration, now)
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT event_id, type, turn_id, item_id, payload_json
 		FROM chat_runtime_events
@@ -520,6 +546,14 @@ func migrateLegacyAgyMessageItemIDs(ctx context.Context, tx *sql.Tx, now int64) 
 func migrateLegacyAgyNativeThreadItemIDs(ctx context.Context, tx *sql.Tx, now int64) error {
 	applied, err := migrationAppliedTx(ctx, tx, legacyAgyNativeMigration)
 	if err != nil || applied {
+		return err
+	}
+	exists, err := tableExistsTx(ctx, tx, "chat_runtime_events")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		_, err = tx.ExecContext(ctx, `INSERT INTO chat_runtime_migrations (id, applied_at) VALUES (?, ?)`, legacyAgyNativeMigration, now)
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `

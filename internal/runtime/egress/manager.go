@@ -186,6 +186,13 @@ type PoolActionResult struct {
 	NodePolicy *NodePolicySummary `json:"nodePolicy,omitempty"`
 }
 
+type laneRotationRecord struct {
+	fromNode       string
+	toNode         string
+	at             time.Time
+	pendingSuccess bool
+}
+
 // Manager 负责在 Go 中提供出口池查询/控制、车道规划、上游地区策略与实测探测能力。
 type Manager struct {
 	viewGeneration       atomic.Uint64
@@ -248,6 +255,9 @@ type Manager struct {
 	maintInFlight *maintenanceCall
 
 	accountMutMu  sync.Mutex
+
+	failoverMu       sync.Mutex
+	lastLaneRotation map[string]laneRotationRecord
 	accountMutMap map[string]*sync.Mutex
 
 	desktopOpMu  sync.Mutex
@@ -422,7 +432,7 @@ func (m *Manager) RecordEgressOutcomeByIdentity(identity string, ok bool, reason
 	if m == nil || m.health == nil {
 		return
 	}
-	kind := "network"
+	kind := taskNetworkKind
 	if ok {
 		kind = ""
 	}
@@ -447,8 +457,8 @@ func (m *Manager) RecordEgressOutcome(name string, ok bool, reason string) {
 		m.health.RecordSuccess(name, "")
 		return
 	}
-	// kind 决定冷却时长；任务级失败统一归为 network，让刚失败的出口短期内靠后。
-	m.health.RecordFailure(name, "network", "", strings.TrimSpace(reason), 0)
+	// kind 决定冷却时长；任务级失败归为 task_network，避免连坐账号专属车道。
+	m.health.RecordFailure(name, taskNetworkKind, "", strings.TrimSpace(reason), 0)
 }
 
 // SubscribeWatch 注册一条 SSE 变更监听流，返回事件通道与取消函数。
@@ -914,7 +924,8 @@ func (m *Manager) reconcileLanesLocked(ctx context.Context, snap *runtimeSnapsho
 		currentActive := strings.TrimSpace(proxies[groupName].Now)
 		avoid := selectedByAvoid[spec.AvoidGroup]
 		chosen := ""
-		if !avoid[currentActive] && choices.available(currentActive) && slices.Contains(spec.Allowed, currentActive) {
+		canKeepCurrent := choices.available(currentActive) || (spec.SlowFallback && choices.availableSlow(currentActive))
+		if !avoid[currentActive] && canKeepCurrent && slices.Contains(spec.Allowed, currentActive) {
 			chosen = currentActive
 		} else if len(spec.Allowed) > 0 {
 			chosen = choices.best(spec.Allowed, avoid, spec.SessionSlot < 0)

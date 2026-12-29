@@ -30,6 +30,7 @@
   background: var(--color-surface-raised);
   box-shadow: var(--hud-glow-accent);
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .brandMark img {
   width: 30px;
@@ -80,6 +81,7 @@
   font-family: var(--font-mono);
   line-height: 18px;
   text-shadow: none;
+  border-radius: var(--radius-control, 10px);
 }
 
 .bootIntro {

@@ -26,11 +26,16 @@ const (
 	StartPath = Path + "/start"
 	StopPath  = Path + "/stop"
 	// ServicePath 是常驻服务（launchd/systemd/登录任务）的状态与安装入口。
-	ServicePath          = Path + "/service"
-	ServiceInstallPath   = ServicePath + "/install"
-	ServiceUninstallPath = ServicePath + "/uninstall"
+	ServicePath            = Path + "/service"
+	ServiceInstallPath     = ServicePath + "/install"
+	ServiceUninstallPath   = ServicePath + "/uninstall"
+	ServiceControlPath     = ServicePath + "/control"
+	ServiceUnitPath        = ServicePath + "/unit"
+	ServiceUnitDefaultPath = ServiceUnitPath + "/default"
+	ServiceUnitSavePath    = ServiceUnitPath + "/save"
 
-	maxBodyBytes = 8 * 1024
+	maxBodyBytes     = 8 * 1024
+	maxUnitBodyBytes = 300 * 1024
 )
 
 // ErrInvalidDependencies 表示 Handler 缺少会话管理能力。
@@ -53,6 +58,10 @@ type ServiceManager interface {
 	ServiceStatus(ctx context.Context) (proxyserve.ServiceView, error)
 	InstallService(ctx context.Context, request proxyserve.ServiceRequest) (proxyserve.ServiceView, error)
 	UninstallService(ctx context.Context) (proxyserve.ServiceView, error)
+	ControlService(ctx context.Context, action string) (proxyserve.ServiceView, error)
+	ServiceUnit(ctx context.Context) (proxyserve.UnitView, error)
+	ServiceUnitDefault(ctx context.Context) (proxyserve.UnitView, error)
+	SaveServiceUnit(ctx context.Context, content string, apply bool) (proxyserve.ServiceView, error)
 }
 
 // Dependencies 汇总 Handler 依赖。
@@ -119,6 +128,26 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 			return
 		}
 		handler.serveServiceUninstall(responseWriter, request)
+	case ServiceControlPath:
+		if !requireMethod(responseWriter, request, http.MethodPost) {
+			return
+		}
+		handler.serveServiceControl(responseWriter, request)
+	case ServiceUnitPath:
+		if !requireMethod(responseWriter, request, http.MethodGet) {
+			return
+		}
+		handler.serveServiceUnit(responseWriter, request, false)
+	case ServiceUnitDefaultPath:
+		if !requireMethod(responseWriter, request, http.MethodGet) {
+			return
+		}
+		handler.serveServiceUnit(responseWriter, request, true)
+	case ServiceUnitSavePath:
+		if !requireMethod(responseWriter, request, http.MethodPost) {
+			return
+		}
+		handler.serveServiceUnitSave(responseWriter, request)
 	default:
 		writeError(responseWriter, http.StatusNotFound, "not_found", "未找到代理入口接口")
 	}
@@ -210,8 +239,10 @@ func (handler *Handler) serveServiceInstall(responseWriter http.ResponseWriter, 
 		return
 	}
 	var body struct {
-		Selector string `json:"selector"`
-		NoSocks  bool   `json:"noSocks"`
+		Selector  string `json:"selector"`
+		NoSocks   bool   `json:"noSocks"`
+		HTTPPort  int    `json:"httpPort"`
+		SocksPort int    `json:"socksPort"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
@@ -220,7 +251,7 @@ func (handler *Handler) serveServiceInstall(responseWriter http.ResponseWriter, 
 		return
 	}
 	view, err := handler.service.InstallService(request.Context(), proxyserve.ServiceRequest{
-		Selector: strings.TrimSpace(body.Selector), NoSocks: body.NoSocks,
+		Selector: strings.TrimSpace(body.Selector), NoSocks: body.NoSocks, HTTPPort: body.HTTPPort, SocksPort: body.SocksPort,
 	})
 	if err != nil {
 		writeServiceError(responseWriter, err)
@@ -242,6 +273,77 @@ func (handler *Handler) serveServiceUninstall(responseWriter http.ResponseWriter
 	writeJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "service": view})
 }
 
+func (handler *Handler) serveServiceControl(responseWriter http.ResponseWriter, request *http.Request) {
+	if handler.service == nil {
+		writeError(responseWriter, http.StatusServiceUnavailable, "proxy_service_unavailable", "常驻服务管理未接线")
+		return
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "请求体不是有效的 JSON 或包含未识别字段")
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	switch action {
+	case "start", "stop", "restart", "enable", "disable":
+	default:
+		writeError(responseWriter, http.StatusBadRequest, "proxy_service_action_invalid", "不支持的服务动作：仅支持 start / stop / restart / enable / disable")
+		return
+	}
+	view, err := handler.service.ControlService(request.Context(), action)
+	if err != nil {
+		writeServiceError(responseWriter, err)
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "action": action, "service": view})
+}
+
+func (handler *Handler) serveServiceUnit(responseWriter http.ResponseWriter, request *http.Request, defaults bool) {
+	if handler.service == nil {
+		writeError(responseWriter, http.StatusServiceUnavailable, "proxy_service_unavailable", "常驻服务管理未接线")
+		return
+	}
+	var view proxyserve.UnitView
+	var err error
+	if defaults {
+		view, err = handler.service.ServiceUnitDefault(request.Context())
+	} else {
+		view, err = handler.service.ServiceUnit(request.Context())
+	}
+	if err != nil {
+		writeServiceError(responseWriter, err)
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "unit": view})
+}
+
+func (handler *Handler) serveServiceUnitSave(responseWriter http.ResponseWriter, request *http.Request) {
+	if handler.service == nil {
+		writeError(responseWriter, http.StatusServiceUnavailable, "proxy_service_unavailable", "常驻服务管理未接线")
+		return
+	}
+	var body struct {
+		Content string `json:"content"`
+		Apply   bool   `json:"apply"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxUnitBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "单元内容为空、过大或 JSON 包含未识别字段")
+		return
+	}
+	view, err := handler.service.SaveServiceUnit(request.Context(), body.Content, body.Apply)
+	if err != nil {
+		writeServiceError(responseWriter, err)
+		return
+	}
+	writeJSON(responseWriter, http.StatusOK, map[string]any{"ok": true, "service": view})
+}
+
 func writeServiceError(responseWriter http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, proxyserve.ErrSelectorInvalid):
@@ -250,6 +352,12 @@ func writeServiceError(responseWriter http.ResponseWriter, err error) {
 		writeError(responseWriter, http.StatusServiceUnavailable, "proxy_service_cli_not_found", "未找到与 Server 同目录的 aih-go 可执行文件")
 	case errors.Is(err, proxyserve.ErrServerURL):
 		writeError(responseWriter, http.StatusServiceUnavailable, "proxy_service_server_url_missing", "Server 未配置可拨号的回环地址")
+	case errors.Is(err, proxyserve.ErrInvalidServiceAction):
+		writeError(responseWriter, http.StatusBadRequest, "proxy_service_action_invalid", err.Error())
+	case errors.Is(err, proxyserve.ErrInvalidUnitContent):
+		writeError(responseWriter, http.StatusBadRequest, "proxy_service_unit_invalid", err.Error())
+	case errors.Is(err, proxyserve.ErrServiceUnitMissing):
+		writeError(responseWriter, http.StatusConflict, "proxy_service_not_installed", err.Error())
 	case errors.Is(err, proxyserve.ErrStartFailed):
 		writeError(responseWriter, http.StatusBadGateway, "proxy_service_install_failed", describeStartFailure(err))
 	default:

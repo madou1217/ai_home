@@ -678,6 +678,17 @@ func (s *Store) scheduleHistoryCompaction(delay time.Duration) {
 		case <-timer.C:
 		}
 		_, _ = s.CompactStoredTimelineHistory(bgCtx)
+		s.db.eventLog.compactAndCompressIdle(bgCtx, s.db, idleCompressAge)
+		ticker := time.NewTicker(idleCompressEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-bgCtx.Done():
+				return
+			case <-ticker.C:
+				s.db.eventLog.compactAndCompressIdle(bgCtx, s.db, idleCompressAge)
+			}
+		}
 	}()
 }
 
@@ -727,13 +738,7 @@ func (s *Store) CompactStoredTimelineHistory(ctx context.Context) (HistoryCompac
 			return stats, ctx.Err()
 		}
 		if err := s.db.withTx(ctx, func(tx *sql.Tx) error {
-			if err := compactHistoryPayloadsTx(ctx, tx, id, &stats); err != nil {
-				return err
-			}
-			if err := mergeStaleRepeatsTx(ctx, tx, id, &stats); err != nil {
-				return err
-			}
-			return pruneStalePrewarmTx(ctx, tx, id, &stats)
+			return s.compactSessionEventsTx(ctx, tx, id, &stats)
 		}); err != nil {
 			return stats, err
 		}
@@ -758,31 +763,27 @@ func (s *Store) CompactStoredTimelineHistory(ctx context.Context) (HistoryCompac
 	return stats, nil
 }
 
-func compactHistoryPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string, stats *HistoryCompactionStats) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT event_id, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND event_id LIKE 'history-%' AND type LIKE 'timeline.item.%'
-	`, sessionID)
+func (s *Store) compactSessionEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, stats *HistoryCompactionStats) error {
+	events, err := s.db.eventLog.readSession(sessionID, true)
 	if err != nil {
 		return err
 	}
-	type rowData struct{ eventID, payloadJSON string }
-	var list []rowData
-	for rows.Next() {
-		var r rowData
-		if err := rows.Scan(&r.eventID, &r.payloadJSON); err != nil {
-			_ = rows.Close()
-			return err
+	if len(events) == 0 {
+		return nil
+	}
+	var lastSeq int64
+	_ = tx.QueryRowContext(ctx, `SELECT last_event_seq FROM chat_runtime_sessions WHERE session_id = ?`, sessionID).Scan(&lastSeq)
+	prewarmCutoff := lastSeq - PrewarmRetainedEventWindow
+
+	changed := false
+	next := make([]EventEnvelope, len(events))
+	copy(next, events)
+	for i := range next {
+		ev := &next[i]
+		if !strings.HasPrefix(ev.EventID, "history-") || !strings.HasPrefix(ev.Type, "timeline.item.") {
+			continue
 		}
-		list = append(list, r)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, r := range list {
-		payload := parseJSONObject(r.payloadJSON)
-		rawItem, ok := payload["item"].(map[string]any)
+		rawItem, ok := ev.Payload["item"].(map[string]any)
 		if !ok || rawItem == nil {
 			continue
 		}
@@ -790,99 +791,112 @@ func compactHistoryPayloadsTx(ctx context.Context, tx *sql.Tx, sessionID string,
 		if CanonicalJSONEquals(compacted, rawItem) {
 			continue
 		}
-		nextPayload := CloneMap(payload)
+		prevBytes, _ := json.Marshal(ev.Payload)
+		nextPayload := CloneMap(ev.Payload)
 		nextPayload["item"] = compacted
 		nextBytes, err := json.Marshal(nextPayload)
 		if err != nil {
 			continue
 		}
-		stats.BytesSaved += int64(len(r.payloadJSON) - len(nextBytes))
+		ev.Payload = nextPayload
+		stats.BytesSaved += int64(len(prevBytes) - len(nextBytes))
 		stats.RowsCompacted++
-		if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_events SET payload_json = ? WHERE event_id = ?`, string(nextBytes), r.eventID); err != nil {
-			return err
-		}
+		changed = true
 	}
-	return nil
-}
 
-func mergeStaleRepeatsTx(ctx context.Context, tx *sql.Tx, sessionID string, stats *HistoryCompactionStats) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT event_id, item_id, type, payload_json FROM chat_runtime_events
-		WHERE session_id = ? AND item_id IS NOT NULL AND type LIKE 'timeline.item.%'
-		ORDER BY item_id, seq
-	`, sessionID)
-	if err != nil {
-		return err
-	}
-	type rowData struct{ eventID, itemID, evType, payloadJSON string }
-	var list []rowData
-	for rows.Next() {
-		var r rowData
-		if err := rows.Scan(&r.eventID, &r.itemID, &r.evType, &r.payloadJSON); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		list = append(list, r)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	var keeper *rowData
-	for i := range list {
-		r := &list[i]
-		isHistory := strings.HasPrefix(r.eventID, "history-")
-		if keeper != nil && keeper.itemID == r.itemID && isHistory && keeper.evType == r.evType &&
-			samePayloadWithoutUpdatedAt(keeper.payloadJSON, r.payloadJSON) {
-			if _, err := tx.ExecContext(ctx, `UPDATE chat_runtime_events SET payload_json = ? WHERE event_id = ?`, r.payloadJSON, keeper.eventID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM chat_runtime_events WHERE event_id = ?`, r.eventID); err != nil {
-				return err
-			}
-			stats.BytesSaved += int64(len(r.payloadJSON))
-			stats.RowsMerged++
-			keeper.payloadJSON = r.payloadJSON
+	// Merge consecutive stale history repeats for the same item_id & event type.
+	keeperByItem := make(map[string]int)
+	keep := make([]bool, len(next))
+	for i := range next {
+		keep[i] = true
+		ev := &next[i]
+		if ev.ItemID == "" || !strings.HasPrefix(ev.Type, "timeline.item.") {
 			continue
 		}
+		isHistory := strings.HasPrefix(ev.EventID, "history-")
+		if prevIdx, ok := keeperByItem[ev.ItemID]; ok && isHistory && next[prevIdx].Type == ev.Type {
+			if sameIgnoringUpdatedAt(next[prevIdx].Payload, ev.Payload) {
+				b, _ := json.Marshal(ev.Payload)
+				next[prevIdx].Payload = ev.Payload
+				keep[i] = false
+				stats.BytesSaved += int64(len(b))
+				stats.RowsMerged++
+				changed = true
+				continue
+			}
+		}
 		if isHistory {
-			copyR := *r
-			keeper = &copyR
+			keeperByItem[ev.ItemID] = i
 		} else {
-			keeper = nil
+			delete(keeperByItem, ev.ItemID)
 		}
 	}
+
+	out := make([]EventEnvelope, 0, len(next))
+	for i, ev := range next {
+		if !keep[i] {
+			continue
+		}
+		if strings.HasPrefix(ev.Type, "runtime.prewarm.") && prewarmCutoff > 0 && ev.Seq <= prewarmCutoff {
+			stats.PrewarmPruned++
+			changed = true
+			continue
+		}
+		out = append(out, ev)
+	}
+	if changed {
+		s.db.eventLog.stageRewrite(sessionID, out)
+	}
 	return nil
 }
 
-func samePayloadWithoutUpdatedAt(aJSON, bJSON string) bool {
-	a := parseJSONObject(aJSON)
-	b := parseJSONObject(bJSON)
-	if itemA, ok := a["item"].(map[string]any); ok {
-		c := CloneMap(itemA)
-		delete(c, "updatedAt")
-		a["item"] = c
+// EventLogMetrics returns an atomic telemetry snapshot for the JSONL EventLog engine.
+func (s *Store) EventLogMetrics() EventLogMetricsSnapshot {
+	if s == nil || s.db == nil {
+		return EventLogMetricsSnapshot{}
 	}
-	if itemB, ok := b["item"].(map[string]any); ok {
-		c := CloneMap(itemB)
-		delete(c, "updatedAt")
-		b["item"] = c
-	}
-	return CanonicalJSONEquals(a, b)
+	return s.db.eventLog.Metrics()
 }
 
-func pruneStalePrewarmTx(ctx context.Context, tx *sql.Tx, sessionID string, stats *HistoryCompactionStats) error {
-	res, err := tx.ExecContext(ctx, `
-		DELETE FROM chat_runtime_events
-		WHERE session_id = ? AND type LIKE 'runtime.prewarm.%'
-		  AND seq <= (SELECT last_event_seq FROM chat_runtime_sessions WHERE session_id = ?) - ?
-	`, sessionID, sessionID, PrewarmRetainedEventWindow)
-	if err != nil {
-		return err
+// ReadEventsFromOffset performs Codex-style incremental byte-offset reads on a session event log.
+func (s *Store) ReadEventsFromOffset(ctx context.Context, sessionID string, byteOffset int64, limit int) ([]EventEnvelope, int64, error) {
+	var (
+		events     []EventEnvelope
+		nextOffset int64
+	)
+	err := s.db.withRead(ctx, func(_ *sql.DB) error {
+		var rErr error
+		events, nextOffset, rErr = s.db.eventLog.ReadFromOffset(sessionID, byteOffset, limit)
+		return rErr
+	})
+	return events, nextOffset, err
+}
+
+// SearchSessionEvents streams through a single session's hot/cold event log without holding SQLite locks.
+func (s *Store) SearchSessionEvents(ctx context.Context, sessionID string, query EventSearchQuery) ([]EventSearchMatch, error) {
+	if s == nil || s.db == nil || s.db.eventLog == nil {
+		return []EventSearchMatch{}, nil
 	}
-	n, _ := res.RowsAffected()
-	stats.PrewarmPruned += n
-	return nil
+	return s.db.eventLog.SearchSessionEvents(ctx, sessionID, query)
+}
+
+// SearchSessions searches across multiple session event logs without holding SQLite locks.
+func (s *Store) SearchSessions(ctx context.Context, sessionIDs []string, query EventSearchQuery) ([]EventSearchMatch, error) {
+	if s == nil || s.db == nil || s.db.eventLog == nil {
+		return []EventSearchMatch{}, nil
+	}
+	return s.db.eventLog.SearchSessions(ctx, sessionIDs, query)
+}
+
+// ForkSessionEvents copies a seq prefix from srcSessionID into dstSessionID's hot JSONL and sidecar index.
+func (s *Store) ForkSessionEvents(ctx context.Context, srcSessionID, dstSessionID string, throughSeq int64) (int, error) {
+	var copied int
+	err := s.db.withRead(ctx, func(_ *sql.DB) error {
+		var fErr error
+		copied, fErr = s.db.eventLog.ForkSessionLog(srcSessionID, dstSessionID, throughSeq)
+		return fErr
+	})
+	return copied, err
 }
 
 // 未使用导入防警告检查：保持 maps 可按需使用。

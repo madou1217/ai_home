@@ -79,6 +79,7 @@
   height: 22px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 
 .providerMiniRunning {
@@ -142,6 +143,7 @@
   border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
   background: var(--color-surface-raised);
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .errorText {
@@ -166,6 +168,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 
 .inlineAction:focus-visible {
@@ -356,6 +359,7 @@
   border-color: var(--color-border);
   background: var(--color-surface-raised);
   clip-path: none;
+  border-radius: var(--radius-control, 10px);
 }
 
 .sheetActions > :global(.mhud-icon-btn--danger) {
@@ -374,6 +378,7 @@
   border-color: var(--color-border);
   background: var(--color-surface-raised);
   clip-path: none;
+  border-radius: var(--radius-control, 10px);
 }
 
 .sheetPrimary > :global(.mhud-icon-btn--primary) {

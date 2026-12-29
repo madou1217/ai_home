@@ -50,7 +50,7 @@ const directorySessionsSQL = `SELECT session_id, provider, execution_account_ref
 	CASE WHEN json_type(policy_json, '$.model') = 'text' THEN json_extract(policy_json, '$.model') ELSE '' END,
 	COALESCE(json_type(policy_json, '$.lineage') = 'object', 0),
 	json_type(policy_json, '$.requirementStage') IS NOT NULL OR json_type(runtime_binding_json, '$.requirementStage') IS NOT NULL,
-	` + unboundFailureSQL + `
+	` + unboundSubmitSQL + `
 	FROM chat_runtime_sessions WHERE project_path = ? ORDER BY updated_at DESC, session_id LIMIT ?`
 
 // Register the read under the same lock as Close and CaptureDatabaseSession,
@@ -106,12 +106,15 @@ func (r *SessionRepository) listDirectory(ctx context.Context, paths []string) (
 				return err
 			}
 			for rows.Next() {
-				var stage bool
+				var stage, hasSubmit bool
 				s := DirectorySession{ProjectPath: path}
 				if err := rows.Scan(&s.SessionID, &s.Provider, &s.ExecutionAccountRef, &s.State, &s.CreatedAt, &s.UpdatedAt,
-					&s.NativeSessionID, &s.Title, &s.Model, &s.Branch, &stage, &s.UnboundFailure); err != nil {
+					&s.NativeSessionID, &s.Title, &s.Model, &s.Branch, &stage, &hasSubmit); err != nil {
 					rows.Close()
 					return err
+				}
+				if hasSubmit && !stage {
+					s.UnboundFailure = r.db.eventLog.lastTurnBoundaryFailed(s.SessionID)
 				}
 				if strings.TrimSpace(s.NativeSessionID) == "" && (stage || s.Branch || !s.UnboundFailure) {
 					continue

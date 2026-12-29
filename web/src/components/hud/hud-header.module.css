@@ -93,6 +93,7 @@
   min-width: 0;
   overflow: hidden;
   transition: border-color var(--motion-base) var(--ease-standard);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .telemetry::before {
@@ -198,6 +199,7 @@
     background-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard),
     transform var(--motion-instant) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .toggle[aria-pressed='true'] {
@@ -255,5 +257,5 @@
 }
 
 @media (max-width: 991px) {
-  .telemetry { display: none; }
+  .telemetry { display: none; border-radius: var(--hos-radius-lg, 12px); }
 }

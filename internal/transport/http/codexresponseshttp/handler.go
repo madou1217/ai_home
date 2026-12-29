@@ -116,6 +116,8 @@ type Dependencies struct {
 	// ProbeWindow 可选：流式响应写头前等待首个正文事件的时长。<=0 用 nativeProbeWindow。
 	// 超过窗口即提交当前账号并开始交付（含心跳），避免长推理的 TTFB 静默被中间层判死。
 	ProbeWindow time.Duration
+	// AccountEgress 可选：按账号解析网关侧出口代理，与 Canonical 共享 fail-closed 策略。
+	AccountEgress inferencegateway.AccountEgressResolver
 }
 
 type Handler struct {
@@ -263,6 +265,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	// 换号后无法解密的 reasoning）。见 sanitizeNativePayload 的说明。
 	gatewaytraffic.From(ctx).Requested(metadata.Model, "")
 	timing.markModel(metadata.Model, metadata.Stream)
+	rawPayload := payload
 	payload = codexwire.SanitizeRequestPayload(payload)
 	payload = effortalign.AlignResponsesPayload(payload, inference.ProviderCodex, metadata.Model, handler.Ladders)
 	// gateway.attempt 由 Canonical Coordinator 执行；native 快路径没有该中间件时，
@@ -322,6 +325,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	var lastRef accountcore.AccountRef
 	var lastFailure string
 	contacted := false
+	egressUnavailable := false
+	var egressAccountRef accountcore.AccountRef
 	var selectionErr error
 	transportBudget := nativeTransportRetryBudget
 	defer func() {
@@ -361,6 +366,20 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			if requestPinned && selection.AccountRef != pinnedRef {
 				trail.pinFallback(pinnedRef, selection.AccountRef)
 			}
+			proxyURL, egressErr := handler.resolveAccountProxy(ctx, selection.AccountRef)
+			if errors.Is(egressErr, inferencegateway.ErrAccountEgressUnavailable) {
+				egressUnavailable = true
+				egressAccountRef = selection.AccountRef
+				trail.attempt(selection.AccountRef, "account_egress_unavailable", inferencegateway.AttemptFailure{}, egressErr.Error(), trail.now())
+				continue
+			}
+			if egressErr != nil {
+				return
+			}
+			attemptCtx := ctx
+			if proxyURL != "" {
+				attemptCtx = inferencegateway.WithAccountProxyURL(ctx, proxyURL)
+			}
 			if !contacted {
 				evidence := codexwire.NewToolEvidence(ctx, handler.ToolObserver)
 				evidence.ObserveRequest(payload)
@@ -369,7 +388,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			contacted = true
 			// 传输失败且上游一个字节都没返回时，先在同一账号上有界重试，再考虑换号。
 			timing.markUpstreamStart()
-			upstream, transportFailure, attemptStarted, admitErr := handler.nativeRoundTrip(ctx, selection, payload, request, trail, &transportBudget, metadata.Model)
+			upstream, transportFailure, attemptStarted, admitErr := handler.nativeRoundTrip(attemptCtx, selection, payload, request, trail, &transportBudget, metadata.Model)
 			if admitErr != nil {
 				if request.Context().Err() != nil {
 					return
@@ -579,6 +598,18 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	if !contacted {
+		if egressUnavailable {
+			if !inferencegateway.StrictPinnedAccount(ctx) {
+				request.Body = io.NopCloser(bytes.NewReader(rawPayload))
+				request.ContentLength = int64(len(rawPayload))
+				handler.Fallback.ServeHTTP(response, request.WithContext(ctx))
+				return
+			}
+			gatewaytraffic.From(ctx).Routed("codex", egressAccountRef.String(), metadata.Model)
+			gatewaytraffic.From(ctx).Failed("account_egress_unavailable")
+			handler.fail(response, trail, "account_egress_unavailable")
+			return
+		}
 		// 选号阶段整轮候选仅因并发天花板被跳过时，账号是存在的、只是此刻满了：
 		// 与 Canonical 汇合点和 WS 入口一致，交回可重试的 429，而不是 503。
 		if selectionErr != nil {
@@ -595,6 +626,20 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	handler.fail(response, trail, "upstream_temporarily_unavailable")
+}
+
+func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+	if handler == nil || handler.AccountEgress == nil {
+		return "", nil
+	}
+	proxyURL, required, err := handler.AccountEgress.ResolveAccountProxy(ctx, inference.ProviderCodex, ref.String())
+	if err != nil || (required && strings.TrimSpace(proxyURL) == "") {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", inferencegateway.ErrAccountEgressUnavailable
+	}
+	return proxyURL, nil
 }
 
 // nativeRoundTrip 联系上游；只有「一个响应字节都没拿到」的传输失败才在同一账号
@@ -623,8 +668,14 @@ func (handler *Handler) nativeRoundTrip(
 		}
 		started := trail.now()
 		callCtx := accountscope.With(ctx, selection.AccountRef)
+		callCtx = inferencegateway.WithCallerManagedEgressFailover(callCtx)
 		upstream, err := handler.Upstream.RoundTripNative(callCtx, selection.Credential, payload, request.Header, request.Host)
 		if err == nil && upstream != nil && upstream.Body != nil {
+			if inferencegateway.AccountProxyURL(ctx) != "" {
+				if failover, ok := handler.AccountEgress.(inferencegateway.AccountEgressFailover); ok {
+					failover.NoteAccountProxySuccess(selection.AccountRef.String())
+				}
+			}
 			upstream.Body = &admissionBody{ReadCloser: upstream.Body, release: lease.Release}
 			return upstream, inferencegateway.AttemptFailure{}, started, nil
 		}
@@ -644,13 +695,37 @@ func (handler *Handler) nativeRoundTrip(
 		if ctx.Err() != nil {
 			return nil, lastFailure, time.Time{}, nil
 		}
+		rotatedThisAttempt := false
+		if proxyURL := inferencegateway.AccountProxyURL(ctx); proxyURL != "" {
+			if failover, ok := handler.AccountEgress.(inferencegateway.AccountEgressFailover); ok {
+				rotated, _, _, nextProxyURL := failover.FailoverAccountProxy(
+					ctx,
+					inference.ProviderCodex,
+					selection.AccountRef.String(),
+					model,
+					proxyURL,
+					"codex_http_transport",
+					started,
+				)
+				if rotated {
+					rotatedThisAttempt = true
+					if nextProxyURL != "" {
+						ctx = inferencegateway.WithAccountProxyURL(ctx, nextProxyURL)
+					}
+				}
+			}
+		}
 		if attempt+1 >= nativeTransportAttemptsPerAccount || (retryBudget != nil && *retryBudget <= 0) {
 			return nil, lastFailure, time.Time{}, nil
 		}
 		if retryBudget != nil {
 			*retryBudget--
 		}
-		if !waitTransportRetry(ctx, nativeTransportRetryDelay(attempt)) {
+		delay := nativeTransportRetryDelay(attempt)
+		if rotatedThisAttempt {
+			delay = 0
+		}
+		if !waitTransportRetry(ctx, delay) {
 			return nil, lastFailure, time.Time{}, nil
 		}
 	}

@@ -1,7 +1,7 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--unified-section-gap, var(--space-8, 16px));
   padding-bottom: var(--space-12);
   min-width: 0;
 }
@@ -17,8 +17,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding: 8px 12px;
+  gap: 8px 12px;
+  padding: 10px 12px;
 }
 
 .commandLeft {
@@ -95,8 +95,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
-  padding: 7px 12px;
+  gap: 10px;
+  padding: 10px 12px;
   border-top: 1px solid var(--color-border);
 }
 
@@ -104,22 +104,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  flex: 1 1 580px;
+  flex: 0 0 auto;
+  width: 100%;
 }
 
 .stagePill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 7px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--color-border);
-  border-radius: var(--hos-radius-xs);
+  border-radius: 999px;
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -130,7 +131,7 @@
 
 .stagePill strong {
   font-family: var(--font-mono);
-  font-size: var(--hos-text-micro);
+  font-size: 12px;
   color: var(--color-heading);
   font-variant-numeric: tabular-nums;
 }
@@ -160,10 +161,12 @@
 }
 
 .viewControls {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
   flex: 0 0 auto;
 }
 
@@ -521,7 +524,7 @@
 }
 
 .search {
-  width: 210px;
+  width: 260px;
 }
 
 .workspaceFilter {
@@ -693,7 +696,7 @@
 .stageCardGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: start;
 }
 
@@ -712,11 +715,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-top: 4px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
   font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 32px;
 }
 
 .stagePagination :global(.ant-pagination) {
@@ -754,7 +758,7 @@
 .stageLaneGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: start;
 }
 
@@ -860,7 +864,7 @@
 .board {
   display: grid;
   grid-template-columns: repeat(6, minmax(150px, 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: start;
   overflow-x: auto;
   padding-bottom: 8px;
@@ -991,8 +995,6 @@
 
 .cardMeta :global(.ant-tag) {
   margin-inline-end: 0;
-  font-size: 10px;
-  line-height: 18px;
 }
 
 .cardSteps {
@@ -1012,8 +1014,6 @@
 
 .cardAssignment :global(.ant-tag) {
   margin-inline-end: 0;
-  font-size: 9px;
-  line-height: 16px;
 }
 
 .assignmentArrow {
@@ -1418,7 +1418,6 @@
 
 .workspaceMeta :global(.ant-tag) {
   margin-inline-end: 0;
-  font-size: 10px;
 }
 
 @media (max-width: 1100px) {

@@ -74,7 +74,8 @@ func (decoder *responseDecoder) Apply(event streamEventDTO) error {
 			return err
 		}
 		return decoder.startResponse(response)
-	case "response.in_progress", "response.queued", "response.metadata":
+	case "response.in_progress", "response.queued", "response.metadata",
+		"keepalive", "codex.rate_limits", "codex.response.metadata":
 		return nil
 	case "response.output_item.added":
 		item, err := decodeOutputItem(event.Item)

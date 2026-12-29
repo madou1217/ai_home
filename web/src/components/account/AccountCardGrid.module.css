@@ -5,7 +5,7 @@
 .gridContainer {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 14px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   width: 100%;
 }
 
@@ -21,7 +21,7 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 13px 14px 11px;
+  padding: 14px;
   border-radius: var(--hos-radius-lg, 12px);
   box-shadow: none;
   transition:
@@ -379,15 +379,15 @@
 .statusStrip :global(.ant-tag) {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: 100%;
-  height: 20px;
+  height: 24px;
   margin: 0 !important;
-  padding: 0 6px;
+  padding: 0 9px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .statusStrip :global(.account-fingerprint-badge) {

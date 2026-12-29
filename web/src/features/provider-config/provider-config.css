@@ -14,6 +14,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  border-radius: var(--radius-control, 10px);
 }
 
 /* 固定 Provider（应用高级设置里嵌入）：没有左侧 Provider 列表。 */
@@ -71,6 +72,7 @@
     border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-provider-item:hover {
@@ -94,6 +96,7 @@
   height: 30px;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+  border-radius: 8px;
 }
 
 .pc-provider-copy {
@@ -198,6 +201,7 @@
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-file-tab:hover {
@@ -287,6 +291,7 @@
   line-height: var(--leading-normal);
   /* 提示/错误都是条件挂载：出现即淡入，不再凭空整块弹出。 */
   animation: aih-fade-in var(--motion-base) var(--ease-standard) backwards;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-inline-note[data-tone='warning'] {
@@ -322,6 +327,7 @@
   background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface));
   color: var(--color-heading);
   font-size: var(--text-xs);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-validation-list strong {
@@ -406,6 +412,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   animation: pc-field-in var(--motion-base) var(--ease-standard);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .pc-field-card--empty {
@@ -449,6 +456,7 @@
   color: var(--color-muted-strong);
   font-size: var(--text-2xs);
   line-height: var(--leading-normal);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-inspector-note[data-tone='warning'] {
@@ -502,6 +510,7 @@
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  border-radius: 999px;
 }
 
 .pc-option-chip:hover:not(:disabled) {
@@ -523,6 +532,7 @@
   font-family: var(--font-mono);
   font-size: 10px;
   overflow-wrap: anywhere;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-inspector-inline {
@@ -575,6 +585,7 @@
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-catalog-item:hover,
@@ -613,6 +624,7 @@
   color: var(--color-muted);
   font-size: var(--text-2xs);
   line-height: var(--leading-normal);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-inspector-foot {
@@ -643,6 +655,7 @@
   background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface));
   /* 目录读取失败时替换整个编辑区：淡入衔接，避免整块硬切。 */
   animation: aih-fade-in var(--motion-base) var(--ease-standard) backwards;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-error-state > .anticon {
@@ -715,6 +728,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   transition: border-color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-history-item:hover,
@@ -791,6 +805,7 @@
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 1.5;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-history-close {
@@ -843,6 +858,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.55;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-export-fields {
@@ -860,6 +876,7 @@
   background: var(--color-surface-soft);
   font-family: var(--font-mono);
   font-size: 9px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-modal-footer {
@@ -971,6 +988,7 @@
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-ref-row:hover {
@@ -1060,6 +1078,7 @@
   color: var(--color-heading);
   font-family: var(--font-mono);
   font-size: 10px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-ref-cli {
@@ -1071,6 +1090,7 @@
   background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
   color: var(--color-accent);
   font-size: 11px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-ref-cli code {
@@ -1099,6 +1119,7 @@
   border: 1px dashed var(--color-border);
   color: var(--color-muted);
   font-size: var(--text-2xs);
+  border-radius: var(--radius-control, 10px);
 }
 
 @media (max-width: 992px) {
@@ -1204,6 +1225,7 @@
   padding: var(--space-6) var(--space-8);
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-soft) 55%, transparent);
+  border-radius: var(--radius-control, 10px);
 }
 
 .pc-key-settings--loading {

@@ -135,6 +135,7 @@
   cursor: crosshair;
   touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .trendStrip:focus-visible {

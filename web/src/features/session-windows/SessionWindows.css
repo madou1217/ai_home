@@ -10,7 +10,7 @@
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-5) var(--space-6);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--unified-section-gap, var(--space-8, 16px));
 }
 
 .session-list-toolbar .session-list-controls {
@@ -343,7 +343,7 @@
 }
 
 .session-list-inline-note {
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--unified-section-gap, var(--space-8, 16px));
 }
 
 /* 低饱和 aurora 环境光原语令牌（会话窗口页试点）：由主题令牌派生，浅色主题单独降强度 */
@@ -355,7 +355,7 @@
   isolation: isolate;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(336px, 1fr));
-  gap: var(--space-6);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-content: start;
   min-width: 0;
 }

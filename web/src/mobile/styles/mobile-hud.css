@@ -69,6 +69,7 @@ html[data-mobile-hud] .ant-message .ant-message-notice-content {
   max-width: calc(100vw - 32px);
   clip-path: none;
   text-align: left;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 @keyframes mhud-toast-up {
   from { transform: translateY(24px); opacity: 0; }
@@ -182,6 +183,7 @@ html[data-mobile-hud] .mhud-shell .ant-select-single .ant-select-selector { alig
   font-weight: 700;
   letter-spacing: 0.06em;
   white-space: nowrap;
+  border-radius: var(--radius-control, 10px);
 }
 .mhud-topbar__accounts { color: var(--color-muted-strong); font-variant-numeric: tabular-nums; }
 .mhud-topbar__toggles { display: inline-flex; flex: none; gap: 2px; }
@@ -202,6 +204,7 @@ html[data-mobile-hud] .mhud-shell .ant-select-single .ant-select-selector { alig
   font-weight: 700;
   letter-spacing: 0.08em;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 .mhud-toggle .anticon { font-size: 15px; }
 .mhud-toggle:hover:not(:disabled) { color: var(--color-text); }
@@ -344,6 +347,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   border: 1px solid var(--color-border);
   clip-path: none;
   transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .mhud-card::before,
 .mhud-card::after {
@@ -390,6 +394,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   font: inherit;
   text-align: left;
   transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .mhud-tile::before {
   content: '';
@@ -452,6 +457,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   border: 1px solid var(--color-border);
   background: var(--hud-panel-bg);
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .mhud-swipe { position: relative; overflow: hidden; }
 .mhud-swipe + .mhud-swipe { border-top: 1px solid var(--color-border); }
@@ -516,6 +522,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   font-size: 18px;
+  border-radius: 8px;
 }
 
 /* 状态药丸：LED + 清晰状态文案 */
@@ -545,6 +552,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 .mhud-icon-btn > span:not(.anticon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mhud-icon-btn .anticon { flex: none; font-size: 16px; }
@@ -589,6 +597,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   cursor: pointer;
   /* 选中 / 按下只是边框、底色、文字变色：给一次短过渡，筛选不再硬跳（只碰 paint，不触发布局）。 */
   transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 .mhud-chip:hover:not(:disabled) { border-color: var(--color-border-strong); color: var(--color-text); }
 .mhud-chip:active:not(:disabled) { border-color: var(--color-accent); color: var(--color-accent); }
@@ -637,6 +646,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   background: var(--color-surface) !important;
   border-top: 1px solid color-mix(in srgb, var(--color-accent) 55%, var(--color-border)) !important;
   clip-path: none;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 .mhud-sheet .ant-drawer-body {
   /* 高度由抽屉整体约束，正文可收缩，标题和底栏保持在视口内。 */
@@ -675,6 +685,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
   clip-path: none;
   cursor: pointer;
   transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+  border-radius: var(--radius-control, 10px);
 }
 .mhud-more__item:hover { border-color: var(--color-border-strong); }
 .mhud-more__item.is-active { border-color: var(--color-accent); background: color-mix(in srgb, var(--color-accent) 10%, var(--hud-panel-bg)); }
@@ -694,7 +705,7 @@ body[data-mobile-immersive] .mhud-main { min-height: 100dvh; }
  * ---------------------------------------------------------------------- */
 /* 空状态是「加载中 → 没有数据」的条件挂载：出现时淡入一次，只碰 opacity。 */
 .mhud-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 16px; text-align: center; animation: aih-fade-in var(--motion-base) var(--ease-standard) backwards; }
-.mhud-empty__frame { position: relative; width: 56px; height: 40px; border: 1px dashed color-mix(in srgb, var(--color-accent) 45%, var(--color-border)); }
+.mhud-empty__frame { position: relative; width: 56px; height: 40px; border: 1px dashed color-mix(in srgb, var(--color-accent) 45%, var(--color-border)); border-radius: var(--radius-control, 10px); }
 .mhud-empty__frame span { position: absolute; inset: 50% 8px auto; height: 1px; background: color-mix(in srgb, var(--color-accent) 60%, transparent); }
 .mhud-empty__title { font-family: var(--font-display); font-size: 12px; font-weight: 700; letter-spacing: 0.16em; color: var(--color-accent); }
 .mhud-empty__desc { max-width: 280px; color: var(--color-muted); font-family: var(--font-prose); font-size: 13px; line-height: 1.55; }

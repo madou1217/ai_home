@@ -117,6 +117,8 @@ type Dependencies struct {
 	Upstream429Retries *upstreamretry.Controller
 	// ResponseContexts 可选：响应→账号归属的持久层，服务重启后续接仍能钉回原账号。
 	ResponseContexts codexcontext.Store
+	// AccountEgress 可选：按账号解析网关侧出口代理，与 Canonical 共享 fail-closed 策略。
+	AccountEgress inferencegateway.AccountEgressResolver
 }
 
 // Handler 管理 Upgrade、连接注册、双向帧代理和终态观察。
@@ -133,6 +135,7 @@ type Handler struct {
 	routes             RouteObserver
 	ladders            effortalign.LadderReader
 	upstream429Retries *upstreamretry.Controller
+	accountEgress      inferencegateway.AccountEgressResolver
 	sessions           *sessionRegistry
 	// sessionAccounts 记住每个 Codex 会话上次由哪个账号服务，换号时剥离旧账号的加密推理。
 	sessionAccounts *sessionAccounts
@@ -171,6 +174,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		routes:             dependencies.Routes,
 		ladders:            dependencies.Ladders,
 		upstream429Retries: dependencies.Upstream429Retries,
+		accountEgress:      dependencies.AccountEgress,
 		sessions:           newSessionRegistry(),
 		sessionAccounts:    newSessionAccounts(),
 		responseAccounts:   newResponseAccounts(dependencies.ResponseContexts),
@@ -297,90 +301,25 @@ func (handler *Handler) ServeHTTP(
 		}
 	}
 	sessionID := strings.TrimSpace(request.Header.Get("Session-Id"))
-	upstream, selection, route, connected := handler.connectUpstreamForTurn(
-		gatewaytraffic.From(opening),
+	turn := &turnAdmission{}
+	defer turn.release()
+	observer, ok := handler.dialAndWriteTurnFrame(
 		session,
+		firstFrame,
 		firstRequest.Model,
 		pinnedAccountRef,
 		request.Header,
 		request.Host,
-	)
-	if !connected {
-		return
-	}
-	gatewaytraffic.From(opening).Routed("codex", selection.AccountRef().String(), route.ModelID().String())
-	if upstream == nil || !session.SetUpstream(upstream) {
-		if upstream != nil {
-			_ = upstream.CloseNow()
-		}
-		return
-	}
-	upstream.SetReadLimit(MaxMessageBytes)
-	handler.observeRoute(request.Header.Get("X-Session-Id"), selection.AccountRef(), selection.Route().EffectiveModel())
-	turn := &turnAdmission{}
-	lease, admitErr := handler.admitTurn(session.Context(), selection, route.ModelID().String())
-	if admitErr != nil {
-		gatewaytraffic.From(opening).Failed(admissionErrorCode(admitErr))
-		handler.writeAdmissionError(client, admitErr)
-		return
-	}
-	turn.set(lease)
-	defer turn.release()
-	sendFrame := firstFrame
-	previousAccount, foundAccount := handler.sessionAccounts.Swap(
 		sessionID,
-		selection.AccountRef(),
-		handler.clock(),
+		turn,
+		opening,
 	)
-	sameAccount := sessionID != "" && foundAccount && previousAccount == selection.AccountRef()
-	if foundAccount && previousAccount != selection.AccountRef() {
-		session.stripForeignReasoning = true
-	}
-	observer := newTurnObserver(
-		session.Context(),
-		firstRequest.Model,
-		route,
-		selection.CredentialObservation(),
-		handler.attempts,
-		handler.modelRefreshes,
-		handler.clock,
-		handler.rules,
-		handler.responseAccounts,
-	)
-	observer.toolObserver = handler.toolObserver
-	if err := observer.begin(sendFrame, opening); err != nil {
-		writeWebSocketError(
-			client,
-			http.StatusBadRequest,
-			"invalid_response_create",
-			"首帧必须是有效的 response.create",
-		)
+	if !ok {
 		return
 	}
 	opening = nil // the observer owns this generation after Begin
+	session.resetTurnReconnect()
 	defer observer.interrupt()
-	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
-	evidence.ObserveRequest(sendFrame)
-	evidence.Flush(session.Context())
-	if err := writeMessage(
-		session.Context(),
-		upstream,
-		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, firstRequest.Model, route.ModelID().String(), route.AccountRef().String(), !sameAccount),
-	); err != nil {
-		handler.recordTransportFailure(
-			route,
-			selection.CredentialObservation(),
-			err,
-		)
-		writeWebSocketError(
-			client,
-			http.StatusBadGateway,
-			"upstream_write_failed",
-			"Codex WebSocket 上游写入失败",
-		)
-		return
-	}
 	handler.proxy(
 		session,
 		observer,
@@ -390,6 +329,127 @@ func (handler *Handler) ServeHTTP(
 		sessionID,
 		turn,
 	)
+}
+
+func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+	if handler == nil || handler.accountEgress == nil {
+		return "", nil
+	}
+	proxyURL, required, err := handler.accountEgress.ResolveAccountProxy(ctx, inference.ProviderCodex, ref.String())
+	if err != nil || (required && strings.TrimSpace(proxyURL) == "") {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", inferencegateway.ErrAccountEgressUnavailable
+	}
+	return proxyURL, nil
+}
+
+// dialAndWriteTurnFrame establishes an upstream WS connection and writes the
+// turn's initial response.create frame, retrying once on pre-output write
+// failure before committing turnObserver ownership.
+func (handler *Handler) dialAndWriteTurnFrame(
+	session *managedSession,
+	sendFrame []byte,
+	model string,
+	pinnedAccountRef string,
+	clientHeader http.Header,
+	localAuthority string,
+	sessionID string,
+	turn *turnAdmission,
+	opening context.Context,
+) (*turnObserver, bool) {
+	exchange := gatewaytraffic.From(opening)
+	for writeAttempt := 0; writeAttempt < 2; writeAttempt++ {
+		upstream, selection, route, connected := handler.connectUpstreamForTurn(
+			exchange,
+			session,
+			model,
+			pinnedAccountRef,
+			clientHeader,
+			localAuthority,
+		)
+		if !connected {
+			return nil, false
+		}
+		exchange.Routed("codex", selection.AccountRef().String(), route.ModelID().String())
+		if upstream == nil || !session.ReplaceUpstream(upstream) {
+			if upstream != nil {
+				_ = upstream.CloseNow()
+			}
+			return nil, false
+		}
+		upstream.SetReadLimit(MaxMessageBytes)
+		handler.observeRoute(clientHeader.Get("X-Session-Id"), selection.AccountRef(), selection.Route().EffectiveModel())
+		lease, admitErr := handler.admitTurn(session.Context(), selection, route.ModelID().String())
+		if admitErr != nil {
+			exchange.Failed(admissionErrorCode(admitErr))
+			_ = upstream.CloseNow()
+			handler.writeAdmissionError(session.Client(), admitErr)
+			return nil, false
+		}
+		turn.set(lease)
+		previousAccount, foundAccount := handler.sessionAccounts.Swap(
+			sessionID,
+			selection.AccountRef(),
+			handler.clock(),
+		)
+		sameAccount := sessionID != "" && foundAccount && previousAccount == selection.AccountRef()
+		if foundAccount && previousAccount != selection.AccountRef() {
+			session.stripForeignReasoning = true
+		}
+		prepared := handler.prepareClientFrame(
+			sendFrame,
+			model,
+			route.ModelID().String(),
+			route.AccountRef().String(),
+			!sameAccount,
+		)
+		if err := writeMessage(session.Context(), upstream, websocket.MessageText, prepared); err != nil {
+			if writeAttempt == 0 && session.Context().Err() == nil {
+				_ = upstream.CloseNow()
+				turn.release()
+				continue
+			}
+			handler.recordTransportFailure(route, selection.CredentialObservation(), err)
+			exchange.Failed("upstream_write_failed")
+			_ = upstream.CloseNow()
+			writeWebSocketError(
+				session.Client(),
+				http.StatusBadGateway,
+				"upstream_write_failed",
+				"Codex WebSocket 上游写入失败",
+			)
+			return nil, false
+		}
+		observer := newTurnObserver(
+			session.Context(),
+			model,
+			route,
+			selection.CredentialObservation(),
+			handler.attempts,
+			handler.modelRefreshes,
+			handler.clock,
+			handler.rules,
+			handler.responseAccounts,
+		)
+		observer.toolObserver = handler.toolObserver
+		if err := observer.begin(sendFrame, opening); err != nil {
+			_ = upstream.CloseNow()
+			writeWebSocketError(
+				session.Client(),
+				http.StatusBadRequest,
+				"invalid_response_create",
+				"首帧必须是有效的 response.create",
+			)
+			return nil, false
+		}
+		evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
+		evidence.ObserveRequest(sendFrame)
+		evidence.Flush(session.Context())
+		return observer, true
+	}
+	return nil, false
 }
 
 // admitTurn 为一轮 WS 生成获取并发名额（不是每连接一次）。
@@ -498,7 +558,7 @@ func (handler *Handler) proxy(
 		go handler.pumpClientToUpstream(session, observer, turn, results)
 		go pumpUpstreamToClient(session, observer, turn, results)
 		result := <-results
-		if len(result.modelSwitch) > 0 {
+		if len(result.modelSwitch) > 0 || len(result.reconnectFrame) > 0 {
 			// The client pump has consumed the new response.create. Close only the
 			// old upstream so the other pump can leave, then establish a fresh
 			// model-bound upstream while keeping the client WebSocket alive.
@@ -509,9 +569,15 @@ func (handler *Handler) proxy(
 			<-results
 			// 上一轮已经结束：先归还名额，避免同一账号上限为 1 时新轮次被自己挡住。
 			turn.release()
+			frame := result.modelSwitch
+			if len(frame) == 0 {
+				frame = result.reconnectFrame
+			} else {
+				session.resetTurnReconnect()
+			}
 			nextObserver, switched := handler.switchModel(
 				session,
-				result.modelSwitch,
+				frame,
 				result.model,
 				clientHeader,
 				localAuthority,
@@ -576,73 +642,21 @@ func (handler *Handler) switchModel(
 	session.setRelayEffort(frame)
 	opening := requested.startGeneration(session.Context())
 	defer func() { gatewaytraffic.From(opening).Finish(0, "websocket", "upstream_connection_failed") }()
-	upstream, selection, route, connected := handler.connectUpstreamForTurn(
-		gatewaytraffic.From(opening),
+	observer, ok := handler.dialAndWriteTurnFrame(
 		session,
+		frame,
 		model,
 		pinnedAccountRef,
 		clientHeader,
 		localAuthority,
+		sessionID,
+		turn,
+		opening,
 	)
-	if !connected {
-		return nil, false
-	}
-	gatewaytraffic.From(opening).Routed("codex", selection.AccountRef().String(), route.ModelID().String())
-	if upstream == nil || !session.ReplaceUpstream(upstream) {
-		if upstream != nil {
-			_ = upstream.CloseNow()
-		}
-		return nil, false
-	}
-	upstream.SetReadLimit(MaxMessageBytes)
-	handler.observeRoute(clientHeader.Get("X-Session-Id"), selection.AccountRef(), selection.Route().EffectiveModel())
-	lease, admitErr := handler.admitTurn(session.Context(), selection, route.ModelID().String())
-	if admitErr != nil {
-		gatewaytraffic.From(opening).Failed(admissionErrorCode(admitErr))
-		_ = upstream.CloseNow()
-		handler.writeAdmissionError(session.Client(), admitErr)
-		return nil, false
-	}
-	turn.set(lease)
-	sendFrame := frame
-	previousAccount, foundAccount := handler.sessionAccounts.Swap(sessionID, selection.AccountRef(), handler.clock())
-	sameAccount := sessionID != "" && foundAccount && previousAccount == selection.AccountRef()
-	if foundAccount && previousAccount != selection.AccountRef() {
-		session.stripForeignReasoning = true
-	}
-	observer := newTurnObserver(
-		session.Context(),
-		model,
-		route,
-		selection.CredentialObservation(),
-		handler.attempts,
-		handler.modelRefreshes,
-		handler.clock,
-		handler.rules,
-		handler.responseAccounts,
-	)
-	observer.toolObserver = handler.toolObserver
-	if err := observer.begin(sendFrame, opening); err != nil {
-		_ = upstream.CloseNow()
-		writeWebSocketError(session.Client(), http.StatusBadRequest, "invalid_response_create", "首帧必须是有效的 response.create")
+	if !ok {
 		return nil, false
 	}
 	opening = nil
-	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
-	evidence.ObserveRequest(sendFrame)
-	evidence.Flush(session.Context())
-	if err := writeMessage(
-		session.Context(),
-		upstream,
-		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel(), selection.AccountRef().String(), !sameAccount),
-	); err != nil {
-		observer.interrupt()
-		handler.recordTransportFailure(route, selection.CredentialObservation(), err)
-		_ = upstream.CloseNow()
-		writeWebSocketError(session.Client(), http.StatusBadGateway, "upstream_write_failed", "Codex WebSocket 上游写入失败")
-		return nil, false
-	}
 	return observer, true
 }
 

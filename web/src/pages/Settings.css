@@ -12,7 +12,7 @@
   min-width: 0;
 }
 .settings-tabs > .ant-tabs-nav {
-  margin-bottom: var(--hos-space-3-5);
+  margin-bottom: var(--unified-section-gap, var(--space-8, 16px));
 }
 .settings-tabs > .ant-tabs-nav::before {
   border-color: var(--color-border);
@@ -164,10 +164,10 @@
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--hos-space-3);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: center;
   padding: var(--hos-space-3);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--unified-section-gap, var(--space-8, 16px));
 }
 .settings-control-plane-current-main {
   display: flex;
@@ -204,6 +204,7 @@
   font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border-radius: var(--radius-control, 10px);
 }
 .settings-control-plane-endpoint {
   display: flex;

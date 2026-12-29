@@ -97,6 +97,7 @@
   padding: var(--hos-space-2-5, 10px) var(--hos-space-3, 12px) var(--hos-space-2-5, 10px) var(--hos-space-6, 24px);
   border: 1px solid color-mix(in srgb, var(--color-danger) 30%, var(--color-border));
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 
 .account-app-install-result__reasons li {

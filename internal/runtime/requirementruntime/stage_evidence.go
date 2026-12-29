@@ -493,7 +493,7 @@ func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, item requiremen
 	if e != nil {
 		return e
 	}
-	if terminal.Type == "" || terminal.StageOutcomeUnknown(sess) || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
+	if terminal.Type == "" || terminal.StageOutcomeUnknown(sess) || (reviewRetry && terminal.Type != "turn.completed" && terminal.Type != "turn.failed" && terminal.Type != "turn.interrupted") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
 	// A launch or pre-binding verification failure can end the turn before a

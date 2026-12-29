@@ -23,6 +23,7 @@ var preambleEventTypes = map[string]struct{}{
 	"response.in_progress":    {},
 	"response.queued":         {},
 	"response.metadata":       {},
+	"keepalive":               {},
 	"codex.rate_limits":       {},
 	"codex.response.metadata": {},
 }

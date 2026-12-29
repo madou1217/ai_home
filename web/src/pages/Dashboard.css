@@ -6,7 +6,7 @@
  * ==========================================================================*/
 .dash-page .unified-page-content,
 .dash-page.unified-page-wrapper {
-  gap: var(--space-7, 14px);
+  gap: var(--unified-section-gap, var(--space-8, 16px));
 }
 
 .dash-kpi {
@@ -371,7 +371,7 @@
 .dash-provider-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5, 10px);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .dash-pcard {
@@ -553,14 +553,17 @@
 .dash-inactive-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2, 4px);
-  padding: var(--space-1, 2px) var(--space-4, 8px);
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-control, 10px);
+  border-radius: 999px;
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
-  font-size: var(--hos-text-micro, 11px);
+  font-size: 12px;
+  line-height: 1;
 }
 
 .dash-inactive-chip em {
@@ -668,6 +671,7 @@
   border: 1px solid var(--color-border);
   font-family: var(--font-mono);
   font-size: 11px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .dash-error-chain-step {
@@ -704,9 +708,9 @@
 }
 
 .dash-alias-pill {
-  padding: 0 var(--space-3, 6px);
-  line-height: 18px;
-  border-radius: var(--radius-control, 10px);
+  padding: 0 9px;
+  line-height: 22px;
+  border-radius: 999px;
   background: var(--tint-neutral);
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
 }
@@ -768,6 +772,7 @@
   border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
   padding: var(--space-4, 8px) var(--space-5, 10px);
   word-break: break-word;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* ── 热点路由 ── */
@@ -878,6 +883,7 @@
   border: 1px solid var(--color-border);
   overflow: hidden;
   margin-bottom: var(--space-8, 16px);
+  border-radius: var(--radius-control, 10px);
 }
 
 .dash-param {

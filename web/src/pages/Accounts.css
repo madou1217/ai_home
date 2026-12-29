@@ -18,7 +18,18 @@
 
 .accounts-provider-tabs .ant-tabs-nav-list {
   flex-wrap: wrap;
-  row-gap: 4px;
+  column-gap: 20px;
+  row-gap: 2px;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.accounts-provider-tabs .ant-tabs-tab {
+  padding: 8px 0;
+}
+
+.accounts-provider-tabs .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: 0;
 }
 
 .accounts-provider-tabs .ant-tabs-ink-bar {
@@ -59,8 +70,12 @@
     border: 0;
   }
 
+  .accounts-provider-tabs .ant-tabs-nav-list {
+    column-gap: 12px;
+  }
+
   .accounts-provider-tabs .ant-tabs-tab + .ant-tabs-tab {
-    margin-left: 8px;
+    margin-left: 0;
   }
 
   .accounts-provider-tabs .accounts-provider-tab-label {
@@ -81,8 +96,12 @@
     padding-inline: 2px;
   }
 
+  .accounts-provider-tabs .ant-tabs-nav-list {
+    column-gap: 10px;
+  }
+
   .accounts-provider-tabs .ant-tabs-tab + .ant-tabs-tab {
-    margin-left: 6px;
+    margin-left: 0;
   }
 }
 

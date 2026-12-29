@@ -81,6 +81,7 @@
   border: 1px dashed var(--color-border-strong);
   background: var(--color-surface-sunken);
   text-align: center;
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .toolkit-panel-empty-title {
@@ -115,6 +116,7 @@
   padding: var(--space-6);
   border: 1px solid var(--color-border);
   background: var(--hud-panel-bg);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .toolkit-native-card-head {
@@ -223,6 +225,7 @@
   padding: var(--space-4) var(--space-5);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 
 .toolkit-connector-steps {
@@ -283,6 +286,7 @@
   line-height: var(--leading-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* Environment structured action */
@@ -310,6 +314,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   line-height: var(--leading-normal);
+  border-radius: var(--radius-control, 10px);
 }
 
 /* Proxy diagnostics */
@@ -363,6 +368,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   margin-bottom: var(--space-4);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .toolkit-install-modal-section-head {

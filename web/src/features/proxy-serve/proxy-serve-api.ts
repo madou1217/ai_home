@@ -94,14 +94,38 @@ export interface ProxyServeSSHConnection {
 export interface ProxyServeService {
   installed: boolean;
   loaded: boolean;
+  running?: boolean;
+  autoStartEnabled?: boolean;
   pid?: number;
   label?: string;
+  platform?: string;
+  backend?: string;
+  unitKind?: string;
   file?: string;
   log?: string;
   selector?: string;
   noSocks?: boolean;
+  httpPort?: number;
+  socksPort?: number;
   error?: string;
 }
+
+/** 常驻服务单元文件视图：macOS plist / Linux systemd unit / Windows 启动脚本。 */
+export interface ProxyServiceUnitView {
+  platform: string;
+  backend?: string;
+  unitKind?: string;
+  format: string;
+  label: string;
+  path: string;
+  content: string;
+  exists: boolean;
+  editable: boolean;
+  running?: boolean;
+  autoStartEnabled?: boolean;
+}
+
+export type ProxyServiceControlAction = 'start' | 'stop' | 'restart' | 'enable' | 'disable';
 
 const BASE = '/v1/management/webui/proxy-serve';
 
@@ -129,8 +153,20 @@ export const proxyServeAPI = {
   async serviceStatus(target: WebUiTransportTarget): Promise<ProxyServeService> {
     return (await requestPluginControlJson<ServiceResponse>(`${BASE}/service`, {}, target)).service;
   },
-  async installService(input: ProxyServeStartInput, target: WebUiTransportTarget): Promise<ProxyServeService> {
+  async installService(input: { selector: string; noSocks: boolean; httpPort?: number; socksPort?: number }, target: WebUiTransportTarget): Promise<ProxyServeService> {
     return (await post<ServiceResponse>('/service/install', input, target)).service;
+  },
+  async controlService(action: ProxyServiceControlAction, target?: WebUiTransportTarget): Promise<ProxyServeService> {
+    return (await post<ServiceResponse>('/service/control', { action }, target)).service;
+  },
+  async serviceUnit(target?: WebUiTransportTarget): Promise<ProxyServiceUnitView> {
+    return (await requestPluginControlJson<{ unit: ProxyServiceUnitView }>(BASE + '/service/unit', { method: 'GET' }, target)).unit;
+  },
+  async serviceUnitDefault(target?: WebUiTransportTarget): Promise<ProxyServiceUnitView> {
+    return (await requestPluginControlJson<{ unit: ProxyServiceUnitView }>(BASE + '/service/unit/default', { method: 'GET' }, target)).unit;
+  },
+  async saveServiceUnit(content: string, apply: boolean, target?: WebUiTransportTarget): Promise<ProxyServeService> {
+    return (await post<ServiceResponse>('/service/unit/save', { content, apply }, target)).service;
   },
   async uninstallService(target: WebUiTransportTarget): Promise<ProxyServeService> {
     return (await post<ServiceResponse>('/service/uninstall', {}, target)).service;

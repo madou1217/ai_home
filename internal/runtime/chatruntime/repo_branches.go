@@ -686,7 +686,7 @@ type queryRunner interface {
 }
 
 func buildChatHistoryPrefixWithQuerier(ctx context.Context, q queryRunner, store *Store, session *Session, sourceItemID string, regenerate bool) (*HistoryPrefix, error) {
-	events, err := listAllEventsQuerier(ctx, q, session.SessionID)
+	events, err := store.db.eventLog.readSession(session.SessionID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -861,18 +861,6 @@ func buildResponseMessageWithQuerier(ctx context.Context, q rowQuerier, store *S
 		"role":    "user",
 		"content": parts,
 	}, nil
-}
-
-func listAllEventsQuerier(ctx context.Context, q queryRunner, sessionID string) ([]EventEnvelope, error) {
-	rows, err := q.QueryContext(ctx, `
-		SELECT event_id, session_id, seq, schema, type, at, turn_id, run_id, item_id, source_json, payload_json
-		FROM chat_runtime_events WHERE session_id = ? ORDER BY seq
-	`, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanEventRows(rows)
 }
 
 func stripDerivedPolicyFields(policy map[string]any) map[string]any {
@@ -1240,7 +1228,7 @@ func (r *WorkBranchRepository) Capture(ctx context.Context, cmd *Command) (*Work
 		if source.State != "idle" || source.ActiveTurn != nil {
 			return NewError("chat_branch_source_busy", http.StatusConflict, nil)
 		}
-		events, err := listAllEventsQuerier(ctx, db, source.SessionID)
+		events, err := r.store.db.eventLog.readSession(source.SessionID, true)
 		if err != nil {
 			return err
 		}

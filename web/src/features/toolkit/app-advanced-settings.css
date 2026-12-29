@@ -37,6 +37,7 @@
   padding: var(--space-5);
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface-soft) 64%, transparent);
+  border-radius: var(--hos-radius-lg, 12px);
 }
 
 .aas-section-head {
@@ -98,6 +99,7 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   overflow-wrap: anywhere;
+  border-radius: var(--radius-control, 10px);
 }
 
 .aas-path {

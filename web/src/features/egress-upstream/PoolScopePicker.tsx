@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Empty, Input, Radio, Segmented, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { CheckCircleOutlined, CloseCircleOutlined, LoadingOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, CheckCircleOutlined, CheckSquareOutlined, CloseCircleOutlined, GlobalOutlined, LoadingOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
 import {
@@ -145,9 +145,9 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
             value={scope.kind}
             onChange={(kind) => setScope({ kind: kind as EgressPoolScope['kind'] })}
             options={[
-              { label: '全部节点', value: 'all' },
-              { label: '自建分组' + (groups.length ? ' ' + groups.length : ''), value: 'groups', disabled: !groups.length && !scope.groups.length },
-              { label: '自选节点', value: 'nodes', disabled: !nodes.length && !scope.nodes.length }
+              { label: <span className="egress-seg-label"><GlobalOutlined /><span>全部节点</span></span>, value: 'all' },
+              { label: <span className="egress-seg-label"><ApartmentOutlined /><span>{'自建分组' + (groups.length ? ' ' + groups.length : '')}</span></span>, value: 'groups', disabled: !groups.length && !scope.groups.length },
+              { label: <span className="egress-seg-label"><CheckSquareOutlined /><span>自选节点</span></span>, value: 'nodes', disabled: !nodes.length && !scope.nodes.length }
             ]}
           />
         </div>
@@ -160,6 +160,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
         <div className="egress-picker-line">
           <span className="egress-picker-label">轮换策略</span>
           <Radio.Group
+            className="egress-strategy-group"
             value={value.strategy}
             onChange={(event) => onChange({ ...value, strategy: event.target.value })}
             optionType="button"

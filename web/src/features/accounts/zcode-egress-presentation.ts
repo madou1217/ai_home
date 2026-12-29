@@ -51,6 +51,43 @@ export function describeEgressError(code?: string | null) {
   return EGRESS_ERROR_LABELS[key] || key || '未知错误';
 }
 
+/**
+ * 与服务端 internal/adapters/agy/egress/proxyurl.go 的 ProxyURLIssueForProvider 同口径：
+ * 空串返回 '' 表示合法；非空返回人类可读原因。用于表单内联提示与「保存并应用」的实时禁用。
+ */
+export function proxyUrlProblemForProvider(raw: string, provider: string): string {
+  const value = (raw || '').trim();
+  if (!value) return '请输入代理地址';
+  const narrowHttp = ['zcode', 'opencode'].includes(String(provider || '').trim().toLowerCase());
+  let candidate = value;
+  if (!value.includes('://')) {
+    if (!/^[^\s:/?#]+:\d{1,5}$/.test(value)) return '请填 host:port 或 http(s)://host:port';
+    candidate = 'http://' + value;
+  }
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/.exec(candidate);
+  if (!match) return '请填写 scheme://host:port 或 host:port 格式';
+  const scheme = match[1].toLowerCase();
+  if (!['http', 'https', 'socks5', 'socks5h'].includes(scheme)) return '仅支持 http / https / socks5 / socks5h（不支持 socks4）';
+  if (narrowHttp && (scheme === 'socks5' || scheme === 'socks5h')) return '该客户端只支持 HTTP(S)，SOCKS5 请另开 HTTP 端口';
+  let parsed: URL;
+  try {
+    // 统一按 http:// 解析 authority 部分，兼容 socks5h 等非 WHATWG 特殊 scheme
+    parsed = new URL('http://' + match[2]);
+  } catch {
+    return '代理地址无效，请检查主机与端口';
+  }
+  if (parsed.username || parsed.password) return '不支持在代理地址中携带账号密码';
+  if (!parsed.hostname) return '缺少有效主机名';
+  if (parsed.port) {
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return '端口号需在 1–65535 之间';
+  }
+  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+    return '不支持附带路径、查询参数或锚点';
+  }
+  return '';
+}
+
 export function isRetiredEgressBinding(binding?: AccountEgressBinding | null) {
   return Boolean(binding?.retired);
 }

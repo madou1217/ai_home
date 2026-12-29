@@ -755,3 +755,63 @@
   color: var(--color-text);
   line-height: 1.5;
 }
+
+/* 节点范围 Segmented 选项图标对齐 + 轮换策略按钮独立间距（8px 间距、10px 圆角） */
+.egress-up-picker .egress-seg-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.egress-up-picker .egress-seg-label .anticon {
+  font-size: 13px;
+}
+
+.egress-up-picker .egress-strategy-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.egress-up-picker .egress-strategy-group .ant-radio-button-wrapper,
+.egress-up-picker .egress-strategy-group.ant-radio-group-solid .ant-radio-button-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  margin: 0 !important;
+  padding: 0 14px;
+  border: 1px solid var(--color-border) !important;
+  border-inline-start: 1px solid var(--color-border) !important;
+  border-radius: var(--radius-control, 10px) !important;
+  background: var(--color-surface) !important;
+  color: var(--color-text) !important;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: none !important;
+}
+
+.egress-up-picker .egress-strategy-group .ant-radio-button-wrapper::before,
+.egress-up-picker .egress-strategy-group .ant-radio-button-wrapper:not(:first-child)::before {
+  content: none !important;
+  display: none !important;
+  width: 0 !important;
+}
+
+.egress-up-picker .egress-strategy-group.ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
+.egress-up-picker .egress-strategy-group .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
+  border-color: var(--color-accent) !important;
+  background: var(--color-accent-soft) !important;
+  color: var(--color-accent-hover, var(--color-accent)) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.egress-up-picker .egress-strategy-group .ant-radio-button-wrapper:focus-within {
+  box-shadow: none !important;
+}
+

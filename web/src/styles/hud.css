@@ -604,9 +604,6 @@ details > summary:hover {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent) !important;
 }
 
-.ant-switch.ant-switch-checked {
-  box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 45%, transparent);
-}
 
 .ant-progress-bg {
   box-shadow: 0 0 8px color-mix(in srgb, currentColor 60%, transparent);
@@ -836,28 +833,62 @@ details > summary:hover {
   animation-duration: 1.85s !important;
 }
 
-/* Switch：方形轨道 + 方形滑块；开启 = 青色发光 */
-.ant-switch {
-  border-radius: var(--radius-control, 10px) !important;
-  background: var(--color-surface-sunken) !important;
-  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+/* Switch：全局统一胶囊轨道 + 圆形手柄（尺寸由 AntD Switch token 统一，small 与默认同高同手柄） */
+.ant-switch,
+.ant-switch.ant-switch-small {
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--color-text) 22%, var(--color-surface-sunken)) !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  vertical-align: middle;
+}
+.ant-switch:hover:not(.ant-switch-disabled):not(.ant-switch-checked) {
+  background: color-mix(in srgb, var(--color-text) 30%, var(--color-surface-sunken)) !important;
+}
+.ant-switch .ant-switch-handle {
+  border-radius: 50% !important;
 }
 .ant-switch .ant-switch-handle::before {
-  border-radius: var(--radius-control, 10px) !important;
-  background: var(--color-muted) !important;
+  border-radius: 50% !important;
+  background: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25) !important;
+}
+.ant-switch .ant-switch-inner {
+  font-family: var(--font-body);
+  font-weight: 500 !important;
+  letter-spacing: 0;
+  text-shadow: none !important;
+  color: var(--color-heading) !important;
+}
+.ant-switch .ant-switch-inner-checked,
+.ant-switch .ant-switch-inner-unchecked {
+  font-size: 11px !important;
+  color: inherit !important;
+}
+.ant-switch.ant-switch-checked,
+.ant-switch.ant-switch-small.ant-switch-checked,
+.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) {
+  background: var(--color-accent) !important;
   box-shadow: none !important;
 }
-.ant-switch.ant-switch-checked {
-  background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-sunken)) !important;
-  box-shadow: inset 0 0 0 1px var(--color-accent), 0 0 10px color-mix(in srgb, var(--color-accent) 40%, transparent);
+[data-theme='dark'] .ant-switch.ant-switch-checked,
+[data-theme='dark'] .ant-switch.ant-switch-small.ant-switch-checked,
+[data-theme='dark'] .ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) {
+  background: color-mix(in srgb, var(--color-accent) 66%, var(--color-surface)) !important;
 }
-.ant-switch.ant-switch-checked .ant-switch-handle::before {
-  background: var(--color-accent) !important;
-  box-shadow: 0 0 6px var(--color-accent) !important;
+.ant-switch.ant-switch-checked .ant-switch-inner,
+.ant-switch.ant-switch-checked .ant-switch-inner-checked,
+.ant-switch.ant-switch-checked .ant-switch-inner-unchecked {
+  color: #ffffff !important;
 }
-.ant-switch .ant-switch-inner { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.02em; text-shadow: none; }
-.ant-switch.ant-switch-checked .ant-switch-inner { color: var(--color-heading); }
-.ant-switch.ant-switch-disabled { opacity: 0.45; }
+.ant-switch:not(.ant-switch-disabled):active .ant-switch-handle::before {
+  inset-inline-end: 0 !important;
+  inset-inline-start: 0 !important;
+  transform: none !important;
+}
+.ant-switch.ant-switch-disabled {
+  opacity: 0.5;
+}
 
 /* Checkbox / Radio：方框；选中 = 青色描边 + 内发光（Radio 保留圆形但加辉光） */
 .ant-checkbox .ant-checkbox-inner {

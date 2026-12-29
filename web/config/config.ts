@@ -82,6 +82,19 @@ export default defineConfig({
         Tag: {
           borderRadiusSM: 999,
         },
+        Switch: {
+          trackHeight: 24,
+          trackHeightSM: 24,
+          handleSize: 20,
+          handleSizeSM: 20,
+          trackMinWidth: 46,
+          trackMinWidthSM: 46,
+          trackPadding: 2,
+          innerMinMargin: 8,
+          innerMaxMargin: 26,
+          innerMinMarginSM: 8,
+          innerMaxMarginSM: 26,
+        },
         Menu: {
           itemHeight: 36,
           itemBorderRadius: 8,

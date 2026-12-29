@@ -37,6 +37,18 @@ const SOURCE_LABELS: Record<string, { text: string; color: string }> = {
   unknown: { text: '未知', color: 'warning' }
 };
 
+/**
+ * 上下文窗口的 k 单位主显示：1024 整除优先给整数 k（131072 → 128k、1048576 → 1024k），
+ * 整千次之（200000 → 200k），其余保留 1 位小数（去掉多余 .0）。精确值另行弱化显示。
+ */
+export function formatContextWindowK(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '';
+  if (tokens < 1024) return String(Math.round(tokens));
+  if (tokens % 1024 === 0) return (tokens / 1024) + 'k';
+  if (tokens % 1000 === 0) return (tokens / 1000) + 'k';
+  return Number((tokens / 1024).toFixed(1)) + 'k';
+}
+
 const TYPE_LABELS: Record<string, string> = {
   oauth: 'OAuth',
   'api-key': 'API Key',
@@ -157,15 +169,27 @@ export function AccountModelContextModal({ account, models = [], onClose, embedd
                 {
                   title: '生效窗口',
                   dataIndex: 'tokens',
-                  width: 140,
-                  render: (tokens: number, row) => (
-                    <Space size={6}>
-                      <span>{tokens > 0 ? tokens.toLocaleString() : '未知'}</span>
-                      <Tag color={SOURCE_LABELS[row.source]?.color || 'default'} style={{ marginInlineEnd: 0 }}>
-                        {SOURCE_LABELS[row.source]?.text || row.source}
-                      </Tag>
-                    </Space>
-                  )
+                  width: 220,
+                  render: (tokens: number, row) => {
+                    if (!(tokens > 0)) {
+                      return <span className="context-window-unknown">未知</span>;
+                    }
+                    const sourceLabel = SOURCE_LABELS[row.source]?.text || '';
+                    const exact = tokens.toLocaleString('en-US');
+                    return (
+                      <div className="context-window-cell">
+                        <div className="context-window-main">
+                          <span className="context-window-k" title={exact + ' tokens'}>{formatContextWindowK(tokens)}</span>
+                          {sourceLabel && sourceLabel !== '未知' ? (
+                            <Tag color={SOURCE_LABELS[row.source]?.color || 'default'} className="context-window-source">
+                              {sourceLabel}
+                            </Tag>
+                          ) : null}
+                        </div>
+                        <span className="context-window-exact">{exact}</span>
+                      </div>
+                    );
+                  }
                 },
                 {
                   title: '',

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { Button, Popover, Tag } from 'antd';
 import { FingerprintIcon } from './FingerprintIcon';
 import type { ProviderFingerprintPolicy } from '@/types';
@@ -50,6 +50,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
   entry,
   onOpen,
 }: AccountFingerprintBadgeProps) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
   if (!policy) return null;
   const egress = entry ? describeAccountEgress(entry.account) : null;
   const egressValue = egress
@@ -102,13 +103,26 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
           </div>
         ))}
       </div>
-      {onOpen && <Button type="link" size="small" style={{ padding: '6px 0 0' }} onClick={onOpen}>
-        设置账号出口
-      </Button>}
+      {onOpen && (
+        <Button
+          type="link"
+          size="small"
+          className="fingerprint-popover-action"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            // 先关掉指纹气泡，再打开运行设置弹窗，避免 Popover 悬浮在 Modal 上层遮挡表单。
+            setPopoverOpen(false);
+            onOpen();
+          }}
+        >
+          设置账号出口
+        </Button>
+      )}
     </div>
   );
   return (
-    <Popover content={content} trigger="click" placement="bottomLeft">
+    <Popover content={content} trigger="click" placement="bottomLeft" open={popoverOpen} onOpenChange={setPopoverOpen}>
       <Tag
         color={tone}
         icon={<FingerprintIcon />}
@@ -119,9 +133,14 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
         style={{ cursor: 'pointer', margin: 0 }}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            setPopoverOpen(false);
+            return;
+          }
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           event.stopPropagation();
+          setPopoverOpen((prev) => !prev);
         }}
       />
     </Popover>

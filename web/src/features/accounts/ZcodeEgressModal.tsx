@@ -7,7 +7,7 @@ import { egressUpstreamAPI } from '@/features/egress-upstream/egress-upstream-ap
 import { applyEgressToAccounts, egressErrorText, egressRequestError } from '@/features/egress-upstream/bulk-egress';
 import { describeProbeResult, poolScopeProblem, resolvePoolScope, sameUpstreamUnbound } from '@/features/egress-upstream/egress-upstream-presentation';
 import type { EgressUpstream, EgressUpstreamView } from '@/features/egress-upstream/types';
-import { ApiOutlined, CloudServerOutlined, DeploymentUnitOutlined, DesktopOutlined, InfoCircleOutlined, LinkOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CloudServerOutlined, ClusterOutlined, DeploymentUnitOutlined, DesktopOutlined, InfoCircleOutlined, LinkOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import { accountsAPI, watchEgressUpstreams } from '@/services/api';
 import { getAccountPrimaryLabel } from '@/features/accounts/AccountBadges';
@@ -26,7 +26,8 @@ import {
   describeApplyResult,
   describeEgressError,
   describeRuntimeStatus,
-  isRetiredEgressBinding
+  isRetiredEgressBinding,
+  proxyUrlProblemForProvider
 } from './zcode-egress-presentation';
 import './account-overlays.css';
 
@@ -135,7 +136,8 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
   const sshId = binding?.mode === 'ssh' ? binding.proxyUrl?.trim() || '' : '';
   const invalidSsh = mode === 'ssh' && !/^ssh:\S+$/.test(sshId);
   const scopeProblem = mode === 'pool' ? poolScopeProblem(poolSelection.scope) : '';
-  const saveDisabled = loading || Boolean(bindingError || scopeProblem) || invalidSsh;
+  const proxyProblem = mode === 'url' ? proxyUrlProblemForProvider(watchedProxy, provider) : '';
+  const saveDisabled = loading || Boolean(bindingError || scopeProblem) || invalidSsh || Boolean(proxyProblem);
 
   // 各来源的行为说明（按 provider 分叉：原生设置只认 HTTP(S) 代理）。
   const sourceHints: Record<AccountEgressMode, ReactNode> = {
@@ -411,7 +413,7 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
             <Radio.Group className="egress-source-group">
               <div className="egress-source-grid">
                 {([
-                  ['pool', 'AIH 出口池', <ApiOutlined />],
+                  ['pool', 'AIH 出口池', <ClusterOutlined />],
                   ['url', usesNativeSettings ? '代理地址（HTTP）' : '代理地址', <LinkOutlined />],
                   ['system', '系统代理', <DesktopOutlined />],
                   ['tun', '外部 TUN', <DeploymentUnitOutlined />],
@@ -455,6 +457,8 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
                 name="proxyUrl"
                 label="代理地址"
                 rules={[{ required: true, whitespace: true, message: '请输入代理地址' }]}
+                validateStatus={watchedProxy.trim() && proxyProblem ? 'error' : undefined}
+                help={watchedProxy.trim() && proxyProblem ? proxyProblem : undefined}
               >
                 <Input
                   placeholder={usesNativeSettings ? '127.0.0.1:6152' : 'socks5://127.0.0.1:6153'}
@@ -486,6 +490,9 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
               解除绑定
             </Button>
           </Popconfirm>
+          {(proxyProblem || scopeProblem || (invalidSsh ? 'SSH 出口引用无效' : '')) ? (
+            <span className="egress-save-block-hint">{proxyProblem || scopeProblem || 'SSH 出口引用无效'}</span>
+          ) : null}
           <Button disabled={submitting} onClick={onClose}>关闭</Button>
           <Button
             type="primary"

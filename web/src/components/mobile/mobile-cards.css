@@ -97,22 +97,7 @@
 .m-sheet-icon { display: inline-flex; font-size: 18px; }
 .m-sheet-divider { height: 8px; }
 
-/* 防止移动端全局样式把 antd Switch 压扁成一条线:锁定轨道尺寸 */
-.mobile-card .ant-switch,
-.mobile-card-foot .ant-switch,
-.ltcard-actions .ant-switch {
-  min-width: 48px;
-  height: 26px;
-  line-height: 24px;
-}
-.mobile-card .ant-switch .ant-switch-handle {
-  width: 22px;
-  height: 22px;
-  top: 2px;
-}
-.mobile-card .ant-switch.ant-switch-checked .ant-switch-handle {
-  inset-inline-start: calc(100% - 24px);
-}
+/* Switch 尺寸与轨道/手柄材质全站统一（见 hud.css 与 AntD Switch token），移动端不再单独覆写几何。 */
 
 /* 原生筛选:主屏只放一个「筛选」按钮,选项收进底部抽屉 */
 .m-filterbar { display: flex; align-items: center; gap: var(--hos-space-2-5, 10px); margin-bottom: var(--hos-space-3, 12px); }

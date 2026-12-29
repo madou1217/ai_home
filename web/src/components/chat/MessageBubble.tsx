@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, useCallback, Fragment, type ReactNode } from 'react';
+import { memo, useMemo, useRef, useState, useCallback, Fragment, type ReactNode } from 'react';
 import { Avatar, message as toast } from 'antd';
 import {
   WarningOutlined, StopOutlined,
@@ -50,6 +50,7 @@ import {
 import bubbleStyles from './message-bubble.module.css';
 import filePreviewStyles from './file-preview.module.css';
 import { isExternalHttpUrl, openExternalUrl } from '@/services/open-external-url';
+import { useNewMessageEntrance } from '@/hooks/use-new-message-entrance';
 
 // toolBody/toolGroupItemInteractive 与 fileTypeIcon 共选择器，归入 file-preview 域；类名无交集，合并后引用行为不变
 const styles = { ...bubbleStyles, ...filePreviewStyles };
@@ -676,6 +677,13 @@ const PendingStatusLine = ({ text }: { text: string }) => {
 
 const MessageBubble = ({ message, provider, showProviderMetadata = true, session, sessionImageMap, mobile = false, isFollowup = false, onRetry, onFork, progress, streaming = false, anchorId }: Props) => {
   const isUser = message.role === 'user';
+  const bubbleRootRef = useRef<HTMLDivElement | null>(null);
+  useNewMessageEntrance(
+    bubbleRootRef,
+    `${session?.projectDirName || session?.projectPath || ''}::${anchorId || `${message.role}-${message.timestamp || ''}`}`,
+    message.timestamp,
+    message.role !== 'system'
+  );
   const showAssistantAvatar = !mobile && !isFollowup;
   const [metaVisible, setMetaVisible] = useState(false);
   const parsedAttachmentBlock = useMemo(() => parseAttachedImageBlock(message.content), [message.content]);
@@ -1046,7 +1054,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
 
   if (isUser) {
     return (
-      <div className={`${styles.messageRow} ${styles.messageRowUser}`} data-chat-anchor-key={anchorId || `user-${message.timestamp || ""}`} data-chat-role="user">
+      <div ref={bubbleRootRef} className={`${styles.messageRow} ${styles.messageRowUser}`} data-chat-anchor-key={anchorId || `user-${message.timestamp || ""}`} data-chat-role="user">
         <div className={`${styles.messageWrapper} ${styles.messageWrapperUser}`} onClick={handleMessageTap}>
           <div className={`${styles.bubbleUser} ${hasStructuredUserBlocks ? styles.bubbleUserStructured : ''}`}>
             <ImageGallery images={galleryImages} />
@@ -1095,7 +1103,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
 
   if (isErrorMessage(message.content)) {
     return (
-      <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
+      <div ref={bubbleRootRef} className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
         {showAssistantAvatar ? (
           <Avatar size={32} shape="square" className={styles.avatarAi} style={{ background: 'var(--tint-danger)', border: '1px solid var(--bd-danger)' }}>
             <WarningOutlined style={{ color: 'var(--color-danger)', fontSize: 16 }} />
@@ -1125,7 +1133,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
     const hasLiveDetail = hasRenderablePendingBlocks(blocks);
 
     return (
-      <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
+      <div ref={bubbleRootRef} className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
         {showAssistantAvatar ? (
           <Avatar size={32} shape="square" className={`${styles.avatarAi} ${styles.avatarAiActive}`}>
             <ProviderIcon provider={provider} size={18} />
@@ -1168,7 +1176,7 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
   }
 
   return (
-    <div className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
+    <div ref={bubbleRootRef} className={`${styles.messageRow} ${styles.messageRowAssistant} ${isFollowup ? styles.messageRowAssistantFollowup : ''}`} data-chat-anchor-key={anchorId || `assistant-${message.timestamp || ""}`} data-chat-role="assistant">
       {showAssistantAvatar ? (
         <Avatar size={32} shape="square" className={`${styles.avatarAi}${streaming ? ` ${styles.avatarAiActive}` : ''}`}>
           <ProviderIcon provider={provider} size={18} />

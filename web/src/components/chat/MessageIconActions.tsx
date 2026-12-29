@@ -10,6 +10,7 @@ import { Tooltip, message as antdMessage } from 'antd';
 import ShareCardModal from './ShareCardModal';
 import styles from './message-bubble.module.css';
 import { writeClipboardText } from '@/utils/clipboard';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 
 export interface MessageIconActionsProps {
   text: string;
@@ -33,6 +34,8 @@ export default function MessageIconActions({
   const [copied, setCopied] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const copyResetTimer = useRef<number | undefined>(undefined);
+  const copyBtnRef = useRef<HTMLButtonElement | null>(null);
+  useSpringPop(copyBtnRef, copied);
 
   useEffect(() => () => {
     if (copyResetTimer.current !== undefined) window.clearTimeout(copyResetTimer.current);
@@ -80,6 +83,7 @@ export default function MessageIconActions({
       <div className={`${styles.messageIconActions} ${className}`}>
         <Tooltip title={copied ? '已复制' : '复制内容'} placement="top">
           <button
+            ref={copyBtnRef}
             type="button"
             className={styles.messageActionIconBtn}
             onClick={handleCopy}

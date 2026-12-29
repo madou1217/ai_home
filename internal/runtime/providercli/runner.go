@@ -538,6 +538,7 @@ func (runner *Runner) runProviderProcess(
 	environment = runner.applyLaunchRuntimeEnv(providerID, environment)
 	environment = runner.nativeRunEnvironment(environment)
 	ensureCodebuddyImagePasteHook(providerID, environment)
+	ensureCodebuddySessionUsageHooks(providerID, environment)
 	if strings.EqualFold(strings.TrimSpace(providerID), "claude") {
 		runner.applyClaudePreflight()
 	}

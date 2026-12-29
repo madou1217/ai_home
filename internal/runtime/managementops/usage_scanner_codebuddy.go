@@ -75,6 +75,8 @@ type codebuddyOwnership struct {
 	PIDUserIDs       map[string]string
 	Fingerprint      string
 	WriterFPByRoot   map[string]string
+	SessionOwners    map[string]codebuddySessionOwner
+	AccountProviders map[string]string
 }
 
 func scanCodebuddyFamilySources(
@@ -90,6 +92,8 @@ func scanCodebuddyFamilySources(
 
 	identities := loadCodebuddyIdentities(ctx, opts.AccountStore)
 	ownership := buildCodebuddyOwnership(ctx, opts.HostHomeDir, opts.AIHomeDir, identities, nowFn)
+	ownership.AccountProviders = loadCodebuddyAccountProviders(ctx, opts.Store.DB())
+	ownership.SessionOwners = collectCodebuddySessionOwners(opts.AIHomeDir, ownership.AccountProviders, nowFn)
 	files := discoverCodebuddyUsageFiles(opts.HostHomeDir, familyProviders, opts.CodebuddySessionID)
 
 	for _, file := range files {
@@ -113,6 +117,11 @@ func scanCodebuddyFamilySources(
 		cnt.Records += ic.Records
 		cnt.Prompts += ic.Prompts
 		cnt.Skipped += ic.Skipped
+		out[prov] = cnt
+	}
+	for prov, n := range reconcileCodebuddySessionOwners(ctx, opts.Store, ownership.SessionOwners) {
+		cnt := out[prov]
+		cnt.Records += n
 		out[prov] = cnt
 	}
 
@@ -536,6 +545,17 @@ func (o *codebuddyOwnership) writerFingerprint(file codebuddyUsageFile) string {
 	return fp
 }
 
+func (o *codebuddyOwnership) accountProvider(ref, fallback string) string {
+	if o.AccountProviders != nil {
+		if p := strings.TrimSpace(o.AccountProviders[ref]); p != "" {
+			if _, ok := codebuddyFamilyProviderSet[p]; ok {
+				return p
+			}
+		}
+	}
+	return fallback
+}
+
 func (o *codebuddyOwnership) resolveMessageOwner(
 	file codebuddyUsageFile,
 	atMS int64,
@@ -543,19 +563,22 @@ func (o *codebuddyOwnership) resolveMessageOwner(
 	prevOwner *UsageOwnerRecord,
 	messageID string,
 ) (provider, accountRef string) {
+	if so, ok := o.SessionOwners[file.SessionID]; ok && so.AccountRef != "" {
+		return o.accountProvider(so.AccountRef, so.Provider), so.AccountRef
+	}
 	if prevOwner != nil && prevOwner.AccountRef != "" {
-		return prevOwner.Provider, prevOwner.AccountRef
+		return o.accountProvider(prevOwner.AccountRef, prevOwner.Provider), prevOwner.AccountRef
 	}
 	if scopeRef != "" {
-		return file.Provider, scopeRef
+		return o.accountProvider(scopeRef, file.Provider), scopeRef
 	}
 	if ref := o.BySessPersistent[file.Provider+"\x00"+file.SessionID]; ref != "" {
-		return file.Provider, ref
+		return o.accountProvider(ref, file.Provider), ref
 	}
 
 	nativeUID, directRef := o.resolveNativeUID(file)
 	if directRef != "" {
-		return file.Provider, directRef
+		return o.accountProvider(directRef, file.Provider), directRef
 	}
 
 	uid := nativeUID
@@ -583,7 +606,7 @@ func (o *codebuddyOwnership) resolveMessageOwner(
 	if uid != "" {
 		cands := o.ByUIDAndProv[file.Provider+"\x00"+uid]
 		if len(cands) == 1 {
-			return cands[0].Provider, cands[0].AccountRef
+			return o.accountProvider(cands[0].AccountRef, cands[0].Provider), cands[0].AccountRef
 		}
 		// 同站跨客户端回退（例如 codebuddycn / workbuddycn 同 realm 共用 UID）
 		cn := strings.HasSuffix(file.Provider, "cn")
@@ -594,7 +617,7 @@ func (o *codebuddyOwnership) resolveMessageOwner(
 			}
 		}
 		if len(sameSite) == 1 {
-			return sameSite[0].Provider, sameSite[0].AccountRef
+			return o.accountProvider(sameSite[0].AccountRef, sameSite[0].Provider), sameSite[0].AccountRef
 		}
 	}
 	return file.Provider, ""
@@ -731,7 +754,9 @@ func scanCodebuddyUsageFile(
 	}
 	curCtx := curState.ScanContext
 	nativeUID, directRef := ownership.resolveNativeUID(file)
-	identity := fmt.Sprintf("%s:%s:%s:%s", ownership.Fingerprint, nativeUID, directRef, ownership.writerFingerprint(file))
+	// identity 只保留按文件稳定的归属信息；不再混入全局账号指纹或 workbuddy.db mtime
+	// （两者任何一次变化都会迫使全部 2.8GB JSONL 从 0 全量重建）。
+	identity := fmt.Sprintf("v%d:%s:%s", codebuddyProjectionVersion, nativeUID, directRef)
 
 	activeScope := strings.TrimSpace(explicitScope)
 	if activeScope == "" {
@@ -750,11 +775,11 @@ func scanCodebuddyUsageFile(
 		}
 	}
 
+	inoChanged := file.Ino > 0 && curState.Offset > 0 && contextInt64(curCtx, "ino") != int64(file.Ino)
 	rebuild := contextInt64(curCtx, "codebuddyUsageProjectionVersion") != codebuddyProjectionVersion ||
-		contextString(curCtx, "identity") != identity ||
+		inoChanged ||
 		stat.Size() < curState.Offset ||
-		explicitScope != "" ||
-		contextInt64(curCtx, "ino") != int64(file.Ino)
+		explicitScope != ""
 
 	if !rebuild && stat.Size() == curState.Size && mtimeMS == contextFloat64(curCtx, "mtimeMs") {
 		return fileScanOutcome{}, nil

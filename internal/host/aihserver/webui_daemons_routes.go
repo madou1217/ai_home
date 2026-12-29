@@ -597,10 +597,10 @@ func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageS
 	if err != nil {
 		return usagedaemons.UsageScanResult{}, err
 	}
-	// 后台周期扫描 agy 原生会话库：agy 直连账号模式下推理不经过网关账本，
-	// 若不在这里定期扫描，agy 本地用量只能等用户手动点「扫描本地会话」才会入库。
-	agySummary := map[string]any{}
-	agyRecords := 0
+	// 后台周期扫描直连类本地会话库（agy 与 codebuddy 家族）：它们不经过网关账本，
+	// 若不在这里定期扫描，原生用量只能等用户手动点「扫描本地会话」才会入库。
+	nativeSummary := map[string]any{}
+	nativeRecords := 0
 	if p.usageStore != nil && strings.TrimSpace(p.hostHomeDir) != "" {
 		res, scanErr := managementops.ScanModelUsageSources(ctx, managementops.ScanUsageOptions{
 			AIHomeDir:    p.aiHomeDir,
@@ -608,27 +608,37 @@ func (p *hostUsageScanPort) ScanUsage(ctx context.Context, _ usagedaemons.UsageS
 			Store:        p.usageStore,
 			AccountStore: p.accountStore,
 			Catalog:      p.catalog,
-			Providers:    []string{"agy"},
+			Providers:    []string{"agy", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn"},
 			ProviderIDs:  catalogProviderIDs(p.catalog),
 			Now:          p.now,
 		})
 		if scanErr != nil {
-			agySummary["error"] = scanErr.Error()
-		} else if entry, ok := res.Providers["agy"]; ok {
-			agyRecords = entry.Records
-			agySummary["files"] = entry.Files
-			agySummary["records"] = entry.Records
-			agySummary["status"] = entry.Status
-			if entry.Reason != "" {
-				agySummary["reason"] = entry.Reason
+			nativeSummary["error"] = scanErr.Error()
+		} else {
+			for _, prov := range []string{"agy", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn"} {
+				entry, ok := res.Providers[prov]
+				if !ok {
+					continue
+				}
+				nativeRecords += entry.Records
+				item := map[string]any{
+					"files":   entry.Files,
+					"records": entry.Records,
+					"status":  entry.Status,
+				}
+				if entry.Reason != "" {
+					item["reason"] = entry.Reason
+				}
+				nativeSummary[prov] = item
 			}
 		}
 	}
 	return usagedaemons.UsageScanResult{
-		RecordsScanned: reconciled + agyRecords,
+		RecordsScanned: reconciled + nativeRecords,
 		Summary: map[string]any{
 			"zcodeReconciled": reconciled,
-			"agy":             agySummary,
+			"agy":             nativeSummary["agy"],
+			"nativeSessions":  nativeSummary,
 		},
 	}, nil
 }

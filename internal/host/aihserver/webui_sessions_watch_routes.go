@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/application/accountoutcomes"
@@ -129,9 +130,11 @@ func buildWebUISessionsWatchRoutes(dependencies webuiRouteDependencies) ([]webui
 }
 
 type hookAccountSideEffects struct {
-	aiHomeDir string
-	store     *sqliteaccount.Store
-	restorer  webuirestoreschedulingapi.RuntimeRestorer
+	aiHomeDir     string
+	store         *sqliteaccount.Store
+	restorer      webuirestoreschedulingapi.RuntimeRestorer
+	providerMu    sync.Mutex
+	providerByRef map[string]string
 }
 
 func newHookAccountSideEffects(aiHomeDir string, store *sqliteaccount.Store, runtime any) *hookAccountSideEffects {
@@ -148,7 +151,7 @@ func newHookAccountSideEffects(aiHomeDir string, store *sqliteaccount.Store, run
 // 写失败只影响账号用量展示，不阻断 hook 主流程；网关会话也记录（gateway=true），
 // 扫描器读取时会排除。
 func (effects *hookAccountSideEffects) RecordSessionOwner(
-	_ context.Context,
+	ctx context.Context,
 	provider string,
 	sessionID string,
 	accountRef string,
@@ -158,7 +161,41 @@ func (effects *hookAccountSideEffects) RecordSessionOwner(
 	if effects == nil || effects.aiHomeDir == "" {
 		return
 	}
+	// codebuddy 家族共享同一个 settings.json 与同名 CLI 二进制，hook 命令上的 --provider
+	// 不能反映真实站点（如 codebuddycn）；以账号表里该 accountRef 的 provider_id 为准。
+	if resolved := effects.providerIDForAccount(ctx, accountRef); resolved != "" {
+		provider = resolved
+	}
 	_ = sessionownership.Write(effects.aiHomeDir, provider, sessionID, accountRef, gateway, at)
+}
+
+func (effects *hookAccountSideEffects) providerIDForAccount(ctx context.Context, accountRef string) string {
+	trimmed := strings.TrimSpace(accountRef)
+	if trimmed == "" || effects.store == nil {
+		return ""
+	}
+	effects.providerMu.Lock()
+	cached, ok := effects.providerByRef[trimmed]
+	effects.providerMu.Unlock()
+	if ok {
+		return cached
+	}
+	ref, err := accountcore.ParseAccountRef(trimmed)
+	if err != nil {
+		return ""
+	}
+	ov, ovErr := effects.store.GetAccountOverview(ctx, ref)
+	prov := ""
+	if ovErr == nil {
+		prov = strings.TrimSpace(ov.Account().ProviderID())
+	}
+	effects.providerMu.Lock()
+	if effects.providerByRef == nil {
+		effects.providerByRef = make(map[string]string)
+	}
+	effects.providerByRef[trimmed] = prov
+	effects.providerMu.Unlock()
+	return prov
 }
 
 func (effects *hookAccountSideEffects) RecordHookOutcome(

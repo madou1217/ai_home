@@ -266,5 +266,11 @@
 .pagination {
   display: flex;
   justify-content: flex-end;
-  padding-top: 12px;
+  padding-top: var(--unified-section-gap, var(--space-8, 16px));
+}
+
+.drawerPagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-4, 8px);
 }

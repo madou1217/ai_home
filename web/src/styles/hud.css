@@ -548,10 +548,31 @@ details > summary:hover {
  * ---------------------------------------------------------------------- */
 .ant-tag {
   border-radius: 999px !important;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent) !important;
+}
+
+/* 状态胶囊 / Tag 与 32px 按钮并排在页头或卡片操作区时同高对齐，避免大小割裂 */
+.ant-page-header-heading-extra .hos-setting-status-tag,
+.ant-page-header-heading-extra .ant-tag,
+.ant-pro-card-extra .hos-setting-status-tag,
+.ant-pro-card-extra .ant-tag {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  height: 32px !important;
+  min-height: 32px;
+  padding: 0 14px !important;
+  gap: 8px;
+  font-size: 13px !important;
+  line-height: 1 !important;
+}
+
+.ant-page-header-heading-extra .hos-setting-status-tag-icon,
+.ant-pro-card-extra .hos-setting-status-tag-icon {
+  font-size: 14px;
 }
 
 .ant-tabs .ant-tabs-tab {
@@ -1174,8 +1195,44 @@ textarea.ant-input { font-family: var(--font-body); }
 }
 .ant-tree .ant-tree-switcher { color: var(--color-muted); }
 
-/* Pagination：方块页码，当前页青框辉光 */
-.ant-pagination { font-family: var(--font-mono); }
+/* Pagination：统一 32px 页码/跳转控件 + 8px 间距，当前页青框辉光（mini 表格分页同样生效） */
+.ant-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 8px;
+  column-gap: 8px;
+  font-family: var(--font-mono);
+}
+.ant-pagination::after {
+  display: none !important;
+}
+.ant-pagination .ant-pagination-total-text,
+.ant-pagination .ant-pagination-item,
+.ant-pagination .ant-pagination-prev,
+.ant-pagination .ant-pagination-next,
+.ant-pagination .ant-pagination-jump-prev,
+.ant-pagination .ant-pagination-jump-next,
+.ant-pagination .ant-pagination-options {
+  margin: 0 !important;
+}
+.ant-pagination .ant-pagination-total-text {
+  height: 32px !important;
+  line-height: 32px !important;
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.ant-pagination .ant-pagination-item,
+.ant-pagination .ant-pagination-prev,
+.ant-pagination .ant-pagination-next,
+.ant-pagination .ant-pagination-jump-prev,
+.ant-pagination .ant-pagination-jump-next {
+  min-width: 32px !important;
+  height: 32px !important;
+  line-height: 30px !important;
+}
 .ant-pagination .ant-pagination-item,
 .ant-pagination .ant-pagination-prev .ant-pagination-item-link,
 .ant-pagination .ant-pagination-next .ant-pagination-item-link {
@@ -1183,7 +1240,31 @@ textarea.ant-input { font-family: var(--font-body); }
   background: var(--color-surface-sunken) !important;
   border: 1px solid var(--color-border) !important;
 }
-.ant-pagination .ant-pagination-item a { color: var(--color-muted) !important; }
+.ant-pagination .ant-pagination-prev .ant-pagination-item-link,
+.ant-pagination .ant-pagination-next .ant-pagination-item-link {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 100% !important;
+  height: 100% !important;
+}
+.ant-pagination .ant-pagination-item {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+.ant-pagination .ant-pagination-item a {
+  padding: 0 !important;
+  color: var(--color-muted) !important;
+  line-height: 1 !important;
+}
+.ant-pagination .ant-pagination-jump-prev .ant-pagination-item-container,
+.ant-pagination .ant-pagination-jump-next .ant-pagination-item-container {
+  height: 32px !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
 .ant-pagination .ant-pagination-item:hover { border-color: var(--color-accent) !important; }
 .ant-pagination .ant-pagination-item:hover a { color: var(--color-accent) !important; }
 .ant-pagination .ant-pagination-item-active {
@@ -1192,6 +1273,37 @@ textarea.ant-input { font-family: var(--font-body); }
   box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 40%, transparent);
 }
 .ant-pagination .ant-pagination-item-active a { color: var(--color-accent) !important; font-weight: 700; }
+.ant-pagination .ant-pagination-options {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+}
+.ant-pagination .ant-pagination-options .ant-select-single {
+  height: 32px !important;
+}
+.ant-pagination .ant-pagination-options .ant-select-single .ant-select-selection-wrap {
+  height: 100%;
+}
+.ant-pagination .ant-pagination-options .ant-select-single .ant-select-selector {
+  height: 32px !important;
+  padding-inline: 11px 28px !important;
+  border-radius: var(--radius-control, 10px) !important;
+  font-size: 13px !important;
+}
+.ant-pagination .ant-pagination-options .ant-select-single .ant-select-selection-item {
+  line-height: 30px !important;
+  font-size: 13px !important;
+}
+.ant-pagination .ant-pagination-options .ant-select-arrow {
+  inset-inline-end: 10px !important;
+}
+.ant-pagination .ant-pagination-options-quick-jumper {
+  height: 32px !important;
+  line-height: 32px !important;
+}
+.ant-pagination .ant-pagination-options-quick-jumper input {
+  height: 32px !important;
+}
 
 /* Avatar：方形切角 */
 .ant-avatar {

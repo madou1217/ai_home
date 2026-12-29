@@ -55,10 +55,20 @@ type timelineKey struct {
 }
 
 func scanTimelinePagesFromLog(el *EventLog, sessionID, before string, size, pages int, mode timelineReadMode, next func([]EventEnvelope) bool) (bool, error) {
+	if cached, ok := el.cachedEvents(sessionID); ok {
+		return scanTimelinePagesFromSlice(cached, before, size, pages, mode, next)
+	}
+	if hot, entries, ok := el.hotIndexIfAvailable(sessionID); ok {
+		return indexedTimelineScan(hot, entries, before, size, pages, mode, next)
+	}
 	all, err := el.readSession(sessionID, false)
 	if err != nil {
 		return false, err
 	}
+	return scanTimelinePagesFromSlice(all, before, size, pages, mode, next)
+}
+
+func scanTimelinePagesFromSlice(all []EventEnvelope, before string, size, pages int, mode timelineReadMode, next func([]EventEnvelope) bool) (bool, error) {
 	keys, err := timelineKeysFromEvents(all, strings.TrimSpace(before), size*pages+1)
 	if err != nil {
 		return false, err

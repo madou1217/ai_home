@@ -90,7 +90,6 @@ func TestRealOSServiceManagementE2E(t *testing.T) {
 		Home:                home,
 		HostHome:            hostHome,
 		ServerBinary:        aihgo,
-		PreferTaskScheduler: true,
 		Args:                args,
 		Description:         "AIH proxy service management E2E (isolated)",
 		LogFile:             filepath.Join(home, "logs", "e2e-proxy.log"),

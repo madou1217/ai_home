@@ -234,15 +234,16 @@ button.ssh-list-card-endpoint:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   align-items: center;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-radius: var(--radius-control, 10px);
-  letter-spacing: 0.04em;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
   background: var(--tint-neutral);
   color: var(--ink-neutral);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: var(--weight-medium);
-  line-height: 19px;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -258,15 +259,16 @@ button.ssh-list-card-endpoint:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   align-items: center;
-  gap: 4px;
-  padding: 0 7px;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-radius: var(--radius-control, 10px);
+  border-radius: 999px;
   background: var(--tint-info);
   color: var(--ink-info);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: var(--weight-medium);
-  line-height: 19px;
+  line-height: 1;
   white-space: nowrap;
 }
 

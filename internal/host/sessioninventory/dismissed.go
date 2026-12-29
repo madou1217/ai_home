@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
@@ -47,6 +48,9 @@ func readSSDismissed(aiHomeDir string, now time.Time) map[string]bool {
 	for key, expiresAt := range document.IDs {
 		if expiresAt > now.UnixMilli() {
 			dismissed[key] = true
+			if prov, id, ok := strings.Cut(key, "\x00"); ok && codebuddyfamilystorage.IsFamilyProvider(prov) {
+				dismissed[sessionDedupKey(prov, id)] = true
+			}
 		}
 	}
 	return dismissed
@@ -72,7 +76,7 @@ func Dismiss(aiHomeDir, provider, sessionID string) error {
 		}
 	}
 	document.At = now.UnixMilli()
-	document.IDs[nativeRowKey(provider, sessionID)] = now.Add(ssDismissedTTL).UnixMilli()
+	document.IDs[sessionDedupKey(provider, sessionID)] = now.Add(ssDismissedTTL).UnixMilli()
 	payload, err := json.Marshal(document)
 	if err != nil {
 		return err
@@ -108,7 +112,8 @@ func filterDismissedSessionRows(rows []persistent.SessionRow, dismissed map[stri
 	}
 	selected := rows[:0]
 	for _, row := range rows {
-		if !row.Live && row.NativeID != "" && dismissed[nativeRowKey(row.Provider, row.NativeID)] {
+		if !row.Live && row.NativeID != "" &&
+			(dismissed[nativeRowKey(row.Provider, row.NativeID)] || dismissed[sessionDedupKey(row.Provider, row.NativeID)]) {
 			continue
 		}
 		selected = append(selected, row)

@@ -56,6 +56,11 @@ type NativeTurnRecorder interface {
 	RecordNativeToolEvent(context.Context, usageledger.NativeToolEvent) (bool, error)
 }
 
+// AccountProviderResolver resolves an accountRef to its authoritative provider_id.
+type AccountProviderResolver interface {
+	ResolveAccountProvider(ctx context.Context, accountRef string) string
+}
+
 type Dependencies struct {
 	OnAccepted       func(string, NormalizeResult)
 	NativeTurns      NativeTurnRecorder
@@ -68,6 +73,7 @@ type Dependencies struct {
 	AccountActivity  AccountActivityTracker
 	OutcomeRecorder  OutcomeRecorder
 	OwnerRecorder    SessionOwnershipRecorder
+	ProviderResolver AccountProviderResolver
 	RuntimeRecoverer RuntimeRecoverer
 }
 
@@ -84,6 +90,7 @@ type Handler struct {
 	accountActivity  AccountActivityTracker
 	outcomeRecorder  OutcomeRecorder
 	ownerRecorder    SessionOwnershipRecorder
+	providerResolver AccountProviderResolver
 	runtimeRecoverer RuntimeRecoverer
 	registry         *persistent.Registry
 }
@@ -119,6 +126,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		accountActivity:  dependencies.AccountActivity,
 		outcomeRecorder:  dependencies.OutcomeRecorder,
 		ownerRecorder:    dependencies.OwnerRecorder,
+		providerResolver: dependencies.ProviderResolver,
 		runtimeRecoverer: dependencies.RuntimeRecoverer,
 	}, nil
 }
@@ -188,6 +196,10 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
+	accountRef := NormalizeProviderAccountRef(anyText(body["accountRef"]))
+	launchToken := anyText(body["launchToken"])
+	provider = handler.resolveHookProvider(request.Context(), provider, accountRef, launchToken)
+
 	normalized := NormalizeProviderHookEvent(provider, rawEvent, NormalizeOptions{
 		EventName:      eventName,
 		SessionID:      firstText(query.Get("sessionId"), anyText(body["sessionId"]), anyText(body["session_id"])),
@@ -251,12 +263,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	// The launch token is the only proof that this hook came from the exact
 	// pane whose registry entry holds it, so it may bind every provider.
-	if launchToken := anyText(body["launchToken"]); launchToken != "" && handler.registry != nil {
+	if launchToken != "" && handler.registry != nil {
 		_, _ = handler.registry.BindNativeIDByLaunchToken(
 			request.Context(), normalized.Session.Provider, launchToken, normalized.Session.SessionID)
 	}
 
-	accountRef := NormalizeProviderAccountRef(anyText(body["accountRef"]))
 	gateway, _ := body["gateway"].(bool)
 	// Only authenticated, normalized session lifecycle events can attach a
 	// registered native run. Never infer a binding from time or workspace.
@@ -540,6 +551,24 @@ func (handler *Handler) applyAccountSideEffects(
 			handler.outcomeRecorder.RecordHookOutcome(request.Context(), normalized.Session.Provider, accountRef, outcome, at)
 		}
 	}
+}
+
+func (handler *Handler) resolveHookProvider(ctx context.Context, provider, accountRef, launchToken string) string {
+	normalized := strings.ToLower(strings.TrimSpace(provider))
+	if !providers.IsCodeBuddyFamilyProvider(normalized) {
+		return provider
+	}
+	if accountRef != "" && handler.providerResolver != nil {
+		if resolved := strings.ToLower(strings.TrimSpace(handler.providerResolver.ResolveAccountProvider(ctx, accountRef))); providers.IsCodeBuddyFamilyProvider(resolved) {
+			return resolved
+		}
+	}
+	if launchToken != "" && handler.registry != nil {
+		if resolved := strings.ToLower(strings.TrimSpace(handler.registry.ProviderByLaunchToken(ctx, launchToken))); providers.IsCodeBuddyFamilyProvider(resolved) {
+			return resolved
+		}
+	}
+	return provider
 }
 
 func (handler *Handler) isSupportedProvider(provider string) bool {

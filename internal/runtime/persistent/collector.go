@@ -237,13 +237,24 @@ func (store *TmuxSessionStore) CollectSessions(ctx context.Context) ([]SessionRo
 			continue
 		}
 		parsed := ParseSessionList(stdout)
+		sharedSocket := strings.HasPrefix(target.socket, "aih-tmux-")
 		for _, row := range parsed {
 			row.Provider = target.provider
-			row.RuntimeScope = target.runtimeScope
-			row.AccountRef = target.accountRef
-			row.Gateway = target.gateway
 			row.Socket = target.socket
+			if !sharedSocket {
+				row.RuntimeScope = target.runtimeScope
+				row.AccountRef = target.accountRef
+				row.Gateway = target.gateway
+			}
 			if meta, ok := entryByKey[target.socket+"\x00"+row.Name]; ok {
+				if strings.TrimSpace(meta.Provider) != "" {
+					row.Provider = meta.Provider
+				}
+				if sharedSocket || meta.Gateway || strings.TrimSpace(meta.AccountRef) != "" || strings.TrimSpace(meta.RuntimeScope) != "" {
+					row.RuntimeScope = meta.RuntimeScope
+					row.AccountRef = meta.AccountRef
+					row.Gateway = meta.Gateway
+				}
 				row.Label = meta.Label
 				row.NativeID = meta.NativeID
 				row.NativeIDHook = strings.EqualFold(strings.TrimSpace(meta.NativeIDSource), NativeIDSourceHook)

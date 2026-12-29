@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
@@ -140,7 +141,9 @@ func bindPersistentSessionByCorrelation(aiHomeDir, provider, correlationID, nati
 		}
 		entryProvider := strings.ToLower(anyText(doc["provider"]))
 		entryCorr := firstText(anyText(doc["correlationId"]), anyText(doc["correlation_id"]))
-		if entryProvider != normalizedProvider || entryCorr != corr {
+		sameProvider := entryProvider == normalizedProvider ||
+			(providers.IsCodeBuddyFamilyProvider(entryProvider) && providers.IsCodeBuddyFamilyProvider(normalizedProvider))
+		if !sameProvider || entryCorr != corr {
 			continue
 		}
 		if _, hasCamel := doc["nativeSessionId"]; hasCamel || !hasKey(doc, "native_id") {

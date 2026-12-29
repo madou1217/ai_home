@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/harnesses"
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
@@ -280,7 +278,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	resolvedID := ""
 	if cache.HarnessURL != "" && cache.HarnessPID > 0 && platform.ProcessAlive(cache.HarnessPID) {
 		lCtx, lCancel := context.WithTimeout(ctx, 550*time.Millisecond)
-		resolvedID = fetchHarnessLiveSessionID(lCtx, cache.HarnessURL)
+		resolvedID = sessioninventory.FetchHarnessLiveSessionID(lCtx, cache.HarnessURL)
 		lCancel()
 	}
 	if resolvedID == "" {
@@ -347,7 +345,11 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 	data.RouteCLIID = routeID
 
 	// Session state (turn state, question, retry, context%, tokens) from hook snapshots.
-	state := facts.readState(ctx, now, strings.ToLower(strings.TrimSpace(data.Provider)), data.NativeID, false)
+	providerLower := strings.ToLower(strings.TrimSpace(data.Provider))
+	state := facts.readState(ctx, now, providerLower, data.NativeID, false)
+	if state.LastEventAt == 0 && providers.IsCodeBuddyFamilyProvider(providerLower) && providerLower != "codebuddy" {
+		state = facts.readState(ctx, now, "codebuddy", data.NativeID, true)
+	}
 	data.TurnState = state.TurnState
 	data.Question = stateQuestion(state)
 	data.ErrorMessage = stateError(state)
@@ -532,58 +534,4 @@ func modelFromStatusline(m map[string]any) string {
 		}
 	}
 	return ""
-}
-
-var harnessLiveSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
-
-// fetchHarnessLiveSessionID performs a loopback-only GET on the harness's own
-// /api/v1/sessions/live endpoint. Proxy is disabled and custom header matches the
-// harness's CSRF guard (x-codebuddy-request).
-func fetchHarnessLiveSessionID(ctx context.Context, rawBaseURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawBaseURL))
-	if err != nil || u.Scheme != "http" {
-		return ""
-	}
-	switch strings.ToLower(u.Hostname()) {
-	case "127.0.0.1", "localhost", "::1":
-	default:
-		return ""
-	}
-	base := strings.TrimRight(u.String(), "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/sessions/live", nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("x-codebuddy-request", "1")
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	resp, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		SessionID string `json:"sessionId"`
-		Data      *struct {
-			SessionID string `json:"sessionId"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(raw, &payload) != nil {
-		return ""
-	}
-	sid := strings.TrimSpace(payload.SessionID)
-	if payload.Data != nil && strings.TrimSpace(payload.Data.SessionID) != "" {
-		sid = strings.TrimSpace(payload.Data.SessionID)
-	}
-	if !harnessLiveSessionIDPattern.MatchString(sid) || strings.HasPrefix(strings.ToLower(sid), "interactive-") {
-		return ""
-	}
-	return sid
 }

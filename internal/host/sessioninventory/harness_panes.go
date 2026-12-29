@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
@@ -33,10 +34,11 @@ var (
 )
 
 type harnessSessionRecord struct {
-	Provider   string
-	SessionID  string
-	Session    string // tmux session name, empty when the harness did not report one
-	WindowPane string // "@window.%pane", empty when unknown
+	Provider    string
+	SessionID   string
+	EndpointURL string
+	Session     string // tmux session name, empty when the harness did not report one
+	WindowPane  string // "@window.%pane", empty when unknown
 }
 
 // Two indexes: the full tmux address proves identity for a probed live pane,
@@ -73,22 +75,56 @@ func (inv *nativeInventory) bindHarnessPanes(
 	if len(index.byAddress) == 0 && len(index.byName) == 0 && len(index.byPID) == 0 {
 		return
 	}
-	var changed []persistent.SessionRow
+	matched := make([]harnessSessionRecord, len(rows))
+	hasMatch := make([]bool, len(rows))
 	for rowIndex := range rows {
 		if ctx.Err() != nil {
 			return
 		}
-		row := &rows[rowIndex]
-		record, found := index.resolve(row, paneOfPID)
+		record, found := index.resolve(&rows[rowIndex], paneOfPID)
 		if !found {
 			continue
 		}
-		if strings.TrimSpace(row.NativeID) == record.SessionID {
+		matched[rowIndex] = record
+		hasMatch[rowIndex] = true
+	}
+	liveIDs := make([]string, len(rows))
+	forRows(ctx, len(rows), func(rowIndex int) {
+		if !hasMatch[rowIndex] || matched[rowIndex].EndpointURL == "" {
+			return
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+		liveIDs[rowIndex] = FetchHarnessLiveSessionID(probeCtx, matched[rowIndex].EndpointURL)
+		cancel()
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	var changed []persistent.SessionRow
+	for rowIndex := range rows {
+		if !hasMatch[rowIndex] {
+			continue
+		}
+		row := &rows[rowIndex]
+		record := matched[rowIndex]
+		resolvedID := liveIDs[rowIndex]
+		if resolvedID == "" {
+			// CodeBuddy's sessions/<pid>.json sessionId is one-shot and does not
+			// track /clear, /new, or /resume; only use it when no id is bound yet.
+			if codebuddyfamilystorage.IsFamilyProvider(record.Provider) {
+				if strings.TrimSpace(row.NativeID) == "" {
+					resolvedID = record.SessionID
+				}
+			} else {
+				resolvedID = record.SessionID
+			}
+		}
+		if resolvedID == "" || strings.TrimSpace(row.NativeID) == resolvedID {
 			continue
 		}
 		// The previous label was resolved from the previous id, not from this
 		// session; keep the pane name and screen, drop the borrowed title.
-		row.NativeID, row.Label = record.SessionID, ""
+		row.NativeID, row.Label = resolvedID, ""
 		changed = append(changed, *row)
 	}
 	if onBind == nil {
@@ -132,7 +168,9 @@ func (index harnessRecordIndex) paneProviderPID(
 		return 0
 	}
 	for pid, record := range index.byPID {
-		if record.Provider != provider || paneOfPID[pid] != row.PanePID {
+		sameProvider := record.Provider == provider ||
+			(codebuddyfamilystorage.IsFamilyProvider(record.Provider) && codebuddyfamilystorage.IsFamilyProvider(provider))
+		if !sameProvider || paneOfPID[pid] != row.PanePID {
 			continue
 		}
 		return pid
@@ -199,7 +237,7 @@ func readHarnessRecords(dirs []harnessRecordDir) harnessRecordIndex {
 			if fileIndex >= harnessPaneRecordMaxFiles {
 				break
 			}
-			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") || strings.HasPrefix(entry.Name(), "manual-") {
 				continue
 			}
 			raw, readErr := regularnativefile.ReadLimited(filepath.Join(dir.path, entry.Name()), harnessPaneRecordMaxBytes)
@@ -209,16 +247,25 @@ func readHarnessRecords(dirs []harnessRecordDir) harnessRecordIndex {
 			var document struct {
 				PID       int    `json:"pid"`
 				SessionID string `json:"sessionId"`
+				URL       string `json:"url"`
+				Endpoint  string `json:"endpoint"`
 				TMUX      string `json:"tmux"`
 			}
 			if json.Unmarshal(raw, &document) != nil || document.PID <= 0 {
 				continue
 			}
 			sessionID := strings.TrimSpace(document.SessionID)
-			if !harnessSessionIDPattern.MatchString(sessionID) {
+			if !harnessSessionIDPattern.MatchString(sessionID) || strings.HasPrefix(strings.ToLower(sessionID), "interactive-") {
+				sessionID = ""
+			}
+			endpointURL := strings.TrimSpace(document.URL)
+			if endpointURL == "" {
+				endpointURL = strings.TrimSpace(document.Endpoint)
+			}
+			if sessionID == "" && endpointURL == "" {
 				continue
 			}
-			record := harnessSessionRecord{Provider: dir.provider, SessionID: sessionID}
+			record := harnessSessionRecord{Provider: dir.provider, SessionID: sessionID, EndpointURL: endpointURL}
 			if match := harnessTmuxAddress.FindStringSubmatch(strings.TrimSpace(document.TMUX)); match != nil {
 				record.Session, record.WindowPane = match[1], match[2]+"."+match[3]
 			}
@@ -238,8 +285,19 @@ func (index harnessRecordIndex) add(record harnessSessionRecord, pid int) {
 		}
 		index.byName[record.Session] = record
 	}
-	if previous, exists := index.byPID[pid]; exists && previous.SessionID != record.SessionID {
-		index.pidConflict[pid] = true
+	if previous, exists := index.byPID[pid]; exists {
+		if previous.SessionID != "" && record.SessionID != "" && previous.SessionID != record.SessionID {
+			index.pidConflict[pid] = true
+		}
+		if previous.EndpointURL != "" && record.EndpointURL != "" && previous.EndpointURL != record.EndpointURL {
+			index.pidConflict[pid] = true
+		}
+		if record.SessionID == "" {
+			record.SessionID = previous.SessionID
+		}
+		if record.EndpointURL == "" {
+			record.EndpointURL = previous.EndpointURL
+		}
 	}
 	index.byPID[pid] = record
 }

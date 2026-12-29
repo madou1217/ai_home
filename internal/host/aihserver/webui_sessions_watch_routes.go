@@ -88,11 +88,12 @@ func buildWebUISessionsWatchRoutes(dependencies webuiRouteDependencies) ([]webui
 		StateStore:      stateStore,
 		Catalog:         dependencies.Catalog,
 		AIHomeDir:       dependencies.AIHomeDir,
-		AccountActivity: dependencies.AccountActivity,
-		OutcomeRecorder: sideEffects,
-		OwnerRecorder:   sideEffects,
-		NativeTurns:     dependencies.NativeTurns,
-		OnAccepted:      observeMailHook(dependencies.Mail),
+		AccountActivity:  dependencies.AccountActivity,
+		OutcomeRecorder:  sideEffects,
+		OwnerRecorder:    sideEffects,
+		ProviderResolver: sideEffects,
+		NativeTurns:      dependencies.NativeTurns,
+		OnAccepted:       observeMailHook(dependencies.Mail),
 		// Hook 成功不证明凭据或阻塞代次，暂不接自动恢复。
 	})
 	if err != nil {
@@ -167,6 +168,10 @@ func (effects *hookAccountSideEffects) RecordSessionOwner(
 		provider = resolved
 	}
 	_ = sessionownership.Write(effects.aiHomeDir, provider, sessionID, accountRef, gateway, at)
+}
+
+func (effects *hookAccountSideEffects) ResolveAccountProvider(ctx context.Context, accountRef string) string {
+	return effects.providerIDForAccount(ctx, accountRef)
 }
 
 func (effects *hookAccountSideEffects) providerIDForAccount(ctx context.Context, accountRef string) string {

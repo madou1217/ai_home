@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/core/providers"
 )
 
 const (
@@ -311,6 +313,18 @@ func (store *StateStore) normalizeEventLocked(input StateEvent) StateEvent {
 	}
 }
 
+func sameCodeBuddyFamilyCorrelation(existingKey string, incoming StateSession) bool {
+	var prev StateSession
+	if json.Unmarshal([]byte(existingKey), &prev) != nil {
+		return false
+	}
+	return prev.SessionID == incoming.SessionID &&
+		prev.ProjectPath == incoming.ProjectPath &&
+		prev.ProjectDirName == incoming.ProjectDirName &&
+		providers.IsCodeBuddyFamilyProvider(prev.Provider) &&
+		providers.IsCodeBuddyFamilyProvider(incoming.Provider)
+}
+
 func (store *StateStore) applyLocked(input StateEvent) ApplyResult {
 	event := store.normalizeEventLocked(input)
 	key := StateSessionKey(event.Session)
@@ -319,7 +333,7 @@ func (store *StateStore) applyLocked(input StateEvent) ApplyResult {
 	}
 	if event.CorrelationID != "" {
 		existing := store.getCorrelationKeyLocked(event.CorrelationID)
-		if existing != "" && existing != key {
+		if existing != "" && existing != key && !sameCodeBuddyFamilyCorrelation(existing, event.Session) {
 			return ApplyResult{
 				Accepted: false,
 				Reason:   "correlation_conflict",

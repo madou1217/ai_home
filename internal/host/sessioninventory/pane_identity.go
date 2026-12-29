@@ -3,6 +3,9 @@ package sessioninventory
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,4 +89,56 @@ func ResolvePaneHarnessProcess(
 		}
 	}
 	return PaneHarnessProcess{}, false
+}
+
+// FetchHarnessLiveSessionID performs a loopback-only GET on the harness's own
+// /api/v1/sessions/live endpoint. Proxy is disabled and the custom header
+// matches the harness's CSRF guard (x-codebuddy-request).
+func FetchHarnessLiveSessionID(ctx context.Context, rawBaseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawBaseURL))
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		return ""
+	}
+	base := strings.TrimRight(u.String(), "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/sessions/live", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("x-codebuddy-request", "1")
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, harnessPaneRecordMaxBytes))
+	if err != nil {
+		return ""
+	}
+	var payload struct {
+		SessionID string `json:"sessionId"`
+		Data      *struct {
+			SessionID string `json:"sessionId"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return ""
+	}
+	sid := strings.TrimSpace(payload.SessionID)
+	if payload.Data != nil && strings.TrimSpace(payload.Data.SessionID) != "" {
+		sid = strings.TrimSpace(payload.Data.SessionID)
+	}
+	if !harnessSessionIDPattern.MatchString(sid) || strings.HasPrefix(strings.ToLower(sid), "interactive-") {
+		return ""
+	}
+	return sid
 }

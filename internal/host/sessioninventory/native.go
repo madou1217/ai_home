@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -156,7 +157,11 @@ func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, snapsh
 	for key, group := range processGroups {
 		providerID, cwd := splitNativeGroupKey(key)
 		candidates := inv.candidatesFor(ctx, providerID)[cwd]
-		selected := selectNativeSessions(providerID, cwd, len(group), stateGroups[key], candidates, known, inv.accountSlots(providerID, group))
+		statesForGroup := stateGroups[key]
+		if codebuddyfamilystorage.IsFamilyProvider(providerID) {
+			statesForGroup = mergeCodeBuddyFamilyStates(providerID, cwd, stateGroups)
+		}
+		selected := selectNativeSessions(providerID, cwd, len(group), statesForGroup, candidates, known, inv.accountSlots(providerID, group))
 		if len(selected) == 0 {
 			continue
 		}
@@ -166,7 +171,7 @@ func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, snapsh
 			row.AccountRef = accountRef
 			row.AccountID = accountID
 			appended = append(appended, row)
-			known[nativeRowKey(row.Provider, row.NativeID)] = true
+			known[sessionDedupKey(row.Provider, row.NativeID)] = true
 		}
 	}
 
@@ -180,7 +185,7 @@ func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, snapsh
 			if now.UnixMilli()-state.LastEventAt > nativeSessionActiveWindow.Milliseconds() {
 				continue
 			}
-			if known[nativeRowKey(state.Provider, state.ID)] {
+			if known[sessionDedupKey(state.Provider, state.ID)] {
 				continue
 			}
 			candidates := inv.candidatesFor(ctx, state.Provider)[state.CWD]
@@ -188,9 +193,12 @@ func (inv *nativeInventory) appendNativeProviderRows(ctx context.Context, snapsh
 			if len(selected) == 0 {
 				continue
 			}
+			resolvedProv := inv.resolveRecentProvider(state.Provider, selected[0].ID)
 			row := nativeSessionRow(selected[0])
+			row.Provider = resolvedProv
+			row.Name = nativeSessionName(resolvedProv, row.NativeID)
 			appended = append(appended, row)
-			known[nativeRowKey(row.Provider, row.NativeID)] = true
+			known[sessionDedupKey(row.Provider, row.NativeID)] = true
 		}
 	}
 
@@ -255,8 +263,10 @@ func sharedNativeAccount(processes []nativeCLIProcess) (string, string) {
 // stronger evidence than recency or a shared cwd. Each confirmed process can
 // account for at most one session from its owner, including in mixed groups.
 func (inv *nativeInventory) accountSlots(provider string, group []nativeCLIProcess) func(string) bool {
-	owners := inv.owners[provider]
-	if len(owners) == 0 {
+	if len(inv.owners) == 0 {
+		return nil
+	}
+	if !codebuddyfamilystorage.IsFamilyProvider(provider) && len(inv.owners[provider]) == 0 {
 		return nil
 	}
 	slots := make(map[string]int)
@@ -269,7 +279,7 @@ func (inv *nativeInventory) accountSlots(provider string, group []nativeCLIProce
 		slots[proc.AccountRef]++
 	}
 	return func(id string) bool {
-		ref := owners[id]
+		ref := inv.ownerForRow(provider, id)
 		if ref == "" {
 			return true // No ownership evidence; the overall process limit still applies.
 		}
@@ -299,11 +309,111 @@ func nativeRowKey(providerID, sessionID string) string {
 	return strings.ToLower(strings.TrimSpace(providerID)) + "\x00" + strings.TrimSpace(sessionID)
 }
 
+func sessionDedupKey(providerID, sessionID string) string {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return "\x00"
+	}
+	if codebuddyfamilystorage.IsFamilyProvider(providerID) {
+		return "codebuddy-family\x00" + id
+	}
+	return nativeRowKey(providerID, id)
+}
+
+func codeBuddyFamilyPriority(providerID string) int {
+	switch strings.ToLower(strings.TrimSpace(providerID)) {
+	case "codebuddycn":
+		return 0
+	case "workbuddycn":
+		return 1
+	case "workbuddy":
+		return 2
+	case "codebuddy":
+		return 3
+	default:
+		return 4
+	}
+}
+
+func (inv *nativeInventory) resolveRecentProvider(providerID, sessionID string) string {
+	provider := strings.ToLower(strings.TrimSpace(providerID))
+	id := strings.TrimSpace(sessionID)
+	if id == "" || !codebuddyfamilystorage.IsFamilyProvider(provider) {
+		return provider
+	}
+	for _, candidate := range []string{"codebuddycn", "workbuddycn", "workbuddy"} {
+		if inv.owners[candidate][id] != "" {
+			return candidate
+		}
+	}
+	if inv.owners["codebuddy"][id] != "" {
+		return "codebuddy"
+	}
+	for _, entry := range inv.cache {
+		if entry.Origin == "" || strings.EqualFold(entry.Origin, persistent.SessionOriginExternalCodex) {
+			continue
+		}
+		if strings.TrimSpace(entry.AgentSessionID) != id {
+			continue
+		}
+		cachedProv := strings.ToLower(strings.TrimSpace(entry.Provider))
+		if cachedProv == "codebuddycn" || cachedProv == "workbuddycn" || cachedProv == "workbuddy" {
+			return cachedProv
+		}
+	}
+	return provider
+}
+
+func (inv *nativeInventory) ownerForRow(providerID, sessionID string) string {
+	provider := strings.ToLower(strings.TrimSpace(providerID))
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return ""
+	}
+	if ref := inv.owners[provider][id]; ref != "" {
+		return ref
+	}
+	if !codebuddyfamilystorage.IsFamilyProvider(provider) {
+		return ""
+	}
+	for _, candidate := range []string{"codebuddycn", "workbuddycn", "workbuddy", "codebuddy"} {
+		if ref := inv.owners[candidate][id]; ref != "" {
+			return ref
+		}
+	}
+	return ""
+}
+
+func mergeCodeBuddyFamilyStates(providerID, cwd string, stateGroups map[string][]nativeStateSession) []nativeStateSession {
+	bestByID := make(map[string]nativeStateSession)
+	for _, fam := range []string{"codebuddycn", "workbuddycn", "workbuddy", "codebuddy"} {
+		for _, state := range stateGroups[fam+"\x00"+cwd] {
+			id := strings.TrimSpace(state.ID)
+			if id == "" {
+				continue
+			}
+			prev, found := bestByID[id]
+			if !found || state.LastEventAt > prev.LastEventAt ||
+				(state.LastEventAt == prev.LastEventAt && strings.EqualFold(state.Provider, providerID)) {
+				bestByID[id] = state
+			}
+		}
+	}
+	merged := make([]nativeStateSession, 0, len(bestByID))
+	for _, state := range bestByID {
+		merged = append(merged, state)
+	}
+	sort.SliceStable(merged, func(left, right int) bool {
+		return merged[left].LastEventAt > merged[right].LastEventAt
+	})
+	return merged
+}
+
 func nativeRowIndex(rows []persistent.SessionRow) map[string]bool {
 	known := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		if id := strings.TrimSpace(row.NativeID); id != "" {
-			known[nativeRowKey(row.Provider, id)] = true
+			known[sessionDedupKey(row.Provider, id)] = true
 		}
 	}
 	return known
@@ -393,7 +503,7 @@ func selectNativeSessions(
 		if id == "" || used[id] || (claim != nil && !claim(id)) {
 			continue
 		}
-		if known[nativeRowKey(providerID, id)] {
+		if known[sessionDedupKey(providerID, id)] {
 			represented++
 			used[id] = true
 			continue
@@ -419,7 +529,7 @@ func selectNativeSessions(
 			break
 		}
 		id := strings.TrimSpace(candidate.ID)
-		if id == "" || used[id] || known[nativeRowKey(providerID, id)] || (claim != nil && !claim(id)) {
+		if id == "" || used[id] || known[sessionDedupKey(providerID, id)] || (claim != nil && !claim(id)) {
 			continue
 		}
 		selected = append(selected, nativeSelectedSession{
@@ -490,6 +600,7 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 	// 同一会话会留下多条历史状态文件（completed 旧文件 + working 新文件）。
 	// 只认 LastEventAt 最新的一条，不能按目录遍历顺序覆盖。
 	latestByKey := make(map[string]nativeStateSession, len(states))
+	latestByFamily := make(map[string]nativeStateSession)
 	for _, state := range states {
 		key := nativeRowKey(state.Provider, state.ID)
 		if key == "\x00" || strings.TrimSpace(state.TurnState) == "" {
@@ -498,18 +609,30 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 		if previous, found := latestByKey[key]; !found || state.LastEventAt >= previous.LastEventAt {
 			latestByKey[key] = state
 		}
+		if codebuddyfamilystorage.IsFamilyProvider(state.Provider) {
+			famKey := sessionDedupKey(state.Provider, state.ID)
+			if previous, found := latestByFamily[famKey]; !found || state.LastEventAt >= previous.LastEventAt {
+				latestByFamily[famKey] = state
+			}
+		}
 	}
 	for index := range rows {
 		id := strings.TrimSpace(rows[index].NativeID)
 		if id == "" {
 			continue
 		}
-		if state, found := latestByKey[nativeRowKey(rows[index].Provider, id)]; found &&
-			!(rows[index].Origin == persistent.SessionOriginAIHEnded && isNativeTurnActive(state.TurnState)) {
+		prov := strings.ToLower(strings.TrimSpace(rows[index].Provider))
+		state, found := latestByKey[nativeRowKey(prov, id)]
+		if codebuddyfamilystorage.IsFamilyProvider(prov) {
+			if famState, famFound := latestByFamily[sessionDedupKey(prov, id)]; famFound && (!found || famState.LastEventAt > state.LastEventAt) {
+				state, found = famState, true
+			}
+		}
+		if found && !(rows[index].Origin == persistent.SessionOriginAIHEnded && isNativeTurnActive(state.TurnState)) {
 			rows[index].TurnState = state.TurnState
 		}
 		if !rows[index].Gateway && strings.TrimSpace(rows[index].AccountRef) == "" {
-			if ref := inv.owners[strings.ToLower(strings.TrimSpace(rows[index].Provider))][id]; ref != "" {
+			if ref := inv.ownerForRow(prov, id); ref != "" {
 				rows[index].AccountRef = ref
 			}
 		}
@@ -588,14 +711,24 @@ func (inv *nativeInventory) appendRecentNativeSessionRows(ctx context.Context, r
 	if len(providers) == 0 {
 		return
 	}
+	providerList := make([]string, 0, len(providers))
+	for providerID := range providers {
+		if providerID != "" {
+			providerList = append(providerList, providerID)
+		}
+	}
+	sort.Slice(providerList, func(left, right int) bool {
+		lp, rp := codeBuddyFamilyPriority(providerList[left]), codeBuddyFamilyPriority(providerList[right])
+		if lp != rp {
+			return lp < rp
+		}
+		return providerList[left] < providerList[right]
+	})
 	cwd, _ := os.Getwd()
 	known := nativeRowIndex(*rows)
 	managed := inv.managedIDs(*rows)
 	candidates := make([]persistent.SessionRow, 0, maxRecentNativeIdleRows)
-	for providerID := range providers {
-		if providerID == "" {
-			continue
-		}
+	for _, providerID := range providerList {
 		index := inv.candidatesFor(ctx, providerID)
 		for projectPath, sessions := range index {
 			if !allProjects && !sessionproject.MatchesCwd(projectPath, cwd) {
@@ -606,7 +739,7 @@ func (inv *nativeInventory) appendRecentNativeSessionRows(ctx context.Context, r
 			}
 			for _, session := range sessions {
 				id := strings.TrimSpace(session.ID)
-				if id == "" || session.UpdatedAtMS < cutoff || known[nativeRowKey(providerID, id)] {
+				if id == "" || session.UpdatedAtMS < cutoff || known[sessionDedupKey(providerID, id)] {
 					continue
 				}
 				if !IsManagedRecentNativeSession(providerID, id, managed) {
@@ -614,12 +747,13 @@ func (inv *nativeInventory) appendRecentNativeSessionRows(ctx context.Context, r
 					// 对 Claude/CodeBuddy 等无硬锁 provider 尤其不能补进 ss。
 					continue
 				}
-				known[nativeRowKey(providerID, id)] = true
+				resolvedProvider := inv.resolveRecentProvider(providerID, id)
+				known[sessionDedupKey(resolvedProvider, id)] = true
 				candidates = append(candidates, persistent.SessionRow{
-					Provider:         providerID,
+					Provider:         resolvedProvider,
 					Origin:           persistent.SessionOriginAIHEnded,
 					RuntimeScope:     "native",
-					Name:             nativeSessionName(providerID, id),
+					Name:             nativeSessionName(resolvedProvider, id),
 					Path:             projectPath,
 					StartPath:        projectPath,
 					Label:            compactSessionTitle(session.Title),

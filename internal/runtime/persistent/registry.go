@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 )
 
@@ -223,6 +224,52 @@ func (registry *Registry) BindNativeID(ctx context.Context, socket, session, nat
 	})
 }
 
+func sameLaunchTokenProvider(entryProvider, hookProvider string) bool {
+	if strings.EqualFold(strings.TrimSpace(entryProvider), strings.TrimSpace(hookProvider)) {
+		return true
+	}
+	return providers.IsCodeBuddyFamilyProvider(entryProvider) && providers.IsCodeBuddyFamilyProvider(hookProvider)
+}
+
+// ProviderByLaunchToken returns the registered lowercase provider for the entry
+// holding this launch token, or empty string when missing or invalid.
+func (registry *Registry) ProviderByLaunchToken(ctx context.Context, token string) string {
+	if registry == nil || ctx == nil || ctx.Err() != nil {
+		return ""
+	}
+	token = strings.TrimSpace(token)
+	if !launchTokenPattern.MatchString(token) {
+		return ""
+	}
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	files, err := os.ReadDir(registry.dir)
+	if err != nil {
+		return ""
+	}
+	for _, file := range files {
+		if !file.Type().IsRegular() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(registry.dir, file.Name())
+		raw, readErr := regularnativefile.ReadLimited(path, maxRegistryEntryBytes)
+		if errors.Is(readErr, regularnativefile.ErrInvalid) || errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return ""
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil || doc == nil {
+			continue
+		}
+		if entryText(doc["launch_token"]) == token {
+			return strings.ToLower(entryText(doc["provider"]))
+		}
+	}
+	return ""
+}
+
 // BindNativeIDByLaunchToken resolves the single entry whose provider process
 // echoed this launch token in a hook event. Nothing is inferred from a project
 // directory or from recency, so panes that share one CWD never swap identities.
@@ -264,7 +311,7 @@ func (registry *Registry) BindNativeIDByLaunchToken(
 		if json.Unmarshal(raw, &doc) != nil || doc == nil {
 			continue
 		}
-		if strings.ToLower(entryText(doc["provider"])) != provider ||
+		if !sameLaunchTokenProvider(entryText(doc["provider"]), provider) ||
 			entryText(doc["launch_token"]) != token {
 			continue
 		}

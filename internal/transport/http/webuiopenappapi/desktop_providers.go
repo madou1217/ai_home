@@ -604,6 +604,18 @@ func (p *desktopPrepContext) resolveSpawnPlan() SpawnSpec {
 	args = append(args, "--user-data-dir="+p.userDataDir)
 	args = append(args, p.extraArgs...)
 	args = decorateChromiumEgressArgs(p.req.Provider, args, p.egress)
+	if p.platformKey == "darwin" && p.resolved.BundlePath != "" {
+		// Launch via LaunchServices so the .app gets its own bundle TCC identity
+		// instead of inheriting AIH's responsibility or a raw inner-binary path row.
+		openArgs := append([]string{"-n", "-a", p.resolved.BundlePath, "--args"}, args...)
+		return SpawnSpec{
+			File:        "/usr/bin/open",
+			Args:        openArgs,
+			Dir:         p.profileDir,
+			Env:         env,
+			WindowsHide: false,
+		}
+	}
 	return SpawnSpec{
 		File:        p.resolved.ExecutablePath,
 		Args:        args,

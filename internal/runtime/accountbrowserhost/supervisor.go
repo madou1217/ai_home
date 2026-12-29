@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/tccspawn"
 )
 
 // Supervisor owns a single dedicated stable browser process. It is not wired
@@ -219,7 +221,7 @@ func (s *Supervisor) Start(ctx context.Context) (Status, error) {
 	// The live surface creates its page target over DevTools after start, so
 	// startup windows/targets cannot race the fingerprint and first navigation.
 	args = append(args, "--no-startup-window")
-	command := newBrowserProcessCommand(installed.executable, args...)
+	command := tccspawn.Command(installed.executable, args...)
 	prepareCommand(command)
 	if err := ctx.Err(); err != nil {
 		cleanup := storage.release(true)

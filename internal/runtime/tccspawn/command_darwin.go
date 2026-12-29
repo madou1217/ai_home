@@ -1,6 +1,8 @@
 //go:build darwin
 
-package accountbrowserhost
+// Package tccspawn launches third-party executables with their own macOS TCC
+// responsibility instead of attaching their permission prompts to AIH.
+package tccspawn
 
 import (
 	"context"
@@ -19,24 +21,21 @@ var disclaimExecSource string
 
 var disclaimExecMu sync.Mutex
 
-// newBrowserProcessCommand launches Chrome/Edge through an in-place disclaim
-// launcher so the browser process keeps its own PID/PPID/PGID (supervisor and
-// identifyProcess stay unchanged) while its TCC responsibility is its own
-// bundle rather than AIH's service wrapper.
-func newBrowserProcessCommand(exe string, args ...string) *exec.Cmd {
-	if helper, err := ensureDisclaimExecHelper(); err == nil && helper != "" {
+// Command wraps exe through an in-place disclaim-exec helper so the target keeps
+// its exact PID/PPID/PGID while TCC responsibility is its own bundle (for .app
+// bundles with a bound Info.plist) rather than AIH's service wrapper.
+func Command(exe string, args ...string) *exec.Cmd {
+	if helper, err := ensureHelper(); err == nil && helper != "" {
 		argv := append([]string{exe}, args...)
 		return exec.Command(helper, argv...)
 	}
-	// Toolchain unavailable: preserve original launch rather than failing start.
 	return exec.Command(exe, args...)
 }
 
-func ensureDisclaimExecHelper() (string, error) {
+func ensureHelper() (string, error) {
 	disclaimExecMu.Lock()
 	defer disclaimExecMu.Unlock()
 
-	// Prefer prebuilt helper next to binary when packaged.
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		for _, candidate := range []string{
@@ -84,7 +83,6 @@ func ensureDisclaimExecHelper() (string, error) {
 		return "", err
 	}
 	if err := os.Rename(binPath, finalPath); err != nil {
-		// Another process may have published the identical artifact first.
 		if info, statErr := os.Stat(finalPath); statErr == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
 			return finalPath, nil
 		}

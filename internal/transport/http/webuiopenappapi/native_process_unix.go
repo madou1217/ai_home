@@ -5,7 +5,6 @@ package webuiopenappapi
 import (
 	"context"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ func lookupOSUserHomeDir() string {
 }
 
 func startDetachedOS(spec SpawnSpec) (int, error) {
-	cmd := exec.Command(spec.File, spec.Args...)
+	cmd := buildDetachedCommand(spec)
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	}
@@ -35,7 +34,6 @@ func startDetachedOS(spec SpawnSpec) (int, error) {
 		cmd.Stderr = devNull
 		defer devNull.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

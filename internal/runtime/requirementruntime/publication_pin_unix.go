@@ -189,14 +189,15 @@ func (s *CheckpointSubmitter) publicationRepository(ctx context.Context, item re
 	return saved.Repository, saved.ReceiptOID, nil
 }
 
-// RetainPublication pins only an already recorded local receipt, while both
-// checkouts still exist. Never accept a repository path from a card or export.
+// RetainPublication pins only an already recorded local receipt, verified
+// against the administrator-confirmed common repository even after a temporary
+// worktree checkout is gone. Never accept a repository path from a card or export.
 func (s *CheckpointSubmitter) RetainPublication(ctx context.Context, item requirements.Requirement, repo, expectedOperation string) error {
 	p := item.Publication
 	if p == nil || expectedOperation != p.OperationID || len(expectedOperation) != 64 || !stageGitOID.MatchString(expectedOperation) || !canonicalPinDir(s.aiHomeDir) {
 		return invalidPin
 	}
-	pin, err := s.inspectPin(ctx, item, repo, true)
+	pin, err := s.inspectPin(ctx, item, repo, false)
 	if err != nil {
 		return err
 	}

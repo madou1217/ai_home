@@ -4,7 +4,7 @@
 
 **原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。此次没有因 AWS 退役减少业务门禁，也没有新增 W3 业务 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
 
-本次不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，已运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，具体失败原因仍 UNKNOWN。没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
+本次不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，已运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，当时具体失败原因仍 UNKNOWN；后续原会话投影与固定版本源码取证已实证旧overlay的权限resource匹配缺陷，与原read拒绝一致；未证明它是该历史调用的唯一原因，原实际agent/mode与完整生效权限仍未重建（见第8节）。没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
 
 所有原工具均已正常终态收取，没有遗留本轮 live 工具句柄；真实 session checkpoint 为2轮、Closed=true、Dirty=false。四个依赖已经退役，后续恢复不能复用其消费票或伪装仍在线。
 
@@ -118,3 +118,33 @@ assembly：`.test-artifacts/w3-native-business-r2-20261229/assembly-c8968499-fbe
 产品有不重新enroll、复用原Mac state的Connector重连入口；仍必须保留原Hub持久DB、Mac connector凭据索引/exec-intents journal、Book account/state/mount及controller。**这些是代码入口与约束，不是当前已恢复的证明。**
 
 原 `ConfigDigest`还绑定配置原始字节，其中包括已正常退休的临时Gateway URL/key。直接新建Gateway换URL/key会改变该摘要；重新启用旧key、忽略任意配置或修改旧checkpoint都不能用来“恢复成功”。现有安全凭据轮换兼容路径尚未闭合，原clean checkpoint保持不变。下一步先明确这一真实产品缺口，不重跑旧owner、不另开空profile/controller冒充原session恢复。
+
+
+## 8. 权限resource匹配缺陷已实证；R4完成源审与构建，历史唯一根因未证明
+
+本节是后续取证，不回写原业务失败为通过。原session `ses_d3d36e942ffeMiHID7TIYK4UkR` 的实际 `session_part` 记录显示唯一工具名为read、status=error、input.path分类为RELATIVE_MARKER；持久化错误精确为 `Permission denied: read`。保存的session permission为SQL NULL，不能据此推断错mode。只读SQLite事务取得DB/WAL稳定检查；SHM的mtime变化单列，未宣称文件系统绝对零写。
+
+固定OpenCode v2.4.3 commit `4e517ca4987fd57daffef1b47dd16c31c165b114` 的官方read/FileAccess/Wildcard源码已逐件核Git blob：read在读取前先authorizeRead，内部target把cwd内路径转为相对resource，再做read权限判断。旧AIH overlay只放行绝对root与root/*。按固定源码对该in-root输入的推导，resource应为task-marker.txt，无法匹配上述允许规则而会落入blanket deny；这是已实证的源码匹配缺陷，与实际持久化拒绝一致。但原投影没有记录winning rule、完整历史生效policy或回调路径，实际agent/mode也未重建，因此没有证明它是该历史调用的唯一原因；SQL NULL不等于空的有效策略。没有因此修改ACP host路径解析或把未知transport错误当根因。
+
+R4仅对原R3 `opencode_bridge_linux.go` 做13行新增/7行删除：policy v1→v2；read/edit允许cwd-relative resource后，以last-match-wins拒绝绝对路径、父级段与colon/machine路径；external_directory明确全拒绝；`aih_authority_exec`仍ask。其余四源逐字不变，无默认批准、本地exec fallback或checkpoint改写。
+
+- R4 manifest SHA256 `20d56b6425e0d7041a750fcb39dc2e61a459d8ada25df0b1278729c5d1faba19`。
+- Dirac独立 `SOURCE_ONLY_PASS`，报告SHA `4dea9b4c6b4bbddca6dc05c799ad6aac5615fef4b5a2f2800f9436a3e720b173`。
+- Main使用官方 `scripts/build-go-cli` 构建：原工具24558实际terminal0；Linux/Darwin各原build wait0、双EOF、clean close，五源pin前后不变，原R3二进制先保全。最初manifest key检查失败发生在任何构建前，亦保留记录。
+- Linux x64：77447328B，SHA `fec6cecf64f25e6d7418a6a22a8b9a6e183dffceb4568d998005a81d8477e20f`。
+- Darwin arm64：51604402B，SHA `2a0f2d9254f3353883bcd960bb85616feddfce7b87fb7f24be764c75b59f3091`。
+- Dirac结果独审 `PASS_BUILD_RESULT_ONLY`，报告SHA `1850f765625d5944dc5fdc4e8176a2ad3b3d48a2a95dcdd55565c143b21325be`。
+
+证据：`.test-artifacts/native-read-rootcause-20261230/`、`.test-artifacts/w3-opencode-authority-http-20261229/revision4-resource-policy/`。构建不是业务、部署或恢复PASS。R4策略digest变化会拒绝跨策略恢复旧v1 checkpoint；旧checkpoint保持不变，新的候选只能标记为全新生命周期，不能冒充原session恢复。
+
+## 9. 当前局域网元数据与Windows严格门禁结果
+
+本机M4的en1为192.168.31.8/24；Book的wlp3s0为192.168.3.8/24、default192.168.3.1。它们不是同一IPv4网段前缀，此观察不证明不可达；没有peer probe或LAN扫描。
+
+2026-12-30 02:56:35 CST，对已配置Windows `conn_fae2629609264aa7` 进行一次精确只读SSH/PowerShell元数据观察：实际Windows 11专业工作站版10.0.26300 / 64-bit，有线物理网卡Up、192.168.3.76/24、default192.168.3.1；WLAN2为Disconnected，其169.254地址不作为可用peer路线。Windows与Book仅能确认观察时同网段前缀，不证明peer互通或原生LAN/P2P成功。
+
+原工具69255已terminal0，原SSH wait0、双EOF、clean close、4.563秒；严格JSON/schema/数组上限均通过。但stderr有222B的固定OpenSSH后量子密钥交换警告，违反预先empty-stderr条件，所以最终仍为 **NOT_PASSED_METADATA_OBSERVATION**。未抑制警告、未事后豁免、未重试、未启动WSL。仅保留结构化元数据事实，不升级为Windows新版验收或运行预检通过。原stdout未单独保留，结果审明确此证据边界。
+
+证据：`.test-artifacts/native-lan-readiness-20261230/windows-network-observation.main.json`，SHA `ca6c517f5e2f0a03ad2031b5af11120db1124e6084e786ea5a81fab2c29fa2b3`；Gauss离线结果审SHA `d7b3f7b8bc75fc0c2ed10796e10bc99a55cd34a8b84b3cd50cdf4a6900c8fd24`。Intel Mini未探测、未唤醒。
+
+下一条真实业务链采用M4单个私有aih-server合并Hub/Gateway，Book仍使用实体Linux native入口，最少依赖为新grant→M4 Connector→单strictSSH反向转发→fresh Book native session；在新server/grant/ports仍有效期间验证同session Close/Resume，避免先禁用grant再伪装可恢复。当前只完成路线源码可行性核对及候选准备，尚未据此宣称新业务执行或通过。

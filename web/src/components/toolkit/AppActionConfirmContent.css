@@ -75,7 +75,7 @@
   padding: var(--hos-space-3);
   overflow: auto;
   border: 1px solid var(--color-border-strong);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-text);
   font-family: var(--font-mono);

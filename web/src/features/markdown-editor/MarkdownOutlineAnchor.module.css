@@ -62,7 +62,7 @@
 .rail i {
   height: 2px;
   width: calc(19px - var(--depth) * 1.8px);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: currentColor;
   opacity: .52;
   transform-origin: right center;

@@ -38,7 +38,7 @@
 
 .interactive:focus-visible {
   outline: none;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   box-shadow: var(--ring-focus);
 }
 

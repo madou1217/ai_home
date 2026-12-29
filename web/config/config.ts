@@ -23,14 +23,14 @@ export default defineConfig({
   },
   // Cyber HUD（见 web/DESIGN.md）：这里只放与主题无关的结构型 token（圆角、字体、控件高度）；
   // 会随深浅翻转的颜色在 src/theme/antd-theme.ts，由 AntdThemeProvider 运行时注入。
-  // HUD 以切角代替圆角：基础圆角 2px，面板轮廓由全局 CSS 的 clip-path 表达。
+  // 全局圆角统一：卡片/弹窗 12px，控件 10px，小项 8px，Tag 胶囊 999px（不再混用切角与方角）。
   antd: {
     theme: {
       token: {
-        borderRadius: 2,
-        borderRadiusLG: 2,
-        borderRadiusSM: 2,
-        borderRadiusXS: 2,
+        borderRadius: 10,
+        borderRadiusLG: 12,
+        borderRadiusSM: 8,
+        borderRadiusXS: 8,
         controlHeight: 32,
         controlHeightLG: 40,
         controlHeightSM: 24,
@@ -45,46 +45,46 @@ export default defineConfig({
       components: {
         Table: {
           headerSplitColor: "transparent",
-          borderRadius: 0,
+          borderRadius: 12,
           cellPaddingBlock: 10,
           cellPaddingInline: 12,
         },
         Card: {
-          borderRadiusLG: 0,
+          borderRadiusLG: 12,
         },
         Button: {
-          borderRadius: 2,
-          borderRadiusLG: 2,
-          borderRadiusSM: 2,
+          borderRadius: 10,
+          borderRadiusLG: 12,
+          borderRadiusSM: 8,
           fontWeight: 600,
           primaryShadow: "none",
           defaultShadow: "none",
           dangerShadow: "none",
         },
         Select: {
-          borderRadius: 2,
-          borderRadiusLG: 2,
-          borderRadiusSM: 2,
+          borderRadius: 10,
+          borderRadiusLG: 12,
+          borderRadiusSM: 8,
         },
         Input: {
-          borderRadius: 2,
-          borderRadiusLG: 2,
-          borderRadiusSM: 2,
+          borderRadius: 10,
+          borderRadiusLG: 12,
+          borderRadiusSM: 8,
         },
         Modal: {
-          borderRadiusLG: 0,
+          borderRadiusLG: 12,
           headerBg: "transparent",
         },
         Segmented: {
-          borderRadius: 2,
-          borderRadiusSM: 2,
+          borderRadius: 10,
+          borderRadiusSM: 8,
         },
         Tag: {
-          borderRadiusSM: 2,
+          borderRadiusSM: 999,
         },
         Menu: {
           itemHeight: 36,
-          itemBorderRadius: 2,
+          itemBorderRadius: 8,
           itemMarginInline: 8,
           iconSize: 14,
         },

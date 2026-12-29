@@ -8,7 +8,7 @@
   gap: var(--space-3);
   padding: var(--space-2) var(--space-4);
   border: 1px solid color-mix(in srgb, var(--hos-inline-note-tone) 22%, transparent);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--hos-inline-note-tone) 4%, transparent);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);

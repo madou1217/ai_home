@@ -43,7 +43,7 @@
   background: var(--hud-panel-bg);
   -webkit-backdrop-filter: var(--hud-panel-blur);
   backdrop-filter: var(--hud-panel-blur);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   border-top: 1px solid var(--color-accent);
   box-shadow: var(--hud-glow-accent);
 }
@@ -73,7 +73,7 @@
   letter-spacing: 0.02em;
   text-align: left;
   cursor: pointer;
-  border-radius: 0;
+  border-radius: var(--hos-radius-xs, 8px);
   -webkit-tap-highlight-color: transparent;
   transition: background var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)),
     color var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1));
@@ -177,19 +177,14 @@
   position: relative;
   min-width: 0;
   padding: var(--hos-space-3-5, 14px) var(--hos-space-4, 16px);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--hud-panel-bg);
   -webkit-backdrop-filter: var(--hud-panel-blur);
   backdrop-filter: var(--hud-panel-blur);
   border: 1px solid var(--color-border);
   box-shadow: none;
   font-family: var(--font-body);
-  clip-path: polygon(
-    0 var(--m-cut), var(--m-cut) 0,
-    calc(100% - var(--m-cut)) 0, 100% var(--m-cut),
-    100% calc(100% - var(--m-cut)), calc(100% - var(--m-cut)) 100%,
-    var(--m-cut) 100%, 0 calc(100% - var(--m-cut))
-  );
+  clip-path: none;
 }
 .mobile-stat-tile::before {
   content: '';
@@ -198,8 +193,8 @@
   left: 0;
   width: var(--hud-tick, 10px);
   height: var(--hud-tick, 10px);
-  border-top: 2px solid var(--hud-tick-color, var(--color-accent));
-  border-left: 2px solid var(--hud-tick-color, var(--color-accent));
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
   pointer-events: none;
 }
 /* 指标名:hud-label 语言(大写字距、弱色小字) */
@@ -272,7 +267,7 @@
   position: relative;
   min-width: 0;
   padding: var(--hos-space-4, 16px);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   /* 列表卡数量多,不叠毛玻璃(滚动时逐卡 backdrop-filter 在手机 GPU 上很贵) */
   background: var(--hud-panel-bg);
   border: 1px solid var(--color-border);
@@ -293,8 +288,8 @@
 .mobile-card::before {
   top: -1px;
   left: -1px;
-  border-top: 2px solid var(--hud-tick-color, var(--color-accent));
-  border-left: 2px solid var(--hud-tick-color, var(--color-accent));
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
 }
 .mobile-card::after {
   right: -1px;

@@ -111,16 +111,12 @@
   --hud-cut: var(--hud-chamfer-sm);
   position: relative;
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--chat-panel-border));
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--chat-panel-bg);
   box-shadow: var(--chat-panel-shadow);
   overflow: hidden;
   /* HUD 小切角（左上 / 右下） */
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0,
-    100% 0, 100% calc(100% - var(--hud-cut)),
-    calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
+  clip-path: none;
 }
 
 .terminalDockHeader {
@@ -162,7 +158,7 @@
   gap: var(--hos-space-1-5);
   padding: var(--hos-space-0-5) var(--hos-space-2); /* 归级:原 1px */
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
   font-weight: var(--weight-semibold);
@@ -361,7 +357,7 @@
   margin-left: var(--hos-space-0-5);
   padding: 0 var(--hos-space-1-5); /* 归级:原 7px */
   border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   font-size: var(--hos-text-micro);
   line-height: 16px;
   font-weight: 600;
@@ -385,7 +381,7 @@
   flex: 0 0 auto;
   max-width: 160px;
   padding: var(--hos-space-0-5) var(--hos-space-2); /* 归级:原 3px */
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   font-family: var(--font-mono);
   font-size: var(--hos-text-caption);
   color: var(--term-text-muted);
@@ -465,7 +461,7 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   font-size: var(--hos-text-micro);
   color: var(--term-text-faint);
   flex: 0 0 auto;
@@ -496,7 +492,7 @@
   width: 24px;
   height: 24px;
   border: 1px solid transparent;
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: transparent;
   color: var(--term-text-muted);
   cursor: pointer;
@@ -872,7 +868,7 @@
 .inputToolbarBtn {
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   width: 28px;
   height: 28px;
   display: flex;
@@ -896,14 +892,10 @@
   --hud-cut: 5px;
   width: 32px;
   height: 32px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
-  clip-path: polygon(
-    var(--hud-cut) 0, 100% 0,
-    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%,
-    0 100%, 0 var(--hud-cut)
-  );
+  clip-path: none;
   cursor: not-allowed;
   display: flex;
   align-items: center;
@@ -1134,7 +1126,7 @@
   max-height: 280px;
   background: var(--color-surface-raised);
   border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   box-shadow: var(--elevation-3), var(--hud-glow-accent);
   display: flex;
   flex-direction: column;
@@ -1199,7 +1191,7 @@
   width: 100%;
   padding: var(--hos-space-2) var(--hos-space-2-5);
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   cursor: pointer;
   text-align: left;
@@ -1302,7 +1294,7 @@
   grid-template-columns: 1fr 1fr;
   align-items: center;
   padding: var(--hos-space-0-5); /* 归级:原 3px */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   isolation: isolate;
@@ -1315,7 +1307,7 @@
   bottom: var(--hos-space-0-5);
   left: var(--hos-space-0-5);
   width: calc(50% - var(--hos-space-0-5));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent-soft);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 60%, transparent), var(--hud-glow-accent);
   transform: translate3d(0, 0, 0);
@@ -1338,7 +1330,7 @@
   /* 设计规范:选择器项高 32px(对齐图标胶囊原子),字号走 token */
   height: 32px;
   padding: 0 var(--hos-space-4);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border: none;
   font-family: var(--font-mono);
   font-size: var(--hos-text-body-sm);
@@ -1401,7 +1393,7 @@
 .attachmentRetryBadge {
   flex: 0 0 auto;
   border: 1px solid var(--color-warning);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   padding: 2px 5px;
   color: var(--color-warning);
   background: var(--color-surface);
@@ -1510,7 +1502,7 @@
   min-width: 34px;
   transform: translateX(-50%);
   border: 1px solid var(--color-warning) !important;
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   padding: 1px 4px !important;
   color: var(--color-warning) !important;
   background: var(--color-surface) !important;
@@ -1552,7 +1544,7 @@
 
 /* Composer 外壳只是布局容器（dock 堆叠 + 输入卡片），卡片材质由 .inputBox 承担，避免卡中卡。 */
 .composerShell {
-  border-radius: 0 !important;
+  border-radius: var(--hos-radius-lg, 12px) !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -1560,7 +1552,7 @@
 
 /* 会话粘性度量条 StatsLine：HUD 遥测条（等宽 + 大写字距） */
 .statsLineContainer {
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   background: var(--hud-panel-bg) !important;
   border: 1px solid var(--color-border) !important;
   box-shadow: none !important;
@@ -1586,7 +1578,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   font-family: var(--font-mono);
   cursor: pointer;
   transition: background var(--motion-fast) var(--ease-standard);
@@ -1641,7 +1633,7 @@
 /* HUD 细进度轨：方头 + 状态色辉光（填充色由组件按压力等级内联给出） */
 .contextMeterBarBg {
   height: 4px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   overflow: hidden;
   margin-bottom: var(--hos-space-2);
@@ -1649,7 +1641,7 @@
 
 .contextMeterBarFill {
   height: 100%;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   box-shadow: 0 0 8px currentColor;
   /* 占用比例由 --aih-fill（0~1）驱动 scaleX，只碰 transform */
   width: 100%;
@@ -1686,7 +1678,7 @@
   justify-content: center;
   gap: var(--hos-space-1);
   padding: var(--hos-space-1) var(--hos-space-2);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   color: var(--color-text);
@@ -1713,7 +1705,7 @@
 .composerDropOverlay {
   position: absolute;
   inset: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   font-family: var(--font-mono);
   letter-spacing: var(--tracking-wide);
   background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
@@ -1751,7 +1743,7 @@
   justify-content: center;
   width: 56px;
   height: 56px;
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -1789,7 +1781,7 @@
   width: 18px;
   height: 18px;
   padding: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-raised);
   color: var(--color-muted-strong);
   border: 1px solid var(--color-border-strong);
@@ -1816,7 +1808,7 @@
   align-items: center;
   gap: var(--hos-space-1-5);
   padding: var(--hos-space-0-5) var(--hos-space-2); /* 归级:原 3px */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   font-size: var(--hos-text-caption); /* 归级:原 11px */
@@ -1909,7 +1901,7 @@
   align-items: center;
   gap: var(--hos-space-2);
   padding: var(--hos-space-1-5) var(--hos-space-3);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-raised);
   border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
   box-shadow: var(--elevation-3), var(--hud-glow-accent);
@@ -1964,7 +1956,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-heading);
   font-size: var(--hos-text-caption); /* 归级:原 11px */
   cursor: pointer;
@@ -2008,7 +2000,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-muted-strong);
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-standard),
@@ -2062,16 +2054,12 @@
   align-items: center;
   gap: var(--hos-space-2-5);
   padding: var(--hos-space-2) var(--hos-space-2-5);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   cursor: pointer;
   /* HUD 小切角（左上 / 右下） */
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0,
-    100% 0, 100% calc(100% - var(--hud-cut)),
-    calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
+  clip-path: none;
   transition: border-color var(--motion-fast) var(--ease-standard),
     background var(--motion-fast) var(--ease-standard);
 }
@@ -2123,7 +2111,7 @@
  * ========================================================================== */
 .inputBox,
 .inputBoxMobile {
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   background-color: var(--hud-panel-bg) !important;
   background-image:
     linear-gradient(var(--hud-tick-color), var(--hud-tick-color)),

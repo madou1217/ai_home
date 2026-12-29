@@ -353,8 +353,8 @@
   /* ---------------------------------------------------------------------------
    * 10. HUD — 几何与光效（Cyber HUD 专属：分层发光玻璃 + 克制青/紫景深）
    * ------------------------------------------------------------------------ */
-  --hud-chamfer: 10px;          /* 面板切角 */
-  --hud-chamfer-sm: 6px;        /* 小卡 / 按钮切角 */
+  --hud-chamfer: 0px;           /* 全局去切角：统一圆角 */
+  --hud-chamfer-sm: 0px;        /* 全局去切角：统一圆角 */
   --hud-tick: 12px;             /* 角标长度 */
   --hud-tick-color: var(--color-accent);
   --hud-violet: #7c3aed;
@@ -444,19 +444,19 @@
  * 10b. 历史 --hos-* 命名（值并入 Cyber HUD 语义层）
  * ========================================================================== */
 :root {
-  /* HUD 以切角代替圆角：基础圆角统一收敛为 2px，面板轮廓由 clip-path 切角表达 */
+  /* 全局圆角层级统一：面板/卡片 12px，控件 10px，小项 8px，胶囊/Tag/徽章 999px，禁用切角与零圆角混用 */
   --radius-none: 0;
-  --radius-control: 2px;
-  --radius-sm: 2px;
-  --hos-radius-2xs: 2px;
-  --hos-radius-xs: 2px;
-  --hos-radius-10: 2px;
-  --hos-radius-sm: 2px;
-  --hos-radius-14: 2px;
-  --hos-radius-md: 2px;
-  --hos-radius-lg: 2px;
-  --hos-radius-xl: 2px;
-  --hos-radius-2xl: 2px;
+  --radius-control: 10px;
+  --radius-sm: 8px;
+  --hos-radius-2xs: 8px;
+  --hos-radius-xs: 8px;
+  --hos-radius-10: 10px;
+  --hos-radius-sm: 10px;
+  --hos-radius-14: 12px;
+  --hos-radius-md: 12px;
+  --hos-radius-lg: 12px;
+  --hos-radius-xl: 14px;
+  --hos-radius-2xl: 16px;
   --hos-radius-pill: 9999px;
 
   /* 间距阶梯(4pt 基准,含半档) */

@@ -10,14 +10,9 @@
   margin-bottom: var(--hos-space-4);
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-border);
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0,
-    calc(100% - var(--hud-cut)) 0, 100% var(--hud-cut),
-    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%,
-    var(--hud-cut) 100%, 0 calc(100% - var(--hud-cut))
-  );
+  clip-path: none;
 }
 
 .usage-kpi-rail::before,
@@ -153,7 +148,7 @@
   bottom: 0;
   left: 0;
   height: 2px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-border-subtle);
   content: '';
   overflow: hidden;
@@ -166,7 +161,7 @@
   z-index: 1;
   width: 34%;
   height: 2px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--color-accent);
   content: '';
@@ -415,7 +410,7 @@
   min-height: 26px;
   padding: 2px var(--space-3);
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-body);
@@ -484,7 +479,7 @@
 .usage-chart-heading .ant-segmented,
 .usage-chart-heading .ant-segmented-item,
 .usage-chart-heading .ant-segmented-thumb {
-  border-radius: 0 !important;
+  border-radius: var(--hos-radius-xs, 8px) !important;
 }
 
 .usage-filter-toolbar .ant-segmented-item-label,
@@ -547,15 +542,11 @@
   gap: 1px;
   margin-bottom: var(--hos-space-4);
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-border);
   overflow: hidden;
   /* 与 KPI 条同一 HUD 语言：小切角 + 左上角标 */
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0,
-    100% 0, 100% calc(100% - var(--hud-cut)),
-    calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
+  clip-path: none;
 }
 
 .usage-breakdown-summary::before {
@@ -636,7 +627,7 @@
   height: 30px;
   flex: 0 0 auto;
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   place-items: center;
 }

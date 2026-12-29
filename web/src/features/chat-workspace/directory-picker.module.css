@@ -8,7 +8,7 @@
   margin-bottom: var(--space-8) !important;
   padding: var(--space-4) var(--space-6);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-xs, 8px);
   background: var(--color-surface-sunken);
   font-family: var(--font-mono);
   font-size: var(--hos-text-caption);
@@ -115,7 +115,7 @@
 .selectionPath {
   padding: var(--space-2) var(--space-4);
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-accent);
   font-family: var(--font-mono);

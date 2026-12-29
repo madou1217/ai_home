@@ -18,7 +18,7 @@
 /* 单元格本身不再画描边 / 圆角 / 阴影，分隔只来自容器的 1px 缝 */
 .hos-kpi-strip .ant-pro-card.ant-pro-statistic-card {
   border: 0;
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   box-shadow: none;
 }
 .hos-kpi-strip .ant-pro-card-divider {

@@ -9,7 +9,7 @@
   padding: 0 var(--hos-space-2-5);
   /* HUD 标签：暗槽底 + 发丝框 + 等宽字 */
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-text);
   background: var(--color-surface-sunken);
   font: inherit;
@@ -67,7 +67,7 @@
 
 .controlButton small {
   padding: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-muted);
   background: transparent;
   font-size: var(--hos-text-micro);
@@ -93,13 +93,13 @@
 
 /* 分组（运行目标 = 账号 + 模型）时作为 HUD 分段项：容器已有描边，这里去掉自身框 */
 .controlButton[data-grouped='true'] {
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border-color: transparent;
   background: transparent;
 }
 
 .modelSummary[data-grouped='true'] {
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border-color: transparent;
   background: transparent;
 }
@@ -214,7 +214,7 @@
 .modelChip {
   padding: 3px 9px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-muted-strong);
   background: transparent;
   font-family: var(--font-mono);
@@ -302,7 +302,7 @@
   min-height: 34px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: inherit;
   background: transparent;
   font: inherit;
@@ -412,7 +412,7 @@
   display: grid;
   gap: 2px;
   padding: 4px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
 }
 
 .accountGroup + .accountGroup {
@@ -464,7 +464,7 @@
   gap: 10px;
   min-height: 42px;
   padding: 8px 10px;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   text-align: left;
 }
 .accountOptionButton:hover { background: var(--color-overlay); }

@@ -223,7 +223,7 @@ html[data-aih-browser-window='1'] .ant-pro-layout .ant-pro-layout-content {
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--hos-radius-xs, 8px);
   background: transparent;
   color: inherit;
   cursor: pointer;

@@ -125,5 +125,5 @@
 .contextMenu :global(.ant-dropdown-menu-item-danger:hover) { background: var(--color-danger-soft, rgb(184 61 52 / 18%)) !important; color: var(--color-danger, #ffd8d2) !important; }
 .list::-webkit-scrollbar { width: 6px; height: 6px; }
 .list::-webkit-scrollbar-track { background: transparent; }
-.list::-webkit-scrollbar-thumb { border-radius: 1px; background: var(--md-rail-scroll, rgb(197 219 203 / 24%)); }
+.list::-webkit-scrollbar-thumb { border-radius: var(--radius-control, 10px); background: var(--md-rail-scroll, rgb(197 219 203 / 24%)); }
 .list { scrollbar-color: var(--md-rail-scroll, rgb(197 219 203 / 22%)) transparent; }

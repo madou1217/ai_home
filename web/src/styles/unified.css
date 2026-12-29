@@ -382,14 +382,7 @@
   background: color-mix(in srgb, var(--color-surface) 90%, transparent);
   backdrop-filter: blur(8px);
   padding: var(--hos-space-3-5, 14px) var(--hos-space-4, 16px) var(--hos-space-5, 18px); /* 归级:原 18px */
-  clip-path: polygon(
-    0 0,
-    calc(100% - 10px) 0,
-    100% 10px,
-    100% 100%,
-    10px 100%,
-    0 calc(100% - 10px)
-  );
+  clip-path: none;
 }
 .unified-list-table-skeleton-head,
 .unified-list-table-skeleton-row {

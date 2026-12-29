@@ -75,7 +75,7 @@
   background: var(--hos-surface) !important;
   color: var(--hos-muted-strong) !important;
   font-size: var(--hos-text-body-sm) !important;
-  border-radius: 2px !important; /* HUD：方角 */
+  border-radius: var(--radius-control, 10px) !important; /* HUD：方角 */
   display: flex !important;
   align-items: center;
   justify-content: center;
@@ -101,13 +101,10 @@
   margin: var(--hos-space-2) var(--hos-space-2-5) var(--hos-space-2-5);
   padding: var(--hos-space-2-5);
   border: 1px solid var(--hos-border);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--hud-panel-bg);
   box-shadow: none;
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0, 100% 0,
-    100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
+  clip-path: none;
 }
 
 .remoteSessionsHeader {
@@ -407,7 +404,7 @@
 
 .remoteSessionStatus {
   padding: var(--hos-space-0-5) var(--hos-space-1); /* 归级:原 3px、5px */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   color: var(--hos-muted-strong);
 }
@@ -668,7 +665,7 @@
   cursor: pointer;
   margin-bottom: var(--hos-space-0-5); /* 归级:原 1px */
   border: 1px solid transparent;
-  border-radius: 2px; /* HUD：方角列表项 */
+  border-radius: var(--radius-control, 10px); /* HUD：方角列表项 */
   transition: background var(--motion-fast) var(--ease-standard);
 }
 
@@ -691,8 +688,8 @@
   left: -1px;
   width: 6px;
   height: 6px;
-  border-top: 2px solid var(--hud-tick-color);
-  border-left: 2px solid var(--hud-tick-color);
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
   pointer-events: none;
 }
 
@@ -806,7 +803,7 @@
   height: 22px;
   background: transparent;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   cursor: pointer;
   color: var(--color-faint);
   font-size: var(--hos-text-caption);
@@ -907,7 +904,7 @@
     padding: var(--hos-space-3-5) var(--hos-space-12) var(--hos-space-3-5) var(--hos-space-4);
     gap: var(--hos-space-2-5);
     min-height: 52px;
-    border-radius: 2px;
+    border-radius: var(--radius-control, 10px);
     background: var(--hud-panel-bg);
     border: 1px solid var(--color-border);
     /* 卡片之间留 8px 间距 */
@@ -931,7 +928,7 @@
     max-width: calc(100vw - 32px);
     margin: 0 auto;
   }.mobileConfirmModal :global(.ant-modal-content) {
-    border-radius: 0;
+    border-radius: var(--hos-radius-lg, 12px);
     overflow: hidden;
   }.mobileConfirmModal :global(.ant-modal-header) {
     padding: var(--hos-space-4) var(--hos-space-4) var(--hos-space-2); /* 归级:原 18px */
@@ -974,7 +971,7 @@
     padding: var(--hos-space-3) var(--hos-space-10) var(--hos-space-3) var(--hos-space-3-5); /* 归级:原 44px */
     margin-bottom: 0;
     min-height: 46px;
-    border-radius: 2px;
+    border-radius: var(--radius-control, 10px);
     background: var(--color-surface-muted);
     border: 1px solid transparent;
     transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
@@ -993,7 +990,7 @@
 
 /* 左侧会话项：HUD 方角行，悬停发丝框、选中青框 + accent 弱底 + 角标 */
 .sessionItem {
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   transition: background var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard) !important;
@@ -1008,7 +1005,7 @@
 }
 
 .projectCard {
-  border-radius: 2px !important;
+  border-radius: var(--hos-radius-lg, 12px) !important;
   background: var(--color-surface) !important;
   border: 1px solid var(--color-border) !important;
   box-shadow: none !important;
@@ -1049,7 +1046,7 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border: 1px solid var(--color-border);
   background: var(--color-surface-raised);
   color: var(--color-muted-strong);

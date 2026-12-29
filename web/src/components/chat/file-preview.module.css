@@ -73,7 +73,7 @@
   width: auto;
   max-width: min(100%, 360px);
   padding: var(--hos-space-0-5) var(--hos-space-1-5) var(--hos-space-0-5) var(--hos-space-0-5); /* 归级:原 3px */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   vertical-align: text-bottom;
@@ -225,7 +225,7 @@
    桌面是右侧 700 抽屉;手机改成底部 90% 大 sheet:圆角顶 + 抓手,靠 flex 链让预览
    面板撑满 sheet(不用桌面的固定 100vh-120px,避免双滚动),标签栏可横向滑动。 */
 .fileDrawerMobile :global(.ant-drawer-content) {
-  border-radius: 0; /* HUD：底部 sheet 方角，顶边青色发丝线 */
+  border-radius: var(--radius-control, 10px); /* HUD：底部 sheet 方角，顶边青色发丝线 */
   border-top: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
   overflow: hidden;
 }
@@ -243,7 +243,7 @@
 .fileDrawerGrabber {
   width: 40px;
   height: 4px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-border-strong);
 }
 
@@ -562,7 +562,7 @@
   flex-direction: column;
   gap: var(--hos-space-1); /* 归级:原 5px */
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
 }
 
@@ -598,7 +598,7 @@
   padding: var(--hos-space-3);
   align-items: flex-start;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface);
   transition: border-color var(--motion-base) var(--ease-standard),
               background var(--motion-base) var(--ease-standard),
@@ -776,7 +776,7 @@
   margin: var(--hos-space-3) 0;
   padding: var(--hos-space-2) var(--hos-space-3-5);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
 }

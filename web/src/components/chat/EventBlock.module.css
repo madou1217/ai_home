@@ -262,7 +262,7 @@
   display: block;
   width: 2px;
   height: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   background: currentColor;
   transform-origin: bottom center;
   animation: evtEqBar 1.05s var(--ease-in-out) infinite;
@@ -374,7 +374,7 @@
   padding: var(--space-2) var(--space-4);
   margin-left: calc(var(--space-4) * -1);
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-accent);
   font-family: var(--font-mono);
@@ -425,7 +425,7 @@
   align-items: center;
   padding: var(--space-2) var(--space-5);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   color: var(--color-heading);
   font-size: var(--text-base);
@@ -439,7 +439,7 @@
   gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
@@ -465,7 +465,7 @@
 .progressTrack {
   position: relative;
   height: 3px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   overflow: hidden;
   margin: var(--space-1) 0 var(--space-6);
@@ -475,7 +475,7 @@
   left: 0;
   top: 0;
   bottom: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--evt);
   box-shadow: 0 0 8px var(--evt);
   /* 进度由 --aih-fill（0~1）驱动 scaleX，只碰 transform，不逐帧重排宽度 */
@@ -515,7 +515,7 @@
   width: 7px;
   height: 7px;
   margin-top: var(--hos-space-1-5);
-  border-radius: 0; /* HUD 方形指示块 */
+  border-radius: var(--radius-control, 10px); /* HUD 方形指示块 */
   background: var(--task-color);
   box-shadow: 0 0 6px color-mix(in srgb, var(--task-color) 70%, transparent);
 }
@@ -595,7 +595,7 @@
   align-items: center;
   padding: var(--space-1) var(--space-4);
   border: 1px solid color-mix(in srgb, var(--evt) 38%, transparent);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--evt-soft);
   color: var(--evt);
   font-family: var(--font-mono);
@@ -607,7 +607,7 @@
 .options { display: flex; flex-direction: column; gap: var(--space-4); }
 .option {
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   padding: var(--space-5) var(--space-6);
   background: var(--color-surface-sunken);
   transition: border-color var(--motion-fast) var(--ease-standard),

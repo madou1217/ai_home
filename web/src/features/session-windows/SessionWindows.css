@@ -1048,7 +1048,7 @@
   min-width: 0;
   padding: 0 3px;
   margin: 0 -3px;
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   font-family: var(--font-mono);
   font-size: var(--hos-text-micro);
   line-height: 1.45;

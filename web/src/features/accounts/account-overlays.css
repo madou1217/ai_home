@@ -32,16 +32,12 @@
   margin-inline-end: 0;
   padding: var(--space-4) var(--space-6);
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background:
     linear-gradient(var(--aih-tile-tick), var(--aih-tile-tick)) left top / var(--hud-tick) 2px no-repeat,
     linear-gradient(var(--aih-tile-tick), var(--aih-tile-tick)) left top / 2px var(--hud-tick) no-repeat,
     var(--color-surface-sunken);
-  clip-path: polygon(
-    0 var(--aih-tile-cut), var(--aih-tile-cut) 0,
-    100% 0, 100% calc(100% - var(--aih-tile-cut)),
-    calc(100% - var(--aih-tile-cut)) 100%, 0 100%
-  );
+  clip-path: none;
   transition:
     border-color var(--motion-base) var(--ease-standard),
     box-shadow var(--motion-base) var(--ease-standard),
@@ -314,11 +310,7 @@
   padding: var(--space-6) var(--space-7);
   border: 1px solid color-mix(in srgb, var(--aih-tone) 40%, var(--color-border));
   background: color-mix(in srgb, var(--aih-tone) 5%, var(--hud-panel-bg));
-  clip-path: polygon(
-    0 var(--aih-cut), var(--aih-cut) 0,
-    100% 0, 100% calc(100% - var(--aih-cut)),
-    calc(100% - var(--aih-cut)) 100%, 0 100%
-  );
+  clip-path: none;
 }
 
 .auth-job-status--ok { --aih-tone: var(--color-success); --aih-tone-glow: var(--hud-text-glow-success); }
@@ -439,7 +431,7 @@
   padding: var(--space-4) var(--space-5);
   overflow: auto;
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
@@ -649,7 +641,7 @@
 
 .egress-runtime-endpoint.ant-typography code {
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-accent);
   font-family: var(--font-mono);

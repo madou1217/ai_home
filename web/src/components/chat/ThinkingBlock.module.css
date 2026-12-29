@@ -30,7 +30,7 @@
   height: 13px;
   margin-left: 4px;
   vertical-align: -2px;
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   background: var(--event-thinking);
   box-shadow: 0 0 6px var(--event-thinking);
   animation: thinkingCaret 0.95s steps(2, start) infinite;
@@ -57,7 +57,7 @@
   display: block;
   width: 2px;
   height: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   background: currentColor;
   transform-origin: bottom center;
   animation: thinkingWave 1.05s var(--ease-in-out) infinite;

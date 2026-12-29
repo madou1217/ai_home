@@ -167,7 +167,7 @@
   font-family: var(--font-body);
   font-size: 13px;
   font-weight: 600;
-  clip-path: polygon(var(--hud-cut) 0, 100% 0, 100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%, 0 var(--hud-cut));
+  clip-path: none;
   cursor: pointer;
 }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -336,7 +336,7 @@
   color: var(--color-accent);
   box-shadow: var(--hud-glow-accent);
   font-size: 18px;
-  clip-path: polygon(var(--hud-cut) 0, 100% 0, 100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%, 0 var(--hud-cut));
+  clip-path: none;
   cursor: pointer;
 }
 .send:disabled { opacity: 0.4; box-shadow: none; cursor: not-allowed; }

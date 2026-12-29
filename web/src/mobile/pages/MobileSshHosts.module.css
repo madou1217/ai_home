@@ -59,7 +59,7 @@
   justify-content: center;
   min-height: var(--mhud-hit);
   border-inline-start-width: 1px;
-  border-radius: 0 !important;
+  border-radius: var(--radius-control, 10px) !important;
   text-align: center;
 }
 .authGroup :global(.ant-radio-button-wrapper::before) {

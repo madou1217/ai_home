@@ -15,7 +15,7 @@
   gap: 10px 16px;
   padding: 10px 12px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background:
     linear-gradient(
       90deg,
@@ -148,7 +148,7 @@
 
 .advancedTranslationSettings {
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background:
     linear-gradient(
       90deg,
@@ -239,7 +239,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background:
     linear-gradient(
       90deg,
@@ -452,7 +452,7 @@
   padding: 0 5px;
   border: 1px solid var(--color-border);
   border-bottom-width: 2px;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   color: var(--color-muted-strong);
 }
@@ -470,7 +470,7 @@
   min-height: 350px;
   min-width: 0;
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background:
     linear-gradient(
       90deg,
@@ -540,7 +540,7 @@
   min-height: 0;
   padding: 12px 14px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   box-shadow: none;
   background: transparent;
   font-family: var(--font-body);
@@ -1001,7 +1001,7 @@
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background:
     linear-gradient(
       90deg,

@@ -65,7 +65,7 @@
   flex-shrink: 0;
   background: var(--color-surface) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--color-border)) !important;
-  border-radius: 2px !important; /* HUD：方形头像框 */
+  border-radius: 50% !important; /* HUD：方形头像框 */
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -96,7 +96,7 @@
   position: relative;
   padding: var(--space-5) var(--space-8); /* 10px 16px */
   /* HUD：近方角气泡 + 青色发丝边，正文走 --font-prose 便于阅读 */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   border: 1px solid color-mix(in srgb, var(--color-accent) 38%, var(--color-border));
   color: var(--color-text);
@@ -117,7 +117,7 @@
 
 .userStructuredText {
   padding: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--chat-text);
   white-space: pre-wrap;
@@ -135,7 +135,7 @@
 .imageGalleryImage {
   max-width: 100%;
   height: 120px !important;
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   border: 1px solid var(--color-border) !important;
   background: var(--color-surface-muted) !important;
   object-fit: cover;
@@ -245,7 +245,7 @@
 .bubbleAssistant {
   /* Assistant 回复是纯文本排版：透明底、无描边、无投影，只保留阅读节奏。 */
   padding: var(--hos-space-1) 0 !important;
-  border-radius: 0 !important;
+  border-radius: var(--radius-control, 10px) !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -337,7 +337,7 @@
   display: block;
   width: 2px;
   height: 100%;
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent);
   transform-origin: bottom center;
   animation: pendingEqBar 1.05s var(--ease-in-out) infinite;
@@ -352,7 +352,7 @@
   height: 14px;
   margin-left: 3px;
   vertical-align: -2px;
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent);
   box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 75%, transparent);
   animation: streamingCaretBlink 0.9s steps(2, start) infinite;
@@ -492,7 +492,7 @@
   margin: var(--space-5) 0;
   padding: var(--space-8) var(--space-8);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-heading);
   overflow-x: auto;
@@ -509,7 +509,7 @@
 
 .messageMarkdown code {
   padding: var(--hos-space-0-5) var(--hos-space-1); /* 归级:原 5px */
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   box-shadow: inset 0 0 0 1px var(--color-border);
   color: var(--color-accent);
@@ -532,7 +532,7 @@
 /* CodeBlock 自带外框与头部条：内部 pre 不再重复描边 */
 .messageMarkdown .codeBlockContent {
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
 }
 
 .messageMarkdown a,
@@ -563,7 +563,7 @@
 .toolGroupItem {
   padding: var(--hos-space-1) var(--hos-space-0-5);
   border-top: 1px solid var(--color-border-subtle);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
 }
 
 .toolGroupItem:first-child {
@@ -584,7 +584,7 @@
 .toolGroupItemResult {
   margin: var(--hos-space-1-5) 0 var(--hos-space-0-5) var(--hos-space-6); /* 归级:原 25px */
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   overflow: hidden;
 }
@@ -620,7 +620,7 @@
   position: relative;
   margin: 0 var(--hos-space-2-5) var(--hos-space-2-5);
   padding: var(--hos-space-3-5) var(--hos-space-3-5) var(--hos-space-7);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -657,7 +657,7 @@
   width: 100%;
   max-width: var(--chat-content-width);
   padding: var(--hos-space-2-5) var(--hos-space-3-5);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   font-family: var(--font-mono);
   background: var(--tint-danger);
   border: 1px solid var(--bd-danger);
@@ -788,7 +788,7 @@
 .actionBtn {
   background: transparent;
   border: none;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   width: 20px;
   height: 20px;
   display: flex;
@@ -1006,10 +1006,10 @@
     padding-left: 0;
   }/* 气泡内边距加大,圆角更柔 */.bubbleUser {
     padding: var(--hos-space-3) var(--hos-space-4);
-    border-radius: 2px; /* HUD：近方角 */
+    border-radius: var(--radius-control, 10px); /* HUD：近方角 */
   }.bubbleAssistant {
     padding: var(--hos-space-1) 0 !important;
-    border-radius: 0 !important;
+    border-radius: var(--radius-control, 10px) !important;
   }.taskDock {
     margin-bottom: var(--hos-space-2);
   }.taskDockSummary {
@@ -1075,7 +1075,7 @@
   color: var(--color-warning);
   background: var(--color-surface-sunken);
   border: 1px solid color-mix(in srgb, var(--color-warning) 40%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   padding: var(--hos-space-1) var(--hos-space-3-5);
   letter-spacing: var(--tracking-wide);
 }
@@ -1095,7 +1095,7 @@
 .htmlBlockContainer {
   margin: var(--hos-space-3) 0;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   overflow: hidden;
   background: var(--color-surface-sunken);
 }
@@ -1128,7 +1128,7 @@
   color: var(--color-muted-strong);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: var(--hos-radius-xs, 8px);
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-standard),
     background var(--motion-fast) var(--ease-standard);
@@ -1161,7 +1161,7 @@
   color: var(--color-muted-strong);
   background: transparent;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
@@ -1261,7 +1261,7 @@
 .htmlCodeContent {
   margin: 0 !important;
   border: 0 !important;
-  border-radius: 0 !important;
+  border-radius: var(--radius-control, 10px) !important;
   padding: var(--hos-space-3-5) var(--hos-space-4) !important;
   max-height: 380px;
   overflow: auto;
@@ -1285,7 +1285,7 @@
   margin-left: var(--hos-space-1-5);
   padding: 2px 7px;
   border: 1px solid color-mix(in srgb, var(--color-border) 88%, var(--color-accent) 12%);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-faint);
   font-family: var(--font-mono);
@@ -1328,7 +1328,7 @@
   height: auto !important;
   object-fit: contain;
   cursor: zoom-in;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .svgScriptStage {
@@ -1337,7 +1337,7 @@
   max-height: 480px;
   min-height: 220px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .svgScriptModalStage {
@@ -1373,7 +1373,7 @@
 .embeddedCodeBlock {
   margin: 0 !important;
   border: 0 !important;
-  border-radius: 0 !important;
+  border-radius: var(--radius-control, 10px) !important;
   box-shadow: none !important;
 }
 
@@ -1385,7 +1385,7 @@
   align-items: center;
   gap: var(--hos-space-1-5);
   padding: var(--hos-space-0-5) var(--hos-space-1-5);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-raised);
   border: 1px solid var(--color-border);
   box-shadow: none;
@@ -1412,7 +1412,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-muted);
   font-size: var(--hos-text-body-sm);
   cursor: pointer;
@@ -1431,7 +1431,7 @@
 .codeBlockWrapper {
   position: relative;
   margin: var(--hos-space-3) 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -1476,7 +1476,7 @@
   background: transparent;
   border: none;
   padding: var(--hos-space-0-5) var(--hos-space-1-5);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   font-family: var(--font-mono);
   font-size: var(--hos-text-caption);
   color: var(--color-muted);
@@ -1582,7 +1582,7 @@
   min-width: 240px;
   max-width: 320px;
   padding: var(--hos-space-2) var(--hos-space-3-5);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   margin: var(--hos-space-1) 0;
@@ -1600,7 +1600,7 @@
   border: 1px solid var(--color-accent);
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   box-shadow: var(--hud-glow-accent);
   font-size: var(--hos-text-h2); /* 归级:原 20px */
   cursor: pointer;
@@ -1649,7 +1649,7 @@
   align-items: center;
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   overflow: hidden;
   padding: 0 var(--hos-space-1);
 }
@@ -1661,7 +1661,7 @@
   bottom: 0;
   background: var(--color-accent-soft);
   border-right: 1px solid var(--color-accent);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   transition: width var(--motion-base) var(--ease-standard);
 }
 
@@ -1678,7 +1678,7 @@
 .audioWaveBar {
   width: 2px;
   background: var(--color-accent);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   box-shadow: 0 0 4px var(--color-accent);
   opacity: 0.7;
   transition: height 0.15s ease;
@@ -1704,7 +1704,7 @@
   margin: var(--hos-space-3) 0;
   padding: var(--hos-space-2) var(--hos-space-3-5);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   color: var(--color-muted-strong);
   font-size: var(--hos-text-body-sm);
@@ -1717,7 +1717,7 @@
   border-spacing: 0;
   margin: var(--hos-space-3-5) 0;
   font-size: var(--hos-text-caption);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   overflow: hidden;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -1752,7 +1752,7 @@
   flex-direction: column;
   max-width: 480px;
   width: 100%;
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   overflow: hidden;
@@ -1817,7 +1817,7 @@
   border: 1px solid var(--color-accent);
   background: color-mix(in srgb, var(--color-surface) 70%, transparent);
   color: var(--color-accent);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   box-shadow: var(--hud-glow-accent);
   font-size: var(--hos-text-display);
   cursor: pointer;
@@ -1851,7 +1851,7 @@
   color: var(--color-heading);
   font-size: var(--hos-text-h3); /* 归级:原 16px */
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   transition: background var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
 }
@@ -1865,7 +1865,7 @@
   flex: 1;
   height: 3px;
   background: var(--color-surface-sunken);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   overflow: hidden;
   position: relative;
 }
@@ -1874,7 +1874,7 @@
   height: 100%;
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--color-accent);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   transition: width 0.1s linear;
 }
 
@@ -1886,7 +1886,7 @@
   width: 7px;
   height: 15px;
   margin-left: var(--hos-space-1);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--color-accent);
   vertical-align: middle;
@@ -1916,7 +1916,7 @@
   width: 360px;
   max-width: 100%;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface);
   overflow: hidden;
 }
@@ -1998,7 +1998,7 @@
 .mermaidBlock {
   margin: var(--space-4) 0;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface);
   overflow: hidden;
 }
@@ -2118,7 +2118,7 @@
   height: 24px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-muted-strong);
   cursor: pointer;
@@ -2188,7 +2188,7 @@
   margin: var(--hos-space-3) 0;
   padding: var(--hos-space-2-5) var(--hos-space-3-5);
   border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface-sunken));
 }
 

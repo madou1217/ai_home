@@ -13,7 +13,7 @@ const BUTTON_CONFIG = { autoInsertSpace: false } as const;
  * 没有这一层时，antd 只有构建期配置的那一套浅色 token：CSS 覆写只能改到我们
  * 显式选中的少数选择器，按钮描边、次级文字、下拉项、Tooltip 等仍是浅色，
  * 深色模式下表现为深底上的深字。darkAlgorithm 让这些内部 token 一次性翻转，
- * CSS 层因此只需负责材质（切角、角标、光效），不再负责配色。
+ * CSS 层因此只需负责材质（圆角、玻璃材质、光效），不再负责配色。
  *
  * 静态方法（Modal.confirm / message / notification）渲染在 React 树之外，
  * 通过 ConfigProvider.config 的 holderRender 注入同一套主题，保证所有确认框与提示
@@ -25,8 +25,19 @@ export default function AntdThemeProvider({ children }: { children: ReactNode })
     const colors = buildAntdColorTheme(mode);
     return {
       algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-      token: colors.token,
-      components: colors.components,
+      token: {
+        ...colors.token,
+        borderRadius: 10,
+        borderRadiusLG: 12,
+        borderRadiusSM: 8,
+        borderRadiusXS: 8,
+      } as ThemeConfig['token'],
+      components: {
+        ...colors.components,
+        Table: { ...colors.components.Table, borderRadius: 12 },
+        Card: { ...colors.components.Card, borderRadiusLG: 12 },
+        Modal: { ...colors.components.Modal, borderRadiusLG: 12 },
+      } as ThemeConfig['components'],
     };
   }, [mode]);
 

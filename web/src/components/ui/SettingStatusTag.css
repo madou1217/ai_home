@@ -8,7 +8,7 @@
   min-height: 22px;
   padding: 0 var(--space-3);
   border: 1px solid color-mix(in srgb, var(--hos-status-tone) 38%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--hos-status-tone) 8%, transparent);
   color: var(--hos-status-tone);
   font-family: var(--font-mono);

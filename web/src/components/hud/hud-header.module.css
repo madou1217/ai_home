@@ -16,7 +16,7 @@
   width: 38px;
   height: 38px;
   flex: none;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background:
     radial-gradient(
       circle at 50% 62%,
@@ -89,7 +89,7 @@
   backdrop-filter: var(--hud-panel-blur);
   border: 1px solid var(--hud-border-glass, var(--color-border));
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  clip-path: none;
   min-width: 0;
   overflow: hidden;
   transition: border-color var(--motion-base) var(--ease-standard);
@@ -139,7 +139,7 @@
   line-height: 1.2;
   white-space: nowrap;
   padding: 2px 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -191,7 +191,7 @@
   border: 1px solid var(--hud-border-glass, var(--color-border));
   box-shadow: inset 0 1px 0 var(--hud-glass-specular, transparent);
   cursor: pointer;
-  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  clip-path: none;
   transition:
     color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),

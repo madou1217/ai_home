@@ -24,7 +24,7 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--md-line);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   color: var(--md-ink);
   background: var(--md-paper);
   font: 13px/1.45 var(--md-font-ui);
@@ -44,7 +44,7 @@
   --md-rail: #13251e;
   color-scheme: dark;
 }
-.panel:fullscreen { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+.panel:fullscreen { width: 100vw; height: 100dvh; border: 0; border-radius: var(--hos-radius-lg, 12px); }
 .panel :is(button, input, select) { -webkit-tap-highlight-color: transparent; }
 .panel button { cursor: pointer; }
 .panel button:disabled { cursor: default; }

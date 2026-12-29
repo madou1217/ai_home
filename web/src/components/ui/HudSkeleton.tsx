@@ -292,7 +292,7 @@ function UsageChartsSkeleton() {
         </div>
         <div className="hud-skel-chart-bars" aria-hidden="true">
           {CHART_HEIGHTS.map((height, idx) => (
-            <Bar key={idx} size="sm" width="100%" style={{ height: `${height}%`, borderRadius: '2px 2px 0 0' }} />
+            <Bar key={idx} size="sm" width="100%" style={{ height: `${height}%`, borderRadius: '8px 8px 4px 4px' }} />
           ))}
         </div>
       </div>

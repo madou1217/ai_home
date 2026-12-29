@@ -121,7 +121,7 @@
   cursor: pointer;
   background: var(--hud-panel-bg);
   border: 1px solid var(--msx-line);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   box-shadow: none;
   transition: border-color var(--motion-fast, 120ms) var(--msx-ease),
     box-shadow var(--motion-fast, 120ms) var(--msx-ease);
@@ -139,8 +139,8 @@
   left: -1px;
   width: var(--hud-tick, 10px);
   height: var(--hud-tick, 10px);
-  border-top: 2px solid var(--hud-tick-color, var(--msx-acc));
-  border-left: 2px solid var(--hud-tick-color, var(--msx-acc));
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
   pointer-events: none;
 }
 .msx-phead:active { border-color: color-mix(in srgb, var(--msx-acc) 45%, var(--msx-line)); }
@@ -239,7 +239,7 @@
   align-items: flex-start;
   background: var(--hud-panel-bg);
   border: 1px solid var(--msx-line);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   padding: var(--hos-space-3-5, 14px);
   cursor: pointer;
   box-shadow: none;
@@ -406,7 +406,7 @@
 .msx-skel { display: flex; flex-direction: column; gap: var(--hos-space-3, 12px); padding-top: var(--hos-space-1, 4px); }
 .msx-skel-row {
   height: 56px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   border: 1px solid var(--msx-line);
 }

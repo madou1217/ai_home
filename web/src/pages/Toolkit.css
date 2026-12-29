@@ -465,12 +465,8 @@
 .toolkit-command {
   --hud-cut: var(--hud-chamfer-sm);
   position: relative;
-  border-radius: 0;
-  clip-path: polygon(
-    0 var(--hud-cut), var(--hud-cut) 0,
-    100% 0, 100% calc(100% - var(--hud-cut)),
-    calc(100% - var(--hud-cut)) 100%, 0 100%
-  );
+  border-radius: var(--hos-radius-lg, 12px);
+  clip-path: none;
 }
 
 .toolkit-workbench::before,
@@ -491,8 +487,8 @@
   left: 0;
   width: var(--hud-tick);
   height: var(--hud-tick);
-  border-top: 2px solid var(--hud-tick-color);
-  border-left: 2px solid var(--hud-tick-color);
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
   pointer-events: none;
 }
 
@@ -541,7 +537,7 @@
   width: 100%;
   min-width: 0;
   border: 1px solid transparent;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-text);
   font: inherit;
@@ -688,7 +684,7 @@
 
 .toolkit-source-note {
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
 }
 
@@ -843,7 +839,7 @@
 .toolkit-command > span {
   align-self: stretch;
   border-left: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
 }
 
 .toolkit-command > span {
@@ -855,7 +851,7 @@
 .toolkit-command .ant-btn {
   width: 100%;
   height: 100%;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-muted-strong);
 }
 
@@ -868,7 +864,7 @@
   display: block;
   padding: var(--space-10);
   border: 1px dashed var(--color-border-strong);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-faint);
   font-size: 11px;
   letter-spacing: var(--tracking-wide);
@@ -887,7 +883,7 @@
 .toolkit-faq .ant-collapse {
   overflow: hidden;
   border-color: var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--hud-panel-bg);
 }
 
@@ -1221,7 +1217,7 @@
   margin: var(--hos-space-3) 0;
   padding: var(--space-3) var(--space-5);
   border: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-danger) 4%, transparent);
   color: var(--color-danger);
   font-size: var(--hos-text-body-sm);
@@ -1279,7 +1275,7 @@
   margin: 0 var(--space-8) var(--space-6);
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: color-mix(in srgb, var(--color-surface-sunken) 68%, transparent);
 }
 
@@ -1342,7 +1338,7 @@
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid var(--color-border-strong);
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-size: var(--text-lg);
@@ -1393,7 +1389,7 @@
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid var(--color-border-strong);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-accent);
   font-family: var(--font-mono);
@@ -1588,8 +1584,8 @@
   left: 0;
   width: var(--hud-tick);
   height: var(--hud-tick);
-  border-top: 2px solid var(--hud-tick-color);
-  border-left: 2px solid var(--hud-tick-color);
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
   pointer-events: none;
 }
 
@@ -1603,9 +1599,9 @@
   padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
   border: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
-  clip-path: polygon(0 var(--hud-cut), var(--hud-cut) 0, 100% 0, 100% 100%, 0 100%);
+  clip-path: none;
 }
 
 .toolkit-code-editor-toolbar > .ant-space:first-child .anticon {
@@ -1628,7 +1624,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-top: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   /* Monaco 编辑器只加载 github-light 主题，编辑区固定为白底（有意例外）。 */
   background: var(--hos-white);
 }
@@ -1696,7 +1692,7 @@
   padding: var(--space-4) var(--space-6);
   overflow-x: auto;
   border: 1px solid var(--color-border-strong);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted-strong);
   font-family: var(--font-mono);
@@ -1769,7 +1765,7 @@
   padding: var(--space-6);
   overflow: auto;
   border: 1px solid var(--color-border);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-text);
   font-family: var(--font-mono);

@@ -26,7 +26,7 @@ export function installWebUiUpdateCheck() {
       Object.assign(notice.style, {
         position:'fixed', bottom:'20px', left:'50%', transform:'translateX(-50%)',
         zIndex:'99999', display:'flex', flexWrap:'wrap', alignItems:'center', gap:'12px',
-        padding:'12px 16px', borderRadius:'2px', background:'#172332', color:'#fff',
+        padding:'12px 16px', borderRadius:'10px', background:'#172332', color:'#fff',
         border:'1px solid #60758a', boxShadow:'0 6px 24px #0005', maxWidth:'calc(100vw - 32px)'
       });
       const label = document.createElement('span');
@@ -34,7 +34,7 @@ export function installWebUiUpdateCheck() {
       const refresh = document.createElement('button');
       refresh.type = 'button';
       refresh.textContent = '加载新版';
-      Object.assign(refresh.style,{cursor:'pointer',border:'0',borderRadius:'2px',padding:'7px 12px',background:'#e3edf8',color:'#172332',fontWeight:'600'});
+      Object.assign(refresh.style,{cursor:'pointer',border:'0',borderRadius:'10px',padding:'7px 12px',background:'#e3edf8',color:'#172332',fontWeight:'600'});
       refresh.onclick = () => {
         const url = new URL(location.href);
         url.searchParams.set('_aih_build', next.match(/umi\.([a-z0-9]+)\.js/i)?.[1] || String(Date.now()));
@@ -43,7 +43,7 @@ export function installWebUiUpdateCheck() {
       const later = document.createElement('button');
       later.type = 'button';
       later.textContent = '稍后';
-      Object.assign(later.style,{cursor:'pointer',border:'1px solid #8594a3',borderRadius:'2px',padding:'7px 12px',background:'transparent',color:'#fff'});
+      Object.assign(later.style,{cursor:'pointer',border:'1px solid #8594a3',borderRadius:'10px',padding:'7px 12px',background:'transparent',color:'#fff'});
       later.onclick = () => { notice.remove(); window.setTimeout(()=>{shown=false;}, 300000); };
       notice.append(label,refresh,later);
       document.body.appendChild(notice);

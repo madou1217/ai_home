@@ -2,7 +2,7 @@
   min-width: 0;
   padding: var(--space-8);
   /* 切角 / 角标 / 半透明底 / 悬停青边由 hud.css 的 .surface-card 统一绘制，这里只去掉阴影 */
-  border-radius: 0;
+  border-radius: var(--hos-radius-lg, 12px);
   box-shadow: none;
 }
 

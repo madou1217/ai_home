@@ -202,8 +202,8 @@
 .preview::before {
   top: 6px;
   left: 6px;
-  border-top: 2px solid var(--color-accent);
-  border-left: 2px solid var(--color-accent);
+  border-top: 0 none transparent;
+  border-left: 0 none transparent;
 }
 
 .preview::after {

@@ -927,10 +927,10 @@
     width: 0;
     height: 0;
     margin-top: -4px;
+    pointer-events: none;
     border-top: 4px solid transparent;
     border-bottom: 4px solid transparent;
     border-left: 6px solid color-mix(in srgb, var(--color-accent) 50%, var(--color-border));
-    pointer-events: none;
   }
 }
 
@@ -943,10 +943,10 @@
     width: 0;
     height: 0;
     margin-top: -4px;
+    pointer-events: none;
     border-top: 4px solid transparent;
     border-bottom: 4px solid transparent;
     border-left: 6px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-    pointer-events: none;
   }
 }
 

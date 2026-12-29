@@ -83,7 +83,7 @@
   gap: 6px;
   padding: 12px 14px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: color-mix(in srgb, var(--color-surface-sunken) 78%, transparent);
   min-width: 0;
   transition: border-color var(--motion-fast) var(--ease-standard);
@@ -177,7 +177,7 @@
   min-width: 0;
   padding: 10px 11px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-surface-sunken) 60%, transparent);
   transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
 }

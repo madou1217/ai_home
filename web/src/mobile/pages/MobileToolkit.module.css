@@ -49,7 +49,7 @@
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border));
   background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
-  clip-path: polygon(0 var(--hud-cut), var(--hud-cut) 0, 100% 0, 100% 100%, 0 100%);
+  clip-path: none;
 }
 
 .errorHead {
@@ -143,7 +143,7 @@
   font-weight: 600;
   letter-spacing: 0.03em;
   text-decoration: none;
-  clip-path: polygon(var(--hud-cut) 0, 100% 0, 100% calc(100% - var(--hud-cut)), calc(100% - var(--hud-cut)) 100%, 0 100%, 0 var(--hud-cut));
+  clip-path: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }

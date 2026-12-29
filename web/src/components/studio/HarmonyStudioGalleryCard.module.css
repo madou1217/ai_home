@@ -50,7 +50,7 @@
 .ratioTag {
   margin: 0;
   border: none;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--c-neutral-950) 60%, transparent);
   font-family: var(--font-mono);
   color: var(--hos-white);

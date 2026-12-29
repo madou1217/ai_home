@@ -20,7 +20,7 @@
   flex-wrap: wrap;
   padding: 8px 12px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
 }
 
@@ -571,7 +571,7 @@
 
 .apw-action-card {
   border: 1px solid var(--hud-border-glass, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background:
     linear-gradient(
       90deg,
@@ -656,7 +656,7 @@
   gap: var(--space-3);
   padding: 6px 9px;
   border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
   color: var(--apw-muted);
   font-size: var(--hos-text-caption);

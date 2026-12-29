@@ -91,7 +91,7 @@
 .connectingDock {
   min-height: 88px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--hud-panel-bg);
   opacity: 0.5;
 }
@@ -162,7 +162,7 @@
   height: 4px;
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-muted) 45%, transparent);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), width var(--motion-fast) var(--ease-standard);
@@ -274,7 +274,7 @@
   padding: var(--hos-space-2-5) var(--hos-space-3);
   overflow: auto;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-heading);
   font: 12px/1.55 var(--font-mono);
@@ -358,7 +358,7 @@
 .queueDock,
 .composer {
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--hos-radius-lg, 12px);
   background: var(--hud-panel-bg);
   box-shadow: none;
 }
@@ -477,7 +477,7 @@
   margin: 0;
   padding: var(--hos-space-2-5);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .questionField legend {
@@ -514,7 +514,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
 }
 .unansweredList li {
@@ -709,7 +709,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--hos-space-2-5) var(--hos-space-3) var(--hos-space-3);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   border-color: var(--color-border);
   box-shadow: none;
   /* HUD 角标 + 赛博玻璃镜面层（.slashSuggestions 在卡片外侧绝对定位，不能用 clip-path / 伪元素占位） */
@@ -806,7 +806,7 @@
   flex: 0 0 58px;
   overflow: visible;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-muted);
   /* 新附件挂载：从略小处淡入，避免输入区突然多出一块 */
   animation: attachmentChipIn var(--motion-fast) var(--ease-emphasized) backwards;
@@ -832,7 +832,7 @@
 .composerAttachment img {
   width: 100%;
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   object-fit: cover;
 }
 
@@ -1020,7 +1020,7 @@
   min-width: 220px;
   padding: var(--hos-space-1-5);
   border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-raised);
   box-shadow: var(--elevation-3), var(--hud-glow-accent);
 }
@@ -1028,7 +1028,7 @@
 .slashSuggestions button {
   padding: var(--hos-space-2) var(--hos-space-2-5); /* 归级:原 7px、9px */
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-text);
   font-family: var(--font-mono);

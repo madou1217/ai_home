@@ -425,11 +425,11 @@ export function renderAccountVendorTag(record: Pick<Account, 'vendor'>) {
   );
 }
 
-// HUD 方形读数徽标：2px 圆角 + 同色发丝框（圆形只留给 LED / 头像 / 计数，web/DESIGN.md §4）。
+// 圆角读数徽标：8px 圆角方徽 + 同色发丝框，与全局统一圆角层级一致。
 const accountRoleIconStyle: React.CSSProperties = {
   width: 18,
   height: 18,
-  borderRadius: 2,
+  borderRadius: 8,
   border: '1px solid color-mix(in srgb, currentColor 40%, transparent)',
   display: 'inline-flex',
   alignItems: 'center',

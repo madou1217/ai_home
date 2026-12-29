@@ -64,7 +64,7 @@
   bottom: 0;
   left: 10px;
   height: 2px;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-accent);
   box-shadow: 0 0 10px var(--color-accent);
   /* 选中下划线从左侧长出来：切换标签时「跑到哪边」是连续的。 */
@@ -85,7 +85,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   color: var(--color-faint);
   font-size: var(--hos-text-micro);
   transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
@@ -208,7 +208,7 @@
   height: 100%;
   border: 0;
   border: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-border));
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   /* 内嵌网页的画布：浏览器默认页面底为白，刻意不随主题翻转。 */
   background: var(--hos-white);
 }
@@ -261,7 +261,7 @@
   height: 26px !important;
   line-height: 26px !important;
   padding: 0 6px !important;
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 .filesTreeBody :global(.ant-tree-node-content-wrapper:hover) {
@@ -378,7 +378,7 @@
   height: 17px;
   padding: 0 4px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -415,7 +415,7 @@
   flex: 0 0 auto;
   padding: 1px 6px;
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-muted);
   font-family: var(--font-mono);
@@ -586,7 +586,7 @@
   height: 24px;
   margin-right: 4px;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
@@ -622,7 +622,7 @@
   .browserToolbar { height: auto; min-height: 36px; flex-basis: auto; flex-wrap: wrap; }
   .browserAddress { order: 2; flex-basis: calc(100% - 52px); }
   .browserStage { padding: 0; }
-  .browserFrame { border-radius: 0; }
+  .browserFrame { border-radius: var(--radius-control, 10px); }
   .reviewPanel { display: flex; }
   .reviewSidebar { width: 100%; border-right: 0; }
   .diffPane { display: none; }
@@ -694,7 +694,7 @@
   gap: var(--hos-space-0-5);
   padding: var(--hos-space-0-5);
   border: 1px solid var(--hos-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
 }
 .columnTab {
@@ -703,7 +703,7 @@
   align-items: center;
   padding: 0 var(--hos-space-2-5);
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--hos-radius-xs, 8px);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
@@ -748,7 +748,7 @@
   gap: var(--hos-space-1);
   padding: 0 var(--hos-space-2);
   border: 1px solid var(--hos-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--hos-muted);
   font-family: var(--font-mono);
@@ -906,7 +906,7 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;

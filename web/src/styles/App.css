@@ -175,7 +175,7 @@ samp {
   border: none !important;
   box-shadow: none !important;
   background: transparent !important;
-  border-radius: 0 !important;
+  border-radius: var(--radius-control, 10px) !important;
   padding: 0 !important;
 }
 
@@ -270,7 +270,7 @@ samp {
 
 /* 10. 标签：弱底、无描边 */
 .ant-tag {
-  border-radius: var(--hos-radius-2xs);
+  border-radius: 999px;
   font-size: var(--hos-text-caption);
   line-height: 20px;
   margin-inline-end: var(--space-3);
@@ -348,7 +348,7 @@ samp {
 
 *::-webkit-scrollbar-thumb {
   background: var(--color-border-strong);
-  border-radius: 1px;
+  border-radius: var(--radius-control, 10px);
   border: 2px solid transparent;
   background-clip: padding-box;
 }

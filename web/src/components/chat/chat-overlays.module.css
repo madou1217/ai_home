@@ -104,7 +104,7 @@
   background: var(--color-surface-muted);
   border: 1px solid var(--color-border);
   padding: var(--hos-space-0-5) var(--hos-space-1-5);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   letter-spacing: var(--tracking-wide);
 }
 
@@ -205,7 +205,7 @@
   text-transform: uppercase;
   padding: var(--hos-space-0-5) var(--hos-space-2);
   border: 1px solid var(--color-border);
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   background: var(--color-surface-sunken);
   color: var(--color-faint);
 }
@@ -301,7 +301,7 @@
   align-items: center;
   gap: var(--space-6);
   padding: var(--hos-space-1-5) var(--hos-space-2-5);
-  border-radius: 0;
+  border-radius: var(--radius-control, 10px);
   box-shadow: inset 0 0 0 1px transparent;
   transition: background var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
@@ -332,7 +332,7 @@
   color: var(--color-accent);
   background: var(--color-surface-sunken);
   border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
-  border-radius: 2px;
+  border-radius: var(--radius-control, 10px);
   box-shadow: none;
 }
 
@@ -392,7 +392,7 @@
 .archivedRestoreButton {
   padding: var(--space-1) var(--space-4) !important;
   border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent) !important;
-  border-radius: 2px !important;
+  border-radius: var(--radius-control, 10px) !important;
   background: var(--color-accent-soft) !important;
   color: var(--color-accent) !important;
 }

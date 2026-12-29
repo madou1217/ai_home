@@ -425,7 +425,7 @@ const accountRoleTagStyle: React.CSSProperties = {
 const accountRoleIconStyle: React.CSSProperties = {
   width: 18,
   height: 18,
-  borderRadius: 2,
+  borderRadius: 8,
   border: '1px solid color-mix(in srgb, currentColor 40%, transparent)',
   display: 'inline-flex',
   alignItems: 'center',

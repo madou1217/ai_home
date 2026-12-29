@@ -46,7 +46,7 @@
 .plugin-view-expanded.ant-modal .ant-modal-content {
   height: 100vh;
   height: 100dvh;
-  border-radius: 0 !important;
+  border-radius: var(--hos-radius-lg, 12px) !important;
 }
 .plugin-view-dialog.ant-modal .ant-modal-header {
   margin: 0;

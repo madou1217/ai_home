@@ -3,59 +3,16 @@ package providercli
 import (
 	"context"
 	"fmt"
-	"strings"
-	"time"
 
-	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
 
 // One bounded, joined worker per launch. A title transport failure must never
 // delay a healthy-account replay, start a process, or print over the TUI.
 func (proxy *codebuddyAutoSwitchProxy) startSwitchEvents(ctx context.Context, environment []string) func() {
-	token, _ := environmentValue(environment, providersessionhook.LaunchTokenEnv)
-	workerCtx, cancel := context.WithCancel(ctx)
-	events := make(chan sessionevents.AccountSwitch, 16)
-	done := make(chan struct{})
-	proxy.onSwitch = func(event sessionevents.AccountSwitch) {
-		if sessionevents.ObserveAccountSwitch(ctx, event) || strings.TrimSpace(token) == "" {
-			return
-		}
-		select {
-		case events <- event:
-		default:
-			proxy.appendLogLine("标题换号事件队列已满，跳过提示")
-		}
-	}
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-workerCtx.Done():
-				return
-			case event := <-events:
-				deliveryCtx, stop := context.WithTimeout(workerCtx, 2*time.Second)
-				var err error
-				for attempt := 0; attempt < 3; attempt++ {
-					err = providersessionhook.SendAccountSwitch(deliveryCtx, proxy.aiHomeDir, proxy.initialProviderID, token, event)
-					if err == nil || deliveryCtx.Err() != nil {
-						break
-					}
-					timer := time.NewTimer(150 * time.Millisecond)
-					select {
-					case <-deliveryCtx.Done():
-					case <-timer.C:
-					}
-					timer.Stop()
-				}
-				stop()
-				if err != nil && workerCtx.Err() == nil {
-					proxy.appendLogLine("标题换号事件发送失败；不影响推理")
-				}
-			}
-		}
-	}()
-	return func() { cancel(); <-done }
+	emit, stop := startAutoSwitchEventsWorker(ctx, proxy.aiHomeDir, proxy.initialProviderID, environment, proxy.appendLogLine)
+	proxy.onSwitch = emit
+	return stop
 }
 
 // Called under switchMu after changing current. Parallel requests already using

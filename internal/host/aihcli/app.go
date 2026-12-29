@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,6 +26,7 @@ import (
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/application/providerruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/accounts/agy"
 	"github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/agyoauth"
@@ -36,6 +39,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/staticcredential"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/tokenrefresh"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
+	agyprojection "github.com/madou1217/ai_home/internal/adapters/agy/projection"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	claudecli "github.com/madou1217/ai_home/internal/adapters/claude/clilaunch"
 	codebuddyfamilycli "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/clilaunch"
@@ -223,6 +227,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		return nil, fmt.Errorf("%s: %w", message, cause)
 	}
 
+	var extraResources []io.Closer
 	var credentials *accountcredentials.Resolver
 	var nativePlanner providerlaunch.NativePlanBuilder
 	if store != nil {
@@ -249,9 +254,45 @@ func New(ctx context.Context, options Options) (*App, error) {
 		if err != nil {
 			return fail("创建 Gemini 刷新适配策略失败", err)
 		}
-		agyOAuth, err := agyoauth.New(oauthClient)
+		var agyOAuth *agyoauth.Provider
+		var agyOAuthClients *agyOAuthClientCache
+		if options.OAuthHTTPClient == nil && strings.TrimSpace(options.AIHomeDir) != "" {
+			agyEgress := runtimeegress.NewAccountResolver(options.AIHomeDir)
+			agyOAuthClients = newAgyOAuthClientCache(oauthHTTPTimeout)
+			agyOAuth, err = agyoauth.NewWithEgress(
+				oauthClient,
+				func(proxyURL string) agyoauth.HTTPClient {
+					return agyOAuthClients.Client(proxyURL)
+				},
+				func(ctx context.Context, accountRef accountcore.AccountRef) (agyoauth.Egress, error) {
+					decision, resolveErr := agyEgress.Resolve(ctx, accountRef)
+					if resolveErr != nil {
+						return agyoauth.Egress{}, resolveErr
+					}
+					if !decision.Bound {
+						return agyoauth.Egress{Mode: "default"}, nil
+					}
+					if decision.Target.Direct {
+						return agyoauth.Egress{Mode: "direct"}, nil
+					}
+					proxyURL := strings.TrimSpace(decision.Target.ProxyURL)
+					if proxyURL == "" {
+						return agyoauth.Egress{}, errors.New("账号出口缺少代理地址")
+					}
+					return agyoauth.Egress{Mode: "proxy", ProxyURL: proxyURL}, nil
+				},
+			)
+		} else {
+			agyOAuth, err = agyoauth.New(oauthClient)
+		}
 		if err != nil {
+			if agyOAuthClients != nil {
+				_ = agyOAuthClients.Close()
+			}
 			return fail("创建 Antigravity OAuth 刷新策略失败", err)
+		}
+		if agyOAuthClients != nil {
+			extraResources = append(extraResources, agyOAuthClients)
 		}
 		grokOAuth, err := grokoauth.New(oauthClient, grokoauth.Options{})
 		if err != nil {
@@ -333,6 +374,16 @@ func New(ctx context.Context, options Options) (*App, error) {
 			Store:      store,
 			Strategies: refreshStrategies,
 			Clock:      time.Now,
+			OnCredentialRefreshed: func(accountRef accountcore.AccountRef, credential accountapp.Credential) {
+				if strings.TrimSpace(options.AIHomeDir) == "" {
+					return
+				}
+				auth, ok := credential.(*agy.OAuthAuth)
+				if !ok || auth == nil {
+					return
+				}
+				_ = agyprojection.Write(options.AIHomeDir, accountRef.String(), auth)
+			},
 		})
 		if err != nil {
 			return fail("创建账号凭据解析器失败", err)
@@ -486,7 +537,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	}
 	interactive := isInteractiveTTY(options.Stdin, options.Stdout)
 	if store == nil {
-		app, err := newApp(catalog, planner, runner)
+		app, err := newApp(catalog, planner, runner, extraResources...)
 		if err != nil {
 			return nil, err
 		}
@@ -505,7 +556,8 @@ func New(ctx context.Context, options Options) (*App, error) {
 		app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 		return app, nil
 	}
-	app, err := newApp(catalog, planner, runner, store)
+	resources := append(append([]io.Closer(nil), extraResources...), store)
+	app, err := newApp(catalog, planner, runner, resources...)
 	if err != nil {
 		return nil, err
 	}
@@ -1284,4 +1336,79 @@ func (app *App) Close() error {
 // rejectOAuthRedirect 防止 OAuth Token 请求把敏感 Header 重定向到未审计主机。
 func rejectOAuthRedirect(_ *http.Request, _ []*http.Request) error {
 	return http.ErrUseLastResponse
+}
+
+type agyOAuthClientCache struct {
+	timeout    time.Duration
+	mu         sync.Mutex
+	clients    map[string]*http.Client
+	transports []*http.Transport
+}
+
+func newAgyOAuthClientCache(timeout time.Duration) *agyOAuthClientCache {
+	return &agyOAuthClientCache{
+		timeout: timeout,
+		clients: make(map[string]*http.Client),
+	}
+}
+
+func (c *agyOAuthClientCache) Client(proxyURL string) *http.Client {
+	key := strings.TrimSpace(proxyURL)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client, ok := c.clients[key]; ok {
+		return client
+	}
+	client, transport := newAgyOAuthEgressClient(key, c.timeout)
+	c.clients[key] = client
+	if transport != nil {
+		c.transports = append(c.transports, transport)
+	}
+	return client
+}
+
+func (c *agyOAuthClientCache) Close() error {
+	c.mu.Lock()
+	transports := c.transports
+	c.transports = nil
+	c.clients = make(map[string]*http.Client)
+	c.mu.Unlock()
+	for _, tr := range transports {
+		tr.CloseIdleConnections()
+	}
+	return nil
+}
+
+func newAgyOAuthEgressClient(proxyURL string, timeout time.Duration) (*http.Client, *http.Transport) {
+	proxy := http.ProxyFromEnvironment
+	trimmed := strings.TrimSpace(proxyURL)
+	if trimmed == "" {
+		proxy = nil
+	} else if parsed, err := url.Parse(trimmed); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		if strings.EqualFold(parsed.Scheme, "socks5h") {
+			cp := *parsed
+			cp.Scheme = "socks5"
+			parsed = &cp
+		}
+		proxy = http.ProxyURL(parsed)
+	} else {
+		proxy = func(*http.Request) (*url.URL, error) {
+			return nil, errors.New("账号出口代理地址无效")
+		}
+	}
+	transport := &http.Transport{
+		Proxy:                 proxy,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     transport,
+		CheckRedirect: rejectOAuthRedirect,
+	}, transport
 }

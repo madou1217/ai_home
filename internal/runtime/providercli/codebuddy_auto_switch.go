@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +22,6 @@ import (
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
-	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	codebuddyfailure "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/upstreamfailure"
 	"github.com/madou1217/ai_home/internal/runtime/accountadmission"
 	"github.com/madou1217/ai_home/internal/runtime/launchselection"
@@ -182,21 +179,7 @@ func codebuddyAutoSwitchProvider(providerID string) bool {
 // codebuddyAutoSwitchEnabled 读取 config:usage 的 auto_switch。
 // 读取失败按关闭处理：不能因为设置读取问题阻断官方 CLI 启动。
 func codebuddyAutoSwitchEnabled(ctx context.Context, aiHomeDir string) bool {
-	databasePath, err := appstate.DatabasePath(aiHomeDir)
-	if err != nil {
-		return false
-	}
-	raw, found, err := appstate.ReadKV(ctx, databasePath, appstate.KeyUsageConfig)
-	if err != nil || !found || strings.TrimSpace(raw) == "" {
-		return false
-	}
-	var config struct {
-		AutoSwitch bool `json:"auto_switch"`
-	}
-	if json.Unmarshal([]byte(raw), &config) != nil {
-		return false
-	}
-	return config.AutoSwitch
+	return readAutoSwitchUsageConfig(ctx, aiHomeDir).Enabled
 }
 
 func codebuddyAutoSwitchAccountFromSpec(spec providerlaunch.LaunchSpec) autoSwitchAccount {
@@ -945,11 +928,7 @@ func (proxy *codebuddyAutoSwitchProxy) appendLogLine(message string) {
 
 // autoSwitchLogPath 返回换号日志路径；目录不可创建时返回空串（只落内存）。
 func autoSwitchLogPath(aiHomeDir string) string {
-	directory := filepath.Join(aiHomeDir, "logs")
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return ""
-	}
-	return filepath.Join(directory, "codebuddy-auto-switch.log")
+	return autoSwitchLogPathFor(aiHomeDir, "codebuddy-auto-switch.log")
 }
 
 // autoSwitchNoticeWriter 只在 stderr 不是终端时保留提示输出。
@@ -1101,92 +1080,8 @@ func writeAutoSwitchBufferedResponse(
 	}
 }
 
-// runNativeDirectProcess 在需要自动换号时启动本地代理，并让官方 CLI 的
-// CODEBUDDY_BASE_URL 指向它；代理生命周期与前台 CLI 完全一致。
-func (runner *Runner) runNativeDirectProcess(
-	ctx context.Context,
-	providerID string,
-	path string,
-	arguments []string,
-	environment []string,
-	proxy *codebuddyAutoSwitchProxy,
-) error {
-	if proxy == nil {
-		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
-	}
-	stopSwitchEvents := proxy.startSwitchEvents(ctx, environment)
-	defer stopSwitchEvents()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		// 自动换号是增强能力，代理起不来时仍按原样启动 CLI。
-		_, _ = fmt.Fprintf(runner.stderr, "[aih] 自动换号代理启动失败，按原样启动: %v\n", err)
-		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
-	}
-	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
-	serverDone := make(chan error, 1)
-	go func() {
-		serveErr := server.Serve(listener)
-		if errors.Is(serveErr, http.ErrServerClosed) {
-			serveErr = nil
-		}
-		serverDone <- serveErr
-		close(serverDone)
-	}()
-
-	proxyURL := "http://" + listener.Addr().String()
-	environment = setEnvironmentValue(environment, codebuddyBaseURLEnv, proxyURL)
-	// runProviderProcess 会再次应用 extraEnv/extraUnsetEnv：把代理地址放进
-	// extraEnv 并确保不被出口清理掉，避免投影/出口环境最后覆盖它。
-	clone := *runner
-	clone.extraEnv = make(map[string]string, len(runner.extraEnv)+1)
-	for name, value := range runner.extraEnv {
-		clone.extraEnv[name] = value
-	}
-	clone.extraEnv[codebuddyBaseURLEnv] = proxyURL
-	clone.extraUnsetEnv = removeEnvironmentName(runner.extraUnsetEnv, codebuddyBaseURLEnv)
-
-	processCtx, cancelProcess := context.WithCancel(ctx)
-	defer cancelProcess()
-	processDone := make(chan error, 1)
-	go func() {
-		processDone <- clone.runPreparedProviderProcess(
-			processCtx,
-			providerID,
-			path,
-			arguments,
-			environment,
-		)
-	}()
-	select {
-	case err := <-processDone:
-		shutdownHTTPServer(server)
-		<-serverDone
-		return err
-	case err := <-serverDone:
-		cancelProcess()
-		<-processDone
-		if err == nil {
-			return errCodeBuddyAutoSwitchProxy
-		}
-		return err
-	case <-ctx.Done():
-		cancelProcess()
-		shutdownHTTPServer(server)
-		<-serverDone
-		<-processDone
-		return ctx.Err()
-	}
+func (*codebuddyAutoSwitchProxy) envVarName() string {
+	return codebuddyBaseURLEnv
 }
 
-func removeEnvironmentName(environment []string, name string) []string {
-	normalized := strings.ToUpper(strings.TrimSpace(name))
-	result := make([]string, 0, len(environment))
-	for _, entry := range environment {
-		entryName, _, found := strings.Cut(entry, "=")
-		if found && strings.ToUpper(strings.TrimSpace(entryName)) == normalized {
-			continue
-		}
-		result = append(result, entry)
-	}
-	return result
-}
+func (*codebuddyAutoSwitchProxy) close() {}

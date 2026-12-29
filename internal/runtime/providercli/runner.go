@@ -86,8 +86,8 @@ type Options struct {
 	ClaudePreflight ClaudePreflight
 	// ProjectionCaptureInterval 覆盖运行中凭据轮询间隔（测试用）；零值使用 2s。
 	ProjectionCaptureInterval time.Duration
-	// AutoSwitchStore 提供本地账号候选、运行态与模型冷却；仅 CodeBuddy 家族
-	// OAuth 原生直连且 auto-switch 开启时使用，nil 时保持原启动行为。
+	// AutoSwitchStore 提供本地账号候选、运行态与模型冷却；仅 CodeBuddy 家族与
+	// Antigravity（agy）OAuth 原生直连且 auto-switch 开启时使用，nil 时保持原启动行为。
 	AutoSwitchStore AutoSwitchStore
 }
 
@@ -116,7 +116,7 @@ type Runner struct {
 	claudePreflight     ClaudePreflight
 	// projectionCaptureInterval 是运行中投影凭据的轮询间隔。
 	projectionCaptureInterval time.Duration
-	// autoSwitchStore 是 CodeBuddy 家族 429 自动换号的本地账号事实端口。
+	// autoSwitchStore 是 CodeBuddy 家族与 Antigravity（agy）自动换号的本地账号事实端口。
 	autoSwitchStore AutoSwitchStore
 	// extraEnv 是本次启动的额外环境（如权限合同的 CODEBUDDY_IS_SANDBOX）。
 	// 由 RunWithOptions 通过浅拷贝注入，避免并发启动互相污染。
@@ -453,9 +453,9 @@ func (runner *Runner) runNativeDirect(
 	}
 	arguments, environment = routed, routedEnv
 	launchArguments = append(append([]string(nil), launch.PrefixArgs...), arguments...)
-	// 只有 CodeBuddy 家族 OAuth 原生直连且 auto-switch 开启时才启动透明代理；
-	// 代理只改变上游账号身份，不重启 TUI，也不进入 Gateway/relay 路径。
-	autoSwitch, autoSwitchErr := runner.newCodeBuddyAutoSwitch(ctx, spec)
+	// 只有 CodeBuddy 家族与 Antigravity（agy）OAuth 原生直连且 auto-switch 开启时
+	// 才启动透明代理；代理只改变上游账号身份，不重启 TUI，也不进入 Gateway/relay 路径。
+	autoSwitch, autoSwitchErr := runner.newNativeAutoSwitch(ctx, spec, environment)
 	if autoSwitchErr != nil {
 		_, _ = fmt.Fprintf(runner.stderr, "[aih] 自动换号不可用: %v\n", autoSwitchErr)
 		autoSwitch = nil

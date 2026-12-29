@@ -1602,3 +1602,5 @@ html.aih-terminal-resizing .hud-spatial-orb {
 .ant-tag { border-radius: 999px !important; }
 .ant-segmented { border-radius: var(--radius-control, 10px); }
 .ant-segmented-item { border-radius: var(--hos-radius-xs, 8px); }
+select { border-radius: var(--radius-control, 10px) !important; }
+textarea:not(.ant-input) { border-radius: var(--radius-control, 10px); }

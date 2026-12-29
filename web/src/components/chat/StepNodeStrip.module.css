@@ -107,12 +107,12 @@
 }
 
 .node[data-status='in_progress'] .label {
-  color: var(--color-accent);
+  color: var(--color-accent-hover);
   font-weight: var(--weight-semibold);
 }
 
 .node[data-status='in_progress'] .stateLabel {
-  color: var(--color-accent);
+  color: var(--color-accent-hover);
 }
 
 .node[data-status='blocked'] .badge,

@@ -213,8 +213,9 @@
 }
 
 .session-state-segmented button[aria-pressed='true'] .session-seg-count {
-  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-  color: var(--color-accent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 11%, var(--color-surface));
+  color: var(--color-accent-hover);
 }
 
 .session-search-kbd {

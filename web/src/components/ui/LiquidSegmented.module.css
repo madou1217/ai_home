@@ -53,7 +53,7 @@
 }
 
 .btn[aria-pressed='true'] {
-  color: var(--color-accent);
+  color: var(--color-accent-hover);
 }
 
 .btn:focus-visible {

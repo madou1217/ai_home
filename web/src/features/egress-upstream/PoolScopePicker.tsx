@@ -155,6 +155,7 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
           {scope.kind === 'nodes' ? '已选 ' + selected.size + ' 个' : '范围内 ' + inScope.length + ' 个节点'}
         </span>
       </div>
+      {problem ? <div className="egress-scope-error" role="alert">{problem}</div> : null}
 
       <div className="egress-strategy-block">
         <div className="egress-picker-line">
@@ -303,9 +304,9 @@ export default function PoolScopePicker({ upstream, groups, poolReady, value, on
         </div>
       ) : null}
 
-      <div className="egress-up-summary" data-tone={problem ? 'warning' : summaryText.tone} role="status">
-        <span className="egress-up-summary-icon" aria-hidden="true">{SUMMARY_ICON[problem ? 'warning' : summaryText.tone]}</span>
-        <span className="egress-up-summary-text">{problem || (poolReady ? summaryText.text : '出口池启动后统计可用节点')}</span>
+      <div className="egress-up-summary" data-tone={summaryText.tone} role="status">
+        <span className="egress-up-summary-icon" aria-hidden="true">{SUMMARY_ICON[summaryText.tone]}</span>
+        <span className="egress-up-summary-text">{poolReady ? summaryText.text : '出口池启动后统计可用节点'}</span>
         <Tooltip title={probeTargets.length ? '经这些节点不带凭据请求一次 ' + (upstream?.host || '上游') + '，记录能否访问' : '范围内没有待测节点'}>
           <Button
             size="small"

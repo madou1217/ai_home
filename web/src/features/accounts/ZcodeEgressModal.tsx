@@ -457,8 +457,8 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
                 name="proxyUrl"
                 label="代理地址"
                 rules={[{ required: true, whitespace: true, message: '请输入代理地址' }]}
-                validateStatus={watchedProxy.trim() && proxyProblem ? 'error' : undefined}
-                help={watchedProxy.trim() && proxyProblem ? proxyProblem : undefined}
+                validateStatus={proxyProblem ? 'error' : undefined}
+                help={proxyProblem || undefined}
               >
                 <Input
                   placeholder={usesNativeSettings ? '127.0.0.1:6152' : 'socks5://127.0.0.1:6153'}
@@ -490,9 +490,6 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
               解除绑定
             </Button>
           </Popconfirm>
-          {(proxyProblem || scopeProblem || (invalidSsh ? 'SSH 出口引用无效' : '')) ? (
-            <span className="egress-save-block-hint">{proxyProblem || scopeProblem || 'SSH 出口引用无效'}</span>
-          ) : null}
           <Button disabled={submitting} onClick={onClose}>关闭</Button>
           <Button
             type="primary"

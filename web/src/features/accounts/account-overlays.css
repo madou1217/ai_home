@@ -1250,10 +1250,9 @@
   row-gap: 8px;
 }
 
-.egress-save-block-hint {
-  color: var(--color-muted);
-  font-size: 12px;
-  line-height: 1.4;
+/* 代理地址校验提示统一放在输入框正下方，使用标准错误红（不占用底部按钮栏） */
+.account-egress-editor .ant-form-item .ant-form-item-explain-error {
+  color: var(--color-danger) !important;
 }
 
 .fingerprint-popover-action.ant-btn {

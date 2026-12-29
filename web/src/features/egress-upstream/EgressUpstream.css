@@ -815,3 +815,10 @@
   box-shadow: none !important;
 }
 
+.egress-up-picker .egress-scope-error {
+  margin-top: -6px;
+  color: var(--color-danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+

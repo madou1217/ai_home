@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"strings"
@@ -308,7 +307,6 @@ func (adapter *Adapter) executeEventStream(
 			if errors.As(readErr, &upstreamRead) {
 				return incompleteStreamAttempt(upstreamRead.Cause())
 			}
-			log.Printf("codex_sse_diag branch=read_err errtype=%T detail=%v", readErr, readErr)
 			return malformedAttempt()
 		}
 		if bytes.Equal(bytes.TrimSpace(event.data), []byte("[DONE]")) {
@@ -319,7 +317,6 @@ func (adapter *Adapter) executeEventStream(
 			wireEvent.Type == "" ||
 			event.eventType != "" &&
 				event.eventType != wireEvent.Type {
-			log.Printf("codex_sse_diag branch=header evt=%q wiretype=%q bytes=%d", event.eventType, wireEvent.Type, len(event.data))
 			return malformedAttempt()
 		}
 		if wireEvent.Type == "response.failed" ||
@@ -338,7 +335,6 @@ func (adapter *Adapter) executeEventStream(
 					sinkErr.Cause()
 			}
 			if errors.Is(err, ErrInvalidUpstreamResponse) {
-				log.Printf("codex_sse_diag branch=apply wiretype=%q bytes=%d err=%v", wireEvent.Type, len(event.data), err)
 				return malformedAttempt()
 			}
 			return inferencegateway.AttemptResult{}, err

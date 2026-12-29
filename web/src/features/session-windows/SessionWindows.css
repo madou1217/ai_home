@@ -102,7 +102,7 @@
 }
 
 .session-attention-pill--working:not(.is-quiet) {
-  color: var(--color-success);
+  color: color-mix(in srgb, var(--color-success) 62%, var(--color-heading));
 }
 
 .session-attention-pill--working:not(.is-quiet) .status-dot--working {
@@ -112,7 +112,7 @@
 .session-attention-pill--working.is-active {
   border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
   background: color-mix(in srgb, var(--color-success) 14%, transparent);
-  color: var(--color-success);
+  color: color-mix(in srgb, var(--color-success) 62%, var(--color-heading));
 }
 
 .session-attention-half {
@@ -121,13 +121,13 @@
 }
 
 .session-attention-pill--waiting:not(.is-quiet):not(.is-active) {
-  color: color-mix(in srgb, var(--color-warning) 78%, var(--color-heading));
+  color: color-mix(in srgb, var(--color-warning) 62%, var(--color-heading));
 }
 
 .session-attention-pill--waiting.is-active {
   border-color: color-mix(in srgb, var(--color-warning) 42%, transparent);
   background: color-mix(in srgb, var(--color-warning) 14%, transparent);
-  color: var(--color-warning);
+  color: color-mix(in srgb, var(--color-warning) 62%, var(--color-heading));
 }
 
 .session-attention-hollow {

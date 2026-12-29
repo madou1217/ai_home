@@ -366,11 +366,35 @@
 .interactionCard,
 .queueDock {
   position: relative;
-  border-radius: var(--hos-radius-xs);
-  animation: global(aih-fade-in) var(--motion-base) var(--ease-standard) backwards;
 }
 
-.interactionCard { padding: var(--hos-space-3); }
+/* 交互选项卡：圆角实底全边框（无左侧色条），入场轻弹簧滑入且结束后无 transform 残留 */
+.interactionCard {
+  padding: var(--hos-space-3-5, var(--hos-space-3));
+  border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
+  border-radius: 12px;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--color-accent) 5%, transparent), transparent 55%),
+    var(--hud-panel-bg, var(--color-surface));
+  box-shadow: 0 10px 28px -18px color-mix(in srgb, var(--color-accent) 32%, transparent);
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+  animation: interactionCardIn var(--motion-slow) var(--ease-spring-soft, var(--ease-standard)) backwards;
+}
+
+.interactionCard[data-kind='approval'] {
+  border-color: color-mix(in srgb, var(--color-warning) 36%, var(--color-border));
+}
+
+.interactionCard[aria-busy='true'] {
+  opacity: 0.78;
+}
+
+@keyframes interactionCardIn {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
 .interactionCard > header { display: grid; gap: var(--hos-space-1); /* 归级:原 3px */ margin-bottom: var(--hos-space-2-5); }
 .interactionCard > header strong {
   font-family: var(--font-mono);
@@ -403,10 +427,44 @@
 
 .approvalOptions :global(.ant-btn) {
   height: auto;
-  min-height: 32px;
+  min-height: 36px;
   justify-content: flex-start;
+  gap: 10px;
   text-align: left;
   white-space: normal;
+  border-radius: 9px;
+  transition:
+    transform var(--motion-base) var(--ease-spring-soft, var(--ease-standard)),
+    border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+
+.approvalOptions :global(.ant-btn:not(:disabled):hover) {
+  transform: translateY(-1px);
+}
+
+.approvalOptions :global(.ant-btn:not(:disabled):active) {
+  transform: scale(0.985);
+  transition-duration: 80ms;
+}
+
+.approvalOptionKey {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .questionFields { display: grid; gap: var(--hos-space-2-5); }
@@ -473,19 +531,122 @@
   gap: var(--hos-space-1-5);
 }
 
-.questionOptions :global(.ant-radio-wrapper) {
+/* 单选与多选统一升级为可选中的卡片行（OpenBot 选项卡手感）：完整 1px 边框、键帽序号、选中高亮 */
+.questionOptions :global(.ant-radio-wrapper),
+.questionOptions :global(.ant-checkbox-wrapper) {
   align-items: flex-start;
+  width: 100%;
   margin: 0;
-  padding: var(--hos-space-2) var(--hos-space-2); /* 归级:原 7px */
-  border-radius: var(--hos-radius-xs);
+  padding: var(--hos-space-2-5, var(--hos-space-2)) var(--hos-space-3);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring-soft, var(--ease-standard));
 }
 
-.questionOptions :global(.ant-radio-wrapper:hover) {
-  background: var(--color-overlay);
+.questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover),
+.questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):hover) {
+  border-color: color-mix(in srgb, var(--color-accent) 44%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
+  transform: translateY(-1px);
 }
 
-.questionOptionText { display: grid; gap: var(--hos-space-0-5); }
-.questionOptionText strong { font-weight: 600; }
+.questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active),
+.questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active) {
+  transform: scale(0.988);
+  transition-duration: 80ms;
+}
+
+.questionOptions :global(.ant-radio-wrapper-checked),
+.questionOptions :global(.ant-checkbox-wrapper-checked) {
+  border-color: color-mix(in srgb, var(--color-accent) 64%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 11%, var(--color-surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 20%, transparent);
+}
+
+.questionOptions :global(.ant-radio) {
+  margin-top: 4px;
+}
+
+.questionOptions :global(.ant-checkbox) {
+  margin-top: 3px;
+}
+
+.questionOptionRow {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--hos-space-2);
+  min-width: 0;
+}
+
+/* 选项序号物理键帽：2px 底唇，悬停点亮、选中填色、按压下沉 */
+.questionOptionKey {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid color-mix(in srgb, var(--color-border-strong) 85%, var(--color-border));
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--color-surface-raised, var(--color-surface)) 0%, var(--color-surface-muted) 100%);
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring-soft, var(--ease-standard));
+}
+
+.questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover) .questionOptionKey,
+.questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):hover) .questionOptionKey {
+  border-color: color-mix(in srgb, var(--color-accent) 56%, var(--color-border));
+  color: var(--color-accent);
+}
+
+.questionOptions :global(.ant-radio-wrapper-checked) .questionOptionKey,
+.questionOptions :global(.ant-checkbox-wrapper-checked) .questionOptionKey {
+  border-color: color-mix(in srgb, var(--color-accent) 62%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
+  color: var(--color-accent);
+}
+
+.questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active) .questionOptionKey,
+.questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active) .questionOptionKey {
+  border-bottom-width: 1px;
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interactionCard {
+    animation: none;
+  }
+
+  .approvalOptions :global(.ant-btn:not(:disabled):hover),
+  .approvalOptions :global(.ant-btn:not(:disabled):active),
+  .questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):hover),
+  .questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):hover),
+  .questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active),
+  .questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active),
+  .questionOptions :global(.ant-radio-wrapper:not(.ant-radio-wrapper-disabled):active) .questionOptionKey,
+  .questionOptions :global(.ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):active) .questionOptionKey {
+    transform: none;
+  }
+}
+
+.questionOptionText { display: grid; flex: 1; gap: var(--hos-space-0-5); min-width: 0; }
+.questionOptionText strong { font-weight: 600; line-height: 1.4; }
 .autoResolutionStatus { margin: var(--hos-space-2) 0 0; text-align: right; }
 
 .queueDock { padding: var(--hos-space-2-5) var(--hos-space-3); }

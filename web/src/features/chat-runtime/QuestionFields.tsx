@@ -98,9 +98,12 @@ function SingleChoiceInput({
             : { kind: 'option', value: String(event.target.value) },
         )}
       >
-        {field.options.map((option) => (
+        {field.options.map((option, optionIndex) => (
           <Radio key={option.value} value={option.value}>
-            <OptionText label={option.label} description={option.description} />
+            <span className={styles.questionOptionRow}>
+              <span className={styles.questionOptionKey} aria-hidden="true">{optionIndex + 1}</span>
+              <OptionText label={option.label} description={option.description} />
+            </span>
           </Radio>
         ))}
         {field.allowOther ? <Radio value={OTHER_OPTION_VALUE}>其他</Radio> : null}
@@ -133,9 +136,12 @@ function MultiChoiceInput({
       value={[...current.values]}
       onChange={(values) => onChange({ kind: 'multi', values: values.map(String) })}
     >
-      {field.options.map((option) => (
+      {field.options.map((option, optionIndex) => (
         <Checkbox key={option.value} value={option.value}>
-          <OptionText label={option.label} description={option.description} />
+          <span className={styles.questionOptionRow}>
+            <span className={styles.questionOptionKey} aria-hidden="true">{optionIndex + 1}</span>
+            <OptionText label={option.label} description={option.description} />
+          </span>
         </Checkbox>
       ))}
     </Checkbox.Group>

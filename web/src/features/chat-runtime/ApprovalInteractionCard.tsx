@@ -54,7 +54,7 @@ export default function ApprovalInteractionCard({ interaction, actions }: Props)
         </ul>
       ) : null}
       <footer className={styles.approvalOptions}>
-        {view.options.map((option) => (
+        {view.options.map((option, optionIndex) => (
           <Button
             key={option.id}
             type={option.tone === 'primary' ? 'primary' : 'default'}
@@ -64,6 +64,7 @@ export default function ApprovalInteractionCard({ interaction, actions }: Props)
             loading={submittingId === option.id}
             onClick={() => void decide(option)}
           >
+            <span className={styles.approvalOptionKey} aria-hidden="true">{optionIndex + 1}</span>
             {option.label}
           </Button>
         ))}

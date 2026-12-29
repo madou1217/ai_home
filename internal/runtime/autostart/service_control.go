@@ -315,7 +315,20 @@ func ControlService(ctx context.Context, options Options, action string) (Servic
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	switch strings.ToLower(strings.TrimSpace(action)) {
+	normalizedAction := strings.ToLower(strings.TrimSpace(action))
+	reinstallLegacy := runtime.GOOS == "darwin" && (normalizedAction == "start" || normalizedAction == "restart") && launchdProgramArgsDiffer(options)
+	if reinstallLegacy {
+		stBefore, _ := StatusFor(ctx, options)
+		autoEnabled := autoStartEnabledFor(ctx, options, stBefore)
+		if _, installErr := InstallWithMode(ctx, options, false); installErr != nil {
+			return ServiceControlInfo{}, installErr
+		}
+		if !autoEnabled {
+			_ = setAutoStartManaged(ctx, options, false)
+		}
+		return InspectService(ctx, options)
+	}
+	switch normalizedAction {
 	case "start":
 		err = startServiceManaged(ctx, options)
 	case "stop":

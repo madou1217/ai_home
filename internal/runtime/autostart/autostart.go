@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 )
 
@@ -80,6 +81,10 @@ func Start(ctx context.Context, options Options) error {
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if launchdProgramArgsDiffer(options) {
+			_, err := InstallWithMode(ctx, options, false)
+			return err
+		}
 		if options.Role == RoleClipboard {
 			_, err := startClipboardLaunchd(ctx, options, false)
 			return err
@@ -406,52 +411,16 @@ func isExecutableFile(path string) bool {
 func serviceArgs(options Options) []string {
 	server, args := serverCommand(options)
 	command := append([]string{server}, args...)
-	if options.Role == RoleClipboard {
-		// launchd must observe the resident owner's exit. The app wrapper
-		// also appends a parent-watch flag that the Clipboard CLI does not accept.
-		return command
-	}
-	// macOS TCC attributes Screen Recording and Accessibility to the job's
-	// responsible process. A stable launcher keeps that identity across server
-	// upgrades, so the user grants the permissions once instead of on every
-	// rebuild.
-	if app := stableApp(options); app != "" {
-		command = append(command, "--exit-with-parent")
-		return append([]string{app, "--service", "--"}, command...)
-	}
-	if launcher := stableLauncher(options); launcher != "" {
-		return append([]string{launcher, "--"}, command...)
+	if runtime.GOOS == "darwin" {
+		// macOS TCC 只认一个责任主体：固定 bundle id 且固定 designated requirement
+		// 的 canonical AI Home.app。绝不回退到按路径各记一条的 aih-launch 或裸二进制。
+		wrapped := append([]string{macTCCAppExecutable(options), "--service", "--"}, command...)
+		if targetSupportsExitWithParent(server) {
+			wrapped = append(wrapped, "--exit-with-parent")
+		}
+		return wrapped
 	}
 	return command
-}
-
-// stableApp returns the AI Home.app executable when it is installed. The app is
-// the preferred TCC owner because it is a foreground bundle: the system can list
-// it and prompt for Screen Recording and Accessibility without manual path entry.
-func stableApp(options Options) string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	candidate := filepath.Join(options.Home, "apps", "AI Home.app", "Contents", "MacOS", "ai-home")
-	info, err := os.Stat(candidate)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return ""
-	}
-	return candidate
-}
-
-// stableLauncher returns the rarely changed parent process installed beside the
-// AIH home. It is optional: installs without it keep running the server directly.
-func stableLauncher(options Options) string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	candidate := filepath.Join(options.Home, "bin", "aih-launch")
-	info, err := os.Stat(candidate)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return ""
-	}
-	return candidate
 }
 
 func serverCommand(options Options) (string, []string) {
@@ -511,6 +480,9 @@ func InstallWithMode(ctx context.Context, options Options, force bool) (Status, 
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if _, err := desktopbuild.EnsureMacTCCApp(ctx, options.HostHome, options.ServerBinary); err != nil {
+			return Status{}, err
+		}
 		return installLaunchd(ctx, options, force)
 	case "linux":
 		return installSystemd(ctx, options)
@@ -884,6 +856,9 @@ func Restart(ctx context.Context, options Options) (Status, error) {
 
 func restartLaunchd(ctx context.Context, options Options) (Status, error) {
 	target := launchdDomain() + "/" + options.Label
+	if launchdProgramArgsDiffer(options) {
+		return InstallWithMode(ctx, options, true)
+	}
 	if options.Role == RoleClipboard {
 		return startClipboardLaunchd(ctx, options, true)
 	}

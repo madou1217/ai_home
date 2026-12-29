@@ -27,7 +27,7 @@ function files(root,target) {
   const collect=(dir,extensions)=>collectSources(root,dir,extensions);
   const swift=['native/translation','native/chat','native/clipboard','native/launcher','native/desktop'].flatMap(dir=>collect(dir,['.swift']));
   const quick=['quick.html','quick.js','quick.css','design-tokens.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt'].map(f=>'lingua/src/'+f);
-  return [...swift,...collect('internal/runtime/desktopbuild',['.go','.tmpl']),...collect('internal/runtime/desktopversion',['.go']),'scripts/package/mac-desktop-build/main.go','native/translation/inherit-launcher.c','assets/brand/ai-home-app-icon.png','package.json',...common,...quick];
+  return [...swift,...collect('internal/runtime/desktopbuild',['.go','.tmpl']),...collect('internal/runtime/desktopversion',['.go']),'scripts/package/mac-desktop-build/main.go','native/translation/inherit-launcher.c','native/aihome-app/main.swift','native/aihome-app/Info.plist','scripts/build-aihome-app.sh','native/desktop/icons/AIHome.icns','assets/brand/ai-home-app-icon.png','package.json',...common,...quick];
  }
  if(target.goos==='linux')return ['internal/runtime/launcherd/ui/main.c','internal/runtime/launcherd/ui/porcelain.inc','internal/runtime/launcherd/ui/tray.inc',...common];
  const win='native/translation/windows/';
@@ -61,6 +61,7 @@ function verify(root,target){
   const files=fileManifest(file);
   if(JSON.stringify(files)!==JSON.stringify(stamp.files))throw new Error('macOS desktop bundle checksum mismatch');
   if(!files['aih-inherit']||!files['AIH Translation.app/Contents/MacOS/aih-translation'])throw new Error('macOS desktop component missing');
+  if(!files['AI Home.app/Contents/MacOS/ai-home']||!files['AI Home.app/Contents/Info.plist'])throw new Error('macOS AI Home TCC app missing');
   return {file,files};
  }
  if(stamp.sha256!==digest(file))throw new Error('launcher native artifact checksum mismatch: '+targetKey(target));
@@ -84,6 +85,7 @@ function build(root,target){
    fs.copyFileSync(spec.Wrapper,path.join(stage,'aih-inherit'));
    fs.chmodSync(path.join(stage,'aih-inherit'),0o755);
    run('/usr/bin/codesign',['--verify','--strict',path.join(stage,'AIH Translation.app')]);
+   run('/bin/bash',[path.join(root,'scripts','build-aihome-app.sh'),path.join(stage,'AI Home.app')],{cwd:root});
    requireUnchangedSource();
    fs.rmSync(file,{recursive:true,force:true});fs.cpSync(stage,file,{recursive:true});
    requireUnchangedSource();

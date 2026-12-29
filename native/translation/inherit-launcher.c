@@ -1,5 +1,5 @@
-// macOS 隐私权限（辅助功能等）按「责任进程」判定。AIH 的后台服务由 aih-launch
-// 托管，launcher 持有屏幕录制与辅助功能授权；翻译 helper 作为它的后代直接继承，
+// macOS 隐私权限（辅助功能等）按「责任进程」判定。AIH 的后台服务由 AI Home.app
+// 托管，AI Home.app 持有屏幕录制与辅助功能授权；翻译 helper 作为它的后代直接继承，
 // 不应再声明独立责任（disclaim），否则系统里会多出 aih-translation 条目。
 // 这个小启动器保留进程监管（转发信号、宿主退出时收尾），但不改变责任归属。
 #include <spawn.h>

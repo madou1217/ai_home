@@ -1,8 +1,8 @@
-import { memo, useMemo } from 'react';
-import { ReadOutlined } from '@ant-design/icons';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { ExportOutlined, FileTextOutlined, ReadOutlined } from '@ant-design/icons';
 import { basenameLike } from './file-reference-utils';
 import EventBlock from './EventBlock';
-import evt from './EventBlock.module.css';
+import styles from './MemoryCitationBlock.module.css';
 
 interface MemoryCitation {
   path: string;
@@ -90,37 +90,110 @@ function normalizeMemoryCitationPath(citationPath: string) {
   return parts.join('/');
 }
 
+// 仅从路径本身推导来源目录徽章（不虚构来源类别），多来源计数按完整父目录区分。
+function sourceDirectory(citationPath: string) {
+  const normalized = normalizeMemoryCitationPath(citationPath).replace(/\\/g, '/');
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    const parent = parts[parts.length - 2];
+    return { label: parent, key: parts.slice(0, -1).join('/'), title: parts.slice(0, -1).join('/') };
+  }
+  return { label: '根目录', key: '.', title: normalized || '根目录' };
+}
+
 function MemoryCitationBlock({ value, onOpenFile }: Props) {
   const citations = useMemo(() => parseMemoryCitations(value), [value]);
   const hasParseFallback = citations.length === 0 && String(value || '').trim().length > 0;
-  const title = hasParseFallback ? '记忆引用原文' : `${citations.length} 条记忆引用`;
+  const title = hasParseFallback ? '记忆引用原文' : '记忆引用';
+
+  const { sourceCount, preview } = useMemo(() => {
+    if (hasParseFallback) {
+      const firstLine = String(value || '').split('\n').find((line) => line.trim()) || '';
+      return {
+        sourceCount: 0,
+        preview: <span className={styles.previewFallback}>{firstLine.trim()}</span>
+      };
+    }
+    const dirKeys = new Set(citations.map((item) => sourceDirectory(item.path).key));
+    const shown = citations.slice(0, 2);
+    const chips: ReactNode[] = shown.map((item, index) => {
+      const name = basenameLike(item.path) || item.path;
+      return (
+        <span key={`${item.path}-${index}`} className={styles.previewChip} title={item.path}>
+          <FileTextOutlined aria-hidden="true" />
+          <span className={styles.previewChipText}>{name}</span>
+        </span>
+      );
+    });
+    if (citations.length > shown.length) {
+      chips.push(
+        <span key="more" className={styles.previewMore}>+{citations.length - shown.length}</span>
+      );
+    }
+    return { sourceCount: dirKeys.size, preview: <span className={styles.previewWrap}>{chips}</span> };
+  }, [citations, hasParseFallback, value]);
+
+  const meta = hasParseFallback
+    ? undefined
+    : (
+      <span className={styles.metaText}>
+        {citations.length} 条引用{sourceCount > 1 ? ` · ${sourceCount} 个来源` : ''}
+      </span>
+    );
 
   return (
-    <EventBlock tone="memory" icon={<ReadOutlined />} title={title} aria-label="记忆引用">
-      <div className={evt.list}>
-        {hasParseFallback ? <pre className={evt.raw}>{value}</pre> : null}
-        {citations.map((citation, index) => {
-          const memoryPath = normalizeMemoryCitationPath(citation.path);
-          const fileName = basenameLike(citation.path);
+    <EventBlock
+      tone="memory"
+      icon={<ReadOutlined />}
+      title={title}
+      preview={preview}
+      meta={meta}
+      aria-label="记忆引用"
+    >
+      {hasParseFallback ? (
+        <div className={styles.rawCard}><pre className={styles.raw}>{value}</pre></div>
+      ) : (
+        <div className={styles.list}>
+          {citations.map((citation, index) => {
+            const memoryPath = normalizeMemoryCitationPath(citation.path);
+            const fileName = basenameLike(citation.path) || citation.path;
+            const source = sourceDirectory(citation.path);
 
-          return (
-            <div key={`${citation.path}:${citation.lines}:${index}`}>
-              <button
-                type="button"
-                className={evt.linkRow}
-                disabled={!onOpenFile}
-                onClick={() => {
-                  if (onOpenFile) onOpenFile(memoryPath, { source: 'codex-memory' });
-                }}
+            return (
+              <div
+                key={`${citation.path}:${citation.lines}:${index}`}
+                className={styles.item}
+                style={{ '--item-delay': `${Math.min(index, 6) * 24}ms` } as CSSProperties}
               >
-                <span>{fileName}</span>
-                <span className={evt.linkRowLines}>第 {citation.lines} 行</span>
-              </button>
-              <div className={evt.note}>{citation.note}</div>
-            </div>
-          );
-        })}
-      </div>
+                <div className={styles.itemHead}>
+                  {onOpenFile ? (
+                    <button
+                      type="button"
+                      className={styles.fileBtn}
+                      title={`打开 ${memoryPath}`}
+                      onClick={() => onOpenFile(memoryPath, { source: 'codex-memory' })}
+                    >
+                      <span className={styles.fileIcon} aria-hidden="true"><FileTextOutlined /></span>
+                      <span className={styles.fileName}>{fileName}</span>
+                      <ExportOutlined className={styles.openIcon} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <span className={styles.fileStatic}>
+                      <span className={styles.fileIcon} aria-hidden="true"><FileTextOutlined /></span>
+                      <span className={styles.fileName}>{fileName}</span>
+                    </span>
+                  )}
+                  <span className={styles.badges}>
+                    <span className={styles.sourceBadge} title={source.title}>{source.label}</span>
+                    <span className={styles.lineBadge}>L{citation.lines}</span>
+                  </span>
+                </div>
+                {citation.note ? <div className={styles.note}>{citation.note}</div> : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </EventBlock>
   );
 }

@@ -1,0 +1,247 @@
+/* MemoryCitationBlock：OpenBot 风格轻量内联记忆胶囊 + 多来源徽章；全圆角、无左竖条。 */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.item {
+  border: 1px solid color-mix(in srgb, var(--event-memory, var(--color-attention)) 24%, var(--color-border));
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--event-memory, var(--color-attention)) 6%, transparent), transparent 100%),
+    var(--color-surface);
+  padding: var(--space-3) var(--space-4);
+  animation: memoryItemIn var(--motion-base) var(--ease-spring-soft) backwards;
+  animation-delay: var(--item-delay, 0ms);
+  transition:
+    border-color var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring-soft);
+}
+
+.item:hover {
+  border-color: color-mix(in srgb, var(--event-memory, var(--color-attention)) 46%, var(--color-border));
+}
+
+.itemHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.fileBtn,
+.fileStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  margin-left: calc(var(--space-1) * -1);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-heading);
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: 20px;
+  text-align: left;
+}
+
+.fileBtn {
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-spring-soft);
+}
+
+.fileBtn:hover {
+  background: color-mix(in srgb, var(--event-memory, var(--color-attention)) 11%, transparent);
+}
+
+.fileBtn:hover .fileName {
+  color: var(--color-accent);
+}
+
+.fileBtn:active {
+  transform: scale(0.98);
+}
+
+.fileBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring-focus);
+}
+
+.fileIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--event-memory, var(--color-attention)) 28%, transparent);
+  background: color-mix(in srgb, var(--event-memory, var(--color-attention)) 12%, transparent);
+  color: var(--event-memory, var(--color-attention));
+  font-size: var(--text-2xs);
+}
+
+.fileName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.openIcon {
+  flex: none;
+  font-size: var(--text-2xs);
+  color: var(--color-faint);
+}
+
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  margin-left: auto;
+}
+
+.sourceBadge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 160px;
+  padding: 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--event-memory, var(--color-attention)) 32%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--event-memory, var(--color-attention)) 10%, transparent);
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lineBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  color: var(--color-muted-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.note {
+  margin-top: var(--space-2);
+  padding-left: 26px;
+  font-family: var(--font-prose);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--color-muted-strong);
+  word-break: break-word;
+}
+
+.previewWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+}
+
+.previewChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 160px;
+  padding: 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--event-memory, var(--color-attention)) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--event-memory, var(--color-attention)) 9%, transparent);
+  color: var(--color-muted-strong);
+  font-size: var(--text-2xs);
+  line-height: 18px;
+}
+
+.previewChipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.previewMore {
+  flex: none;
+  color: var(--color-muted-strong);
+  font-size: var(--text-2xs);
+}
+
+.previewFallback {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.rawCard {
+  margin-top: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-muted);
+  padding: var(--space-3);
+}
+
+.raw {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--color-muted-strong);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.metaText {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes memoryItemIn {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 480px) {
+  .note { padding-left: 0; }
+  .badges { margin-left: 0; }
+  .previewChip { max-width: 110px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item { animation: none !important; }
+  .fileBtn,
+  .fileName { transition: none !important; }
+  .fileBtn:active { transform: none; }
+}

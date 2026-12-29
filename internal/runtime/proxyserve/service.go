@@ -150,13 +150,14 @@ func (manager *Manager) autostartOptions(cfg serviceConfig) autostart.Options {
 		args = append(args, "--no-socks")
 	}
 	return autostart.Options{
-		Label:        autostart.ProxyServiceLabel,
-		Home:         home,
-		HostHome:     hostHome,
-		ServerBinary: bin,
-		Args:         args,
-		Description:  "AI Home proxy service",
-		LogFile:      manager.proxyServiceLogPath(),
+		Label:               autostart.ProxyServiceLabel,
+		Home:                home,
+		HostHome:            hostHome,
+		ServerBinary:        bin,
+		Args:                args,
+		Description:         "AI Home proxy service",
+		LogFile:             manager.proxyServiceLogPath(),
+		PreferTaskScheduler: true,
 		WorkingDir: func() string {
 			if bin != "" {
 				return filepath.Dir(bin)

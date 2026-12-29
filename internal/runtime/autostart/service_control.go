@@ -2,14 +2,16 @@ package autostart
 
 import (
 	"context"
-	"encoding/xml"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const ProxyServiceLabel = "com.meadeo.ai_home.proxy"
@@ -44,9 +46,11 @@ func InspectService(ctx context.Context, options Options) (ServiceControlInfo, e
 
 func serviceControlInfoFrom(ctx context.Context, options Options, st Status) ServiceControlInfo {
 	platform := runtime.GOOS
-	running := st.PID > 0
-	if platform == "linux" && st.Loaded {
-		running = true
+	running := managedRunning(ctx, options, st)
+	if platform == "windows" && st.Backend != "windows-scm" {
+		if pids := windowsManagedServicePIDs(ctx, options); len(pids) > 0 {
+			st.PID = pids[0]
+		}
 	}
 	return ServiceControlInfo{
 		Status:           st,
@@ -54,6 +58,121 @@ func serviceControlInfoFrom(ctx context.Context, options Options, st Status) Ser
 		Running:          running,
 		AutoStartEnabled: autoStartEnabledFor(ctx, options, st),
 		UnitKind:         unitKindForPlatform(platform, st),
+	}
+}
+
+func managedRunning(ctx context.Context, options Options, st Status) bool {
+	if runtime.GOOS == "windows" {
+		if st.Backend == "windows-scm" {
+			return st.Loaded && st.PID > 0
+		}
+		return len(windowsManagedServicePIDs(ctx, options)) > 0
+	}
+	if runtime.GOOS == "linux" {
+		return st.PID > 0 || st.Loaded
+	}
+	return st.PID > 0
+}
+
+func windowsServeScriptPath(options Options) string {
+	serveScript, _, _, _, _, _ := windowsPaths(options)
+	return serveScript
+}
+
+// windowsServiceNeedles 生成本服务专属的唯一命令行标记：
+// 1) 包装脚本 serveScript 路径（cmd.exe 启动行）；
+// 2) proxy serve 的 --management-key-file 路径（工作进程 aih-go.exe 启动行，独立于 cmd.exe 生命周期）。
+func windowsServiceNeedles(options Options) []string {
+	needles := []string{windowsServeScriptPath(options)}
+	for i := 0; i+1 < len(options.Args); i++ {
+		if options.Args[i] == "--management-key-file" && strings.TrimSpace(options.Args[i+1]) != "" {
+			needles = append(needles, options.Args[i+1])
+		}
+	}
+	return needles
+}
+
+// windowsManagedServicePIDs 返回本服务相关进程 PID：既含 cmd.exe 包装器也含工作进程（按参数精确匹配），
+// 绝不匹配主服务或无关服务进程。
+func windowsManagedServicePIDs(ctx context.Context, options Options) []int {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	needles := windowsServiceNeedles(options)
+	arr := psNeedlesArrayLiteral(needles)
+	if arr == "" {
+		return nil
+	}
+	conds := "$_.CommandLine.Contains($s[0])"
+	for i := 1; i < len(needles); i++ {
+		if strings.TrimSpace(needles[i]) != "" {
+			conds += " -or $_.CommandLine.Contains($s[" + strconv.Itoa(i) + "])"
+		}
+	}
+	ps := "$s = @(" + arr + "); Get-CimInstance Win32_Process -Property ProcessId,CommandLine | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and (" + conds + ") } | ForEach-Object { $_.ProcessId }"
+	raw, err := run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps)
+	if err != nil {
+		return nil
+	}
+	seen := map[int]bool{}
+	var pids []int
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if pid, convErr := strconv.Atoi(line); convErr == nil && pid > 0 && pid != os.Getpid() && !seen[pid] {
+			seen[pid] = true
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func psNeedlesArrayLiteral(needles []string) string {
+	var quoted []string
+	for _, n := range needles {
+		if strings.TrimSpace(n) == "" {
+			continue
+		}
+		quoted = append(quoted, "'"+strings.ReplaceAll(n, "'", "''")+"'")
+	}
+	return strings.Join(quoted, ",")
+}
+
+func extraContainsPS(needles []string) string {
+	out := ""
+	for i := 1; i < len(needles); i++ {
+		if strings.TrimSpace(needles[i]) == "" {
+			continue
+		}
+		out += " -or $_.CommandLine.Contains($" + "s[" + strconv.Itoa(i) + "])"
+	}
+	return out
+}
+
+func stopWindowsScriptProcessTrees(ctx context.Context, serveScript string) {
+	_ = serveScript
+	_ = ctx
+}
+
+func stopWindowsManagedProcessTrees(ctx context.Context, options Options) {
+	pids := windowsManagedServicePIDs(ctx, options)
+	for _, pid := range pids {
+		_, _ = run(ctx, "taskkill.exe", "/PID", strconv.Itoa(pid), "/T", "/F")
+	}
+	// 必须等工作进程本身退出（cmd.exe 壳会先退出，aih-go.exe 退出与端口释放略晚）。
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(windowsManagedServicePIDs(ctx, options)) == 0 {
+			time.Sleep(200 * time.Millisecond)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 }
 
@@ -129,21 +248,40 @@ func parseLaunchdDisabled(raw, label string) bool {
 	return false
 }
 
-func parseSchtasksEnabledXML(raw string) bool {
-	decoder := xml.NewDecoder(strings.NewReader(raw))
-	for {
-		tok, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		if se, ok := tok.(xml.StartElement); ok && strings.EqualFold(se.Name.Local, "Enabled") {
-			var val string
-			if err := decoder.DecodeElement(&val, &se); err != nil {
-				return true
-			}
-			return !strings.EqualFold(strings.TrimSpace(val), "false")
+var reSchtasksEnabled = regexp.MustCompile("(?i)<Enabled>\\s*(true|false)\\s*</Enabled>")
+
+func decodeUTF16Bytes(b []byte) string {
+	if len(b) < 2 {
+		return string(b)
+	}
+	big := false
+	if b[0] == 0xFE && b[1] == 0xFF {
+		big = true
+	} else if !(b[0] == 0xFF && b[1] == 0xFE) {
+		return string(b)
+	}
+	rest := b[2:]
+	u16 := make([]uint16, len(rest)/2)
+	for i := range u16 {
+		if big {
+			u16[i] = binary.BigEndian.Uint16(rest[i*2:])
+		} else {
+			u16[i] = binary.LittleEndian.Uint16(rest[i*2:])
 		}
 	}
+	return string(utf16.Decode(u16))
+}
+
+func parseSchtasksEnabledXML(raw string) bool {
+	text := decodeUTF16Bytes([]byte(raw))
+	m := reSchtasksEnabled.FindStringSubmatch(text)
+	if len(m) >= 2 {
+		return strings.EqualFold(strings.TrimSpace(m[1]), "true")
+	}
+	if strings.Contains(text, "<Task") {
+		return true
+	}
+	return false
 }
 
 func parseSCMStartTypeAuto(raw string) bool {
@@ -260,7 +398,11 @@ func stopServiceManaged(ctx context.Context, options Options) error {
 		}
 		return waitServiceRunning(ctx, options, false, 8*time.Second)
 	case "windows":
-		return Stop(ctx, options)
+		_ = Stop(ctx, options)
+		if st, err := statusWindows(options); err == nil && st.Backend != "windows-scm" {
+			stopWindowsManagedProcessTrees(ctx, options)
+		}
+		return waitServiceRunning(ctx, options, false, 10*time.Second)
 	default:
 		return ErrUnsupportedPlatform
 	}
@@ -316,7 +458,7 @@ func waitServiceRunning(ctx context.Context, options Options, wantRunning bool, 
 		st, err := StatusFor(ctx, options)
 		if err == nil {
 			lastErr = nil
-			running := st.PID > 0 || (runtime.GOOS == "linux" && st.Loaded)
+			running := managedRunning(ctx, options, st)
 			if running == wantRunning {
 				return nil
 			}

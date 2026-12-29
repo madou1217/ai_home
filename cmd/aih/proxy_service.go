@@ -76,14 +76,15 @@ func runProxyServiceCommand(ctx context.Context, args []string, runtime commandR
 	}
 	serviceArgs := buildProxyServiceArgs(options, keyFile)
 	serviceOptions := autostart.Options{
-		Label:        label,
-		Home:         home,
-		HostHome:     hostHome,
-		ServerBinary: executable,
-		Args:         serviceArgs,
-		Description:  "AI Home proxy service",
-		WorkingDir:   filepath.Dir(executable),
-		LogFile:      filepath.Join(home, "logs", "services", "proxy-serve.log"),
+		Label:               label,
+		Home:                home,
+		HostHome:            hostHome,
+		ServerBinary:        executable,
+		PreferTaskScheduler: true,
+		Args:                serviceArgs,
+		Description:         "AI Home proxy service",
+		WorkingDir:          filepath.Dir(executable),
+		LogFile:             filepath.Join(home, "logs", "services", "proxy-serve.log"),
 	}
 	switch action {
 	case "install":

@@ -71,7 +71,10 @@ func ReadUnitFile(ctx context.Context, options Options) (UnitFileView, error) {
 	st, err := StatusFor(ctx, options)
 	if err == nil {
 		view.Backend = st.Backend
-		view.Running = st.PID > 0 || (runtime.GOOS == "linux" && st.Loaded)
+		view.Running = managedRunning(ctx, options, st)
+		if runtime.GOOS == "windows" && st.Backend != "windows-scm" {
+			view.UnitKind = unitKindForPlatform("windows", st)
+		}
 		view.AutoStartEnabled = autoStartEnabledFor(ctx, options, st)
 	}
 
@@ -121,7 +124,10 @@ func BuildDefaultUnitFile(ctx context.Context, options Options) (UnitFileView, e
 	if err == nil {
 		view.Backend = st.Backend
 		view.Exists = st.Installed
-		view.Running = st.PID > 0 || (runtime.GOOS == "linux" && st.Loaded)
+		view.Running = managedRunning(ctx, options, st)
+		if runtime.GOOS == "windows" && st.Backend != "windows-scm" {
+			view.UnitKind = unitKindForPlatform("windows", st)
+		}
 		view.AutoStartEnabled = autoStartEnabledFor(ctx, options, st)
 	}
 	return view, nil
@@ -150,7 +156,7 @@ func WriteUnitFile(ctx context.Context, options Options, content string, apply b
 	}
 
 	stBefore, _ := StatusFor(ctx, options)
-	wasRunning := stBefore.PID > 0 || (runtime.GOOS == "linux" && stBefore.Loaded)
+	wasRunning := managedRunning(ctx, options, stBefore)
 	wasLoaded := stBefore.Loaded
 	autoEnabledBefore := autoStartEnabledFor(ctx, options, stBefore)
 
@@ -233,10 +239,10 @@ func applyUnitReload(ctx context.Context, options Options, wasLoaded, wasRunning
 		return nil
 	case "windows":
 		if wasRunning {
-			if err := Stop(ctx, options); err != nil {
+			if err := stopServiceManaged(ctx, options); err != nil {
 				return err
 			}
-			return Start(ctx, options)
+			return startServiceManaged(ctx, options)
 		}
 		return nil
 	default:

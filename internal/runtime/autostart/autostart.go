@@ -92,8 +92,10 @@ func Start(ctx context.Context, options Options) error {
 		_, err := run(ctx, "systemctl", "--user", "start", options.Label+".service")
 		return err
 	case "windows":
-		if handled, err := tryStartWindowsSCM(ctx, options); handled {
-			return err
+		if !options.PreferTaskScheduler {
+			if handled, err := tryStartWindowsSCM(ctx, options); handled {
+				return err
+			}
 		}
 		_, err := run(ctx, "schtasks", "/Run", "/TN", options.Label)
 		return err
@@ -565,8 +567,10 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 		_, err := run(ctx, "systemctl", "--user", "stop", unit)
 		return err
 	case "windows":
-		if handled, err := tryStopWindowsSCM(ctx, options); handled {
-			return err
+		if !options.PreferTaskScheduler {
+			if handled, err := tryStopWindowsSCM(ctx, options); handled {
+				return err
+			}
 		}
 		_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
 		return nil
@@ -912,8 +916,10 @@ func restartSystemd(ctx context.Context, options Options) (Status, error) {
 }
 
 func restartWindows(ctx context.Context, options Options) (Status, error) {
-	if status, handled, err := tryRestartWindowsSCM(ctx, options); handled {
-		return status, err
+	if !options.PreferTaskScheduler {
+		if status, handled, err := tryRestartWindowsSCM(ctx, options); handled {
+			return status, err
+		}
 	}
 	_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
 	// /End 对控制台程序是 TerminateProcess，返回即进程已消失；留一点窗口给句柄释放。
@@ -1207,26 +1213,41 @@ func buildWindowsLauncher(options Options) []byte {
 	}
 	serveScript, _, _, _, _, _ := windowsPaths(options)
 	commandLine := windowsQuote(comspec) + " /d /s /c " + windowsQuote(serveScript)
-	// 启动器必须幂等：登录触发、开机触发（S4U）、看门狗三条路径都跑这一份脚本，
-	// 已在运行的实例不能再起第二个（端口冲突会让后起的实例失败并刷日志）。
-	// 守卫**失败即放行**：开机极早期 WMI 偶发不可用，不能因此静默不启动。
+
 	lines := []string{
 		"Option Explicit",
-		"Dim shell, wmi, procs, hasServer",
+		"Dim shell, wmi, procs, hasServer, p",
 		"hasServer = False",
 		"On Error Resume Next",
-		"Set wmi = GetObject(" + windowsQuote(`winmgmts:\\.\root\cimv2`) + ")",
-		"Set procs = wmi.ExecQuery(" + windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'") + ")",
-		"If Err.Number = 0 Then",
-		"  If procs.Count > 0 Then hasServer = True",
-		"End If",
+		"Set wmi = GetObject(" + windowsQuote("winmgmts:root\\cimv2") + ")",
+	}
+	if options.Role == RoleServer || (options.Role == "" && options.Label == DefaultLabel) {
+		lines = append(lines,
+			"Set procs = wmi.ExecQuery("+windowsQuote("SELECT ProcessId FROM Win32_Process WHERE Name='aih-server.exe'")+")",
+			"If Err.Number = 0 Then",
+			"  If procs.Count > 0 Then hasServer = True",
+			"End If",
+		)
+	} else {
+		lines = append(lines,
+			"Set procs = wmi.ExecQuery("+windowsQuote("SELECT CommandLine FROM Win32_Process WHERE Name='cmd.exe'")+")",
+			"If Err.Number = 0 Then",
+			"  For Each p In procs",
+			"    If Not IsNull(p.CommandLine) Then",
+			"      If InStr(p.CommandLine, "+windowsQuote(serveScript)+") > 0 Then hasServer = True",
+			"    End If",
+			"  Next",
+			"End If",
+		)
+	}
+	lines = append(lines,
 		"Err.Clear",
 		"On Error GoTo 0",
 		"If hasServer Then WScript.Quit 0",
-		"Set shell = CreateObject(" + windowsQuote("WScript.Shell") + ")",
-		"shell.Run " + windowsQuote(commandLine) + ", 0, False",
+		"Set shell = CreateObject("+windowsQuote("WScript.Shell")+")",
+		"shell.Run "+windowsQuote(commandLine)+", 0, False",
 		"",
-	}
+	)
 	return []byte(strings.Join(lines, crlf))
 }
 
@@ -1274,6 +1295,9 @@ func (task WindowsScheduledTaskDescriptor) registrationArgsWithRunLevel(highest 
 
 func installWindows(ctx context.Context, options Options) (Status, error) {
 	scmFallbackNote := ""
+	if options.PreferTaskScheduler {
+		_ = UninstallWindowsSCMService(ctx, options)
+	}
 	if !options.PreferTaskScheduler {
 		if scmStatus, ok, scmErr := tryInstallWindowsSCM(ctx, options); ok {
 			return scmStatus, nil
@@ -1345,6 +1369,10 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 func uninstallWindows(ctx context.Context, options Options) error {
 	_, _ = tryUninstallWindowsSCM(ctx, options)
 	serveScript, marker, _, startupScript, legacyStartupScript, taskLauncher := windowsPaths(options)
+	_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
+	if runtime.GOOS == "windows" {
+		stopWindowsManagedProcessTrees(ctx, options)
+	}
 	for _, file := range []string{serveScript, marker, startupScript, legacyStartupScript, taskLauncher} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1395,6 +1423,7 @@ func uninstallSystemd(ctx context.Context, options Options) error {
 		return err
 	}
 	_, _ = run(ctx, "systemctl", "--user", "daemon-reload")
+	_, _ = run(ctx, "systemctl", "--user", "reset-failed", options.Label+".service")
 	return nil
 }
 

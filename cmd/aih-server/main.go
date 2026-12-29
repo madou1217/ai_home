@@ -191,6 +191,11 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
+	// 硬退出兜底：优雅关闭一旦开始（首次 SIGINT/SIGTERM 或管理端 requestShutdown），
+	// 超过 shutdownHardCeiling 未完成或收到第二个退出信号时立即 os.Exit(0)，由内核
+	// 释放 writer flock 并终止所有卡死 goroutine，杜绝旧实例永久占租约。
+	stopHardGuard := installHardShutdownGuard(ctx, shutdownHardCeiling, os.Exit)
+	defer stopHardGuard()
 	memtune.ApplyServerDefaults(ctx)
 
 	// 远程工作区原生终端：WebUI 用本二进制启动桌面终端，SSH/重连全在 Go 内完成。

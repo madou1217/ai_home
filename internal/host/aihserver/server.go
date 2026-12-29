@@ -34,7 +34,24 @@ const (
 // inferenceDrainWindow 是退出前留给"正在生成的回答"的收尾时间。它必须小于
 // 服务管理器给的停止超时（plist ExitTimeOut / systemd TimeoutStopSec），
 // 否则还没收完就会被 SIGKILL。
-const inferenceDrainWindow = 30 * time.Second
+const (
+	inferenceDrainWindow = 30 * time.Second
+	// plainCancelJoinGrace 是 Shutdown 给普通请求 ctx 取消后的极短收尾宽限。
+	plainCancelJoinGrace = 500 * time.Millisecond
+)
+
+var (
+	// closeJoinWindow 是 Close 强制关闭连接并取消全部请求后，等待 handler/finalizer
+	// 返回的上限。Shutdown 已给过完整优雅窗口；仍不返回的卡死 handler 交给进程退出
+	// （内核回收）兜底，不能靠延长等待或永久驻留旧进程来处理。
+	closeJoinWindow = 2 * time.Second
+	// resourcesCloseWindow 是关闭共享资源切片（后台守护、存储等）的总时间上限。
+	resourcesCloseWindow = 4 * time.Second
+	// perResourceCloseWindow 是单个资源 Close 的超时上限。部分调度器 Stop() 无界等待
+	// <-doneCh（如卡在不受 ctx 约束的扫描/探测上），超时后跳过它继续关闭后面的
+	// store / 租约资源，不让单个卡死守护饿死后续资源释放。
+	perResourceCloseWindow = 800 * time.Millisecond
+)
 
 type Server struct {
 	httpServer         *http.Server
@@ -131,13 +148,30 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	if inferenceDone != nil {
 		inferenceErr = <-inferenceDone
 	}
-	return errors.Join(mainErr, inferenceErr, server.streams.waitRequestsIdle(ctx))
+	var requestErr error
+	if mainErr != nil || inferenceErr != nil {
+		// Plain requests keep their ctx during http.Server.Shutdown and sockets stay open on
+		// deadline. Cancel them now and close active sockets so handlers blocked in ctx waits
+		// or socket writes unblock immediately instead of leaking into Close.
+		server.streams.cancelPlain()
+		if mainErr != nil {
+			_ = server.httpServer.Close()
+		}
+		if inferenceErr != nil && server.inferenceServer != nil {
+			_ = server.inferenceServer.Close()
+		}
+		graceCtx, cancelGrace := context.WithTimeout(context.Background(), plainCancelJoinGrace)
+		requestErr = server.streams.waitRequestsIdle(graceCtx)
+		cancelGrace()
+	} else {
+		requestErr = server.streams.waitRequestsIdle(ctx)
+	}
+	return errors.Join(mainErr, inferenceErr, requestErr)
 }
 
-// Close joins the original resource sequence once. The first uncertain
-// close stops dependency release; retained roots remain on this exact Server.
-// A caller must retain process lifetime on error (the production run does so).
-// This is not proof of all independent writer populations or a handoff grant.
+// Close 有界地强制关闭连接、取消全部请求并关闭共享资源一次。
+// 即使 handler 未在 join 窗口内返回，也必须继续关闭共享资源并返回（错误以返回值
+// 如实上报），绝不靠永久保留进程来“兜底”：单写者互斥依赖 OS 文件锁随进程退出释放。
 func (server *Server) Close() error {
 	if server == nil {
 		return nil
@@ -155,26 +189,58 @@ func (server *Server) Close() error {
 			inferenceErr = server.inferenceServer.Close()
 		}
 		// Close only cancels/closes sockets; net/http does not join handlers.
-		// Reuse the bounded drain ceiling for a fresh final request join. Until
-		// it succeeds, not one shared resource/lease may be released.
-		joinCtx, cancel := context.WithTimeout(context.Background(), inferenceDrainWindow)
+		// Use a short bounded join after full Shutdown windows, then always close
+		// every shared resource instead of skipping later closers on the first error.
+		joinCtx, cancel := context.WithTimeout(context.Background(), closeJoinWindow)
 		requestErr := server.streams.waitRequestsIdle(joinCtx)
 		cancel()
-		if server.closeErr = errors.Join(mainErr, inferenceErr, requestErr); server.closeErr != nil {
-			return // sticky error: retain every shared resource on this owner
-		}
-		for _, resource := range server.resources {
-			if resource == nil {
-				continue
-			}
-			if err := resource.Close(); err != nil {
-				server.closeErr = err
-				return // never close the following store/lease after an unknown join
-			}
-		}
+		resourceErr := closeResourcesBounded(server.resources, resourcesCloseWindow)
 		server.resources = nil
+		server.closeErr = errors.Join(mainErr, inferenceErr, requestErr, resourceErr)
 	})
 	return server.closeErr
+}
+
+func closeResourcesBounded(resources []io.Closer, budget time.Duration) error {
+	if len(resources) == 0 {
+		return nil
+	}
+	if budget <= 0 {
+		budget = resourcesCloseWindow
+	}
+	per := perResourceCloseWindow
+	if per <= 0 {
+		per = budget
+	}
+	deadline := time.Now().Add(budget)
+	var errs []error
+	for _, resource := range resources {
+		if resource == nil {
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			errs = append(errs, fmt.Errorf("close remaining server resources skipped after budget %s: %w", budget, context.DeadlineExceeded))
+			break
+		}
+		wait := per
+		if remaining < wait {
+			wait = remaining
+		}
+		done := make(chan error, 1)
+		go func(r io.Closer) { done <- r.Close() }(resource)
+		timer := time.NewTimer(wait)
+		select {
+		case err := <-done:
+			timer.Stop()
+			if err != nil {
+				errs = append(errs, err)
+			}
+		case <-timer.C:
+			errs = append(errs, fmt.Errorf("resource close exceeded %s: %w", wait, context.DeadlineExceeded))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // newServer 创建使用生产超时和头部上限的标准库 HTTP Server。

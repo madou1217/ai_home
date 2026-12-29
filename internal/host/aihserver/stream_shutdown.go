@@ -222,6 +222,27 @@ func (shutdown *streamShutdown) inferenceCount() int {
 	return count
 }
 
+// cancelPlain cancels non-inference requests that kept their context during the
+// graceful plain-request window (registration.inference == false covers plain
+// requests and non-inference SSE). Only called after plain graceful drain failed
+// its deadline; inference cancellation stays with cancelInference/cancelAll.
+func (shutdown *streamShutdown) cancelPlain() {
+	if shutdown == nil {
+		return
+	}
+	shutdown.mu.Lock()
+	registrations := make([]*streamRegistration, 0, len(shutdown.streams))
+	for registration := range shutdown.streams {
+		if !registration.inference {
+			registrations = append(registrations, registration)
+		}
+	}
+	shutdown.mu.Unlock()
+	for _, registration := range registrations {
+		registration.cancel()
+	}
+}
+
 // closeAdmission seals ALL business requests on both HTTP listeners. The
 // registry may then shrink only; socket closure is not used as a join proof.
 func (shutdown *streamShutdown) closeAdmission() {

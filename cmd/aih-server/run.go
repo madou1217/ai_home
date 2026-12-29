@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +33,12 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/grpc/xaiapi"
 )
 
-// shutdownTimeout 覆盖推理流收尾窗口（30s）+ HTTP 优雅关闭预算。
-const shutdownTimeout = 45 * time.Second
+// shutdownTimeout 覆盖推理流收尾窗口（30s）+ HTTP 优雅关闭预算（余下 2s；
+// 普通请求在推理 drain 的 30s 内已并行收尾）。后续 run 收尾的 Close（2s 汇合 +
+// 4s 资源关闭）与租约释放（2s）合计不超过 40s，严格小于 launchd plist 的
+// ExitTimeOut(45s)、硬退出守卫(42s) 与新实例租约等待上限(45s)，
+// 避免旧进程还在收尾就被 launchd 强杀包装器而留下孤儿持有写租约。
+const shutdownTimeout = 32 * time.Second
 
 // watchParent exits the server when the supervisor disappears (for example
 // when launchd force-restarts AI Home.app). Without it the server keeps the
@@ -151,7 +154,7 @@ func run(
 	if err != nil {
 		return err
 	}
-	defer writer.Close()
+	// writer 租约统一在下方 server 关闭 defer 中以有界方式释放（避免二次 Close 阻塞在 l.mu）。
 	if err := drbackup.CheckRestoreGeneration(config.aiHomeDir, config.restoreGeneration); err != nil {
 		return err
 	}
@@ -238,28 +241,34 @@ func run(
 		// listener or process is discovered or touched here.
 		var closeErr error
 		if inferenceListener != nil {
-			closeErr = inferenceListener.Close()
-			if errors.Is(closeErr, net.ErrClosed) {
-				closeErr = nil
+			addr := inferenceListener.Addr()
+			lnErr := inferenceListener.Close()
+			if errors.Is(lnErr, net.ErrClosed) {
+				lnErr = nil
 			}
-			_, _ = fmt.Fprintf(runtime.stderr, "aih-server inference listener closed=%t address=%s error=%v\n", closeErr == nil, inferenceListener.Addr(), closeErr)
+			if addr != nil {
+				_, _ = fmt.Fprintf(runtime.stderr, "aih-server inference listener closed=%t address=%s error=%v\n", lnErr == nil, addr, lnErr)
+			}
+			closeErr = errors.Join(closeErr, lnErr)
 		}
-		if closeErr == nil {
-			closeErr = server.Close()
-		}
+		closeErr = errors.Join(closeErr, server.Close())
+		// 无论 server.Close 是否完整汇合全部 handler，都必须继续释放身份与 writer 租约并退出。
+		// 旧实现在此处永久 sleep 保留进程：OS flock（canonical-account-writer.lock）只在显式
+		// 关闭或进程退出时释放，驻留会让新实例无限撞 backup_core_writer_busy，而卡死的残留
+		// goroutine 反而继续持有句柄写库。进程退出才是单写者互斥的最终保证。
+		// 关闭错误只记录日志，绝不并入 returnErr 变成非零退出码：plist 的 KeepAlive.SuccessfulExit=false
+		// 会在非零退出后 1s 重新拉起旧二进制，与新实例争抢端口和写租约。
 		if closeErr != nil {
-			returnErr = errors.Join(returnErr, closeErr)
-			_, _ = fmt.Fprintln(runtime.stderr, "aih-server failclosed: host_resource_close_unknown; original holder retained; external controlled shutdown required")
-			// Source-only protection for this candidate, not the old loaded
-			// host. No main/os.Exit, identity release or new owner receipt.
-			for {
-				time.Sleep(time.Hour)
-				goruntime.KeepAlive(server)
-				goruntime.KeepAlive(releaseIdentity)
-			}
+			log.Printf("aih-server close incomplete (exiting to release writer lease): %v", closeErr)
+			_, _ = fmt.Fprintf(runtime.stderr, "aih-server close incomplete (exiting to release writer lease): %v\n", closeErr)
 		}
 		if releaseIdentity != nil {
 			releaseIdentity()
+			releaseIdentity = nil
+		}
+		if writerErr := closeWriterLeaseBounded(writer, writerLeaseCloseWindow); writerErr != nil {
+			log.Printf("aih-server writer lease close warning: %v", writerErr)
+			_, _ = fmt.Fprintf(runtime.stderr, "aih-server writer lease close warning (process exit releases OS lock): %v\n", writerErr)
 		}
 	}()
 
@@ -511,10 +520,13 @@ func serveWithInferenceUntilCanceled(
 	if shutdownErr != nil {
 		_, _ = fmt.Fprintf(stderr, "aih-server HTTP shutdown incomplete; final request/resource close pending: %v\n", shutdownErr)
 	}
-	if trigger == "context_cancel" && resultErr == nil {
-		// This is not a completed-stop claim. run's deferred Server.Close MUST
-		// still join all handlers/finalizers, then close resources. Any unknown
-		// close/join takes the existing owner-retention path, never exit 0.
+	if trigger == "context_cancel" {
+		// 主动取消触发的关停属于正常退出（与 serveUntilCanceled 一致）。强制关连接或收尾
+		// 超时产生的 Serve/shutdown 错误只记录日志，绝不返回非零错误让 launchd 复活旧实例；
+		// run 的 defer 仍会有界执行 Server.Close 并释放 writer 租约，卡死残留由硬退出守卫兜底。
+		if resultErr != nil {
+			_, _ = fmt.Fprintf(stderr, "aih-server 关闭期间 Serve 返回错误（按正常退出处理）: %v\n", resultErr)
+		}
 		return nil
 	}
 	return errors.Join(resultErr, shutdownErr)

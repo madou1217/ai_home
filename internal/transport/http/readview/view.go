@@ -76,17 +76,24 @@ func (v *View[T]) Read(ctx context.Context, ttl, maxAge, timeout time.Duration, 
 					f.err = errors.New("host discovery failed")
 				}
 				v.mu.Lock()
-				f.at = time.Now()
-				if f.err == nil && v.current == f && maxAge > 0 {
-					v.previous = f
+				if f.err != nil {
+					// Failed reads are not snapshots: detach this flight so the next
+					// caller starts a fresh probe instead of replaying the error for ttl.
+					if v.current == f {
+						v.current = nil
+					}
+				} else {
+					f.at = time.Now()
+					if v.current == f && maxAge > 0 {
+						v.previous = f
+					}
 				}
 				close(f.ready)
 				v.mu.Unlock()
 			}()
+			// Respect load's own result: data it produced is usable even if a slow
+			// probe crossed its upper bound on the way back.
 			f.value, f.err = load(probe)
-			if f.err == nil {
-				f.err = probe.Err()
-			}
 		}()
 	}
 	if prev := v.previous; maxAge > 0 && prev != nil && time.Since(prev.at) < maxAge && f.at.IsZero() {

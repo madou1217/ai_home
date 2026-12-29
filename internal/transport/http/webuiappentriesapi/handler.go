@@ -194,6 +194,14 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 		return
 	}
 	if err != nil {
+		// A probe-side timeout or disconnect is still discovery in progress, not an
+		// unavailable endpoint. Async callers keep polling with 202; failed flights
+		// are not retained by readview, so the next poll starts a fresh probe.
+		if request.URL.Query().Get("async") == "1" &&
+			(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			readview.Pending(responseWriter)
+			return
+		}
 		writeError(responseWriter, http.StatusServiceUnavailable, "app_entries_unavailable", "无法核实应用入口或运行中账号")
 		return
 	}

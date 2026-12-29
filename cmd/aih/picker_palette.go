@@ -262,7 +262,7 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 			if avg >= 150 {
 				minCR, idealL = 10.0, 0.90
 			} else {
-				minCR, idealL = 5.2, 0.66
+				minCR, idealL = 6.0, 0.68
 			}
 		}
 	} else {
@@ -270,7 +270,7 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 		if p.lightBG {
 			minCR, idealL = 5.0, 0.33
 		} else {
-			minCR, idealL = 4.8, 0.70
+			minCR, idealL = 6.0, 0.72
 		}
 	}
 	base := p.bgBase()

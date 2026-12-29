@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/sysbin"
 )
 
 const commandTimeout = 30 * time.Second
@@ -47,7 +49,7 @@ func (commandRunner) Run(ctx context.Context, name string, args ...string) runRe
 	runContext, cancel := context.WithTimeout(nonNilContext(ctx), commandTimeout)
 	defer cancel()
 
-	command := exec.CommandContext(runContext, name, args...)
+	command := exec.CommandContext(runContext, sysbin.ResolveSystemCommand(name), args...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr

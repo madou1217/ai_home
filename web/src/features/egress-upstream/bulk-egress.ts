@@ -1,4 +1,5 @@
 import { accountsAPI } from '@/services/api';
+import { describeApplyResult } from '@/features/accounts/zcode-egress-presentation';
 import type { AccountEgressBindingInput } from '@/types';
 
 export interface BulkEgressTarget {
@@ -32,12 +33,10 @@ export async function applyEgressToAccounts(targets: BulkEgressTarget[], input: 
       const response = await accountsAPI.saveAccountEgress(target.provider, target.accountRef, input);
       const { apply } = response;
       if (!response.ok || (apply && !apply.ok)) {
-        const detail = egressErrorText(apply?.error) || egressErrorText(apply?.reason) || '出口设置未完成';
-        const rollback = apply?.rolledBack ? '，已恢复原绑定'
-          : apply?.rollbackError || apply?.rolledBack === false ? `，回滚失败：${egressErrorText(apply.rollbackError) || '请核对当前绑定'}`
-            : apply ? '，请核对当前绑定' : '';
+        const described = apply ? describeApplyResult(apply) : null;
+        const detail = described?.text || '出口设置未完成，请核对当前绑定';
         if (apply && !apply.rolledBack) needsRefresh = true;
-        failed.push({ ...target, error: detail + rollback });
+        failed.push({ ...target, error: detail });
       } else if (response.binding?.mode !== input.mode) {
         needsRefresh = true;
         failed.push({ ...target, error: '返回的绑定与所选策略不符，请重新核对' });

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/sysbin"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/wintext"
 )
@@ -56,7 +57,7 @@ func (executor Executor) Run(ctx context.Context, command string, args []string,
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	commandObj := exec.CommandContext(runCtx, command, args...)
+	commandObj := exec.CommandContext(runCtx, sysbin.ResolveSystemCommand(command), args...)
 	commandObj.Dir = options.Dir
 	commandObj.Env = mergedEnv(options.Env, options.UnsetEnv)
 	commandObj.Cancel = func() error {

@@ -6,8 +6,11 @@ import (
 	"net"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/sysbin"
 )
 
 // 本文件对应 Node 的两个探测实现：
@@ -89,6 +92,9 @@ func DetectTUN(ctx context.Context) (TUNStatus, error) {
 // detectMacOSSystemProxy 是 SystemProxyDetector 的默认实现。
 func detectMacOSSystemProxy(ctx context.Context) (SystemProxyStatus, error) {
 	status := SystemProxyStatus{ProbeStatus: "unsupported", Source: "scutil --proxy"}
+	if runtime.GOOS != "darwin" {
+		return status, nil
+	}
 	output, err := runProbeCommand(ctx, "scutil", "--proxy")
 	if err != nil {
 		return status, err
@@ -279,6 +285,9 @@ func firstGroup(pattern *regexp.Regexp, value string) string {
 // Shadowrocket, Stash, Loon) route 198.18.0.0/15 into utun while leaving
 // raw IP routes on en0/en1; verify route + interface subnet + live owner process.
 func detectMacOSTUN(ctx context.Context) (TUNStatus, error) {
+	if runtime.GOOS != "darwin" {
+		return TUNStatus{State: "unknown"}, nil
+	}
 	var routes []string
 	for _, target := range []string{"1.1.1.1", "129.6.15.28", "2606:4700:4700::1111"} {
 		family := "-inet"
@@ -463,7 +472,7 @@ func runProbeCommand(ctx context.Context, name string, args ...string) (string, 
 	}
 	commandContext, cancel := context.WithTimeout(ctx, detectionCommandTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(commandContext, name, args...).Output()
+	output, err := exec.CommandContext(commandContext, sysbin.ResolveSystemCommand(name), args...).Output()
 	if err != nil {
 		return "", err
 	}

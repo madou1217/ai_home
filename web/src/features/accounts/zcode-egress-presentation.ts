@@ -43,7 +43,19 @@ const EGRESS_ERROR_LABELS: Record<string, string> = {
   egress_region_denied: '当前网络被该账号的上游按地区拒绝，请设置出口',
   account_egress_region_denied: '当前网络被该账号的上游按地区拒绝，请设置出口',
   no_nodes_to_probe: '没有可测试的节点',
-  upstream_not_found: '找不到该上游（账号可能已停用）'
+  upstream_not_found: '找不到该上游（账号可能已停用）',
+  proxy_probe_failed: '代理连通性探测失败',
+  egress_binding_read_failed: '读取出口绑定失败',
+  egress_unsupported_provider: '该 Provider 不支持账号出口设置',
+  egress_context_missing: '出口运行上下文缺失',
+  egress_resolve_failed: '解析账号出口失败',
+  launch_failed: '启动桌面客户端失败',
+  ssh_proxy_unavailable: 'SSH 出口不可用（隧道未建立或端点失效）',
+  ssh_proxy_resolver_missing: 'SSH 出口解析服务未就绪，请重启 aih server',
+  account_desktop_egress_probe_failed: '读取桌面客户端运行状态失败',
+  zcode_desktop_probe_failed: '读取桌面客户端运行状态失败',
+  account_desktop_egress_close_failed: '关闭运行中的桌面客户端失败',
+  zcode_desktop_close_failed: '关闭运行中的桌面客户端失败'
 };
 
 export function describeEgressError(code?: string | null) {
@@ -92,16 +104,84 @@ export function isRetiredEgressBinding(binding?: AccountEgressBinding | null) {
   return Boolean(binding?.retired);
 }
 
+const EGRESS_REASON_LABELS: Record<string, string> = {
+  proxy_probe_timeout: '连接代理超时，出口未在限定时间内响应',
+  proxy_probe_failed: '代理探测失败',
+  TimeoutError: '连接超时，出口未响应',
+  ECONNREFUSED: '连接被拒绝（代理端口未监听或已关闭）',
+  ECONNRESET: '连接被重置（代理链路异常或被上游断开）',
+  EOF: '代理连接提前中断',
+  missing_proxy_url: '未提供代理地址',
+  invalid_target_url: '探测目标地址无效',
+  ssh_proxy_resolver_missing: '服务端缺少 SSH 出口解析能力，请重启 aih server',
+  error: '网络连接异常'
+};
+
+/**
+ * 把 apply.reason（probeStatus、探测错误码或底层英文报错）转成可读中文说明，
+ * 不把 exec scutil 找不到命令、unset 或 Go dial 原始错误直接拼给用户。
+ * 返回空串表示不附加原因（直接保留主错误文案）。
+ */
+export function describeApplyReason(code?: string | null, reason?: string | null): string {
+  const raw = typeof reason === 'string' ? reason.trim() : '';
+  const normalizedCode = typeof code === 'string' ? code.trim() : '';
+  const lower = raw.toLowerCase();
+
+  if (normalizedCode === 'system_proxy_unavailable') {
+    if (!raw || raw === 'unset') {
+      return '系统 HTTP/HTTPS/SOCKS 代理均未开启；请在 macOS「系统设置 → 网络 → 详细信息 → 代理」开启后重试，或改用「AIH 出口池」/「代理地址」';
+    }
+    if (raw === 'unsupported') {
+      return '当前环境不支持读取系统代理，请改用「AIH 出口池」或「代理地址」';
+    }
+    if (lower.includes('executable file not found') || lower.startsWith('exec:')) {
+      return '系统代理探测命令不可用（server 运行环境异常，请更新并重启 aih server）';
+    }
+    return '读取系统代理配置失败，请检查系统网络设置，或改用「AIH 出口池」/「代理地址」';
+  }
+
+  if (!raw) return '';
+  if (normalizedCode === 'tun_state_unknown' && (raw === 'unknown' || raw === 'unset')) {
+    return '未确认到生效的 TUN 路由，请确认外部代理客户端已开启 TUN/增强模式';
+  }
+  if (EGRESS_ERROR_LABELS[raw]) return EGRESS_ERROR_LABELS[raw];
+  if (EGRESS_REASON_LABELS[raw]) return EGRESS_REASON_LABELS[raw];
+  const httpMatch = /^http_(\d{3})$/i.exec(raw);
+  if (httpMatch) return '代理探测返回 HTTP ' + httpMatch[1] + '（节点或上游连通性异常）';
+
+  if (lower.includes('executable file not found') || lower.startsWith('exec:')) {
+    return '系统命令不可用（运行环境 PATH 异常，请更新并重启 aih server）';
+  }
+  if (lower.includes('context deadline exceeded') || lower.includes('timeout') || lower.includes('timed out')) {
+    return '连接超时，出口未在限定时间内响应';
+  }
+  if (lower.includes('connection refused')) return '连接被拒绝（代理端口未监听或已关闭）';
+  if (lower.includes('connection reset')) return '连接被重置（代理链路异常）';
+  if (lower.includes('no such host') || lower.includes('name or service not known')) return '代理地址域名解析失败';
+  if (lower.includes('proxy authentication required')) return '代理要求身份认证（暂不支持带账号密码的代理地址）';
+  if (lower.includes('network is unreachable')) return '网络不可达（本机到代理端点的网络不通）';
+
+  // 服务端直接返回的中文说明保留；未识别的英文堆栈与 snake_case 代码不直接展示。
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  return '';
+}
+
 export function describeApplyResult(apply: AccountEgressApplyResult | null) {
   if (!apply) return null;
   if (!apply.ok || apply.applied === false) {
-    const detail = [apply.error && describeEgressError(apply.error), apply.reason].filter(Boolean).join('：') || '未返回失败原因';
-    if (apply.rolledBack) return { color: 'warning', label: '已回退', text: `应用失败，已恢复原绑定（${detail}）` };
+    const code = typeof apply.error === 'string' ? apply.error.trim() : '';
+    const rawHeadline = code ? describeEgressError(code) : '';
+    const headline = code && rawHeadline === code && /^[a-z][a-z0-9_]*$/.test(code) ? '' : rawHeadline;
+    const reasonText = describeApplyReason(code, apply.reason);
+    const detail = (code === 'system_proxy_unavailable' && reasonText)
+      ? reasonText
+      : [headline, reasonText && reasonText !== headline ? reasonText : ''].filter(Boolean).join('：') || '未返回失败原因';
+    if (apply.rolledBack) return { color: 'warning', label: '已回退', text: '应用失败，已恢复原绑定：' + detail };
     if (apply.rolledBack === false || apply.rollbackError) {
       const reason = apply.rollbackError ? describeEgressError(apply.rollbackError) : '请核对当前绑定';
-      return { color: 'error', label: '回滚失败', text: `应用失败：${detail}；回滚失败：${reason}` };
+      return { color: 'error', label: '回滚失败', text: '应用失败：' + detail + '；回滚失败：' + reason };
     }
-    return { color: 'error', label: '未应用', text: `应用失败：${detail}` };
+    return { color: 'error', label: '未应用', text: '应用失败：' + detail };
   }
   if (apply.status === 'restarted') {
     return { color: 'success', label: '已重启', text: '已按当前设置重启桌面实例。' };

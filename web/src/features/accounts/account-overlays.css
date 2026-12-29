@@ -1307,3 +1307,26 @@
   color: var(--color-muted);
   font-size: 12px;
 }
+
+.account-egress-editor .egress-apply {
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.6;
+}
+
+.account-egress-editor .egress-apply .ant-tag {
+  flex: 0 0 auto;
+  margin-inline-end: 0;
+}
+
+.account-egress-editor .egress-apply-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.account-egress-editor .egress-apply-text.is-error {
+  color: var(--color-danger);
+}

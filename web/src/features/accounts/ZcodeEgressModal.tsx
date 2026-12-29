@@ -150,9 +150,9 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
       <>支持 http(s)://host:port、socks5://host:port 与 host:port 简写；不支持 socks4 与带账号密码的地址。个别客户端只认 HTTP(S)（例如基于 Bun 的 opencode），填 SOCKS5 时保存会明确提示。</>
     ),
     system: usesNativeSettings ? (
-      <>按 HTTPS、HTTP 顺序读取当前系统代理；该客户端的原生代理字段只认 HTTP(S)。未配置可用项时拒绝启动，不会修改系统设置。</>
+      <>读取 macOS「系统设置 → 网络 → 代理」中已开启的 HTTPS / HTTP 系统代理（该客户端原生字段只认 HTTP(S)）。需先在系统设置开启代理开关；未开启时保存会提示原因并恢复原绑定，不会修改系统设置。</>
     ) : (
-      <>按 HTTPS、HTTP、SOCKS5 顺序读取当前系统代理（只认 HTTP(S) 的客户端，例如 opencode，跳过 SOCKS5）；都没有可用的时拒绝启动，不会修改系统设置。</>
+      <>读取 macOS「系统设置 → 网络 → 代理」中已开启的系统代理（HTTPS → HTTP → SOCKS5 顺序，只认 HTTP(S) 的客户端跳过 SOCKS5）。需先在系统设置开启代理开关；未开启时保存会提示原因并恢复原绑定，不会修改系统设置。</>
     ),
     tun: <>仅在检测到外部 TUN 时使用。AIH 不创建或启停 TUN，实际路由由系统决定。</>,
     direct: <>不为该账号注入代理。系统代理、外部 TUN 和客户端自身的网络设置仍可能影响实际路径。</>,
@@ -277,7 +277,12 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
       const saved = response.ok && matches && (!apply || (apply.ok && apply.applied !== false));
       if (!saved) {
         if (apply && (!apply.ok || apply.applied === false)) setApplyResult(apply);
-        message.warning(description && description.color !== 'success' ? description.text : '出口设置未确认，请核对当前绑定');
+        const warnText = description && description.color !== 'success' ? description.text : '出口设置未确认，请核对当前绑定';
+        void message.open({
+          type: description?.color === 'error' ? 'error' : 'warning',
+          content: warnText,
+          duration: 8
+        });
       } else {
         setApplyResult(apply || null);
         if (!input) {
@@ -389,11 +394,11 @@ function AccountEgressEditor({ account, onClose, embedded = false }: AccountEgre
           </Typography.Paragraph>
         ) : null}
         {applyDescription ? (
-          <div className="egress-apply">
+          <div className="egress-apply" role={applyResult?.ok && applyResult.applied !== false ? 'status' : 'alert'}>
             <Tag color={applyDescription.color}>{applyDescription.label}</Tag>
-            <Typography.Text type={applyResult?.ok || applyResult?.rolledBack ? 'secondary' : 'danger'}>
+            <span className={applyResult?.ok && applyResult.applied !== false ? 'egress-apply-text' : 'egress-apply-text is-error'}>
               {applyDescription.text}
-            </Typography.Text>
+            </span>
           </div>
         ) : null}
         <Form form={form} layout="vertical" disabled={loading || submitting || Boolean(bindingError)} initialValues={{ mode: 'url' }}>

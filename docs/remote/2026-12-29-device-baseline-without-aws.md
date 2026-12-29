@@ -19,12 +19,20 @@
 | 设备 | 本轮证据 | 可承担角色及边界 |
 |---|---|---|
 | 当前本机 | 2026-12-29 实际 `uname`、`sw_vers`、`sysctl`、`system_profiler`：Mac mini / Apple M4 / Darwin arm64 / macOS 27.2.1 / Mac16,10 | 本地 Server、权威工作区 Connector、构建和本机验收；**不是 MacBook，也不是用户新增提及的 Intel Mini** |
-| MacBook / 既有 Book 连接 | 12-03 历史报告确认 Apple MacBookPro12,1、Ubuntu 26.04.1、x86_64；12-29 已收取的 bootstrap 原件只证明当时目标为 Linux x86_64、uid/gid 1000，不能单凭别名证明当前物理设备 | 先关联准确已配置连接与当前硬件/系统身份；若确为该 Ubuntu MacBook，Linux/FUSE 原生路线可继续，不需 AWS。若系统已变，重新选择适用原生入口，不能直接运行 Linux 二进制 |
+| MacBook / 既有 Book 连接 | 12-29 单次严格 SSH 实读：Apple Inc. / MacBookPro12,1、Ubuntu 26.04.1、Linux x86_64、uid/gid 1000；独审限定通过，非仅靠别名或旧报告 | 对应已配置的实体 Ubuntu MacBook；适用 Linux/FUSE 原生路线，不需 AWS。只证明该观察时点的硬件/系统，不保证持续在线，不授权部署或业务命令 |
 | Windows | 用户列入当前范围；12-03 历史真机 SSH/WSL 记录不等于当前在线或新版制品验收 | 原生 Windows、NTFS/ACL/Watch/进程模型及 Windows 制品；WSL 另列，不能用 guest 成功代替 Windows。不得为探测而隐含启动已停止 WSL |
 | 另一台 Intel Mac mini | 用户明确同 LAN、可能关机；当前没有实测在线结论 | 明确身份与可用性后可补第三物理节点、Intel macOS 验收；关闭时保留缺口，不声称已有三节点，不拿同机三个进程代替 |
 | 已退役 AWS | 用户明确不存在 | 不作当前验收/恢复/推送代理依赖；旧日志、制品与凭据归档不因退役而自动可删 |
 
 本机记录：`.test-artifacts/device-baseline-20261229/{device-scope-decision.main.json,local-device-identity.main.json}`。历史设备来源：[跨平台 SSH/WSL 报告](2026-12-03-cross-platform-ssh-wsl-closure.md)。本轮尚未据此宣布任何跨机业务通过。
+
+### 本次 MacBook 身份实测
+
+request `720f71c2-22a4-4670-b9b4-9aef1f3b7c90`；精确已配置端点的一次只读 SSH，仅 DMI vendor/product、os-release、boot 及 uname/uid/gid，无扫描、写入、产品启动或重试。原 child 实际 exit0、双 EOF、三 pipe closed，耗时0.520256秒，stderr 0B、未发信号；现场 boot 与之前签收样本一致（不是持续活性保证）。
+
+原件：`.test-artifacts/device-baseline-20261229/{book-identity.stdout,book-identity.stderr,book-identity.result.main.json}`。Arendt 结果独审 `PASS_CONFIGURED_BOOK_IDENTITY_ONLY`，报告 `identity-observation-result-review.arendt.json` SHA256 `354c7ce78a343c9814d553ee1a3fcbb783faf2d131c90fbf39550b399596212f`；明确 `pipeline_authorized=false / execution_authorized=false`。
+
+Curie 对现有六段落点的源码核对确认：Hub/Stage/Native 在该 Book，Gateway/Connector 在本机，Tunnel 仅连接这两端，**没有 AWS 节点依赖**；不据此推断模型 Provider 的外部部署位置。既有 Linux 原生路线可以在此设备范围继续，不需为了设备名 MacBook 改装 OS；旧包仍须经新设备适用性准入及 main 新许可后才能启动。
 
 ## 3. 旧 W3 部署候选冻结
 

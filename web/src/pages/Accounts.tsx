@@ -1067,7 +1067,7 @@ function DeviceAccounts() {
       title: '剩余额度',
       dataIndex: 'remainingPct',
       key: 'remainingPct',
-      width: hasAgyQuotaRows ? 304 : 176,
+      width: hasAgyQuotaRows ? 224 : 176,
       className: 'accounts-remaining-col',
       sorter: (a: Account, b: Account, sortOrder?: 'ascend' | 'descend' | null) => {
         const aKnown = hasKnownUsage(a);
@@ -1522,7 +1522,7 @@ function DeviceAccounts() {
               loading={loading}
               toolbar={false as any}
               tableLayout="fixed"
-              scroll={{ x: hasAgyQuotaRows ? 1368 : 1240 }}
+              scroll={{ x: hasAgyQuotaRows ? 1288 : 1240 }}
             />
           </div>
         )}

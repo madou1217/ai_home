@@ -546,39 +546,23 @@ function AgyQuotaUsage({ record, snapshot: rawSnapshot, hideModels, running, act
     resolveActiveAgyQuotaGroupKeys(groups, activeModels, running)
   );
 
-  const preparedGroups = groups.map((group) => {
-    const rawLimits = hideModels
-      ? group.limits.slice(0, 1)
-      : group.limits.slice(0, 2);
-    const visibleLimits = rawLimits.map((limit) => ({
-      limit,
-      resetInLabel: formatResetIn(limit.resetIn, limit.resetAtMs),
-      resetLabel: formatResetAt(limit.resetAtMs)
-    }));
-    return {
-      group,
-      visibleLimits,
-      groupRunning: activeGroupKeys.has(group.key)
-    };
-  });
-
-  const hasAnyReset = preparedGroups.some(({ visibleLimits }) =>
-    visibleLimits.some((item) => Boolean(item.resetInLabel || item.resetLabel))
-  );
-
   return (
     <div className="usage-snapshot-content usage-snapshot-content--agy">
-      <div className="usage-agy-panel" data-has-reset={hasAnyReset ? 'true' : 'false'}>
-        {preparedGroups.map(({ group, visibleLimits, groupRunning }) => {
+      <div className="usage-agy-groups">
+        {groups.map((group) => {
+          const visibleLimits = hideModels
+            ? group.limits.slice(0, 1)
+            : group.limits.slice(0, 2);
+          const groupRunning = activeGroupKeys.has(group.key);
           const shortTitle = formatAgyGroupShortTitle(group);
           const memberCount = group.members.length;
-          const headerContent = (
-            <div className={`usage-agy-group-head${memberCount > 0 ? ' usage-agy-group-head--interactive' : ''}`}>
-              <span className="usage-agy-group-title">{shortTitle}</span>
+          const headerNode = (
+            <span className={`usage-agy-group-trigger${memberCount > 0 ? ' usage-agy-group-trigger--interactive' : ''}`}>
+              <span className="usage-group-title">{shortTitle}</span>
               {memberCount > 0 ? (
                 <span className="usage-agy-group-count">{memberCount} 模型</span>
               ) : null}
-            </div>
+            </span>
           );
 
           return (
@@ -588,50 +572,49 @@ function AgyQuotaUsage({ record, snapshot: rawSnapshot, hideModels, running, act
               data-usage-group-active={groupRunning ? 'true' : 'false'}
               className="usage-agy-group"
             >
-              {memberCount > 0 ? (
-                <Tooltip
-                  overlayClassName="token-usage-tooltip-overlay"
-                  title={<AgyGroupModelsTooltip members={group.members} />}
-                  placement="topLeft"
-                >
-                  {headerContent}
-                </Tooltip>
-              ) : headerContent}
+              <div className="usage-agy-group-head">
+                {memberCount > 0 ? (
+                  <Tooltip
+                    overlayClassName="token-usage-tooltip-overlay"
+                    title={<AgyGroupModelsTooltip members={group.members} />}
+                    placement="topLeft"
+                  >
+                    {headerNode}
+                  </Tooltip>
+                ) : headerNode}
+              </div>
 
               <div className="usage-agy-limits">
-                {visibleLimits.map(({ limit, resetInLabel, resetLabel }, index) => {
+                {visibleLimits.map((limit, index) => {
                   const windowTag = formatAgyWindowTag(limit.label, limit.durationMinutes);
+                  const resetInLabel = formatResetIn(limit.resetIn, limit.resetAtMs);
+                  const resetLabel = formatResetAt(limit.resetAtMs);
                   const hasReset = Boolean(resetInLabel || resetLabel);
+
                   return (
-                    <div key={`${limit.key}-${index}`} className="usage-agy-limit-row">
-                      <span className="usage-agy-window-tag" title={limit.label}>
-                        {windowTag}
-                      </span>
-                      {limit.remainingPct == null ? (
-                        <span className="usage-agy-unknown">未知</span>
-                      ) : (
-                        <UsageProgressBar
-                          value={limit.remainingPct}
-                          running={groupRunning}
-                          activityRate={activityRate}
-                          effectKey={`${effectKeyPrefix}:group:${group.key}:${limit.label}:${index}`}
-                        />
-                      )}
-                      <span
-                        className="usage-agy-limit-reset"
-                        data-empty={hasReset ? 'false' : 'true'}
-                        title={hasReset ? [resetInLabel, resetLabel].filter(Boolean).join(' · ') : undefined}
-                      >
-                        {hasReset ? (
-                          <>
-                            {resetInLabel ? <span className="usage-agy-reset-in">{resetInLabel}</span> : null}
-                            {resetInLabel && resetLabel ? <span className="usage-agy-reset-sep" aria-hidden="true">·</span> : null}
-                            {resetLabel ? <span className="usage-agy-reset-at">{resetLabel}</span> : null}
-                          </>
+                    <div key={`${limit.key}-${index}`} className="usage-agy-limit">
+                      <div className="usage-agy-limit-main">
+                        <span className="usage-agy-limit-label" title={limit.label}>
+                          {windowTag}
+                        </span>
+                        {limit.remainingPct == null ? (
+                          <span className="usage-agy-unknown">额度未知</span>
                         ) : (
-                          <span className="usage-agy-reset-empty" aria-hidden="true">—</span>
+                          <UsageProgressBar
+                            value={limit.remainingPct}
+                            running={groupRunning}
+                            activityRate={activityRate}
+                            effectKey={`${effectKeyPrefix}:group:${group.key}:${limit.label}:${index}`}
+                          />
                         )}
-                      </span>
+                      </div>
+                      {hasReset ? (
+                        <div className="usage-agy-limit-reset">
+                          {resetInLabel ? <span className="usage-agy-reset-in">{resetInLabel}</span> : null}
+                          {resetInLabel && resetLabel ? <span className="usage-agy-reset-sep" aria-hidden="true">·</span> : null}
+                          {resetLabel ? <span className="usage-agy-reset-at">{resetLabel}</span> : null}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}

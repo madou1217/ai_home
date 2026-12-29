@@ -509,44 +509,6 @@
   font-weight: 700;
 }
 
-/* AGY 紧凑遥测矩阵直接融入卡片 .quotaWell，避免双层嵌套描边 */
-.usageBlock :global(.usage-agy-panel) {
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
-.usageBlock :global(.usage-agy-group) {
-  padding: 0;
-}
-
-.usageBlock :global(.usage-agy-group + .usage-agy-group) {
-  margin-top: 6px;
-  padding-top: 6px;
-}
-
-.usageBlock :global(.usage-agy-limit-row .usage-progress-track) {
-  height: 10px;
-}
-
-.usageBlock :global(.usage-agy-limit-row .usage-progress-track .ant-progress-bg) {
-  height: 4px !important;
-}
-
-.usageBlock :global(.usage-agy-limit-row .usage-progress-value) {
-  min-width: 41px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.usageBlock :global(.usage-agy-panel[data-has-reset='false'] .usage-agy-limit-row) {
-  grid-template-columns: 24px minmax(0, 1fr);
-}
-
-.usageBlock :global(.usage-agy-panel[data-has-reset='false'] .usage-agy-limit-reset[data-empty='true']) {
-  display: none;
-}
-
 .usageBlock :global(.usage-expand-toggle) {
   height: 20px;
   margin-top: 2px;

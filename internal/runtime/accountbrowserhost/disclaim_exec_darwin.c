@@ -17,8 +17,7 @@ extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *attrs, int d
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: aih-disclaim-exec <exe> [args...]
-");
+    fprintf(stderr, "usage: aih-disclaim-exec <exe> [args...]\n");
     return 64;
   }
   posix_spawnattr_t attr;
@@ -30,8 +29,7 @@ int main(int argc, char **argv) {
   int rc = posix_spawn(NULL, argv[1], NULL, &attr, &argv[1], environ);
   posix_spawnattr_destroy(&attr);
   if (rc != 0) {
-    fprintf(stderr, "aih-disclaim-exec: %s: %s
-", argv[1], strerror(rc));
+    fprintf(stderr, "aih-disclaim-exec: %s: %s\n", argv[1], strerror(rc));
     return 127;
   }
   return 127;

@@ -89,12 +89,39 @@ export async function readHostInventory<T = any>(
   let attempt = 0;
   for (;;) {
     deadline.throwIfAborted();
-    const { payload, status } = await fetchControlJson(url.pathname + url.search, {
-      ...init, method: 'GET', redirect: 'error',
-      // An older server may not implement async reads. Only apply the
-      // shorter per-poll timeout once the server acknowledges discovery.
-      signal: attempt ? AbortSignal.any([deadline, AbortSignal.timeout(5000)]) : deadline
-    }, target, false, onResponseError);
+    let lastStatus = 0;
+    let lastPayload: any = null;
+    let result: { payload: any; status: number };
+    try {
+      result = await fetchControlJson(url.pathname + url.search, {
+        ...init, method: 'GET', redirect: 'error',
+        // An older server may not implement async reads. Only apply the
+        // shorter per-poll timeout once the server acknowledges discovery.
+        signal: attempt ? AbortSignal.any([deadline, AbortSignal.timeout(5000)]) : deadline
+      }, target, false, (status, payload) => {
+        lastStatus = status;
+        lastPayload = payload;
+      });
+    } catch (error) {
+      // Idempotent inventory GETs ride out brief server restarts (503
+      // server_restarting) and listener handoff resets within the original
+      // deadline instead of failing the whole read on the first blip.
+      if (deadline.aborted || init.signal?.aborted) throw error;
+      const restarting = lastStatus === 503 || lastPayload?.error === 'server_restarting';
+      const transportReset = error instanceof TypeError && lastStatus === 0;
+      if (!restarting && !transportReset) {
+        if (lastStatus > 0 && onResponseError) {
+          onResponseError(lastStatus, lastPayload, target.isRemote ? target.serverId : '');
+        }
+        throw error;
+      }
+      url.searchParams.delete('refresh');
+      const retryDelay = Math.min(1000, 200 * 2 ** Math.min(attempt, 3));
+      attempt++;
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      continue;
+    }
+    const { payload, status } = result;
     if (status === 200 && payload.pending !== true) return payload as T;
     if (status !== 202 || payload.kind !== 'host_discovery' || payload.pending !== true) {
       throw new Error('主机探测响应状态无效');

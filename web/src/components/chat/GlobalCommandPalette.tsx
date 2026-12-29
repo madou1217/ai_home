@@ -1,10 +1,9 @@
 import { scopedRoute } from '@/services/app-navigation';
-import { memo, useEffect, useState, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react';
 import { applyThemeModeAnimated } from '@/services/theme-transition';
 import { history } from '@umijs/max';
 import { useCollapsePresence } from '@/hooks/use-collapse-presence';
-import { useFlipReorder } from '@/hooks/use-flip-reorder';
-import {
+import { useFlipReorder } from '@/hooks/use-flip-reorder';import {
   SearchOutlined,
   MessageOutlined,
   AppstoreOutlined,
@@ -129,6 +128,48 @@ export const GlobalCommandPalette = memo(function GlobalCommandPalette({
   const { present } = useCollapsePresence(open, PALETTE_EXIT_MS);
   const listFlipRef = useFlipReorder<HTMLDivElement>(filtered);
 
+  // 液态高亮滑块：初始落位无位移（不从上飞入），后续选中/悬停切换按弹簧曲线滑行
+  const [liquidThumb, setLiquidThumb] = useState<{ x: number; y: number; w: number; h: number; visible: boolean; animate: boolean }>({
+    x: 0, y: 0, w: 0, h: 0, visible: false, animate: false,
+  });
+  const thumbPlacedRef = useRef(false);
+
+  useEffect(() => {
+    if (open) thumbPlacedRef.current = false;
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const list = listFlipRef.current;
+    if (!list || !present) return undefined;
+    const updateThumb = () => {
+      const items = list.querySelectorAll<HTMLElement>('[data-flip-key]');
+      const active = items[selectedIndex];
+      if (!open || !active) {
+        setLiquidThumb((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
+      const listRect = list.getBoundingClientRect();
+      const itemRect = active.getBoundingClientRect();
+      const next = {
+        x: itemRect.left - listRect.left + list.scrollLeft,
+        y: itemRect.top - listRect.top + list.scrollTop,
+        w: itemRect.width,
+        h: itemRect.height,
+        visible: true,
+        animate: thumbPlacedRef.current,
+      };
+      thumbPlacedRef.current = true;
+      setLiquidThumb((prev) => (
+        prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h && prev.visible === next.visible && prev.animate === next.animate
+          ? prev
+          : next
+      ));
+    };
+    updateThumb();
+    const raf = window.requestAnimationFrame(updateThumb);
+    return () => window.cancelAnimationFrame(raf);
+  }, [selectedIndex, filtered, listFlipRef, open, present]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!open) return;
@@ -177,6 +218,16 @@ export const GlobalCommandPalette = memo(function GlobalCommandPalette({
         </div>
 
         <div ref={listFlipRef} className={styles.commandPaletteList}>
+          <div
+            aria-hidden="true"
+            className={liquidThumb.animate ? styles.commandPaletteLiquidThumb : `${styles.commandPaletteLiquidThumb} ${styles.commandPaletteLiquidThumbInstant}`}
+            style={{
+              opacity: liquidThumb.visible && liquidThumb.w > 0 ? 1 : 0,
+              width: liquidThumb.w || 0,
+              height: liquidThumb.h || 0,
+              transform: `translate3d(${liquidThumb.x}px, ${liquidThumb.y}px, 0)`,
+            }}
+          />
           {filtered.length === 0 ? (
             <div className={styles.commandPaletteEmpty}>无匹配的全局指令</div>
           ) : (
@@ -186,6 +237,7 @@ export const GlobalCommandPalette = memo(function GlobalCommandPalette({
                 <div
                   key={item.id}
                   data-flip-key={item.id}
+                  aria-selected={isSelected}
                   className={`${styles.commandPaletteItem} ${isSelected ? styles.commandPaletteItemSelected : ''}`}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => item.action()}

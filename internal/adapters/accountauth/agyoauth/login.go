@@ -28,8 +28,15 @@ const (
 	// defaultLoginRedirect 与 Node 生产路径一致：installed-app client 接受任意
 	// localhost loopback；aih 不监听该端口，用户在授权后手填回调地址。
 	defaultLoginRedirect = "http://localhost:51121/oauth-callback"
-	loginScope           = "openid https://www.googleapis.com/auth/userinfo.email " +
-		"https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cloud-platform"
+	// loginScope 对齐 AGY CLI consumerOAuthScopes（cloud-platform/userinfo/cclog/
+	// experimentsandconfigs + aicode + openid）。缺少 aicode 时 AGY 报
+	// "OAuth token lacks .../aicode" 与 fetch_config 403，并展示 Sign-in update needed。
+	loginScope = "openid https://www.googleapis.com/auth/userinfo.email " +
+		"https://www.googleapis.com/auth/userinfo.profile " +
+		"https://www.googleapis.com/auth/cloud-platform " +
+		"https://www.googleapis.com/auth/cclog " +
+		"https://www.googleapis.com/auth/experimentsandconfigs " +
+		"https://www.googleapis.com/auth/aicode"
 	maxLoginBodyBytes = 128 * 1024
 )
 
@@ -147,6 +154,7 @@ func (provider *LoginProvider) Begin(ctx context.Context) (accountauth.OAuthFlow
 	query.Set("access_type", "offline")
 	query.Set("prompt", "consent")
 	query.Set("scope", loginScope)
+	query.Set("include_granted_scopes", "true")
 	query.Set("state", state)
 	parsed.RawQuery = query.Encode()
 	return &loginFlow{

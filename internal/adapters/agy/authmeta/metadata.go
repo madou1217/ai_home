@@ -38,12 +38,15 @@ const (
 	// 与 Node 的 AGY_CLI_AUTH_METHOD 同名同形，写进兼容文件时不需要再转换。
 	AuthMethodConsumer = string(agy.AuthMethodConsumer)
 
-	// GeminiOAuthScope 与 Node 的 AGY_GEMINI_OAUTH_SCOPE 逐字一致。
-	// Antigravity Desktop 2.x 读的是通用 Gemini OAuth 文件，scope 缺失会被判成
-	// 授权不完整，所以这里不是「可选装饰」。
-	GeminiOAuthScope = "https://www.googleapis.com/auth/userinfo.email openid " +
+	// GeminiOAuthScope 与 AGY CLI consumer 登录请求的 scope 全集一致（含 aicode 等），
+	// 使派生的 oauth_creds.json 不落后于实际 token 的授权范围。
+	GeminiOAuthScope = "openid " +
+		"https://www.googleapis.com/auth/userinfo.email " +
+		"https://www.googleapis.com/auth/userinfo.profile " +
 		"https://www.googleapis.com/auth/cloud-platform " +
-		"https://www.googleapis.com/auth/userinfo.profile"
+		"https://www.googleapis.com/auth/cclog " +
+		"https://www.googleapis.com/auth/experimentsandconfigs " +
+		"https://www.googleapis.com/auth/aicode"
 
 	// SourceAppStateDB 保留兼容名称；凭据账本已统一存入 AIH 业务数据库。
 	SourceAppStateDB = businessdb.FileName

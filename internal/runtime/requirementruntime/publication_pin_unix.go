@@ -76,6 +76,13 @@ func linkedPin(ctx context.Context, workspace, common string, requirePresent boo
 		return false
 	}
 	file := filepath.Join(workspace, ".git")
+	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+		// A canonical private leftover directory with no .git entry at all has
+		// no repository linkage that could redirect a read. Ownership, the
+		// original commit/tree and the immutable receipt tag are still verified
+		// against the common repository by inspectPin and git.Publication.
+		return true
+	}
 	dir, ok := strings.CutPrefix(stageGitLine(file), "gitdir: ")
 	return ok && filepath.Dir(dir) == filepath.Join(common, "worktrees") && canonicalPinDir(dir) &&
 		stageGitLine(filepath.Join(dir, "gitdir")) == file && stageGitLine(filepath.Join(dir, "commondir")) == "../.." && pinRoot(ctx, workspace, common, dir)

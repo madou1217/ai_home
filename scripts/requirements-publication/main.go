@@ -65,7 +65,13 @@ func run(home, id, repo, op string) error {
 		return nil
 	}
 	if err = check(); err != nil {
-		return err
+		// Pure read-only inspection never bypasses verification. Explicit admin
+		// retention (--retain + --repository) may repair a card whose unretained
+		// ephemeral worktree no longer resolves; RetainPublication and the
+		// mandatory post-retention check verify the immutable receipt in full.
+		if op == "" {
+			return err
+		}
 	}
 	if op != "" {
 		if err = submitter.RetainPublication(ctx, card, repo, op); err != nil {

@@ -16,6 +16,12 @@ export interface AppDeskInstance {
   proxied: boolean;
   proxyUrl?: string;
   proxyMode?: string;
+  /** CLI 启动路由事实（避免将中转/未知旧进程误标为直连）。 */
+  accountRef?: string;
+  launchMode?: string;
+  egressMode?: string;
+  egressLabel?: string;
+  relayUrl?: string;
   /** 代理出口国家/城市（能解析时才有）：proxyRegion 是可直接展示的中文标签。 */
   proxyCountry?: string;
   proxyCity?: string;

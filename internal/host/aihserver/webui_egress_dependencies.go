@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
@@ -17,6 +18,10 @@ import (
 type webuiEgressDependencies struct {
 	// EgressManager 是进程级出口管理器（出口池、上游地区策略与账号分配）。
 	EgressManager *runtimeegress.Manager
+	// NetTrace 是统一请求线路与速度观测服务。
+	NetTrace *nettrace.Service
+	// NetTraceEnricher 提供出口节点名称、出口 IP 与宿主机网络快照。
+	NetTraceEnricher nettrace.EgressEnricher
 	// Upstream429RetryStore 保存上游 429 重试策略，server-config 保存后热更新。
 	Upstream429RetryStore *runtimeupstreamretry.Store
 	// ProxyPool 是进程级上游代理池，server-config 保存后立即热更新。

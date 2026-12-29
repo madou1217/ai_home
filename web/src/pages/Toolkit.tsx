@@ -15,6 +15,7 @@ import GeoResourcePanel from '@/features/geo-resource/GeoResourcePanel';
 import NativeResourcesPanel from '@/components/toolkit/NativeResourcesPanel';
 import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
 import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
+import NetworkTrafficPanel from '@/features/network-traffic/NetworkTrafficPanel';
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
 import CertManagerPanel from '@/features/cert-manager/CertManagerPanel';
@@ -64,6 +65,8 @@ function renderPanel(panelId: string) {
       return <EgressPoolPanel />;
     case 'egress-upstreams':
       return <EgressUpstreamPanel />;
+    case 'network-traffic':
+      return <NetworkTrafficPanel />;
     case 'geo-resources':
       return <GeoResourcePanel />;
     case 'proxy-diagnostics':

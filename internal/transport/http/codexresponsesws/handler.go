@@ -37,6 +37,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/codex/responseswebsocket"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 	"github.com/madou1217/ai_home/internal/adapters/upstreamfailure/configured"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 )
 
@@ -119,6 +120,8 @@ type Dependencies struct {
 	ResponseContexts codexcontext.Store
 	// AccountEgress 可选：按账号解析网关侧出口代理，与 Canonical 共享 fail-closed 策略。
 	AccountEgress inferencegateway.AccountEgressResolver
+	// NetTrace 可选：记录每轮 WS 帧的字节数、上/下行速度与实际出口线路。
+	NetTrace *nettrace.Service
 }
 
 // Handler 管理 Upgrade、连接注册、双向帧代理和终态观察。
@@ -136,6 +139,7 @@ type Handler struct {
 	ladders            effortalign.LadderReader
 	upstream429Retries *upstreamretry.Controller
 	accountEgress      inferencegateway.AccountEgressResolver
+	netTrace           *nettrace.Service
 	sessions           *sessionRegistry
 	// sessionAccounts 记住每个 Codex 会话上次由哪个账号服务，换号时剥离旧账号的加密推理。
 	sessionAccounts *sessionAccounts
@@ -175,6 +179,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		ladders:            dependencies.Ladders,
 		upstream429Retries: dependencies.Upstream429Retries,
 		accountEgress:      dependencies.AccountEgress,
+		netTrace:           dependencies.NetTrace,
 		sessions:           newSessionRegistry(),
 		sessionAccounts:    newSessionAccounts(),
 		responseAccounts:   newResponseAccounts(dependencies.ResponseContexts),
@@ -331,18 +336,36 @@ func (handler *Handler) ServeHTTP(
 	)
 }
 
-func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+func (handler *Handler) resolveAccountEgressInfo(ctx context.Context, ref accountcore.AccountRef) (inferencegateway.AccountEgressInfo, error) {
 	if handler == nil || handler.accountEgress == nil {
-		return "", nil
+		return inferencegateway.AccountEgressInfo{Mode: "unbound"}, nil
+	}
+	if detail, ok := handler.accountEgress.(inferencegateway.AccountEgressDetailResolver); ok {
+		info, err := detail.ResolveAccountEgressInfo(ctx, inference.ProviderCodex, ref.String())
+		if err != nil || (info.Bound && !info.Direct && strings.TrimSpace(info.ProxyURL) == "") {
+			if ctx.Err() != nil {
+				return inferencegateway.AccountEgressInfo{}, ctx.Err()
+			}
+			return inferencegateway.AccountEgressInfo{}, inferencegateway.ErrAccountEgressUnavailable
+		}
+		return info, nil
 	}
 	proxyURL, required, err := handler.accountEgress.ResolveAccountProxy(ctx, inference.ProviderCodex, ref.String())
 	if err != nil || (required && strings.TrimSpace(proxyURL) == "") {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return inferencegateway.AccountEgressInfo{}, ctx.Err()
 		}
-		return "", inferencegateway.ErrAccountEgressUnavailable
+		return inferencegateway.AccountEgressInfo{}, inferencegateway.ErrAccountEgressUnavailable
 	}
-	return proxyURL, nil
+	return inferencegateway.AccountEgressInfo{Bound: required, ProxyURL: strings.TrimSpace(proxyURL)}, nil
+}
+
+func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+	info, err := handler.resolveAccountEgressInfo(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	return info.ProxyURL, nil
 }
 
 // dialAndWriteTurnFrame establishes an upstream WS connection and writes the
@@ -405,7 +428,28 @@ func (handler *Handler) dialAndWriteTurnFrame(
 			route.AccountRef().String(),
 			!sameAccount,
 		)
+		writeStart := handler.clock()
 		if err := writeMessage(session.Context(), upstream, websocket.MessageText, prepared); err != nil {
+			if handler.netTrace != nil {
+				handler.netTrace.ObserveWS(
+					session.Context(),
+					nettrace.Meta{
+						Category:   nettrace.CategoryRelay,
+						Provider:   "codex",
+						AccountRef: route.AccountRef().String(),
+						SessionID:  sessionID,
+						Model:      route.ModelID().String(),
+						Endpoint:   Path,
+						Transport:  "websocket",
+					},
+					"chatgpt.com",
+					writeStart,
+					0,
+					int64(len(prepared)),
+					0,
+					err,
+				)
+			}
 			if writeAttempt == 0 && session.Context().Err() == nil {
 				_ = upstream.CloseNow()
 				turn.release()
@@ -421,6 +465,26 @@ func (handler *Handler) dialAndWriteTurnFrame(
 				"Codex WebSocket 上游写入失败",
 			)
 			return nil, false
+		}
+		if handler.netTrace != nil {
+			handler.netTrace.ObserveWS(
+				session.Context(),
+				nettrace.Meta{
+					Category:   nettrace.CategoryRelay,
+					Provider:   "codex",
+					AccountRef: route.AccountRef().String(),
+					SessionID:  sessionID,
+					Model:      route.ModelID().String(),
+					Endpoint:   Path,
+					Transport:  "websocket",
+				},
+				"chatgpt.com",
+				writeStart,
+				handler.clock().Sub(writeStart).Milliseconds(),
+				int64(len(prepared)),
+				0,
+				nil,
+			)
 		}
 		observer := newTurnObserver(
 			session.Context(),

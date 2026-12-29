@@ -20,6 +20,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
@@ -76,6 +77,8 @@ type webuiDependenciesInputs struct {
 
 	// 出口与上游 429
 	egressManager         *runtimeegress.Manager
+	netTrace              *nettrace.Service
+	netTraceEnricher      nettrace.EgressEnricher
 	upstream429Store      *runtimeupstreamretry.Store
 	sshProxies            *sshproxy.Supervisor
 	reverseTunnels        *sshtunnel.Supervisor
@@ -137,6 +140,8 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 		MetadataResolver:    inputs.metadataResolver,
 		webuiEgressDependencies: webuiEgressDependencies{
 			EgressManager:         inputs.egressManager,
+			NetTrace:              inputs.netTrace,
+			NetTraceEnricher:      inputs.netTraceEnricher,
 			Upstream429RetryStore: inputs.upstream429Store,
 			ProxyPool:             inputs.host.ProxyPool,
 			ProxyRuntime:          inputs.proxyRuntime,

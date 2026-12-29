@@ -60,13 +60,31 @@ var (
 	scutilSOCKSPortPattern    = regexp.MustCompile("(?i)SOCKSPort\\s*:\\s*([0-9]+)")
 	serviceOrderPattern       = regexp.MustCompile("^\\([0-9]+\\)\\s+(.+?)\\s*$")
 	serviceDisabledPattern    = regexp.MustCompile("^\\s*\\(\\*\\)")
+	serviceDevicePattern      = regexp.MustCompile("(?i)Device:\\s*([^\\s,\\)]+)")
 	serviceEnabledPattern     = regexp.MustCompile("(?i)Enabled:\\s*Yes")
 	serviceServerPattern      = regexp.MustCompile("(?i)Server:\\s*([^\\s]+)")
 	servicePortPattern        = regexp.MustCompile("(?i)Port:\\s*([0-9]+)")
 	tunInterfacePattern       = regexp.MustCompile("(?m)^utun[0-9]+(:|$)")
 	tunRoutePattern           = regexp.MustCompile("(?i)utun[0-9]+")
 	tunClashVergePattern      = regexp.MustCompile("clash[- ]?verge|verge[- ]mihomo")
+	tunMonoCloudPattern       = regexp.MustCompile("monoproxy|monocloud")
+	tunSurgePattern           = regexp.MustCompile("(?i)\\bsurge\\b|com\\.nssurge\\.surge")
+	tunShadowrocketPattern    = regexp.MustCompile("shadowrocket")
+	tunStashPattern           = regexp.MustCompile("(?i)\\bstash\\b|ws\\.stash")
+	tunLoonPattern            = regexp.MustCompile("(?i)\\bloon\\b|com\\.loon")
+	tunFlClashPattern         = regexp.MustCompile("flclash")
+	tunHiddifyPattern         = regexp.MustCompile("hiddify")
 )
+
+// DetectSystemProxy probes the host system proxy settings (macOS implementation).
+func DetectSystemProxy(ctx context.Context) (SystemProxyStatus, error) {
+	return detectMacOSSystemProxy(ctx)
+}
+
+// DetectTUN probes external TUN / fake-IP VPN state (macOS implementation).
+func DetectTUN(ctx context.Context) (TUNStatus, error) {
+	return detectMacOSTUN(ctx)
+}
 
 // detectMacOSSystemProxy 是 SystemProxyDetector 的默认实现。
 func detectMacOSSystemProxy(ctx context.Context) (SystemProxyStatus, error) {
@@ -127,6 +145,7 @@ func applyScutilProxyOutput(output string, status *SystemProxyStatus) {
 // proxyService 是 networksetup 里的一个网络服务。
 type proxyService struct {
 	Name       string
+	Device     string
 	HTTPProxy  string
 	HTTPSProxy string
 	SOCKSProxy string
@@ -145,6 +164,9 @@ func detectServiceProxy(ctx context.Context) (proxyService, bool) {
 	}
 	combined := proxyService{}
 	for _, service := range services {
+		if service.Device != "" && !isActiveNetworkDevice(service.Device) {
+			continue
+		}
 		probes := map[string]string{}
 		for _, command := range []string{"-getwebproxy", "-getsecurewebproxy", "-getsocksfirewallproxy"} {
 			probes[command], _ = runProbeCommand(ctx, "networksetup", command, service.Name)
@@ -179,9 +201,43 @@ func parseServiceOrder(output string) []proxyService {
 		}
 		if serviceDisabledPattern.MatchString(line) && len(services) > 0 {
 			services = services[:len(services)-1]
+			continue
+		}
+		if len(services) > 0 && services[len(services)-1].Device == "" {
+			if match := serviceDevicePattern.FindStringSubmatch(line); len(match) >= 2 {
+				services[len(services)-1].Device = strings.TrimSpace(match[1])
+			}
 		}
 	}
 	return services
+}
+
+func isActiveNetworkDevice(dev string) bool {
+	dev = strings.TrimSpace(dev)
+	if dev == "" {
+		return true
+	}
+	iface, err := net.InterfaceByName(dev)
+	if err != nil || iface.Flags&net.FlagUp == 0 {
+		return false
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch typed := addr.(type) {
+		case *net.IPNet:
+			ip = typed.IP
+		case *net.IPAddr:
+			ip = typed.IP
+		}
+		if ip != nil && ip.IsGlobalUnicast() {
+			return true
+		}
+	}
+	return false
 }
 
 // enabledProxyAddress 解析 networksetup -get*xproxy 的输出；未启用或缺字段返回 ”。
@@ -219,6 +275,9 @@ func firstGroup(pattern *regexp.Regexp, value string) string {
 // A running proxy core and idle utun interfaces do not prove traffic uses
 // a tunnel. Require the effective IPv4 routes in both /1s to agree. A usable
 // IPv6 default that exits elsewhere also prevents claiming tunnel coverage.
+// On macOS, NetworkExtension / fake-IP VPNs (MonoCloud, Surge, Clash fake-IP,
+// Shadowrocket, Stash, Loon) route 198.18.0.0/15 into utun while leaving
+// raw IP routes on en0/en1; verify route + interface subnet + live owner process.
 func detectMacOSTUN(ctx context.Context) (TUNStatus, error) {
 	var routes []string
 	for _, target := range []string{"1.1.1.1", "129.6.15.28", "2606:4700:4700::1111"} {
@@ -234,14 +293,7 @@ func detectMacOSTUN(ctx context.Context) (TUNStatus, error) {
 			}
 			return TUNStatus{State: "unknown"}, err
 		}
-		iface := ""
-		for _, line := range strings.Split(out, "\n") {
-			key, value, _ := strings.Cut(line, ":")
-			if strings.TrimSpace(key) == "interface" {
-				iface = strings.TrimSpace(value)
-				break
-			}
-		}
+		iface := parseRouteInterface(out)
 		if iface == "" {
 			return TUNStatus{State: "unknown"}, nil
 		}
@@ -257,9 +309,120 @@ func detectMacOSTUN(ctx context.Context) (TUNStatus, error) {
 		return TUNStatus{State: "unknown"}, err
 	}
 	if tunInterfacePattern.MatchString(iface.Name) {
-		return TUNStatus{State: "active"}, nil
+		return TUNStatus{State: "active", Owner: detectMacOSTUNOwner(ctx)}, nil
+	}
+	if fakeStatus, ok := detectMacOSFakeIPTUN(ctx); ok {
+		return fakeStatus, nil
 	}
 	return TUNStatus{State: "inactive"}, nil
+}
+
+func parseRouteInterface(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		key, value, _ := strings.Cut(line, ":")
+		if strings.TrimSpace(key) == "interface" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+// detectMacOSFakeIPTUN detects RFC 2544 fake-IP (198.18.0.0/15) NetworkExtension
+// / tunnel clients whose DNS resolves domains into 198.18.x.x routed via utunN.
+func detectMacOSFakeIPTUN(ctx context.Context) (TUNStatus, bool) {
+	out, err := runProbeCommand(ctx, "/sbin/route", "-n", "get", "-inet", "198.18.0.1")
+	if err != nil {
+		return TUNStatus{}, false
+	}
+	ifaceName := parseRouteInterface(out)
+	if !tunInterfacePattern.MatchString(ifaceName) {
+		return TUNStatus{}, false
+	}
+	iface, err := net.InterfaceByName(ifaceName)
+	if err != nil || iface.Flags&net.FlagUp == 0 {
+		return TUNStatus{}, false
+	}
+	if !ifaceHasFakeIPv4(iface) {
+		return TUNStatus{}, false
+	}
+	owner := detectMacOSTUNOwner(ctx)
+	if owner == "" {
+		return TUNStatus{}, false
+	}
+	return TUNStatus{State: "active", Owner: owner}, true
+}
+
+var fakeIPNet = func() *net.IPNet {
+	_, ipNet, _ := net.ParseCIDR("198.18.0.0/15")
+	return ipNet
+}()
+
+func ifaceHasFakeIPv4(iface *net.Interface) bool {
+	if iface == nil || fakeIPNet == nil {
+		return false
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch typed := addr.(type) {
+		case *net.IPNet:
+			ip = typed.IP
+		case *net.IPAddr:
+			ip = typed.IP
+		}
+		if ip4 := ip.To4(); ip4 != nil && fakeIPNet.Contains(ip4) {
+			return true
+		}
+	}
+	return false
+}
+
+// detectMacOSTUNOwner identifies the running non-AIH VPN/TUN process on macOS.
+func detectMacOSTUNOwner(ctx context.Context) string {
+	out, err := runProbeCommand(ctx, "ps", "-axo", "command=")
+	if err != nil || out == "" {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		lower := strings.ToLower(strings.TrimSpace(line))
+		if lower == "" || strings.Contains(lower, "egress-pool") {
+			continue
+		}
+		if owner := classifyExternalTUNCommand(lower); owner != "" {
+			return owner
+		}
+	}
+	return ""
+}
+
+func classifyExternalTUNCommand(lower string) string {
+	switch {
+	case tunMonoCloudPattern.MatchString(lower):
+		return "monocloud"
+	case tunSurgePattern.MatchString(lower):
+		return "surge"
+	case tunClashVergePattern.MatchString(lower):
+		return "clash-verge"
+	case tunFlClashPattern.MatchString(lower):
+		return "flclash"
+	case tunHiddifyPattern.MatchString(lower):
+		return "hiddify"
+	case tunShadowrocketPattern.MatchString(lower):
+		return "shadowrocket"
+	case tunStashPattern.MatchString(lower):
+		return "stash"
+	case tunLoonPattern.MatchString(lower):
+		return "loon"
+	case strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash-meta"):
+		return "mihomo"
+	case strings.Contains(lower, "sing-box") || strings.Contains(lower, "singbox"):
+		return "sing-box"
+	default:
+		return ""
+	}
 }
 
 // Decode legacy diagnostic snapshots; live detection above uses route selection,
@@ -280,20 +443,14 @@ func parseTUNOutputs(interfaceOutput string, routeOutput string, processOutput s
 
 // parseTUNProcesses 对应 Node parseTunProcesses()：先认已知内核，再给 external。
 func parseTUNProcesses(output string) (bool, string) {
-	lower := strings.ToLower(output)
-	if strings.TrimSpace(lower) == "" {
+	lower := strings.ToLower(strings.TrimSpace(output))
+	if lower == "" {
 		return false, ""
 	}
-	switch {
-	case tunClashVergePattern.MatchString(lower):
-		return true, "clash-verge"
-	case strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash-meta"):
-		return true, "mihomo"
-	case strings.Contains(lower, "sing-box") || strings.Contains(lower, "singbox"):
-		return true, "sing-box"
-	default:
-		return true, "external"
+	if owner := classifyExternalTUNCommand(lower); owner != "" {
+		return true, owner
 	}
+	return true, "external"
 }
 
 // runProbeCommand 执行一条探测命令，返回 trim 后的 stdout。

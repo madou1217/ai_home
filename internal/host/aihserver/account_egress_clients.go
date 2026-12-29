@@ -11,6 +11,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/accountegress"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 )
 
 // accountEgressClients 把账号出口绑定解析成可复用的 HTTP 客户端。
@@ -19,8 +20,9 @@ import (
 // Image Studio、额度/刷新）共用这一份解析与连接池，避免各自重写 mode 判断
 // 与 direct 语义。
 type accountEgressClients struct {
-	manager func() *runtimeegress.Manager
-	timeout time.Duration
+	manager  func() *runtimeegress.Manager
+	timeout  time.Duration
+	netTrace *nettrace.Service
 
 	mu      sync.Mutex
 	clients map[string]*http.Client
@@ -32,6 +34,51 @@ func newAccountEgressClients(manager func() *runtimeegress.Manager, timeout time
 		timeout: timeout,
 		clients: make(map[string]*http.Client),
 	}
+}
+
+func (resolver *accountEgressClients) setNetTrace(svc *nettrace.Service) {
+	if resolver == nil {
+		return
+	}
+	resolver.mu.Lock()
+	resolver.netTrace = svc
+	resolver.mu.Unlock()
+}
+
+func (resolver *accountEgressClients) wrapBase(base http.RoundTripper, category string) http.RoundTripper {
+	if resolver == nil || resolver.netTrace == nil {
+		return base
+	}
+	return resolver.netTrace.WrapRoundTripper(base, nettrace.Meta{Category: category})
+}
+
+func (resolver *accountEgressClients) wrapHTTPClient(client UsageHTTPClient, category string) UsageHTTPClient {
+	if resolver == nil || resolver.netTrace == nil || client == nil {
+		return client
+	}
+	return nettraceUsageClient{base: client, service: resolver.netTrace, category: category}
+}
+
+type nettraceUsageClient struct {
+	base     UsageHTTPClient
+	service  *nettrace.Service
+	category string
+}
+
+func (c nettraceUsageClient) Do(req *http.Request) (*http.Response, error) {
+	if req != nil && c.service != nil {
+		req = req.WithContext(nettrace.WithMeta(req.Context(), nettrace.Meta{Category: c.category}))
+	}
+	if hc, ok := c.base.(*http.Client); ok && hc != nil && c.service != nil {
+		rt := hc.Transport
+		if rt == nil {
+			rt = http.DefaultTransport
+		}
+		cloned := *hc
+		cloned.Transport = c.service.WrapRoundTripper(rt, nettrace.Meta{Category: c.category})
+		return cloned.Do(req)
+	}
+	return c.base.Do(req)
 }
 
 // managerAccountEgress 把 accountEgressClients 暴露成应用层端口。
@@ -129,6 +176,9 @@ func (resolver *accountEgressClients) cachedClient(key, proxyURL string) *http.C
 		}
 	}
 	client := newOAuthEgressClient(proxyURL, resolver.timeout)
+	if resolver.netTrace != nil {
+		client.Transport = resolver.netTrace.WrapRoundTripper(client.Transport, nettrace.Meta{Category: nettrace.CategoryInternalOther})
+	}
 	resolver.clients[key] = client
 	return client
 }
@@ -143,8 +193,8 @@ type egressContextTransport struct {
 func (transport *egressContextTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if decision, ok := accountegress.DecisionFromContext(request.Context()); ok && decision.Bound {
 		if client := transport.clients.clientForDecision(decision); client != nil {
-			if pooled, ok := client.Transport.(*http.Transport); ok {
-				return pooled.RoundTrip(request)
+			if client.Transport != nil {
+				return client.Transport.RoundTrip(request)
 			}
 		}
 	}

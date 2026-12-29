@@ -9,8 +9,28 @@ import (
 )
 
 type accountProxyContextKey struct{}
+type accountEgressInfoContextKey struct{}
 type accountProxyMetaContextKey struct{}
 type callerManagedEgressFailoverKey struct{}
+
+// AccountEgressInfo 描述账号出口的完整解析结果，避免调用方把「显式直连」与
+// 「未绑定（可沿用环境代理）」混为一谈。
+type AccountEgressInfo struct {
+	Bound    bool
+	Direct   bool
+	Mode     string // pool / url / system / tun / direct / ssh / unbound
+	ProxyURL string
+}
+
+// AccountEgressDetailResolver 是 AccountEgressResolver 的可选扩展端口：
+// 返回完整出口模式（含显式 direct），便于传输层禁止环境代理泄漏与观测记录。
+type AccountEgressDetailResolver interface {
+	ResolveAccountEgressInfo(
+		ctx context.Context,
+		provider inference.ProviderID,
+		accountRef string,
+	) (AccountEgressInfo, error)
+}
 
 // AccountProxyMetadata 记录当前上游尝试的账号元信息，便于传输层在未进入业务处理前触发出口轮换。
 type AccountProxyMetadata struct {
@@ -60,6 +80,23 @@ func AccountProxyURL(ctx context.Context) string {
 	}
 	value, _ := ctx.Value(accountProxyContextKey{}).(string)
 	return strings.TrimSpace(value)
+}
+
+// WithAccountEgressInfo 把完整账号出口决策写入 Context。
+func WithAccountEgressInfo(ctx context.Context, info AccountEgressInfo) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, accountEgressInfoContextKey{}, info)
+}
+
+// AccountEgressInfoFromContext 读取完整账号出口决策。
+func AccountEgressInfoFromContext(ctx context.Context) (AccountEgressInfo, bool) {
+	if ctx == nil {
+		return AccountEgressInfo{}, false
+	}
+	info, ok := ctx.Value(accountEgressInfoContextKey{}).(AccountEgressInfo)
+	return info, ok
 }
 
 // WithAccountProxyMeta 把本次上游调用的 Provider / 账号 / 模型写入 Context。

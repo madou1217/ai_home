@@ -775,6 +775,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .app-desk-port-chip {
@@ -1259,13 +1261,16 @@
 }
 
 .app-desk-selector-chip {
+  max-width: 100%;
   padding: 1px 6px;
+  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--hos-radius-xs);
   background: var(--color-surface);
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

@@ -18,6 +18,7 @@ import {
   SyncOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
+import { history } from '@umijs/max';
 import Button from '@/components/ui/AppButton';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import InlineNote from '@/components/ui/InlineNote';
@@ -894,7 +895,40 @@ function AppDeskWorkspace() {
         </div>
 
         <div className="app-desk-cell app-desk-cell-proxy" data-label="代理">
-          {instance.proxied ? (
+          {instance.kind === 'cli' && (instance.egressLabel || instance.launchMode || instance.egressMode === 'legacy_unknown') ? (
+            <div className="app-desk-proxy-badges">
+              {instance.egressMode === 'legacy_unknown' ? (
+                <Tooltip title="该会话在升级前启动，未上报出口路由；请前往「流量观测」查看实际实时连接">
+                  <span className="app-desk-mode-chip" data-tone="neutral">未上报（旧进程）</span>
+                </Tooltip>
+              ) : (
+                <>
+                  <span className="app-desk-mode-chip" data-tone={instance.launchMode === 'relay' ? 'reliable' : 'neutral'}>
+                    {instance.launchMode === 'relay' ? 'Relay 中转' : '原生'}
+                  </span>
+                  {instance.egressLabel ? (
+                    <span className="app-desk-selector-chip" title={instance.egressLabel}>{instance.egressLabel}</span>
+                  ) : null}
+                  {instance.proxyUrl ? (
+                    <span className="app-desk-port-chip">:{extractProxyPort(instance.proxyUrl) || '—'}</span>
+                  ) : null}
+                </>
+              )}
+              <Tooltip title="在流量观测中查看该会话线路与速度">
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label="查看流量观测"
+                  icon={<ThunderboltOutlined />}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const qs = instance.accountRef ? `&accountRef=${encodeURIComponent(instance.accountRef)}` : '';
+                    history.push(`/toolkit?panel=network-traffic${qs}`);
+                  }}
+                />
+              </Tooltip>
+            </div>
+          ) : instance.proxied ? (
             <div className="app-desk-proxy-badges">
               <Tooltip title={sanitizeProxyUrl(instance.proxyUrl) || `127.0.0.1:${port}`}>
                 <span className="app-desk-port-chip">:{port}</span>

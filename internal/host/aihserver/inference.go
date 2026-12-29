@@ -27,6 +27,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/upstreamfailure/configured"
 	"github.com/madou1217/ai_home/internal/host/inferencehttp"
 	"github.com/madou1217/ai_home/internal/host/inferenceruntime"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 )
 
@@ -141,6 +142,8 @@ type inferenceCompositionDependencies struct {
 	accountEgress inferencegateway.AccountEgressResolver
 	// accountHints 解析会话模型改写里的一次性账号（可选）。
 	accountHints inferencegateway.AccountHintResolver
+	// netTrace 记录每条推理出站请求的真实出口与速度（可选）。
+	netTrace *nettrace.Service
 }
 
 // newInferenceComposition 装配模型快照、共享刷新调度器、Canonical Runtime 和 HTTP。
@@ -170,7 +173,7 @@ func newInferenceComposition(
 		}
 	}
 	if dependencies.accountEgress != nil {
-		client = newEgressAwareInferenceClient(client, dependencies.httpClient == nil, dependencies.accountEgress)
+		client = newEgressAwareInferenceClientWithTrace(client, dependencies.httpClient == nil, dependencies.accountEgress, dependencies.netTrace)
 	}
 	// 没有编译期兜底版本：未注入解析器时 Current 为空，适配器不下发身份头。
 	var codexVersions clientversion.Source = clientversion.Static("")
@@ -215,7 +218,7 @@ func newInferenceComposition(
 			CheckRedirect: rejectOAuthRedirect,
 		}
 		if dependencies.accountEgress != nil {
-			agyClient = newEgressAwareInferenceClientWithHeaderTimeout(agyClient, true, dependencies.accountEgress, agyFirstByteTimeout)
+			agyClient = newEgressAwareInferenceClientWithHeaderTimeout(agyClient, true, dependencies.accountEgress, agyFirstByteTimeout, dependencies.netTrace)
 		}
 	}
 	agyAdapter, err := agycodeassist.NewAdapterWithWireModels(agyClient, dependencies.clock, dependencies.agyModelWires)

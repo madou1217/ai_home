@@ -366,7 +366,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			if requestPinned && selection.AccountRef != pinnedRef {
 				trail.pinFallback(pinnedRef, selection.AccountRef)
 			}
-			proxyURL, egressErr := handler.resolveAccountProxy(ctx, selection.AccountRef)
+			egressInfo, egressErr := handler.resolveAccountEgressInfo(ctx, selection.AccountRef)
 			if errors.Is(egressErr, inferencegateway.ErrAccountEgressUnavailable) {
 				egressUnavailable = true
 				egressAccountRef = selection.AccountRef
@@ -376,10 +376,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			if egressErr != nil {
 				return
 			}
-			attemptCtx := ctx
-			if proxyURL != "" {
-				attemptCtx = inferencegateway.WithAccountProxyURL(ctx, proxyURL)
+			attemptCtx := inferencegateway.WithAccountEgressInfo(ctx, egressInfo)
+			if egressInfo.ProxyURL != "" {
+				attemptCtx = inferencegateway.WithAccountProxyURL(attemptCtx, egressInfo.ProxyURL)
 			}
+			attemptCtx = inferencegateway.WithAccountProxyMeta(attemptCtx, inference.ProviderCodex, selection.AccountRef.String(), metadata.Model)
 			if !contacted {
 				evidence := codexwire.NewToolEvidence(ctx, handler.ToolObserver)
 				evidence.ObserveRequest(payload)
@@ -628,18 +629,36 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	handler.fail(response, trail, "upstream_temporarily_unavailable")
 }
 
-func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+func (handler *Handler) resolveAccountEgressInfo(ctx context.Context, ref accountcore.AccountRef) (inferencegateway.AccountEgressInfo, error) {
 	if handler == nil || handler.AccountEgress == nil {
-		return "", nil
+		return inferencegateway.AccountEgressInfo{Mode: "unbound"}, nil
+	}
+	if detail, ok := handler.AccountEgress.(inferencegateway.AccountEgressDetailResolver); ok {
+		info, err := detail.ResolveAccountEgressInfo(ctx, inference.ProviderCodex, ref.String())
+		if err != nil || (info.Bound && !info.Direct && strings.TrimSpace(info.ProxyURL) == "") {
+			if ctx.Err() != nil {
+				return inferencegateway.AccountEgressInfo{}, ctx.Err()
+			}
+			return inferencegateway.AccountEgressInfo{}, inferencegateway.ErrAccountEgressUnavailable
+		}
+		return info, nil
 	}
 	proxyURL, required, err := handler.AccountEgress.ResolveAccountProxy(ctx, inference.ProviderCodex, ref.String())
 	if err != nil || (required && strings.TrimSpace(proxyURL) == "") {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return inferencegateway.AccountEgressInfo{}, ctx.Err()
 		}
-		return "", inferencegateway.ErrAccountEgressUnavailable
+		return inferencegateway.AccountEgressInfo{}, inferencegateway.ErrAccountEgressUnavailable
 	}
-	return proxyURL, nil
+	return inferencegateway.AccountEgressInfo{Bound: required, ProxyURL: strings.TrimSpace(proxyURL)}, nil
+}
+
+func (handler *Handler) resolveAccountProxy(ctx context.Context, ref accountcore.AccountRef) (string, error) {
+	info, err := handler.resolveAccountEgressInfo(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	return info.ProxyURL, nil
 }
 
 // nativeRoundTrip 联系上游；只有「一个响应字节都没拿到」的传输失败才在同一账号

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	agyegress "github.com/madou1217/ai_home/internal/adapters/agy/egress"
 )
 
 // EgressProcess 是诊断视图里的一个相关进程。
@@ -56,8 +58,10 @@ type EgressDiagnostics struct {
 	Pool       EgressPoolDiagnostics `json:"pool"`
 	Processes  []EgressProcess       `json:"processes"`
 	PortOwners []EgressPortOwner     `json:"portOwners"`
-	Conflicts  []string              `json:"conflicts"`
-	Notes      []string              `json:"notes"`
+	Conflicts  []string                    `json:"conflicts"`
+	Notes      []string                    `json:"notes"`
+	ExternalTUN *agyegress.TUNStatus       `json:"externalTun,omitempty"`
+	SystemProxy *agyegress.SystemProxyStatus `json:"systemProxy,omitempty"`
 }
 
 // Diagnostics 生成出口池与外部代理内核的冲突诊断（只读）。
@@ -98,6 +102,26 @@ func (m *Manager) Diagnostics(ctx context.Context) EgressDiagnostics {
 	}
 
 	out.Processes = relevantProxyProcesses(ctx)
+	if runtime.GOOS == "darwin" || m.tunDetector != nil {
+		tunDet := m.tunDetector
+		if tunDet == nil {
+			tunDet = agyegress.DetectTUN
+		}
+		if status, err := tunDet(ctx); err == nil {
+			copied := status
+			out.ExternalTUN = &copied
+		}
+	}
+	if runtime.GOOS == "darwin" || m.systemProxyDetector != nil {
+		sysDet := m.systemProxyDetector
+		if sysDet == nil {
+			sysDet = agyegress.DetectSystemProxy
+		}
+		if status, err := sysDet(ctx); err == nil {
+			copied := status
+			out.SystemProxy = &copied
+		}
+	}
 	external := make([]string, 0)
 	for _, process := range out.Processes {
 		if process.Kind == "aih-core" {
@@ -124,6 +148,13 @@ func (m *Manager) Diagnostics(ctx context.Context) EgressDiagnostics {
 	}
 	if out.Pool.CoreSource == "client" {
 		out.Notes = append(out.Notes, "当前出口池使用桌面代理客户端自带内核；建议改用 ~/.ai_home/tools/mihomo 或 SSH 出口，避免与客户端实例互相干扰")
+	}
+	if out.ExternalTUN != nil && out.ExternalTUN.State == "active" {
+		owner := out.ExternalTUN.Owner
+		if owner == "" {
+			owner = "external"
+		}
+		out.Notes = append(out.Notes, fmt.Sprintf("检测到宿主机外部 TUN 接管（%s）；直连或未绑定代理的域名流量仍可能经过该隧道", owner))
 	}
 	if len(ports) > 0 && len(out.PortOwners) == 0 {
 		out.Notes = append(out.Notes, "出口池端口当前没有监听者（空闲或缺少 lsof）")
@@ -287,8 +318,22 @@ func classifyProxyProcess(command string) string {
 	switch {
 	case strings.Contains(lower, "egress-pool") && (strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash") || strings.Contains(lower, "sing-box") || strings.Contains(lower, "singbox")):
 		return "aih-core"
+	case strings.Contains(lower, "monoproxy") || strings.Contains(lower, "monocloud"):
+		return "monocloud"
+	case strings.Contains(lower, "surge"):
+		return "surge"
 	case strings.Contains(lower, "clash verge") || strings.Contains(lower, "clash-verge") || strings.Contains(lower, "verge-mihomo"):
 		return "clash-verge"
+	case strings.Contains(lower, "flclash"):
+		return "flclash"
+	case strings.Contains(lower, "hiddify"):
+		return "hiddify"
+	case strings.Contains(lower, "shadowrocket"):
+		return "shadowrocket"
+	case strings.Contains(lower, "ws.stash") || strings.Contains(lower, "/stash"):
+		return "stash"
+	case strings.Contains(lower, "com.loon") || strings.Contains(lower, "/loon"):
+		return "loon"
 	case strings.Contains(lower, "mihomo") || strings.Contains(lower, "clash-meta"):
 		return "mihomo"
 	case strings.Contains(lower, "sing-box") || strings.Contains(lower, "singbox"):
@@ -298,6 +343,18 @@ func classifyProxyProcess(command string) string {
 	}
 }
 
+func resolveLsofBinary() string {
+	if p, err := exec.LookPath("lsof"); err == nil && p != "" {
+		return p
+	}
+	for _, candidate := range []string{"/usr/sbin/lsof", "/usr/bin/lsof"} {
+		if info, err := exec.Command(candidate, "-v").CombinedOutput(); err == nil || len(info) > 0 {
+			return candidate
+		}
+	}
+	return "lsof"
+}
+
 // portOwners 读取端口监听者；优先 lsof（macOS/Linux），失败返回空。
 func portOwners(ctx context.Context, port int) []EgressPortOwner {
 	if port <= 0 || runtime.GOOS == "windows" {
@@ -305,7 +362,7 @@ func portOwners(ctx context.Context, port int) []EgressPortOwner {
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cmdCtx, "lsof", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fpc").Output()
+	out, err := exec.CommandContext(cmdCtx, resolveLsofBinary(), "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN", "-Fpc").Output()
 	if err != nil {
 		return nil
 	}

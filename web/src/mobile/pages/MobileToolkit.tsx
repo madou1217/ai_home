@@ -10,6 +10,7 @@ import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
 import CertManagerPanel from '@/features/cert-manager/CertManagerPanel';
 import EgressPoolPanel from '@/features/egress-pool/EgressPoolPanel';
 import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
+import NetworkTrafficPanel from '@/features/network-traffic/NetworkTrafficPanel';
 import GeoResourcePanel from '@/features/geo-resource/GeoResourcePanel';
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import {
@@ -67,6 +68,8 @@ function renderPanel(panelId: string) {
       return <EgressPoolPanel />;
     case 'egress-upstreams':
       return <EgressUpstreamPanel />;
+    case 'network-traffic':
+      return <NetworkTrafficPanel />;
     case 'geo-resources':
       return <GeoResourcePanel />;
     default:

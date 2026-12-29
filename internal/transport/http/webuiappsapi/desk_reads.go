@@ -46,6 +46,7 @@ func (handler *Handler) readReport(ctx context.Context, path, instanceID string)
 	if history == nil {
 		history = []appsessions.Instance{}
 	}
+	history = enrichDeskCLIRoutes(history, handler.aiHomeDir)
 	return deskReport{"ok": true, "instances": history}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/application/gatewaytraffic"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 )
 
 // Metering and delivery are different populations, not two sets to add.
@@ -193,6 +194,29 @@ func (s *UsageStore) RequestPage(ctx context.Context, query UsageQuery, filter R
 		}
 		page.Rows = append(page.Rows, item)
 		cursor = fmt.Sprintf("%d:%d", item.TimestampMS, id)
+	}
+	if len(page.Rows) > 0 && s.dbPath != "" {
+		reqIDs := make([]string, 0, len(page.Rows))
+		for _, r := range page.Rows {
+			if r.RequestID != "" {
+				reqIDs = append(reqIDs, r.RequestID)
+			}
+		}
+		if traces := nettrace.LookupByRequestIDs(ctx, s.dbPath, reqIDs); len(traces) > 0 {
+			for i := range page.Rows {
+				if tr, ok := traces[page.Rows[i].RequestID]; ok {
+					page.Rows[i].EgressMode = tr.EgressMode
+					page.Rows[i].EgressNodeName = tr.EgressNodeName
+					page.Rows[i].EgressExitIP = tr.EgressExitIP
+					page.Rows[i].EgressRegion = tr.EgressRegion
+					page.Rows[i].TxBytes = tr.TxBytes
+					page.Rows[i].RxBytes = tr.RxBytes
+					page.Rows[i].TxBps = tr.TxBps
+					page.Rows[i].RxBps = tr.RxBps
+					page.Rows[i].TTFBMs = tr.TTFBMs
+				}
+			}
+		}
 	}
 	return page, rows.Err()
 }

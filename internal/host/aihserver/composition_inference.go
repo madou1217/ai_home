@@ -21,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/inferencehttp"
 	"github.com/madou1217/ai_home/internal/host/inferenceruntime"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 )
 
 // inferenceRuntimeInputs 是生产推理组合的稳定依赖。
@@ -54,6 +55,7 @@ type inferenceRuntimeInputs struct {
 	upstreamRules             configured.Rules
 	upstream429Retries        *upstreamretry.Controller
 	egressManager             func() *runtimeegress.Manager
+	netTrace                  *nettrace.Service
 }
 
 // newInferenceRuntime 装配生产推理组合。
@@ -94,6 +96,7 @@ func newInferenceRuntime(inputs inferenceRuntimeInputs) (*inferenceComposition, 
 			componentLog:              inputs.errorLog,
 			accountEgress:             inferenceEgressResolver{manager: inputs.egressManager},
 			accountHints:              inferenceAccountHintResolver{store: inputs.store},
+			netTrace:                  inputs.netTrace,
 		},
 	)
 	if err != nil {

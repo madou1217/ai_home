@@ -61,6 +61,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/failureprovenance"
 	"github.com/madou1217/ai_home/internal/runtime/mailplugin"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
@@ -701,6 +702,26 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	egressClients := newAccountEgressClients(func() *runtimeegress.Manager {
 		return egressManager
 	}, 0)
+	var netTraceService *nettrace.Service
+	var netTraceEnricher nettrace.EgressEnricher
+	if dbPath, dbPathErr := appstate.DatabasePath(aiHomeDir); dbPathErr == nil && strings.TrimSpace(dbPath) != "" {
+		netTraceEnricher = &serverNetTraceEnricher{
+			aiHomeDir: aiHomeDir,
+			manager:   func() *runtimeegress.Manager { return egressManager },
+			store:     store,
+		}
+		if svc, traceErr := nettrace.NewService(ctx, aiHomeDir, dbPath, netTraceEnricher, errorLog); traceErr == nil {
+			netTraceService = svc
+			egressClients.setNetTrace(svc)
+			defer func() {
+				if resultErr != nil && netTraceService != nil {
+					_ = netTraceService.Close()
+				}
+			}()
+		} else if errorLog != nil {
+			errorLog.Printf("nettrace init skipped: %v", traceErr)
+		}
+	}
 	var chatRuntimeService *chatruntime.Service
 	var requirementsRuntimeService *requirementsRuntime
 	var clipboardRuntimeService *clipboardRuntime
@@ -1134,8 +1155,12 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return serverHandlers{}, nil, fmt.Errorf("创建 Claude Relay 鉴权失败: %w", err)
 	}
 	// 生产默认使用拒绝重定向的独立客户端；仅测试可注入替身。
+	relayBaseTransport := wrapOutboundTransport(newUpstreamTransport())
+	if netTraceService != nil {
+		relayBaseTransport = netTraceService.WrapRoundTripper(relayBaseTransport, nettrace.Meta{Category: nettrace.CategoryRelay})
+	}
 	var relayClient claudenativerelay.HTTPClient = &http.Client{
-		Transport:     wrapOutboundTransport(newUpstreamTransport()),
+		Transport:     relayBaseTransport,
 		Timeout:       claudeRelayHTTPTimeout,
 		CheckRedirect: rejectOAuthRedirect,
 	}
@@ -1226,6 +1251,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		upstreamRules:             upstreamRuleEvaluator,
 		upstream429Retries:        upstream429Controller,
 		egressManager:             func() *runtimeegress.Manager { return egressManager },
+		netTrace:                  netTraceService,
 	})
 	if err != nil {
 		return serverHandlers{}, nil, err
@@ -1613,6 +1639,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		metadataResolver:          pricingResolver,
 		chatModels:                inference.models,
 		egressManager:             egressManager,
+		netTrace:                  netTraceService,
+		netTraceEnricher:          netTraceEnricher,
 		upstream429Store:          upstream429Store,
 		sshProxies:                sshProxySupervisor,
 		reverseTunnels:            sshTunnelSupervisor,
@@ -1755,14 +1783,14 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			// `stream disconnected before completion: error sending request`。
 			// 修复：明文 ws:// 直连，不交给代理；wss:// 仍按环境代理走 CONNECT。
 			// 只影响 WS 拨号，HTTP 推理路径仍走既有的代理/账号出口配置。
-			Transport: newAccountTLSRoundTripper(&http.Transport{
+			Transport: newAccountTLSRoundTripperWithTrace(&http.Transport{
 				Proxy: func(request *http.Request) (*url.URL, error) {
 					if request != nil && request.URL != nil && request.URL.Scheme == "http" {
 						return nil, nil
 					}
 					return http.ProxyFromEnvironment(request)
 				},
-			}),
+			}, netTraceService),
 		}
 	}
 	webSocketDialer, err := responseswebsocket.NewDialerWithClientVersion(webSocketHTTPClient, codexVersions)
@@ -1838,6 +1866,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			Ladders:                modelModalities,
 			ResponseContexts:       responseContextStore,
 			AccountEgress:          inferenceEgressResolver{manager: func() *runtimeegress.Manager { return egressManager }},
+			NetTrace:               netTraceService,
 		},
 	)
 	if err != nil {
@@ -2084,6 +2113,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if egressManager != nil {
 			closers = append(closers, egressManager)
+		}
+		if netTraceService != nil {
+			closers = append(closers, netTraceService)
 		}
 		if activityDaemon != nil {
 			closers = append(closers, activityDaemon)

@@ -17,6 +17,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
 	"github.com/madou1217/ai_home/internal/adapters/codex/accounttls"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/runtime/serverlog"
 )
 
@@ -67,6 +68,63 @@ func (resolver inferenceEgressResolver) ResolveAccountProxy(
 		return "", true, errors.New("account_egress_proxy_missing")
 	}
 	return proxyURL, true, nil
+}
+
+// ResolveAccountEgressInfo 返回完整的账号出口模式，区分「显式直连」与「未绑定」。
+func (resolver inferenceEgressResolver) ResolveAccountEgressInfo(
+	ctx context.Context,
+	provider inference.ProviderID,
+	accountRef string,
+) (inferencegateway.AccountEgressInfo, error) {
+	if resolver.manager == nil || strings.TrimSpace(accountRef) == "" {
+		return inferencegateway.AccountEgressInfo{Mode: "unbound"}, nil
+	}
+	manager := resolver.manager()
+	if manager == nil {
+		return inferencegateway.AccountEgressInfo{Mode: "unbound"}, nil
+	}
+	result, err := manager.ResolveAccountEgress(ctx, runtimeegress.ResolveAccountEgressOptions{
+		Provider:   strings.ToLower(string(provider)),
+		AccountRef: strings.TrimSpace(accountRef),
+		SkipProbe:  true,
+	})
+	if err != nil {
+		return inferencegateway.AccountEgressInfo{Bound: true}, err
+	}
+	if !result.Bound {
+		return inferencegateway.AccountEgressInfo{Mode: "unbound"}, nil
+	}
+	mode := strings.TrimSpace(result.Source)
+	if result.Direct {
+		if mode == "" {
+			mode = "direct"
+		}
+		return inferencegateway.AccountEgressInfo{
+			Bound:  true,
+			Direct: true,
+			Mode:   mode,
+		}, nil
+	}
+	if !result.OK {
+		detail := strings.TrimSpace(result.Reason)
+		if detail == "" {
+			detail = strings.TrimSpace(result.Error)
+		}
+		if detail == "" {
+			detail = "account_egress_unavailable"
+		}
+		return inferencegateway.AccountEgressInfo{Bound: true, Mode: mode}, fmt.Errorf("%s: %s", result.Error, detail)
+	}
+	proxyURL := strings.TrimSpace(result.ProxyServer)
+	if proxyURL == "" {
+		return inferencegateway.AccountEgressInfo{Bound: true, Mode: mode}, errors.New("account_egress_proxy_missing")
+	}
+	return inferencegateway.AccountEgressInfo{
+		Bound:    true,
+		Direct:   false,
+		Mode:     mode,
+		ProxyURL: proxyURL,
+	}, nil
 }
 
 func (resolver inferenceEgressResolver) FailoverAccountProxy(
@@ -128,6 +186,7 @@ func (resolver inferenceEgressResolver) NoteAccountProxySuccess(accountRef strin
 type egressAwareInferenceClient struct {
 	base                  InferenceHTTPClient
 	egress                inferencegateway.AccountEgressResolver
+	netTrace              *nettrace.Service
 	responseHeaderTimeout time.Duration
 	// profiles 只在组合根使用真实推理客户端时开启；测试注入的客户端保持原样。
 	profiles      bool
@@ -141,7 +200,16 @@ func newEgressAwareInferenceClient(
 	profiles bool,
 	egress inferencegateway.AccountEgressResolver,
 ) InferenceHTTPClient {
-	return newEgressAwareInferenceClientWithHeaderTimeout(base, profiles, egress, 0)
+	return newEgressAwareInferenceClientWithHeaderTimeout(base, profiles, egress, 0, nil)
+}
+
+func newEgressAwareInferenceClientWithTrace(
+	base InferenceHTTPClient,
+	profiles bool,
+	egress inferencegateway.AccountEgressResolver,
+	trace *nettrace.Service,
+) InferenceHTTPClient {
+	return newEgressAwareInferenceClientWithHeaderTimeout(base, profiles, egress, 0, trace)
 }
 
 func newEgressAwareInferenceClientWithHeaderTimeout(
@@ -149,6 +217,7 @@ func newEgressAwareInferenceClientWithHeaderTimeout(
 	profiles bool,
 	egress inferencegateway.AccountEgressResolver,
 	headerTimeout time.Duration,
+	trace *nettrace.Service,
 ) InferenceHTTPClient {
 	if base == nil {
 		return nil
@@ -156,6 +225,7 @@ func newEgressAwareInferenceClientWithHeaderTimeout(
 	return &egressAwareInferenceClient{
 		base:                  base,
 		egress:                egress,
+		netTrace:              trace,
 		responseHeaderTimeout: headerTimeout,
 		profiles:              profiles,
 		transports:            map[string]InferenceHTTPClient{},
@@ -165,28 +235,34 @@ func newEgressAwareInferenceClientWithHeaderTimeout(
 
 func (client *egressAwareInferenceClient) Do(request *http.Request) (*http.Response, error) {
 	proxyURL := inferencegateway.AccountProxyURL(request.Context())
+	info, hasInfo := inferencegateway.AccountEgressInfoFromContext(request.Context())
+	direct := hasInfo && info.Bound && info.Direct
 	profile := -1
 	if client.profiles {
 		if ref := accountscope.From(request.Context()); ref != "" {
 			profile = accounttls.Index(ref)
 		}
 	}
-	if profile < 0 && proxyURL == "" {
+	if profile < 0 && proxyURL == "" && !direct {
 		return client.base.Do(request)
 	}
-	return client.clientFor(proxyURL, profile).Do(request)
+	return client.clientFor(proxyURL, profile, direct).Do(request)
 }
 
 func (client *egressAwareInferenceClient) transportFor(proxyURL string, profile int) *http.Transport {
-	_ = client.clientFor(proxyURL, profile)
-	key := fmt.Sprintf("%d|%s", profile, proxyURL)
+	return client.transportForMode(proxyURL, profile, false)
+}
+
+func (client *egressAwareInferenceClient) transportForMode(proxyURL string, profile int, direct bool) *http.Transport {
+	_ = client.clientFor(proxyURL, profile, direct)
+	key := fmt.Sprintf("%d|%t|%s", profile, direct, proxyURL)
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	return client.rawTransports[key]
 }
 
-func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int) InferenceHTTPClient {
-	key := fmt.Sprintf("%d|%s", profile, proxyURL)
+func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int, direct bool) InferenceHTTPClient {
+	key := fmt.Sprintf("%d|%t|%s", profile, direct, proxyURL)
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if existing := client.transports[key]; existing != nil {
@@ -198,7 +274,7 @@ func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int
 	}
 	if tlsConfig := accounttls.Config(profile); tlsConfig != nil {
 		transport.TLSClientConfig = tlsConfig
-		log.Printf("inference tls profile=%s proxy=%t", accounttls.Names[profile], proxyURL != "")
+		log.Printf("inference tls profile=%s proxy=%t direct=%t", accounttls.Names[profile], proxyURL != "", direct)
 	}
 	var roundTripper http.RoundTripper = transport
 	if proxyURL != "" {
@@ -222,9 +298,18 @@ func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int
 		}
 		// 账号出口是显式选择：代理不可达必须失败关闭，不能沿用环境代理的
 		// 「连不上就直连」回退，否则请求会静默换出口 IP。与 newOAuthEgressClient 一致。
+	} else if direct {
+		// 显式 direct/tun：必须清除环境代理，绕开 HTTP(S)_PROXY，也不能套 fallback。
+		transport.Proxy = nil
+		client.rawTransports[key] = transport
+		roundTripper = transport
 	} else {
 		// 未绑定出口时保留环境代理不可达回落直连的语义。
+		client.rawTransports[key] = transport
 		roundTripper = wrapOutboundTransport(transport)
+	}
+	if client.netTrace != nil {
+		roundTripper = client.netTrace.WrapRoundTripper(roundTripper, nettrace.Meta{Category: nettrace.CategoryRelay})
 	}
 	wrapped := &http.Client{
 		Transport:     roundTripper,

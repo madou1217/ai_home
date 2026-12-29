@@ -467,6 +467,15 @@ type UsageRequestRow struct {
 	StatusCode               int     `json:"statusCode"`
 	ErrorCode                string  `json:"errorCode"`
 	ErrorMessage             string  `json:"errorMessage"`
+	EgressMode               string  `json:"egressMode,omitempty"`
+	EgressNodeName           string  `json:"egressNodeName,omitempty"`
+	EgressExitIP             string  `json:"egressExitIp,omitempty"`
+	EgressRegion             string  `json:"egressRegion,omitempty"`
+	TxBytes                  int64   `json:"txBytes,omitempty"`
+	RxBytes                  int64   `json:"rxBytes,omitempty"`
+	TxBps                    int64   `json:"txBps,omitempty"`
+	RxBps                    int64   `json:"rxBps,omitempty"`
+	TTFBMs                   int64   `json:"ttfbMs,omitempty"`
 }
 
 // UsageRequestDetailsPayload 是 /usage/requests 的主体响应。

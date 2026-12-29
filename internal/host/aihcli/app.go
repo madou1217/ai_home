@@ -101,6 +101,19 @@ type Options struct {
 	CodexLocalAppServer providercli.CodexLocalAppServerStarter
 	// LoginAccount 是账号不存在时可选的「现在登录」能力；nil 表示该 Provider 的登录尚未由 Go 承接。
 	LoginAccount func(ctx context.Context, providerID string) (accountcore.Account, error)
+	// OnRouteResolved reports the resolved relay/native egress route before launching the CLI.
+	OnRouteResolved func(fact LaunchRouteFact)
+}
+
+// LaunchRouteFact describes the exact traffic path selected for a CLI launch.
+type LaunchRouteFact struct {
+	Provider    string
+	AccountRef  string
+	LaunchMode  string // "relay" | "native"
+	EgressMode  string // "pool" | "url" | "system" | "tun" | "direct" | "ssh" | "unbound"
+	RelayURL    string
+	ProxyURL    string
+	EgressLabel string
 }
 
 // GatewayConfig 只在 Gateway Relay 模式使用；Native Direct 不读取它。
@@ -173,6 +186,7 @@ type App struct {
 	accountSettings *providersettings.Store
 	lookupEnv       func(string) (string, bool)
 	stderr          io.Writer
+	onRouteResolved func(LaunchRouteFact)
 	resources       []io.Closer
 	closeOnce       sync.Once
 	closeErr        error
@@ -487,6 +501,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		app.stdin = options.Stdin
 		app.interactive = interactive
 		app.loginAccount = options.LoginAccount
+		app.onRouteResolved = options.OnRouteResolved
 		app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 		return app, nil
 	}
@@ -506,6 +521,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	app.stdin = options.Stdin
 	app.interactive = interactive
 	app.loginAccount = options.LoginAccount
+	app.onRouteResolved = options.OnRouteResolved
 	app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 	return app, nil
 }
@@ -806,11 +822,15 @@ func (app *App) run(
 		}
 	}
 	var egressOptions providercli.RunOptions
+	var launchEgress runtimeegress.LaunchEgress
 	if !explicitServer {
-		egressOptions, err = app.resolveLaunchEgress(ctx, plan)
+		egressOptions, launchEgress, err = app.resolveLaunchEgress(ctx, plan)
 		if err != nil {
 			return err
 		}
+	}
+	if app.onRouteResolved != nil {
+		app.onRouteResolved(buildLaunchRouteFact(providerID, plan, launchEgress, gateway.BaseURL, explicitServer))
 	}
 	if explicitServer {
 		// 用户显式接远端 server 时，账号覆盖无法保证生效；直接跳过并提示。
@@ -1040,25 +1060,93 @@ func (app *App) resolveCodexAgentsOverrides(
 func (app *App) resolveLaunchEgress(
 	ctx context.Context,
 	plan providerlaunch.LaunchPlan,
-) (providercli.RunOptions, error) {
+) (providercli.RunOptions, runtimeegress.LaunchEgress, error) {
 	native, ok := plan.Native()
 	if !ok || app == nil || strings.TrimSpace(app.aiHomeDir) == "" {
-		return providercli.RunOptions{}, nil
+		return providercli.RunOptions{}, runtimeegress.LaunchEgress{}, nil
 	}
 	providerID := strings.ToLower(strings.TrimSpace(native.ProviderID()))
 	accountRef := strings.TrimSpace(native.AccountRef().String())
 	if accountRef == "" {
-		return providercli.RunOptions{}, nil
+		return providercli.RunOptions{}, runtimeegress.LaunchEgress{}, nil
 	}
 	egress, err := runtimeegress.ResolveAccountLaunchEgress(ctx, app.aiHomeDir, providerID, accountRef)
 	if err != nil {
-		return providercli.RunOptions{}, fmt.Errorf(
+		return providercli.RunOptions{}, runtimeegress.LaunchEgress{}, fmt.Errorf(
 			"账号出口不可用（%s / %s）: %w；请在 Toolkit 的网络设置里检查该账号出口，或恢复默认网络",
 			providerID, accountRef, err,
 		)
 	}
 	set, unset := egress.Env()
-	return providercli.RunOptions{ExtraEnv: set, UnsetEnv: unset}, nil
+	return providercli.RunOptions{ExtraEnv: set, UnsetEnv: unset}, egress, nil
+}
+
+func buildLaunchRouteFact(providerID string, plan providerlaunch.LaunchPlan, launchEgress runtimeegress.LaunchEgress, gatewayBaseURL string, explicitServer bool) LaunchRouteFact {
+	if gw, ok := plan.Gateway(); ok {
+		ref := ""
+		if pinned, hasPin := gw.PinnedAccount(); hasPin {
+			ref = pinned.String()
+		}
+		base := strings.TrimSpace(gatewayBaseURL)
+		label := "中转 " + base
+		if explicitServer {
+			label = "远端中转 " + base
+		} else if ref == "" {
+			label += "（动态选号）"
+		}
+		return LaunchRouteFact{
+			Provider:    providerID,
+			AccountRef:  ref,
+			LaunchMode:  "relay",
+			EgressMode:  "relay",
+			RelayURL:    base,
+			EgressLabel: label,
+		}
+	}
+	if native, ok := plan.Native(); ok {
+		if launchEgress.Bound {
+			return LaunchRouteFact{
+				Provider:    providerID,
+				AccountRef:  native.AccountRef().String(),
+				LaunchMode:  "native",
+				EgressMode:  launchEgress.Mode,
+				ProxyURL:    launchEgress.ProxyURL,
+				EgressLabel: formatNativeEgressLabel(launchEgress.Mode, launchEgress.ProxyURL),
+			}
+		}
+		return LaunchRouteFact{
+			Provider:    providerID,
+			AccountRef:  native.AccountRef().String(),
+			LaunchMode:  "native",
+			EgressMode:  "unbound",
+			EgressLabel: "原生（默认网络）",
+		}
+	}
+	return LaunchRouteFact{
+		Provider:    providerID,
+		LaunchMode:  "native",
+		EgressMode:  "unbound",
+		EgressLabel: "默认网络",
+	}
+}
+
+func formatNativeEgressLabel(mode, proxyURL string) string {
+	switch mode {
+	case "pool":
+		return "原生 → 出口池 " + proxyURL
+	case "url":
+		return "原生 → 外部代理 " + proxyURL
+	case "system":
+		return "原生 → 系统代理 " + proxyURL
+	case "tun":
+		return "原生 → 外部 TUN"
+	case "direct":
+		return "原生直连"
+	case "ssh":
+		return "原生 → SSH 出口"
+	default:
+		return "原生（默认网络）"
+	}
 }
 
 // containsLaunchArgument 判断 argv 是否包含精确参数。

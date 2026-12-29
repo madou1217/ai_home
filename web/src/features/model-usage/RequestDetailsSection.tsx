@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Drawer, Input, Select, Typography, message } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { history } from '@umijs/max';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
+import { EGRESS_MODE_LABELS, formatBytes, formatDurationMs, formatSpeed } from '@/features/network-traffic/network-traffic-presentation';
 import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import InlineNote from '@/components/ui/InlineNote';
@@ -54,6 +56,20 @@ function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<strin
     ['会话 ID', row.sessionId],
     ['网关接口', row.endpoint],
     ['传输与耗时', timingLabel(row)],
+    ...(row.egressMode || row.egressNodeName || row.egressExitIp ? [[
+      '实际出口线路',
+      [
+        EGRESS_MODE_LABELS[row.egressMode || ''] || row.egressMode || '',
+        row.egressNodeName || '',
+        row.egressExitIp || '',
+        row.egressRegion || ''
+      ].filter(Boolean).join(' · ')
+    ] as [string, string]] : []),
+    ...(row.txBytes || row.rxBytes ? [[
+      '流量与速度',
+      `↑ ${formatBytes(row.txBytes)} (${formatSpeed(row.txBps)}) · ↓ ${formatBytes(row.rxBytes)} (${formatSpeed(row.rxBps)})`
+    ] as [string, string]] : []),
+    ...(row.ttfbMs ? [['首字节 TTFB', formatDurationMs(row.ttfbMs)] as [string, string]] : []),
     ['推理强度', row.reasoningEffort],
     ...(row.errorCode ? [['错误码', row.errorCode] as [string, string]] : []),
     ['用量来源', sourceLabel(row)],
@@ -82,6 +98,19 @@ function Detail({ row, accounts, close }: { row: RequestRow; accounts: Map<strin
           ) : '未记录'}</dd>
         </div>)}
       </dl>
+      {row.requestId ? (
+        <div style={{ marginTop: 16 }}>
+          <Button
+            size="small"
+            onClick={() => {
+              close();
+              history.push(`/toolkit?panel=network-traffic&requestId=${encodeURIComponent(row.requestId)}`);
+            }}
+          >
+            在流量观测中查看完整链路
+          </Button>
+        </div>
+      ) : null}
     </Drawer>
   );
 }

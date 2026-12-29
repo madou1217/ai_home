@@ -883,11 +883,12 @@ func (handler *Handler) dialUpstreamWithEgressFailover(
 ) (responseswebsocket.Connection, *http.Response, error, error) {
 	resolveCtx, cancelResolve := context.WithTimeout(parentCtx, upstreamDialTimeout)
 	resolveCtx = accountscope.With(resolveCtx, selection.AccountRef())
-	proxyURL, egressErr := handler.resolveAccountProxy(resolveCtx, selection.AccountRef())
+	egressInfo, egressErr := handler.resolveAccountEgressInfo(resolveCtx, selection.AccountRef())
 	cancelResolve()
 	if egressErr != nil {
 		return nil, nil, nil, egressErr
 	}
+	proxyURL := egressInfo.ProxyURL
 
 	failover, hasFailover := handler.accountEgress.(inferencegateway.AccountEgressFailover)
 	maxAttempts := 1
@@ -904,6 +905,8 @@ func (handler *Handler) dialUpstreamWithEgressFailover(
 		}
 		dialCtx, cancelDial := context.WithTimeout(parentCtx, attemptTimeout)
 		dialCtx = accountscope.With(dialCtx, selection.AccountRef())
+		dialCtx = inferencegateway.WithAccountEgressInfo(dialCtx, egressInfo)
+		dialCtx = inferencegateway.WithAccountProxyMeta(dialCtx, inference.ProviderCodex, selection.AccountRef().String(), model)
 		if proxyURL != "" {
 			dialCtx = inferencegateway.WithAccountProxyURL(dialCtx, proxyURL)
 		}

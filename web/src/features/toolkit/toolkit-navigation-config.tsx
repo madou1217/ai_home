@@ -10,6 +10,7 @@ import {
   ForkOutlined,
   GatewayOutlined,
   GlobalOutlined,
+  RadarChartOutlined,
   SafetyCertificateOutlined,
   ToolOutlined
 } from '@ant-design/icons';
@@ -61,6 +62,7 @@ export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[
     { id: 'proxy-serve', label: '本机代理', icon: <DeploymentUnitOutlined /> },
     { id: 'egress-pool', label: '出口池', icon: <ApiOutlined /> },
     { id: 'egress-upstreams', label: '上游策略', icon: <CloudServerOutlined /> },
+    { id: 'network-traffic', label: '流量观测', icon: <RadarChartOutlined /> },
     { id: 'geo-resources', label: 'GeoIP 数据', icon: <GlobalOutlined /> },
     { id: 'proxy-diagnostics', label: '网络诊断', icon: <GlobalOutlined /> }
   ]

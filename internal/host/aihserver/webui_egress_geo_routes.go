@@ -8,6 +8,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiegressupstreamsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuigeoresourcesapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuinetcompatapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuinetworktrafficapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
 )
 
@@ -60,7 +61,7 @@ func buildWebUIEgressGeoRoutes(dependencies webuiRouteDependencies) ([]webuiRout
 		return nil, fmt.Errorf("创建出口上游策略接口失败: %w", err)
 	}
 
-	return []webuiRoute{
+	routes := []webuiRoute{
 		// Windows TUN 兼容守护：状态读取与手动修复。
 		{Pattern: "GET " + webuinetcompatapi.Path, Handler: netcompatHandler},
 		{Pattern: "POST " + webuinetcompatapi.RepairPath, Handler: netcompatHandler},
@@ -108,5 +109,23 @@ func buildWebUIEgressGeoRoutes(dependencies webuiRouteDependencies) ([]webuiRout
 		// 浏览器数据面：账号出口池运行时/分配（路径少一级 egress 段）。
 		{Pattern: "GET /v0/webui/accounts/{provider}/{accountRef}/egress-runtime", Handler: webuipublicalias.Rewrite("/v0/webui/accounts", "/v1/management/webui/egress/accounts", upstreamsHandler)},
 		{Pattern: "PUT /v0/webui/accounts/{provider}/{accountRef}/egress-assignment", Handler: webuipublicalias.Rewrite("/v0/webui/accounts", "/v1/management/webui/egress/accounts", upstreamsHandler)},
-	}, nil
+	}
+	if dependencies.NetTrace != nil {
+		trafficHandler, trafficErr := webuinetworktrafficapi.NewHandler(webuinetworktrafficapi.Dependencies{
+			Authorizer: dependencies.Authorizer,
+			Service:    dependencies.NetTrace,
+			AIHomeDir:  dependencies.AIHomeDir,
+			Enricher:   dependencies.NetTraceEnricher,
+		})
+		if trafficErr != nil {
+			return nil, fmt.Errorf("创建网络流量观测接口失败: %w", trafficErr)
+		}
+		routes = append(routes,
+			webuiRoute{Pattern: "GET " + webuinetworktrafficapi.BasePath, Handler: trafficHandler},
+			webuiRoute{Pattern: "GET " + webuinetworktrafficapi.LivePath, Handler: trafficHandler},
+			webuiRoute{Pattern: "GET " + webuinetworktrafficapi.WatchPath, Handler: trafficHandler},
+			webuiRoute{Pattern: "POST " + webuinetworktrafficapi.VerifyModesPath, Handler: trafficHandler},
+		)
+	}
+	return routes, nil
 }

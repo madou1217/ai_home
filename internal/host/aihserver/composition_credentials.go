@@ -23,6 +23,7 @@ import (
 	agyprojection "github.com/madou1217/ai_home/internal/adapters/agy/projection"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	runtimeupstreamretry "github.com/madou1217/ai_home/internal/runtime/upstreamretry"
 	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
 	"log"
@@ -62,7 +63,7 @@ func newCredentialRefreshRuntime(
 			CheckRedirect: rejectOAuthRedirect,
 			// 刷新与普通上游调用共用账号出口；Context 无决策时保持默认网络。
 			Transport: &egressContextTransport{
-				base:    http.DefaultTransport,
+				base:    egressClients.wrapBase(http.DefaultTransport, nettrace.CategoryInternalOAuth),
 				clients: egressClients,
 			},
 		},
@@ -83,7 +84,7 @@ func newCredentialRefreshRuntime(
 		// 各 Provider 的 OAuth 刷新共用这个客户端；按请求 Context 里的
 		// 账号出口决策选择代理，未绑定时沿用默认网络。
 		Transport: &egressContextTransport{
-			base:    http.DefaultTransport,
+			base:    egressClients.wrapBase(http.DefaultTransport, nettrace.CategoryInternalOAuth),
 			clients: egressClients,
 		},
 	}
@@ -126,7 +127,11 @@ func newCredentialRefreshRuntime(
 		}, nil
 	}
 	agyEgressClientFactory := func(proxyURL string) agyoauth.HTTPClient {
-		return newOAuthEgressClient(proxyURL, oauthHTTPTimeout)
+		client := newOAuthEgressClient(proxyURL, oauthHTTPTimeout)
+		if egressClients != nil && egressClients.netTrace != nil {
+			client.Transport = egressClients.netTrace.WrapRoundTripper(client.Transport, nettrace.Meta{Category: nettrace.CategoryInternalOAuth, Provider: "agy"})
+		}
+		return client
 	}
 	agyProvider, err := agyoauth.NewWithEgress(
 		oauthClient,

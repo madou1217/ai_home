@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	codexfailure "github.com/madou1217/ai_home/internal/adapters/codex/upstreamfailure"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
@@ -280,14 +281,16 @@ func (handler *Handler) runCodex429RetryLoop(
 		} else {
 			attemptCtx = runtimecore.ContextWithPriorCooldownReceipt(ctx, runtimecore.CooldownReceipt{})
 		}
-		proxyURL, egressErr := handler.resolveAccountProxy(attemptCtx, selection.AccountRef)
+		egressInfo, egressErr := handler.resolveAccountEgressInfo(attemptCtx, selection.AccountRef)
 		if egressErr != nil {
 			reqState.NoteAbort(upstreamretry.AbortReacquireUnavailable)
 			return ctx.Err() != nil
 		}
-		if proxyURL != "" {
-			attemptCtx = inferencegateway.WithAccountProxyURL(attemptCtx, proxyURL)
+		attemptCtx = inferencegateway.WithAccountEgressInfo(attemptCtx, egressInfo)
+		if egressInfo.ProxyURL != "" {
+			attemptCtx = inferencegateway.WithAccountProxyURL(attemptCtx, egressInfo.ProxyURL)
 		}
+		attemptCtx = inferencegateway.WithAccountProxyMeta(attemptCtx, inference.ProviderCodex, selection.AccountRef.String(), metadata.Model)
 
 		upstream, transportFailure, attemptStarted, admitErr := handler.nativeRoundTrip(
 			attemptCtx,

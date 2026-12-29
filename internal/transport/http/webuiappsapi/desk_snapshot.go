@@ -2,7 +2,10 @@ package webuiappsapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appproxyhealth"
@@ -98,6 +101,7 @@ func (handler *Handler) deskView(ctx context.Context) (deskView, error) {
 	view.ReadOnly = handler.readOnly
 	view.HistoryCount = len(history)
 	active = deskRegions(probe, active, handler.aiHomeDir, view.Proxy)
+	active = enrichDeskCLIRoutes(active, handler.aiHomeDir)
 	// Headless hosts and a newly opened desk must return an array even when idle.
 	view.Instances = make([]deskInstance, len(active))
 	for i := range active {
@@ -141,4 +145,44 @@ func deskRegions(ctx context.Context, rows []appsessions.Instance, home string, 
 		}
 	}
 	return rows
+}
+
+// enrichDeskCLIRoutes refreshes live pool node labels for CLI sessions and
+// marks legacy unreported CLI processes explicitly so the UI never labels them
+// as direct.
+func enrichDeskCLIRoutes(rows []appsessions.Instance, home string) []appsessions.Instance {
+	if len(rows) == 0 {
+		return rows
+	}
+	var poolState struct {
+		Lanes map[string]string `json:"lanes"`
+	}
+	if home != "" {
+		if raw, err := os.ReadFile(filepath.Join(home, "run", "egress-pool", "state.json")); err == nil {
+			_ = json.Unmarshal(raw, &poolState)
+		}
+	}
+	out := make([]appsessions.Instance, len(rows))
+	copy(out, rows)
+	for i := range out {
+		row := &out[i]
+		if row.Kind != "cli" {
+			continue
+		}
+		if row.LaunchMode == "" && !row.Proxied && row.ProxyURL == "" && row.EgressLabel == "" {
+			row.EgressMode = "legacy_unknown"
+			row.EgressLabel = "未上报（旧进程）"
+			continue
+		}
+		if row.EgressMode == "pool" && row.AccountRef != "" {
+			if laneURL := poolState.Lanes[row.AccountRef]; laneURL != "" {
+				row.ProxyURL = laneURL
+				row.Proxied = true
+			}
+		}
+		if row.EgressLabel == "" && row.LaunchMode == "relay" {
+			row.EgressLabel = "中转 " + row.RelayURL
+		}
+	}
+	return out
 }

@@ -33,6 +33,12 @@ type Instance struct {
 	Proxied   bool   `json:"proxied"`
 	ProxyURL  string `json:"proxyUrl,omitempty"`
 	ProxyMode string `json:"proxyMode,omitempty"`
+	// LaunchMode / EgressMode / EgressLabel / RelayURL capture the real route
+	// resolved for CLI launches (relay vs native direct vs pool/tun/system/url).
+	LaunchMode  string `json:"launchMode,omitempty"`
+	EgressMode  string `json:"egressMode,omitempty"`
+	EgressLabel string `json:"egressLabel,omitempty"`
+	RelayURL    string `json:"relayUrl,omitempty"`
 	// ProxyCountry/ProxyCity come from the serving entry's lease label (or its
 	// published endpoint metadata); ProxyRegion is the ready-to-render Chinese
 	// label. All three stay empty when the region cannot be resolved.

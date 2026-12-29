@@ -16,11 +16,13 @@ import (
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/managementapi"
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/host/aihaccount"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/completion"
+	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -585,6 +587,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			return fmt.Errorf("初始化远端 Gateway 账号解析器失败: %w", err)
 		}
 	}
+	instanceID, finishCLIRecord := recordProviderCLI(aiHomeDir, providerID)
 	app, err := runtime.newApp(ctx, aihcli.Options{
 		AIHomeDir:       aiHomeDir,
 		GatewayAccounts: gatewayAccounts,
@@ -597,8 +600,49 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		// 账号启动的 Codex TUI 与原生 codex 一样经 AIH app-server（/resume 范围）。
 		CodexLocalAppServer: newCodexAccountAppServerStarter(runtime.stderr),
 		LoginAccount:        providerLaunchLoginHook(providerID, runtime),
+		OnRouteResolved: func(fact aihcli.LaunchRouteFact) {
+			if aiHomeDir == "" {
+				return
+			}
+			if instanceID != "" {
+				_ = appsessions.New(aiHomeDir).UpdateRoute(instanceID, appsessions.RoutePatch{
+					AccountRef:  fact.AccountRef,
+					LaunchMode:  fact.LaunchMode,
+					EgressMode:  fact.EgressMode,
+					EgressLabel: fact.EgressLabel,
+					RelayURL:    fact.RelayURL,
+					ProxyURL:    fact.ProxyURL,
+				})
+			}
+			if dbPath, dbErr := appstate.DatabasePath(aiHomeDir); dbErr == nil && dbPath != "" {
+				cat := nettrace.CategoryNativeCLI
+				if fact.LaunchMode == "relay" {
+					cat = nettrace.CategoryRelay
+				}
+				targetHost := fact.RelayURL
+				if targetHost == "" {
+					targetHost = fact.Provider + " (native)"
+				}
+				_ = nettrace.RecordSync(context.Background(), dbPath, nettrace.TraceRecord{
+					TimestampMS:   time.Now().UnixMilli(),
+					StartedAtMS:   time.Now().UnixMilli(),
+					Category:      cat,
+					Provider:      fact.Provider,
+					AccountRef:    fact.AccountRef,
+					Method:        "LAUNCH",
+					TargetHost:    targetHost,
+					Endpoint:      "cli:" + fact.LaunchMode,
+					Transport:     "cli",
+					EgressMode:    fact.EgressMode,
+					EgressProxy:   fact.ProxyURL,
+					HostRouteHint: fact.EgressLabel,
+					StatusCode:    0,
+				})
+			}
+		},
 	})
 	if err != nil {
+		finishCLIRecord()
 		return fmt.Errorf("初始化 Go CLI 失败: %w", err)
 	}
 	// 家族交互式启动：先把当前终端切到该 Provider 的 Profile/标题（与 Node 的
@@ -610,7 +654,6 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		BaseURL:   baseURL,
 		ClientKey: clientKey,
 	}
-	_, finishCLIRecord := recordProviderCLI(aiHomeDir, providerID)
 	stopTitle := func() {}
 	if !sessionevents.HasAccountSwitchObserver(ctx) && strings.TrimSpace(os.Getenv("AIH_TMUX_WRAPPED")) == "" && providerTerminalTitleEnabled(runtime) {
 		switchEvents := make(chan sessionevents.AccountSwitch, 16)

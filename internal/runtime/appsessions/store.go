@@ -431,6 +431,66 @@ func (store *Store) MarkExitedByProfile(profileDir string) error {
 	return store.saveLocked(document)
 }
 
+// RoutePatch updates the resolved launch/egress route facts for a CLI instance.
+type RoutePatch struct {
+	AccountRef  string
+	LaunchMode  string
+	EgressMode  string
+	EgressLabel string
+	RelayURL    string
+	ProxyURL    string
+}
+
+// UpdateRoute persists truthful CLI egress metadata so App Desk never falls back
+// to labeling unknown or relayed sessions as direct.
+func (store *Store) UpdateRoute(id string, patch RoutePatch) error {
+	if store == nil {
+		return errors.New("app_sessions_store_unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ErrNotFound
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	release, lockErr := store.lockDocument()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer release()
+	document, err := store.loadLocked()
+	if err != nil {
+		return err
+	}
+	for index := range document.Instances {
+		instance := &document.Instances[index]
+		if instance.ID != id {
+			continue
+		}
+		if v := strings.TrimSpace(patch.AccountRef); v != "" {
+			instance.AccountRef = v
+		}
+		if v := strings.TrimSpace(patch.LaunchMode); v != "" {
+			instance.LaunchMode = v
+		}
+		if v := strings.TrimSpace(patch.EgressMode); v != "" {
+			instance.EgressMode = v
+		}
+		if v := strings.TrimSpace(patch.EgressLabel); v != "" {
+			instance.EgressLabel = v
+		}
+		if v := strings.TrimSpace(patch.RelayURL); v != "" {
+			instance.RelayURL = v
+		}
+		if v := strings.TrimSpace(patch.ProxyURL); v != "" {
+			instance.Proxied = true
+			instance.ProxyURL = v
+		}
+		return store.saveLocked(document)
+	}
+	return ErrNotFound
+}
+
 // SetGuard records the NetGuard process attached to an instance.
 func (store *Store) SetGuard(id string, pid int, backend, errorText string) error {
 	if store == nil {

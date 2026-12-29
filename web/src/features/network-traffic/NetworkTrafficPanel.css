@@ -1,0 +1,234 @@
+/* 流量观测面板：遵循 HUD 暗/亮双主题变量与 UI Visual Constraints（无大块 Alert、无左侧粗彩条）。 */
+
+.net-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 14px);
+}
+
+.net-traffic-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+}
+
+.net-traffic-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.net-traffic-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.net-traffic-host-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.net-traffic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: var(--text-xs, 12px);
+  line-height: 20px;
+  border: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.24)));
+  background: var(--hud-panel-bg, var(--color-surface-muted, rgba(15, 23, 42, 0.28)));
+  color: var(--color-text, inherit);
+}
+
+.net-traffic-pill[data-tone='ok'] {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--color-success, #34d399);
+}
+
+.net-traffic-pill[data-tone='warn'] {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--color-warning, #fbbf24);
+}
+
+.net-traffic-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.net-traffic-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.net-traffic-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.net-traffic-kpi {
+  border: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.2)));
+  border-radius: var(--radius-md, 10px);
+  background: var(--hud-panel-bg, var(--color-surface, rgba(15, 23, 42, 0.28)));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.net-traffic-kpi-label {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-muted, rgba(148, 163, 184, 0.85));
+}
+
+.net-traffic-kpi-value {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text, inherit);
+}
+
+.net-traffic-kpi-sub {
+  font-size: 11px;
+  color: var(--color-muted, rgba(148, 163, 184, 0.78));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.net-traffic-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.net-traffic-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.2)));
+  border-radius: var(--radius-md, 10px);
+  background: var(--hud-panel-bg, var(--color-surface, rgba(15, 23, 42, 0.24)));
+}
+
+.net-traffic-section {
+  border: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.2)));
+  border-radius: var(--radius-md, 10px);
+  background: var(--hud-panel-bg, var(--color-surface, rgba(15, 23, 42, 0.22)));
+  overflow: hidden;
+}
+
+.net-traffic-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.16)));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, inherit);
+}
+
+.net-traffic-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.net-traffic-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.net-traffic-cell-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--color-muted, rgba(148, 163, 184, 0.78));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.net-traffic-ellipsis {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.net-traffic-verify-detail {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--color-muted, rgba(148, 163, 184, 0.82));
+  white-space: normal;
+  word-break: break-word;
+}
+
+.net-traffic-section .ant-table-wrapper .ant-table-thead > tr > th,
+.net-traffic-section .ant-table-wrapper .ant-table-tbody > tr > td {
+  padding: 8px 8px;
+}
+
+.net-traffic-drawer-facts {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 10px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.net-traffic-drawer-facts dt {
+  color: var(--color-muted, rgba(148, 163, 184, 0.8));
+}
+
+.net-traffic-drawer-facts dd {
+  margin: 0;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.net-traffic-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  border-top: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.16)));
+}
+
+@media (max-width: 1180px) {
+  .net-traffic-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .net-traffic-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

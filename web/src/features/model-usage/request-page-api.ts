@@ -14,6 +14,15 @@ export type RequestRow = Omit<ModelUsageRequestRow, 'requestType'> & {
   sessionId: string;
   outcome: 'failed' | 'succeeded' | 'unobserved';
   hasUsage: boolean;
+  egressMode?: string;
+  egressNodeName?: string;
+  egressExitIp?: string;
+  egressRegion?: string;
+  txBytes?: number;
+  rxBytes?: number;
+  txBps?: number;
+  rxBps?: number;
+  ttfbMs?: number;
 };
 export interface RequestPage {
   view: RequestView;

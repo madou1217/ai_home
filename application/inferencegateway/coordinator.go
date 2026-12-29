@@ -1189,16 +1189,37 @@ func (coordinator *Coordinator) executeAttempt(
 	// 每次实际尝试单独解析，包括退避后重新征召的 429 重试。不要把当前
 	// 账号的出口写回候选循环的 ctx，也不能在绑定出口失效时回落到直连。
 	if coordinator.accountEgress != nil {
-		proxyURL, required, err := coordinator.accountEgress.ResolveAccountProxy(
-			ctx, invocation.Route().ProviderID(), invocation.Account().Ref().String(),
-		)
-		if err != nil || required && strings.TrimSpace(proxyURL) == "" {
-			if ctx.Err() != nil {
-				return attemptOutcome{}, ctx.Err()
+		var egressInfo AccountEgressInfo
+		if detailResolver, ok := coordinator.accountEgress.(AccountEgressDetailResolver); ok {
+			info, err := detailResolver.ResolveAccountEgressInfo(
+				ctx, invocation.Route().ProviderID(), invocation.Account().Ref().String(),
+			)
+			if err != nil || info.Bound && !info.Direct && strings.TrimSpace(info.ProxyURL) == "" {
+				if ctx.Err() != nil {
+					return attemptOutcome{}, ctx.Err()
+				}
+				return attemptOutcome{}, ErrAccountEgressUnavailable
 			}
-			return attemptOutcome{}, ErrAccountEgressUnavailable
+			egressInfo = info
+		} else {
+			proxyURL, required, err := coordinator.accountEgress.ResolveAccountProxy(
+				ctx, invocation.Route().ProviderID(), invocation.Account().Ref().String(),
+			)
+			if err != nil || required && strings.TrimSpace(proxyURL) == "" {
+				if ctx.Err() != nil {
+					return attemptOutcome{}, ctx.Err()
+				}
+				return attemptOutcome{}, ErrAccountEgressUnavailable
+			}
+			egressInfo = AccountEgressInfo{
+				Bound:    required,
+				ProxyURL: strings.TrimSpace(proxyURL),
+			}
 		}
-		ctx = WithAccountProxyURL(ctx, proxyURL)
+		ctx = WithAccountEgressInfo(ctx, egressInfo)
+		if egressInfo.ProxyURL != "" {
+			ctx = WithAccountProxyURL(ctx, egressInfo.ProxyURL)
+		}
 		ctx = WithAccountProxyMeta(
 			ctx,
 			invocation.Route().ProviderID(),

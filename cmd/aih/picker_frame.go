@@ -710,6 +710,10 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 	if state.detail {
 		if row := state.current(); row != nil {
 			lines = append(lines, geo.wrap(p.seg("详情", p.fgPrefix([3]int{110, 225, 255}, 51, 36), true), p.bgPrefix(234, 20, 25, 32)))
+			lines = append(lines, geo.wrap("  "+p.dim("最近动态"), p.bgPrefix(234, 20, 25, 32)))
+			for _, ev := range pickerDetailEvents(*row) {
+				lines = append(lines, geo.wrap(formatPickerEventLine(ev, geo.bodyWidth, p), ""))
+			}
 			detailLines := []string{
 				"  provider: " + row.Provider,
 				"  账号: " + globalSessionAccount(*row, labels),
@@ -811,6 +815,125 @@ func pickerFieldsetTopBorder(meta pickerBucketMeta, count int, extraNote string,
 		p.dim(countText) + " " +
 		p.borderRunes('─', 1) +
 		p.seg("╮", borderSGR, false)
+}
+
+type pickerDetailEvent struct {
+	icon     string
+	iconSGR  string
+	label    string
+	labelSGR string
+	summary  string
+	when     string
+}
+
+// relativeTimeLabel 仅用于展示层相对时间文案。
+func relativeTimeLabel(ms int64, now time.Time) string {
+	if ms <= 0 {
+		return "-"
+	}
+	if ms < 1_000_000_000_000 {
+		ms *= 1000 // 兼容秒级时间戳输入
+	}
+	d := now.Sub(time.UnixMilli(ms))
+	if d < time.Minute {
+		return "刚刚"
+	}
+	if d < time.Hour {
+		return fmt.Sprint(int(d.Minutes())) + " 分钟前"
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprint(int(d.Hours())) + " 小时前"
+	}
+	if d < 48*time.Hour {
+		return "昨天"
+	}
+	return time.UnixMilli(ms).Format("01-02")
+}
+
+// pickerDetailEvents 只用行内现有真实字段组装「最近动态」行（不虚构历史事件）。
+func pickerDetailEvents(row persistent.SessionRow) []pickerDetailEvent {
+	now := time.Now()
+	p := pickerPalette{depth: detectPickerDepth()}
+	events := make([]pickerDetailEvent, 0, 3)
+
+	if msg := strings.TrimSpace(row.LastMessage); msg != "" {
+		summary := strings.Join(strings.Fields(msg), " ")
+		icon, label, iconSGR, labelSGR := "✓", "最新消息", p.fgPrefix([3]int{74, 222, 128}, 78, 32), p.fgPrefix([3]int{120, 225, 165}, 78, 32)
+		role := strings.TrimSpace(row.LastMessageRole)
+		switch {
+		case role == "我":
+			icon, label = "▸", "用户输入"
+			iconSGR = p.fgPrefix([3]int{110, 225, 255}, 51, 36)
+			labelSGR = p.fgPrefix([3]int{110, 225, 255}, 51, 36)
+		case role == "AI":
+			icon, label = "✓", "AI 回复"
+			if globalSessionState(row).Kind == "running" {
+				icon = "●"
+			}
+		case role != "":
+			icon, label = "·", truncateDisplay(role, 5)+"消息"
+			iconSGR = p.fgPrefix([3]int{160, 185, 215}, 111, 36)
+			labelSGR = p.fgPrefix([3]int{180, 200, 225}, 111, 36)
+		}
+		ms := row.LastMessageAtMS
+		if ms <= 0 {
+			ms = sessionActivityMillis(row)
+		}
+		events = append(events, pickerDetailEvent{icon: icon, iconSGR: iconSGR, label: label, labelSGR: labelSGR, summary: summary, when: relativeTimeLabel(ms, now)})
+	}
+
+	st := globalSessionState(row)
+	icon, iconSGR := "○", p.fgPrefix([3]int{150, 195, 225}, 110, 36)
+	switch st.Kind {
+	case "running":
+		icon, iconSGR = "●", p.fgPrefix([3]int{74, 222, 128}, 78, 32)
+	case "waiting":
+		icon, iconSGR = "◐", p.fgPrefix([3]int{251, 191, 36}, 214, 33)
+	case "ended":
+		icon, iconSGR = "✕", p.fgPrefix([3]int{150, 158, 170}, 244, 90)
+	}
+	win := strings.TrimSpace(row.WindowName)
+	if win == "" {
+		win = strings.TrimSpace(row.Name)
+	}
+	srcSummary := sessionOriginLabel(row)
+	if win != "" {
+		srcSummary += " · 窗口 " + win
+	}
+	events = append(events, pickerDetailEvent{
+		icon: icon, iconSGR: iconSGR, label: st.Label,
+		labelSGR: p.fgPrefix([3]int{210, 222, 236}, 252, 37),
+		summary:  srcSummary, when: relativeTimeLabel(sessionActivityMillis(row), now),
+	})
+
+	if createdMs := persistent.CreatedAtMillis(row); createdMs > 0 {
+		events = append(events, pickerDetailEvent{
+			icon: "○", iconSGR: p.fgPrefix([3]int{140, 152, 168}, 244, 90), label: "会话创建",
+			labelSGR: p.fgPrefix([3]int{175, 188, 205}, 247, 37),
+			summary:  "启动于 " + time.UnixMilli(createdMs).Format("01-02 15:04"),
+			when:     relativeTimeLabel(createdMs, now),
+		})
+	}
+	return events
+}
+
+func formatPickerEventLine(ev pickerDetailEvent, bodyWidth int, p pickerPalette) string {
+	const labelW = 10
+	whenW := displayWidth(ev.when)
+	budgetLeft := bodyWidth - whenW - 2
+	if budgetLeft < 6 {
+		budgetLeft = 6
+	}
+	left := p.seg(ev.icon, ev.iconSGR, true) + "  " +
+		p.seg(padDisplay(ev.label, labelW), ev.labelSGR, true) + "  " +
+		p.seg(ev.summary, p.fgPrefix([3]int{196, 206, 220}, 250, 37), false)
+	left = truncateDisplayPreservingANSI(left, budgetLeft)
+	leftW := displayWidth(stripANSI(left))
+	spaces := bodyWidth - 2 - leftW - whenW
+	if spaces < 1 {
+		spaces = 1
+	}
+	return "  " + left + strings.Repeat(" ", spaces) + p.dim(ev.when)
 }
 
 func nonEmptyNativeID(row persistent.SessionRow) string {

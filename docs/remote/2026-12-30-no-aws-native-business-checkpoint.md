@@ -148,3 +148,26 @@ R4仅对原R3 `opencode_bridge_linux.go` 做13行新增/7行删除：policy v1�
 证据：`.test-artifacts/native-lan-readiness-20261230/windows-network-observation.main.json`，SHA `ca6c517f5e2f0a03ad2031b5af11120db1124e6084e786ea5a81fab2c29fa2b3`；Gauss离线结果审SHA `d7b3f7b8bc75fc0c2ed10796e10bc99a55cd34a8b84b3cd50cdf4a6900c8fd24`。Intel Mini未探测、未唤醒。
 
 下一条真实业务链采用M4单个私有aih-server合并Hub/Gateway，Book仍使用实体Linux native入口，最少依赖为新grant→M4 Connector→单strictSSH反向转发→fresh Book native session；在新server/grant/ports仍有效期间验证同session Close/Resume，避免先禁用grant再伪装可恢复。当前只完成路线源码可行性核对及候选准备，尚未据此宣称新业务执行或通过。
+
+## 10. R4新生命周期真实跨机读写成功，等待实际人工审批（03:52 CST）
+
+此处是**全新**候选生命周期，不冒充旧session恢复。新M4合并服务request `3f7bfad5-9fa4-4859-9dbd-c7a43baba9ed`，实际management52611/inference52612/grpc52613；新client key仅gpt-6.1-sol/codex、并发1和既有限额。实际私有catalog从空目录变为该模型ready；GET目录并非推理PASS。M4原生Connector实际连接workspace `wc-4ff639a2b4e1d399f7` / connector `cn-76a1d759d511a33ce4`，全新权威root/state/profile，marker仅在权威Mac生成，没有预建结果。
+
+### 准备失败与收尾未被覆盖
+
+- tunnel首次owner在公共PTY输出短写后拒绝，源码及实际两行journal证明尚未调用SSH Popen。Arendt核定后只向原PTY63457发送一次VQUIT，原工具exit1；仅异常终止/OS回收FD，不记clean close、不虚构SSH wait，旧claim保留。
+- 第二候选原工具12526也在SSH Popen前公共输出失败；未记录errno，EAGAIN只是推断，不报确切运行原因。新known-nochild控制正常fsync/close后exit1；首次控制因误用未来issued_at被拒绝，随后实际时间控制才执行。两票均不复用。
+- 新tunnel-r3在源审PASS后实际启动原SSH，动态反向分配Book management46821/inference39963，分别绑定M4目标52611/52612。原工具24523持有原SSH；此时仅分配/存活，不是退役wait或P2P通过。
+- Stage前本地wrapper的匿名pipe fchmod在macOS返回EINVAL，发生在exec Stage与stage.once前。保留失败及尚未消费的输入/许可，独审后使用新私有0600 named FIFO作本地pre-exec续接；没有重放远端执行。
+- 实际Stage仅一次SSH，原工具44059 terminal0、原SSH wait0/双EOF/clean close，helper wait0/双EOF/close、stderr0；Book全新root `[64512,8292201]`，CLI/OpenCode哈希匹配，staged=true/native_executed=false。Dirac `PASS_STAGE_ONLY`，报告SHA `d5ec6674b70621fde7f4b64f43c312d85445d69f2182f92f330f6ffc19fde3a1`。
+- 首次Native SSH入口报 `FRESH_ADMISSION`并exit1。该guard在once前后均有，错误本身不能证明once未消费。Main随后独立一次只读lstat实际确认原root身份一致、native-start.once不存在，原wait0/双EOF/close；保留旧票/日志后另签155秒新票，再进入相同未消费start request/controller/profile。Book时钟稍慢只是可能原因，不认定唯一根因，不删除once、不放宽guard。
+
+### 当前已经发生的业务与未发生的部分
+
+真实Native原工具73642；controller `be0c185e-bb1c-493e-9954-8cf9124e250c`。固定模型入口实际产生read completed、edit completed事件。**Mac权威端task-result.md真实存在、72B，Main在私有内存核对其严格等于marker=加原marker一行，结果匹配。** nonce、文件内容和原始PTY不进入公开报告；raw仍为私有0600证据。
+
+随后出现真实 **Harness tool approval**，请求工具aih_authority_exec，结构化命令为 `stat -f %z task-result.md`、cwd为`.`、pathArgs=[2]，对应本次Mac权威root。**Main未输入或模拟APPROVE，已经把具体命令呈交用户。** 当前还没有权威命令执行、第二层权威审批、命令结果后的原生readback、正常Close或同一新session实际Resume证据，不能宣告W3/全交接完成。
+
+证据：`.test-artifacts/w3-native-business-r4-20261230/`，重点 `book-native/{stage-result.json,stage-original-tool-wait.main.json,stage-result-review.dirac.json,native-start-once-observation.main.json,live-real-approval.main.json}` 与 `human-approval-wait-checkpoint.main.json`。该等待checkpoint记录原活工具7041/55159/24523/73642和准确收尾顺序；截至本节观察时仍活，**不是终态回执**。原配置/最短依赖截止为2026-12-30 04:53:07 CST，不延长票据或伪装长期驻留；实际继续或取消均需保留真实审批和原handle收尾。
+
+本阶段没有新测试用例，没有清理任何证据、runtime、凭据、worktree或分支；五个产品候选源码仍待业务/恢复审查，不为清空待提交而提前提交。原W1–W9计数不变：W2历史限定通过，其余8包尚未完整闭环。

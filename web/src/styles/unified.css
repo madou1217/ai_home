@@ -20,6 +20,25 @@
   padding: 0 var(--unified-page-padding) var(--unified-page-padding);
 }
 
+/* 独立页面（不经 PageScaffold，如浏览器实时画面 /ui/browser）：
+ * ProLayout 默认会给无 PageContainer 的内容区加 32px 40px 内距，这里归零并复用统一 20px 页面边距。 */
+.ant-pro-layout-content:has(.aih-route-stage > .unified-page-standalone) {
+  padding: 0 !important;
+}
+
+.unified-page-standalone {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px var(--unified-page-padding) var(--unified-page-padding);
+}
+
+@media (max-width: 767px) {
+  .unified-page-standalone {
+    padding: 8px var(--hos-space-4, 16px) var(--hos-space-4, 16px);
+  }
+}
+
 .unified-page-wrapper .ant-page-header {
   padding-inline: 0 !important;
   padding-block: var(--space-10) var(--space-2) !important;

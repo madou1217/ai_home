@@ -53,12 +53,14 @@ export default function AccountBrowserPage() {
     : undefined;
 
   return (
-    <BrowserView
-      scope={browserScope}
-      initialUrl={initialUrl}
-      onOpenFloat={openFloat}
-      onDetachWindow={openDetachedWindow}
-      onOpenSessions={() => navigate('/browser-sessions')}
-    />
+    <div className="unified-page-standalone">
+      <BrowserView
+        scope={browserScope}
+        initialUrl={initialUrl}
+        onOpenFloat={openFloat}
+        onDetachWindow={openDetachedWindow}
+        onOpenSessions={() => navigate('/browser-sessions')}
+      />
+    </div>
   );
 }

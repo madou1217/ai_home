@@ -414,7 +414,7 @@
 /* 全局模型卡片网格：双列紧凑信息卡，消除整行中部空白，提高一屏信息密度 */
 .models-list--global .paginated-list-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr));
-  gap: var(--space-3);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: stretch;
 }
 .models-global-row {

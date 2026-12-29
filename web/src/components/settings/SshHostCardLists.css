@@ -412,6 +412,7 @@ textarea.ssh-private-key-input {
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
   font-family: var(--font-mono);
+  border-radius: var(--radius-control, 10px);
 }
 .ssh-dir-crumb {
   cursor: pointer;
@@ -431,6 +432,7 @@ textarea.ssh-private-key-input {
   overflow-y: auto;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 .ssh-dir-loading {
   display: flex;
@@ -502,6 +504,7 @@ textarea.ssh-private-key-input {
   font-family: var(--font-mono);
   font-size: 13px;
   word-break: break-all;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* 动效补齐（styles/motion.css 约定）：下列控件的悬停/聚焦此前是硬切，这里只过渡颜色类属性

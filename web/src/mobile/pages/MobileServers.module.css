@@ -55,6 +55,7 @@
   list-style: none;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 .route {
   display: flex;

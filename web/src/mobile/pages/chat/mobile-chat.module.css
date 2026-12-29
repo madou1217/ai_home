@@ -79,6 +79,7 @@
   height: 22px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 
 .providerMiniRunning {
@@ -167,6 +168,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  border-radius: var(--radius-control, 10px);
 }
 
 .inlineAction:focus-visible {

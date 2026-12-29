@@ -570,6 +570,7 @@
   border: 1px solid color-mix(in srgb, var(--color-danger) 35%, var(--color-border));
   background: var(--color-surface-sunken);
   font-family: var(--font-mono);
+  border-radius: var(--radius-control, 10px);
 }
 
 .webui-task-queue-collapse-hint {

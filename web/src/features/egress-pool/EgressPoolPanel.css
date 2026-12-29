@@ -440,6 +440,7 @@
   padding: 12px 14px;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+  border-radius: var(--radius-control, 10px);
 }
 
 .egress-policy-head {

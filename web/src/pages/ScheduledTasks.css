@@ -208,6 +208,7 @@
   font-size: 12px;
   overflow-wrap: anywhere;
   animation: aih-fade-in var(--motion-fast) var(--ease-standard) backwards;
+  border-radius: var(--radius-control, 10px);
 }
 
 @media (max-width: 768px) {

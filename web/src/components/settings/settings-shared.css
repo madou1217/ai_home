@@ -135,6 +135,7 @@
   font-family: var(--font-mono);
   line-height: 18px;
   text-shadow: none;
+  border-radius: var(--radius-control, 10px);
 }
 .server-setup-boot-intro.ant-typography {
   margin-bottom: var(--space-6);

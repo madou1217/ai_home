@@ -46,6 +46,7 @@
   letter-spacing: 0.03em;
   text-transform: uppercase;
   white-space: nowrap;
+  border-radius: 999px;
 }
 
 .statAdd {

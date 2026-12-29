@@ -668,6 +668,7 @@
   border: 1px solid var(--color-border);
   font-family: var(--font-mono);
   font-size: 11px;
+  border-radius: var(--radius-control, 10px);
 }
 
 .dash-error-chain-step {
@@ -768,6 +769,7 @@
   border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
   padding: var(--space-4, 8px) var(--space-5, 10px);
   word-break: break-word;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* ── 热点路由 ── */
@@ -878,6 +880,7 @@
   border: 1px solid var(--color-border);
   overflow: hidden;
   margin-bottom: var(--space-8, 16px);
+  border-radius: var(--radius-control, 10px);
 }
 
 .dash-param {

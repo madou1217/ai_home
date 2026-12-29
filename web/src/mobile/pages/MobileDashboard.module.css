@@ -197,6 +197,7 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  border-radius: var(--radius-control, 10px);
 }
 
 /* 动效补齐（styles/motion.css 约定）：触屏按下态此前是硬切，这里只过渡颜色/透明度（paint-only），

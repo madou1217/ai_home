@@ -29,6 +29,7 @@
   padding: 6px 10px;
   border: 1px solid var(--color-border);
   background: var(--color-surface-sunken);
+  border-radius: var(--radius-control, 10px);
 }
 .filter :global(.ant-btn) {
   flex: none;

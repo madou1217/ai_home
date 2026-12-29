@@ -193,6 +193,7 @@
   color: var(--color-danger, #d66);
   background: var(--color-surface-raised);
   font-size: var(--hos-text-body-sm);
+  border-radius: var(--radius-control, 10px);
 }
 .browserStage {
   display: flex;
@@ -526,6 +527,7 @@
   color: var(--color-muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+  border-radius: 999px;
 }
 .reviewFileRow {
   position: relative;
@@ -857,6 +859,7 @@
   color: var(--color-muted);
   cursor: pointer;
   font-size: var(--hos-text-caption);
+  border-radius: var(--radius-control, 10px);
 }
 /* 栏收起后贴边入口是条件挂载，出现时淡入，不平移（贴边元素位移会露缝）。 */
 .columnExpand {

@@ -204,6 +204,7 @@
   font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border-radius: var(--radius-control, 10px);
 }
 .settings-control-plane-endpoint {
   display: flex;

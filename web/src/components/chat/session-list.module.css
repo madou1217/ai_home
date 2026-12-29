@@ -24,19 +24,41 @@
 .sidebarSkeleton {
   display: flex;
   flex-direction: column;
-  gap: var(--hos-space-3-5);
-  padding: var(--hos-space-3) var(--hos-space-3) var(--hos-space-1);
+  gap: 8px;
+  padding: 10px 8px 8px;
 }
 
 .sidebarSkeletonRow {
   display: flex;
   align-items: center;
-  gap: var(--hos-space-2-5);
+  gap: 10px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border-subtle, var(--color-border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-surface-sunken) 45%, transparent);
+}
+
+.sidebarSkeletonRow > :global(.ant-skeleton-element):first-child {
+  flex: 0 0 auto;
+}
+
+.sidebarSkeletonRow > :global(.ant-skeleton-element):last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebarSkeletonRow :global(.ant-skeleton-avatar) {
+  width: 18px !important;
+  height: 18px !important;
+  border-radius: 6px !important;
 }
 
 .sidebarSkeletonRow :global(.ant-skeleton-input) {
+  width: 100% !important;
   min-width: 0;
-  height: 16px;
+  height: 12px !important;
+  margin: 0 !important;
+  border-radius: 999px !important;
 }
 
 .sidebarContent::-webkit-scrollbar {

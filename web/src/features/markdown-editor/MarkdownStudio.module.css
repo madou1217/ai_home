@@ -57,7 +57,7 @@ section.hud:fullscreen {
   height: 100%;
   min-height: 0;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--unified-section-gap, var(--space-8, 16px));
 }
 .toolbar {
   --hud-cut: var(--hud-chamfer-sm, 6px);
@@ -68,7 +68,7 @@ section.hud:fullscreen {
   gap: 12px;
   min-width: 0;
   min-height: 44px;
-  padding: 6px 12px;
+  padding: 6px 14px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
   background:
     linear-gradient(
@@ -201,7 +201,7 @@ section.hud:fullscreen {
 .hud[data-rail] .library {
   visibility: visible;
   opacity: 1;
-  margin-inline-end: 10px;
+  margin-inline-end: var(--unified-section-gap, var(--space-8, 16px));
   transition-delay: 0s;
 }
 .library nav { min-height: 0; margin: 12px 10px 8px; }

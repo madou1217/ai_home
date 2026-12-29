@@ -1,10 +1,11 @@
 :root {
   --unified-page-padding: var(--space-10, 20px);
   --unified-card-padding: var(--space-8, 16px);
-  /* HUD：轮廓由切角（hud.css）表达，容器本身方角 */
-  --unified-card-border-radius: 0;
+  /* 全局统一圆角：卡片容器 12px，与 hud.css 圆角体系一致 */
+  --unified-card-border-radius: var(--hos-radius-lg, 12px);
   --unified-pagination-margin: var(--space-8, 16px);
   --unified-section-gap: var(--space-8, 16px);
+  --unified-grid-gap: var(--space-8, 16px);
 }
 
 /* 1. 统一页面布局：PageScaffold 标准模式采用 wrapper + content 兄弟结构，

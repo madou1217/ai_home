@@ -190,7 +190,7 @@
   flex-direction: column;
   gap: 10px;
   min-height: 280px;
-  padding: 13px 14px 11px;
+  padding: 14px;
 }
 
 .hud-skel-account-well {

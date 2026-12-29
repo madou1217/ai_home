@@ -12,7 +12,7 @@
   min-width: 0;
 }
 .settings-tabs > .ant-tabs-nav {
-  margin-bottom: var(--hos-space-3-5);
+  margin-bottom: var(--unified-section-gap, var(--space-8, 16px));
 }
 .settings-tabs > .ant-tabs-nav::before {
   border-color: var(--color-border);

@@ -4,7 +4,7 @@
   --apw-muted: var(--color-muted);
   display: flex;
   flex-direction: column;
-  gap: var(--space-7);
+  gap: var(--unified-section-gap, var(--space-8, 16px));
   min-width: 0;
   padding: 0 0 var(--space-8);
   color: var(--color-text);
@@ -18,7 +18,7 @@
   justify-content: space-between;
   gap: var(--space-6);
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
   border-radius: var(--radius-control, 10px);
   background: color-mix(in srgb, var(--color-surface-sunken) 70%, transparent);
@@ -108,7 +108,7 @@
 .apw-layout {
   display: grid;
   grid-template-columns: minmax(236px, 286px) minmax(0, 1fr);
-  gap: var(--space-6);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   align-items: start;
 }
 
@@ -566,7 +566,7 @@
 .apw-action-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .apw-action-card {

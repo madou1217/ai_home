@@ -6,7 +6,7 @@
  * ==========================================================================*/
 .dash-page .unified-page-content,
 .dash-page.unified-page-wrapper {
-  gap: var(--space-7, 14px);
+  gap: var(--unified-section-gap, var(--space-8, 16px));
 }
 
 .dash-kpi {
@@ -371,7 +371,7 @@
 .dash-provider-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5, 10px);
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .dash-pcard {

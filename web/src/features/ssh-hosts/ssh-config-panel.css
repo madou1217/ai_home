@@ -82,7 +82,7 @@
 
 /* 紧凑卡片：一行身份 + 一行元数据，动作收在右侧 */
 .ssh-config-card-list {
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
 }
 
 .ssh-config-card.ant-card {

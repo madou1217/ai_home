@@ -97,7 +97,7 @@
 .deck {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--unified-grid-gap, var(--space-8, 16px));
   perspective: 1100px;
 }
 

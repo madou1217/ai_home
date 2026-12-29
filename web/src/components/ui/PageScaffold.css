@@ -5,7 +5,7 @@
   position: relative;
   overflow: hidden;
   margin-top: 12px;
-  padding: 13px 18px;
+  padding: 14px 18px;
   border: 1px solid var(--hud-border-glass, var(--color-border));
   background:
     linear-gradient(

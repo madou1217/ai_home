@@ -26,13 +26,25 @@ import (
 // Restricted mode is application policy, not an adversarial OS sandbox.
 // Default ephemeral; optional exact native session persistence.
 type NativeClaudeConfig struct {
-	Workspace, Mountpoint, AccountHome, Binary, Helper, Model, ExecStateDir string
-	RecoverJobs                                                             bool
-	SessionID                                                               string
-	ResumeSession                                                           bool
-	Approve                                                                 Approve
-	Output, Diagnostics                                                     io.Writer
+	Workspace, Mountpoint, AccountHome, Binary, Helper, Model, Effort, ExecStateDir string
+	RecoverJobs                                                                     bool
+	SessionID                                                                       string
+	ResumeSession                                                                   bool
+	Approve                                                                         Approve
+	Output, Diagnostics                                                             io.Writer
 }
+
+// ValidateClaudeEffort accepts an optional vendor-advertised launch selection.
+// Empty preserves the legacy vendor default; explicit values are never normalized.
+func ValidateClaudeEffort(effort string) error {
+	switch effort {
+	case "", "low", "medium", "high", "xhigh", "max":
+		return nil
+	default:
+		return errors.New("unsupported Claude effort; use low, medium, high, xhigh or max")
+	}
+}
+
 type claudeAdapter struct{ cfg NativeClaudeConfig }
 
 func (a claudeAdapter) Manifest() HarnessManifest {
@@ -43,6 +55,9 @@ func (a claudeAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	c := a.cfg
+	if err := ValidateClaudeEffort(c.Effort); err != nil {
+		return err
+	}
 	if (c.SessionID != "" && !validLaunchID(c.SessionID)) || (c.ResumeSession && c.SessionID == "") {
 		return errors.New("explicit canonical Claude session UUID required")
 	}
@@ -238,6 +253,10 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	// and certain Claude-owned files. Managed policy still applies.
 	// No project MCP or Bash, and no ambient management credentials.
 	args := []string{"--print", "--restricted", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--model", s.cfg.Model, "--tools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", claudeShellTool, "--strict-mcp-config", "--mcp-config", config, "--disable-slash-commands", "--append-system-prompt", "This workspace is mounted from its authority. Use native file tools only inside the workspace. Use mcp__aih_authority__shell for all commands, with relative paths. No local Bash. Every authority command requires human approval."}
+	// Preserve the legacy argv when no effort was explicitly selected.
+	if s.cfg.Effort != "" {
+		args = append(args, "--effort", s.cfg.Effort)
+	}
 	if s.persistence == nil {
 		args = append(args, "--no-session-persistence", "--session-id", id)
 	} else if s.persistence.record.Turns == 0 {

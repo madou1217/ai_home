@@ -6,7 +6,7 @@
 
 本次不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，已运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，当时具体失败原因仍 UNKNOWN；后续原会话投影与固定版本源码取证已实证旧overlay的权限resource匹配缺陷，与原read拒绝一致；未证明它是该历史调用的唯一原因，原实际agent/mode与完整生效权限仍未重建（见第8节）。没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
 
-所有原工具均已正常终态收取，没有遗留本轮 live 工具句柄；真实 session checkpoint 为2轮、Closed=true、Dirty=false。四个依赖已经退役，后续恢复不能复用其消费票或伪装仍在线。
+第2节所述 **R2 生命周期**的原工具均已终态收取；该旧 session checkpoint 为2轮、Closed=true、Dirty=false，四个旧依赖已经退役。此句不涵盖第10节之后的 R4：R4 的真实终态和未收尾项见第11节；不得跨生命周期混用“无 live 句柄”或 clean checkpoint 结论。
 
 ## 1. 实际设备与输入
 
@@ -171,3 +171,27 @@ R4仅对原R3 `opencode_bridge_linux.go` 做13行新增/7行删除：policy v1�
 证据：`.test-artifacts/w3-native-business-r4-20261230/`，重点 `book-native/{stage-result.json,stage-original-tool-wait.main.json,stage-result-review.dirac.json,native-start-once-observation.main.json,live-real-approval.main.json}` 与 `human-approval-wait-checkpoint.main.json`。该等待checkpoint记录原活工具7041/55159/24523/73642和准确收尾顺序；截至本节观察时仍活，**不是终态回执**。原配置/最短依赖截止为2026-12-30 04:53:07 CST，不延长票据或伪装长期驻留；实际继续或取消均需保留真实审批和原handle收尾。
 
 本阶段没有新测试用例，没有清理任何证据、runtime、凭据、worktree或分支；五个产品候选源码仍待业务/恢复审查，不为清空待提交而提前提交。原W1–W9计数不变：W2历史限定通过，其余8包尚未完整闭环。
+
+
+## 11. 用户委托审批后继续推进：R4 原工具收取与真实 dirty checkpoint（09:27 CST）
+
+用户最新明确要求自行决定和安排、能批准的自动批准。Main 已将此记录为**用户委托后由代理批准**：今后原真实 TTY 出现精确、低风险的 `stat -f %z task-result.md` 请求时，核对工具、参数、cwd、pathArgs 及本任务权威目录后直接批准；两道真实 gate 分别确认，不预排队、不改默认策略、不伪称用户本人键入 APPROVE。此授权不倒填 R4 尚未发生的命令效果，也不授权重放消费票、重新启用退役 key、改写历史 checkpoint 或丢弃同伴成果。
+
+Main 于09:16通过原工具句柄收取：
+
+| 原工具 | 实际收取 | 精确边界 |
+|---|---|---|
+| 合并服务7041 | 外层exit0；原server wait0，stdout/stderr均EOF且close；临时key disable/readback确认 | 已正常退役；不再沿用旧grant。公开退役收据SHA `23f604999e955c3a84eb47d1e453ef5e7811f07eca6dc6e0f45ca37bcaeeb0de` |
+| Connector55159 | 外层exit0；原connect child wait130、owner SIGINT，faults为空；profile/enroll child均wait0，各流EOF/close无错 | 正常owned中断，不伪写child exit0 |
+| Native73642 | 原外层工具exit1，无公开输出；私有ssh stderr仅关闭banner | 不能由外层退出推断内部clean close或命令通过 |
+| Tunnel24523 | 原owner仍持有原SSH；截止已过但未自动发signal，`ownership_unknown=false` | 尚未取得适用退役条件；不按历史PID补杀，不签伪造的close/resume/final-close |
+
+Curie随后单独一次新授权只读严格SSH观察原R4 root：原观察SSH wait0、双EOF/close、stderr0，root dev/inode及boot identity一致。真实checkpoint为 controller `be0c185e-bb1c-493e-9954-8cf9124e250c`、SessionID `ses_d3ca54f2affe3zU4n99djy1EJM`、**Closed=true、Dirty=true、Turns=0**；resume.once不存在。因此**R4不能合法resume**，不能把R2的clean checkpoint套到它，也不能改Dirty或换新session冒充恢复。
+
+该观察没有发现本任务进程，但52个同UID进程的cwd/exe元数据无法分类，原结果明确 `no_live_consumers_evidence=false`；这不是“已证明没有消费者”。内部Native原wait也未由事后观察重建。保留缺口，继续有限分类及原owner异常收尾，不把业务失败包装成正常签收。
+
+证据：`.test-artifacts/w3-native-business-r4-20261230/{delegated-approval-scope.main.json,original-terminal-collection.main.json}`、`mac-connector/attempt-457bb0f1-1427-4316-81d2-fddf136f5d9c/outcome.json`、`book-native/retirement-inspection-84fa7a82-0797-4f09-adb3-397f69b0ad0d/result.curie.json`。Raw PTY、marker、凭据不进入公开报告。
+
+R5在全新request/root/controller/grant下准备最小复用链，**先完成源码冻结与审查，再启动有限寿命依赖**；原生read→edit→两层委托审批→权威stat→readback→clean close→同SessionID恢复→再次close，必须在同一有效key/endpoint/config窗口内实跑。已审helper继续使用局部profile-ID拼写`cp-w3r4-book/mac`，但存储home全部新建；相同局部标签不等于复用旧profile，无需为改标签重建helper。此时仅准备源码，不记R5业务PASS。
+
+本次未新增测试用例、未删除证据或运行数据、未改五个待业务签收的产品候选、未动同伴路径；W1–W9计数仍为W2历史限定通过，其余8包未完整闭环。

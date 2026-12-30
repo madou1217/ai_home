@@ -276,3 +276,41 @@ W3的OpenCode欠账已取得上述限定正向闭环；Claude的完整远程循�
 | `book-native/book-clock2-local-collection.main.json` | complete=true、actual SSH wait0、stdout/stderr EOF+close；不代表业务 |
 
 本阶段没有新增测试用例、回退或提交同伴文件，也没有删除任何 `.test-artifacts/`、runtime 或 worktree。2026-12-30 11:40 前后的 `du -sh .test-artifacts` 快照约 **8.9G**；该体量不等于可删除量。用户要求“所有闭环后清理”的整体条件仍未满足。
+
+
+## 14. R6 Messages 实测通过、Claude 未登录失败与全部原工具收取（12:33 CST）
+
+第二窗口已实际启动并结束，不能继续沿用第13节11:59时“尚未启动”的历史状态。**Claude 原生业务仍失败，W3及整体8包未闭环的计数不变。**
+
+| 环节 | 实际原工具与结果 | 明确边界 |
+|---|---|---|
+| 新私有服务 | `62762`；真实 provision，初始 catalog 空保留，后真实 Sol ready；最终 outer0/服务 child wait0、双 EOF/close/join、finalizer；task key disable/readback 确认 | 仅此专用服务；不改共享9527/全局账号或网络 |
+| Mac Connector | `54678`；真实 READY，workspace `wc-a6e1b5b8ed13cd9d69` / connector `cn-5ce2653b0df976e34d`；最后 outer0、owned SIGINT 后 child130、faults[] | 不是子进程exit0，也不是业务执行通过 |
+| 双反向隧道 | `94378`；Book实际管理41893/推理37093、实际同boot holder READY；最终原 SSH wait0、holder stdin EOF、双 EOF/close、journal close | Main明确走 `abort-transport`，**outer1、consumer/lease UNKNOWN**；SSH0不能改写为正常消费者收尾或业务PASS |
+| 新 Stage | `28056` outer0；原 SSH wait0、helper wait0、双 EOF/close、全新 root dev64512/ino8414425，实际 CLI/helper/vendor hashes一致 | `staged=true/native_executed=false`；Dirac仅签 PASS_STAGE_ONLY |
+| Book一次 Messages | `1684` outer0；实际POST `/v1/messages`，HTTP200/type message、请求/返回model `gpt-6.1-sol`、私有nonce匹配、body EOF/close、request_count1/max_tokens256；约3.8s | 独审 `PASS_ACTUAL_R6_MESSAGES_ADMISSION_ONLY`；只证明此 ingress。upstream account/protocol UNKNOWN；不等于 vendor 消费settings或Native业务。59B私有SSH stderr及本机Python warning保留，不声称stderr0 |
+| Claude原生 | `22494` start取得persistent banner与 `claude>` 后，真正发送首个business prompt；原工具 **exit1**，报 `Claude turn not confirmed successful`，实际输出含固定 `Not logged in` 与 `/login` | banner不是vendor init成功证明。无authority gate、无APPROVE、无成功stop、Mac无task-result.md；没有实际stat；不签业务PASS |
+| 失败checkpoint | 新只读观察原工具outer0；同UUID `08af63ce-f742-491a-8bc2-f77536b968b3`，**Turns0/Dirty=true**、owned launch0/pending0 | 不resume、不重放、不改record；RuntimeVersion/ResolvedModel未成功settle为空，不证明stream没有init。lock只作metadata，held UNKNOWN；不推断全机/全后代无进程 |
+
+### 14.1 已定位的专用凭据消费合同缺口
+
+当前与制品对应的 `claude_linux.go` 在受限启动时只给 PATH/HOME/CLAUDE_CONFIG_DIR 等clean env，**不传 ANTHROPIC_API_KEY/BASE_URL，也没有显式 --settings**；Stage只将key/origin写入普通用户 `.claude/settings.json.env`。已验证的2.1.352实际 `--help` 与官方CLI说明均明确：`--restricted` 忽略默认user/project/local settings，只接受managed及显式settings。**这证实该普通settings凭据投影没有接入受限子进程的显式认证入口，并与真实“未登录”吻合。**
+
+不伪称本次具体HTTP401、未发任何网络请求，或唯一底层失败已排除。原vendor result的精确判别分支没有单独留存，继续为UNKNOWN；先前Messages成功不能替代vendor认证消费实证。Main已授权Curie在独立临时分支，只修改Claude adapter及聚焦private-auth模块：保留restricted、工具拒绝与clean env；只向原vendor child投影允许的专用认证/baseURL键，不传整个用户settings/hooks/MCP/permissions，不用ambient/vendor账号、不写回旧profile，不将密钥放argv/log/transcript。**本checkpoint修复尚在实现，未取得新候选业务PASS；R7必须全新root/UUID/Stage/key/许可，不能复活R6 dirty记录。**
+
+### 14.2 收取与证据
+
+所有Main原R6 runtime工具已终态收取；这只是原工具集合，不是Book上全UID/后代“无进程”声明。Task key已真实disable并读回；旧失败、私有grant、profile、root、raw及record全部保留。未删除证据、runtime、worktree或同伴文件，也未新增测试用例。
+
+| 证据（R6根下） | SHA256 |
+|---|---|
+| `book-native/stage-result.json` | `c332c8275e79b4a54461848e3745c20e0ea4f1fac0ffcad43b5fd3fe764b189b` |
+| `book-native/stage-result-review.dirac.json` | `3b8748c98ec8c9e674baefefbc7c7cd18ee9ad9fb4c3150d4cd54ef1eb7b0850` |
+| `book-native/messages-probe-6c3fa9eb-6f97-4584-8697-7b1b63260309/result.json` | `2f2cde7f5ef08234d47142150c1dfd56bf3ef510a34c784f16bff107a282b401` |
+| `book-native/messages-admission-result-review.dirac.json` | `e3855602dd41ee4b0cbbecec50d76373a6a2ed25b35416de46cef377fd1824dc` |
+| `book-native/native-first-turn-failure.main.json` | `ed5c74b22a711a4a42870acfbb43bc5c089cf4495f381b0238c6a24bf31fae96` |
+| `book-native/failed-native-checkpoint-observation.main.json` | `43f91efd9ed038a5bf73855efc95255f224227676a3c01b1f34efec8a1ce7c2e` |
+| `book-native/native-auth-contract-finding.main.json` | `c93f5f5c3024c22dc2259afb5a579b757d7cc1c3bb545f117078ecaedd461f07` |
+| `r6-runtime-collection.main.json` | `9f12aac8dece235146e314177cfdd19d876718934cb6a961eac39763ddcda118` |
+
+R5原SSH255、R6首次控制误发的inner wait UNKNOWN，以及本次Native关闭/consumer lease UNKNOWN均保持各自历史边界，互不覆盖。W3完整签收另有指定R01/R02/R06/R07原件路径MISSING、归档位置UNKNOWN；不凭历史摘要补造，也不将Claude单链未来成功自动升级为全W3。

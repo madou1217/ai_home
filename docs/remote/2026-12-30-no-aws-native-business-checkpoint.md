@@ -2,6 +2,8 @@
 
 ## 结论
 
+**R9续行：用户已授权继续至全部需求完成，并指定 `gpt-6.1-sol / xhigh`。该路线已有全新实际HTTP200及精确用量记录；TCC全仓构建阻塞已修复、全仓构建通过并推送，见第18节。原Claude业务失败及8包未完整closed的事实不因此改写。**
+
 **14:30 CST 后续：R7 Claude 仍失败；参数错误误报500的两行修复已提交主线 `4c0becf09` 并推送。原 R7 Tunnel/Connector/临时服务已实际收取，task key已撤销；Tunnel异常非零和Native consumer/lease UNKNOWN均保留。详见第15–17节；不是整体闭环或部署验收。**
 
 **原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。 **新增实证（第12节）：OpenCode 已在无 AWS 的 M4↔实体 Ubuntu Book 路线上完成跨机读写、两层委托审批、权威命令、回读、同一 SessionID 恢复及两次 clean checkpoint；独审仅签该候选业务生命周期 PASS，不签整个 W3。**此次没有因 AWS 退役减少业务门禁，也尚未取得全 W3 工作包 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
@@ -363,3 +365,17 @@ R5原SSH255、R6首次控制误发的inner wait UNKNOWN，以及本次Native关�
 - 本轮起点 `du -sh .test-artifacts` 为9.0G，是占用快照，不是可回收量。复用既有清单，条件cache仅 `network-review-1217/host/.npm/_cacache` 与 `network-review-1217/__pycache__`，历史约269.289MiB；三个build候选组83条精确路径尚未证明重复/可重建或owner释放，部分同inode不能重复计算。
 - **立即删除白名单仍为空。** 用户“全部闭环后清理”的条件尚未满足，本轮只撤销任务key及收取运行进程，不删除证据、缓存、原失败、消费票、profile/runtime、worktree或同伴内容；删除0文件、未声称释放磁盘空间。旧库存的“R7未启动”状态已过期，本轮仅复用候选路径/元数据，不沿用旧live判断。
 - 下一工程入口是取得全新、明确绑定请求的低敏结构化拒绝字段，再修确证参数转换并运行新scope真实Claude业务；已有失败UUID/key/root不得重放。W1/W4/W5/W6及其余原包仍按原退出条件结清，不能用提交、构建或资源收取代替业务签收。
+
+
+## 18. R9自主续行：指定Sol/xhigh实际可用、全仓构建阻塞已结清
+
+用户明确：不等待Claude账号，使用 `gpt-6.1-sol`、`effort=xhigh`，继续直至所有需求完成。原始W1–W9及真实业务门禁保持；不依赖已退役AWS，不因例行审批等待而停工。
+
+- **当前目录与真实推理**：本轮GET `/v1/models` HTTP200，156项中存在Sol；随后一次全新POST `/v1/responses`，request ID `669a0fdf-1b52-4ffe-9020-45f2af5163b8`，显式 `reasoning.effort=xhigh`。实际HTTP200、completed、model Sol、reasoning xhigh，17.758秒，body EOF/close。没有自动重试或R7重放。
+- **不是只看回显**：以同一request ID、当日范围、scan=false只读查询管理明细，实际唯一记录 `provider=codex / model=gpt-6.1-sol / reasoningEffort=xhigh / status200 / succeeded / hasUsage=true`；input128、正文output143、reasoning607、total878。仅证明这条真实推理及用量链，不替代Native跨机工具闭环，也没有抓取独立上游wire。
+- **账号边界**：该次实际账号与旧拒绝行同为 `acct_4a833dc13a62526ef5ab`，只读metadata为codex/OAuth/enabled；不需要Claude订阅账号。旧首末exact request的管理明细仍为400、reasoningEffort空，未由此猜定拒绝字段。真实密钥只在本机内存/授权header使用，不进argv、公开日志或提交。
+- **全仓构建根因已修**：独立C helper误被Go当作package C源。`daaf6f8059a30c1fb8f7f1b0af3767837132f76f` 仅对 `internal/runtime/tccspawn/disclaim_exec_darwin.c` 增加 `//go:build ignore` 和空行，原C正文、go:embed及运行时clang参数不变。真实基线CGO1失败保留；修复后CGO0/1包构建、CGO1全仓 `go build -mod=readonly ./...`、官方Darwin CLI/Server构建及clang helper编译均exit0。Main实际执行该helper接管 `/usr/bin/true` 亦exit0，无stdout/stderr；未更改TCC授权或宣称真实GUI权限验收。
+- **源码交付已核验**：原owner显式单路径提交、Main fast-forward/push均完成；只读ls-remote exact确认origin/main含daaf。共享索引空、两份同伴登录文件字节不变。第16节的全仓构建失败是保留的历史结果，不抹除，当前修复通过另记。
+- **后续实际入口**：新scope仅一次官方Claude请求，使用新key/root/UUID和一次性loopback forwarder取证，核对CLI到wire/journal的xhigh；不重搭无关六段、不重放R7或向远端下发共享management key。此处尚未发起该Native诊断，也尚未补齐产品Native effort入口及跨机业务验收，不报W3通过。W1/W5、W4三物理机、W6现存32代证据及W7–W9已分owner并行推进。
+
+本节证据根 `.test-artifacts/closure-continuation-20261230-r9/`：`{current-model-and-effort,real-sol-xhigh-inference,actual-route-and-effort.safe,original-native-failure-effort.safe}.main.json`、`tcc/{candidate-manifest.dirac,build-result.dirac,real-helper-exec.main,source-review.main,source-delivery.main}.json`。本轮仍无新增测试用例、生产重启或证据删除；指定模型路线通过不等于全部需求完成。

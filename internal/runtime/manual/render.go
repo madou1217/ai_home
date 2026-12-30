@@ -91,7 +91,6 @@ const pageTemplate = `<!DOCTYPE html>
     <div class="side-foot">
       <div class="side-foot-row"><span class="live-dot" aria-hidden="true"></span><span>TAB 补全同源 · 完全离线</span></div>
       <div><code>/</code> 搜索 · <code>j/k</code> 漫游 · <code>Enter</code> 复制 · <code>t</code> 主题</div>
-      <div class="side-meta"><span id="meta-model">—</span> · <span id="meta-server">—</span><br><span id="meta-built">—</span></div>
     </div>
   </aside>
 

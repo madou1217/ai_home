@@ -126,7 +126,7 @@
     </g>
 
     <!-- Bottom Note -->
-    <text x="42" y="405" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">NOTE: 远程 Server 编号与本地原生编号分别解析；业务是否成功以真实短请求返回为准。</text>
+    <text x="42" y="405" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">GATEWAY POOL · FIXED RELAY · NATIVE DIRECT — CHOOSE THE RIGHT PATH FOR EACH TASK</text>
 
     <!-- Outer Rim -->
     <rect x="0.75" y="0.75" width="1198.5" height="418.5" rx="21.25" fill="none" stroke="url(#gwRim)" stroke-width="1.5"/>

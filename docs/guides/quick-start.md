@@ -2,11 +2,9 @@
 
 AI Home 通过 CLI、Server 与网页工作台管理账号、模型、会话与工作区。开始前先分清你正在使用的版本。
 
-## 选择版本
+## 安装与下载
 
-本套文档的源码基线为 `624eaab4b1c1900c20bb04e2b4eaccfa702e3648`（2026-12-12）。[公开发行页](https://github.com/madou1217/ai_home/releases)最新版本在本轮核对时为 v1.0.0，发布于 2026-12-09；它早于部分 main 修复。
-
-普通安装请在发行页选择系统与 CPU 对应的完整安装包，核对同名 `.sha256`。Windows 使用 `.exe` 安装器，macOS / Linux 使用对应的 `.run`，也有便携包。单独的 `aih-server-*` 文件仅是服务端组件，不包含完整 CLI、网页和桌面客户端。不要用旧安装包的版本号推断已包含本轮修复。
+普通安装请在[公开发行页](https://github.com/madou1217/ai_home/releases)选择系统与 CPU 对应的完整安装包，核对同名 `.sha256`。Windows 使用 `.exe` 安装器，macOS / Linux 使用对应的 `.run`，也有便携包。单独的 `aih-server-*` 文件仅是服务端组件，不包含完整 CLI、网页和桌面客户端。
 
 macOS / Linux 下载 `.run` 后，在终端对实际文件执行：
 
@@ -56,7 +54,7 @@ npm run web:build
 
 macOS / Linux 构建后先运行 `./bin/aih --help`，Windows 使用 `bin\native\win32-x64\aih-go.exe --help`（ARM64 使用相应目录）。需要全局命令时再执行 `npm link`。不要仅运行 `npm link` 就假定原生二进制已存在。
 
-此流程是构建说明；本轮文档重写没有重建或重启正式业务服务。Web 依赖首次安装和 Go 模块下载需要网络。CLI、Server 与网页产物需要分别核对。
+Web 依赖首次安装和 Go 模块下载需要网络。
 
 ## 添加另一台设备
 

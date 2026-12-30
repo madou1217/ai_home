@@ -19,18 +19,14 @@
 
 <p align="center">
   <a href="https://madou1217.github.io/ai_home/"><strong>产品首页</strong></a> ·
-  <a href="docs/guides/quick-start.md">开始使用</a> ·
-  <a href="docs/capabilities.md">支持范围</a> ·
+  <a href="docs/guides/quick-start.md">快速开始</a> ·
   <a href="web/DESIGN.md">设计规范</a> ·
-  <a href="docs/guides/verification.md">验证说明</a> ·
   <a href="docs/README.md">文档目录</a>
 </p>
 
 ---
 
 AI Home 由 **Go 核心 CLI (`aih`)**、**AIH Server 控制面** 与附带的 **WebUI Cyber HUD 工作台** 组成。从多机控制面、账号池与额度遥测，到协议网关转发、SSH 工作区、Lumen 剪贴板、插件管理与离线命令手册，提供一致的终端与图形界面体验。
-
-> **基线说明**：当前文档基于 **`2026-12-30` 的 `main` 实现**（[`20614ff77`](https://github.com/madou1217/ai_home/tree/20614ff77214b1d034eb2f2d670f6479229104f8)）；公开 `v1.0.0` 发行包发布于 `2026-12-09`，早于部分 `main` 修复。安装与升级前请先核对[版本范围与安装说明](docs/guides/quick-start.md)。
 
 ## 核心能力矩阵
 
@@ -42,8 +38,6 @@ AI Home 由 **Go 核心 CLI (`aih`)**、**AIH Server 控制面** 与附带的 **
 | **自适应终端 CLI HUD** | Truecolor TTY 下自动适配深浅底色与终端宽度，提供圆角线框、胶囊坞、热力条与 **2×4 Braille 点阵波形 (`⣿`)**。 | `aih --help` · `aih usage` · `aih doctor` · [规范](web/DESIGN.md#41-终端-cli-自适应-hudcmdaih) |
 | **工作区、协作与生态** | 连接 SSH 开发机与显式授权的 Workspace Connector 目录；集成 Lumen 剪贴板、MCP、Skill 与插件实例。 | `aih workspace` · `aih clip` · `aih plugin` · [工作区](docs/guides/workspaces.md) · [插件](docs/guides/plugins.md) |
 | **离线交互式命令手册** | 编译期与 TAB 补全同源生成单文件 HTML 手册，收录 **641 条命令 · 67 个分组**，支持实时检索、键盘漫游与一键复制。 | `aih man` · [运行管理](docs/guides/operations.md) |
-
-各项能力的前提、限制与代码来源见[支持清单 (`docs/capabilities.md`)](docs/capabilities.md)。模型目录登记不代表逐模型推理验收通过，请按目标 Server 实测为准。
 
 ## 系统架构
 
@@ -73,8 +67,6 @@ AI Home 由 **Go 核心 CLI (`aih`)**、**AIH Server 控制面** 与附带的 **
 │    aih man             生成并打开离线交互式命令手册（641 条命令）        │
 ╰─────────────────────────────────────────────────────────────────────────╯
 ```
-
-> 以上为 CLI HUD 布局与真实命令语法示意，不包含个人账号数据或虚构用量指标。
 
 ## 三种推理运行路径
 
@@ -142,11 +134,4 @@ npm run web:build       # 构建 WebUI Cyber HUD（web/dist）
 | 插件管理 | [打开指南](https://madou1217.github.io/ai_home/guides/plugins.html) | [docs/guides/plugins.md](docs/guides/plugins.md) |
 | 用量与运行管理 | [打开指南](https://madou1217.github.io/ai_home/guides/operations.html) | [docs/guides/operations.md](docs/guides/operations.md) |
 | 故障处理 | [打开指南](https://madou1217.github.io/ai_home/guides/troubleshooting.html) | [docs/guides/troubleshooting.md](docs/guides/troubleshooting.md) |
-| 支持范围与验证说明 | [支持清单](https://madou1217.github.io/ai_home/guides/capabilities.html) · [验证说明](https://madou1217.github.io/ai_home/guides/verification.html) | [docs/capabilities.md](docs/capabilities.md) · [docs/guides/verification.md](docs/guides/verification.md) |
 | Cyber HUD 设计规范 | — | [web/DESIGN.md](web/DESIGN.md) |
-
-## 数据来源与维护
-
-- 网站与能力清单唯一真源：[`docs/capabilities.json`](docs/capabilities.json)，通过 `node scripts/build-docs-site.cjs` 生成 [`docs/capabilities.md`](docs/capabilities.md) 与 `site/`。
-- CI 自动执行 `node scripts/build-docs-site.cjs --check` 与 JS 语法校验；GitHub Pages 的交互流程用于演示真实实现顺序，实际设备状态与任务结果需在目标 Server 上核对。
-- 文档维护流程见 [docs/remote/documentation-process.md](docs/remote/documentation-process.md)。

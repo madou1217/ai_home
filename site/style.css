@@ -405,8 +405,6 @@ code {
   padding: 12px 6px 4px; font-family: var(--mono); font-size: 11.5px; color: var(--faint);
 }
 .hero-figure figcaption code { color: var(--cyan); }
-.version-note { margin: 16px 2px 0; font-size: 13px; color: var(--muted); }
-.version-note code { padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--text-strong); background: var(--surface); }
 
 /* 章节头 */
 .content-section { padding-block: 68px; }
@@ -551,48 +549,33 @@ code {
 .motion-note:not(:empty) { padding-bottom: 16px; }
 .no-script { margin: 0 24px 20px; font-size: 13px; color: var(--amber); }
 
-.static-flows {
-  margin-top: 16px; border-radius: var(--radius); border: 1px solid var(--line);
-  background: var(--surface); padding: 14px 20px; font-size: 13.5px; color: var(--muted);
-}
-.static-flows summary { cursor: pointer; font-weight: 600; color: var(--text-strong); }
-.static-flows h3 { margin: 18px 0 8px; color: var(--text-strong); font-size: 17px; }
-.static-flows h4 { margin: 12px 0 6px; color: var(--cyan); font-size: 14px; }
 .flow-reading { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 20px; font-size: 13.5px; font-weight: 600; }
 
-/* 验证与边界 */
-.verification-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.verification-cards article {
+/* 三种推理路径卡片 */
+.path-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.path-card {
+  display: flex; flex-direction: column; gap: 10px;
   padding: 24px; border-radius: var(--radius); border: 1px solid var(--line);
-  background: var(--surface); box-shadow: var(--shadow);
+  background: var(--surface); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+  transition: transform .18s, border-color .18s, box-shadow .18s;
 }
-.big-number {
-  margin: 12px 0; font-family: var(--mono); font-size: 46px; font-weight: 800; line-height: 1;
-  color: var(--cyan);
+.path-card:hover { transform: translateY(-3px); border-color: var(--line-strong); box-shadow: var(--shadow-hover); }
+.path-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.path-index { font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; }
+.path-index.cyan { color: var(--cyan); }
+.path-index.violet { color: var(--violet); }
+.path-index.emerald { color: var(--emerald); }
+.path-cmd {
+  font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+  padding: 3px 9px; border-radius: var(--radius-pill); border: 1px solid var(--line);
+  background: var(--surface-code);
 }
-.big-number span { display: inline-block; margin-left: 8px; font-family: var(--sans); font-size: 14px; font-weight: 600; color: var(--muted); vertical-align: middle; }
-.word-number { font-size: 32px; }
-.verification-cards h3 { margin: 0 0 8px; font-size: 17px; color: var(--text-strong); }
-.verification-cards p { margin: 0; font-size: 13.5px; color: var(--muted); }
-
-.limits-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin: 38px 0 16px; flex-wrap: wrap; }
-.limits-heading h3 { margin: 0; font-size: 19px; color: var(--text-strong); }
-.limits-heading p { margin: 0; font-size: 13px; color: var(--muted); }
-.limit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.limit-item {
-  padding: 18px; border-radius: var(--radius); border: 1px solid var(--line);
-  background: var(--surface);
-}
-.limit-state {
-  display: inline-block; font-family: var(--mono); font-size: 10.5px; font-weight: 600;
-  padding: 2px 8px; border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in srgb, var(--amber) 38%, transparent);
-  background: color-mix(in srgb, var(--amber) 11%, transparent); color: var(--amber);
-}
-.limit-item h4 { margin: 10px 0 6px; font-size: 15px; color: var(--text-strong); }
-.limit-item p { margin: 0; font-size: 12.5px; color: var(--muted); }
-.source-line { margin: 22px 0 0; font-size: 13px; color: var(--muted); }
-.source-line code { color: var(--cyan); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--cyan-soft); }
+.path-cmd.cyan { color: #00f0ff; border-color: rgba(0, 240, 255, 0.36); }
+.path-cmd.violet { color: #c084fc; border-color: rgba(168, 85, 247, 0.4); }
+.path-cmd.emerald { color: #34d399; border-color: rgba(16, 185, 129, 0.4); }
+.path-card h3 { margin: 4px 0 0; font-size: 18px; color: var(--text-strong); }
+.path-card p { margin: 0; font-size: 13.5px; color: var(--muted); }
 
 /* 快速开始带 */
 .start-section {
@@ -661,12 +644,6 @@ code {
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   box-shadow: var(--shadow);
 }
-.guide-meta {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  padding-bottom: 16px; margin-bottom: 22px; border-bottom: 1px solid var(--line);
-  font-family: var(--mono); font-size: 12px; color: var(--faint);
-}
-.guide-meta code { color: var(--cyan); }
 .guide-content h1 { margin: 0 0 20px; font-size: clamp(28px, 3.2vw, 38px); line-height: 1.18; letter-spacing: -0.025em; color: var(--text-strong); }
 .guide-content h2 { margin: 34px 0 12px; font-size: 22px; color: var(--text-strong); scroll-margin-top: 86px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .guide-content h3 { margin: 24px 0 10px; font-size: 17px; color: var(--text-strong); }
@@ -710,8 +687,7 @@ code {
 @media (max-width: 1040px) {
   .hero-grid { grid-template-columns: 1fr; }
   .capability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .verification-cards { grid-template-columns: 1fr; }
-  .limit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .path-cards { grid-template-columns: 1fr; }
   .start-inner { grid-template-columns: 1fr; }
   .guide-shell { grid-template-columns: 196px minmax(0, 1fr); gap: 24px; }
 }
@@ -737,7 +713,7 @@ code {
   .content-section { padding-block: 44px; }
   .section-heading { display: block; margin-bottom: 22px; }
   .section-heading > p { margin-top: 10px; }
-  .capability-grid, .limit-grid { grid-template-columns: 1fr; }
+  .capability-grid { grid-template-columns: 1fr; }
   .flow-toolbar { flex-direction: column; align-items: flex-start; padding: 18px 16px 0; }
   .flow-intro { margin-inline: 16px; }
   .flow-track { padding: 16px; grid-template-columns: 1fr; gap: 8px; }

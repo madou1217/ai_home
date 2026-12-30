@@ -4,190 +4,189 @@
   const data = {
     gateway: {
       title: '模型请求：三种运行方式',
-      intro:
-        '账号池、固定 Relay 与 Native Direct 的账号来源和推理路径不同。示例编号需替换为实际账号。',
+      intro: '按任务需要选择账号池调度、固定账号 Relay 或本地原生直连。',
       guide: 'docs/guides/accounts.md',
       scenarios: {
         pool: {
           label: 'Gateway 账号池',
           steps: [
             {
-              title: '客户端发出模型请求',
-              body: '先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。',
-              check: '检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。',
+              title: '发起模型请求',
+              body: '从 CLI 或 WebUI 使用已配置的模型与推理凭据发起请求。',
+              check: '入口：aih codex / aih claude / WebUI Chat',
               tone: 'normal'
             },
             {
               title: 'AIH Server 路由',
-              body: 'aih codex 或 aih claude 的账号池模式使用所选 Server 与已配置的普通推理凭据。',
-              check: '检查：Server 可达，模型与可用账号池匹配。',
+              body: '请求进入所选 AIH Server，由网关统一解析协议、模型与可用账号池。',
+              check: '路径：Client → AIH Server Gateway',
               tone: 'normal'
             },
             {
-              title: '选择可用账号与上游',
-              body: 'Server 按路由和适配器调用上游，流式结果返回客户端；账号池策略取决于当前实现与配置。',
-              check: '检查：上游响应与用量，不能只凭模型目录判断推理成功。',
+              title: '选择账号并转发上游',
+              body: 'Server 按路由策略挑选可用账号，通过对应协议适配器流式转发至上游。',
+              check: '协议：OpenAI / Anthropic / Gemini 适配器',
               tone: 'normal'
             },
             {
-              title: '客户端收到实际结果',
-              body: '真实任务中核对完整回复、错误与用量。工具调用及跨协议能力需逐项验证。',
-              check: '结果：以实际模型回复为准，本流程没有调用推理接口。',
+              title: '流式返回结果',
+              body: '响应、工具调用与用量事件统一回到客户端并写入本地用量投影。',
+              check: '完成：可在 aih usage 查看用量分布',
               tone: 'success'
             }
           ],
-          result: '流程说明完成。账号池经过 Server；请用真实短请求确认模型可用。'
+          result: '账号池模式通过 AIH Server 自动调度可用账号并汇总用量。'
         },
         relay: {
           label: '固定账号 Relay',
           steps: [
             {
-              title: '客户端发出模型请求',
-              body: '先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。',
-              check: '检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。',
+              title: '指定目标账号编号',
+              body: '执行 aih codex relay 1 等命令，将请求锁定到目标 Server 的指定账号。',
+              check: '语法：aih codex relay <id>',
               tone: 'normal'
             },
             {
-              title: '目标 Server 解析指定账号',
-              body: 'aih codex relay 1 经目标 Server 固定账号。数字编号由目标 Server 解析，不从本地账号库读取。',
-              check: '检查：账号编号、Provider 和真实模型均属于目标 Server。',
+              title: 'Server 解析固定账号',
+              body: '目标 AIH Server 按自身账号列表解析编号，加载该账号的凭据与模型配置。',
+              check: '来源：目标 Server 账号库',
               tone: 'normal'
             },
             {
-              title: '固定账号访问上游',
-              body: '请求经过 Server 与对应协议适配器；固定账号失败不会换成其他账号。',
-              check: '检查：该账号的成功或错误返回；跨协议能力不保证完全等价。',
+              title: '经协议适配器转发',
+              body: '请求经 Server 固定转发至上游；失败时原样返回该账号错误，不会自动切换。',
+              check: '策略：Pinned Single Account',
               tone: 'normal'
             },
             {
-              title: '返回本次账号的结果',
-              body: '客户端收到指定账号对应的实际响应。失败需要处理原错误，不能假设已由账号池替换。',
-              check: '结果：固定 Relay 仍经过 Server。',
+              title: '接收指定账号响应',
+              body: '客户端获得该账号的完整响应或原始错误，便于定向排障与上下文隔离。',
+              check: '完成：固定 Relay 仍经过 Server',
               tone: 'success'
             }
           ],
-          result: '流程说明完成。固定 Relay 使用指定账号并经过 Server。'
+          result: '固定 Relay 将请求严格锁定在目标 Server 的指定账号上。'
         },
         direct: {
           label: 'Native Direct',
           steps: [
             {
-              title: '客户端发出模型请求',
-              body: '先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。',
-              check: '检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。',
-              tone: 'normal'
-            },
-            {
               title: '读取本地原生账号',
-              body: 'aih codex 1 使用本地 AIH 账号 1。远程 Server 的同名编号不会自动成为本地账号。',
-              check: '检查：本地账号与原生客户端的登录态可用。',
+              body: '执行 aih codex 1 等命令，直接选用本机 AIH 管理的原生账号投影。',
+              check: '来源：本地原生账号库',
               tone: 'normal'
             },
             {
-              title: '原生客户端直接访问上游',
-              body: '该推理不经过 AIH Server Relay。原生工具参数和认证由客户端处理。',
-              check: '检查：原生客户端的请求与输出。',
+              title: '注入客户端运行环境',
+              body: 'CLI 启动对应原生客户端并注入登录态、配置与可选代理出口。',
+              check: '支持：原生工具参数与交互体验',
               tone: 'normal'
             },
             {
-              title: '核对原生响应',
-              body: '从原生客户端确认实际任务结果。不同运行方式的诊断和账号来源不能混淆。',
-              check: '结果：Native Direct 与固定 Relay 是两条不同路径。',
+              title: '直连上游服务',
+              body: '请求由原生客户端直接发往上游，不经过 AIH Server Relay。',
+              check: '路径：Native CLI → Upstream',
+              tone: 'normal'
+            },
+            {
+              title: '在客户端查看输出',
+              body: '直接获得原生客户端的流式输出、工具执行与会话记录。',
+              check: '完成：本地直连低延迟运行',
               tone: 'success'
             }
           ],
-          result: '流程说明完成。原生直连使用本地账号；请在客户端核对实际结果。'
+          result: 'Native Direct 使用本地账号直连上游，保留原生客户端全部特性。'
         },
         failure: {
-          label: '请求失败',
+          label: '请求失败处理',
           steps: [
             {
-              title: '核对 Server 与运行方式',
-              body: '先确定使用账号池、固定 Relay 还是本地原生账号。',
-              check: '检查：账号编号按正确设备解析。',
+              title: '定位运行路径',
+              body: '确认当前请求走的是账号池、固定 Relay 还是本地 Native Direct。',
+              check: '命令：aih ls / aih server status',
               tone: 'normal'
             },
             {
-              title: '发起实际模型请求',
-              body: '使用目标账号真实可用的模型发送短请求。',
-              check: '检查：目录登记不能替代推理。',
+              title: '检查账号与模型',
+              body: '查看目标账号状态、额度余量以及所选模型是否可用。',
+              check: '命令：aih <provider> models',
               tone: 'normal'
             },
             {
-              title: '读取原始错误',
-              body: '认证、额度、模型、限流或协议错误返回客户端，按实际原因处理。',
-              check: '结果：错误不生成成功响应或用量证明。',
+              title: '返回原始错误',
+              body: '认证、限流、额度或协议错误会原样透传，按具体错误码修正后再重试。',
+              check: '提示：aih doctor 可辅助诊断环境与网络',
               tone: 'error'
             }
           ],
-          result: '流程说明完成：保留本次错误，修正条件后再发起真实请求。'
+          result: '失败时保留原始错误上下文，便于快速定位并修复。'
         }
       }
     },
     server: {
-      title: 'Server：从连接到正确设备',
-      intro: '先确认地址、管理凭据和目标身份，再进入该 Server 的管理页面。',
+      title: 'Server：从连接到多机切换',
+      intro: '添加可达地址与管理凭据，即可在 CLI 与 WebUI 间无缝切换目标 Server。',
       guide: 'docs/guides/server.md',
       scenarios: {
         success: {
           label: '探测并选择',
           steps: [
             {
-              title: '准备连接信息',
-              body: '在 Server 页面填写名称、实际可达 URL 与管理凭据。',
-              check: '检查：回环地址只属于服务所在设备。',
+              title: '填写连接信息',
+              body: '在 Server 页面填写名称、可达 URL 与 Management Key。',
+              check: '示例：http://127.0.0.1:9527 或受控 HTTPS',
               tone: 'normal'
             },
             {
-              title: '探测并保存',
-              body: 'Server 验证连接与认证，页面展示实际结果。',
-              check: '检查：设备身份与预期一致。',
+              title: '探测连接与认证',
+              body: 'Server 校验连通性、鉴权状态与设备身份并保存连接配置。',
+              check: '状态：通过后标记为可用连接',
               tone: 'normal'
             },
             {
-              title: '选择目标 Server',
-              body: '选择已保存连接，再读取账号、模型或开发工具清单。',
-              check: '检查：标题与数据对应所选设备。',
+              title: '切换目标 Server',
+              body: '选定设备后，账号、模型、插件与工作区清单自动同步为该 Server 视图。',
+              check: '入口：WebUI 顶部设备切换 / aih server',
               tone: 'normal'
             },
             {
-              title: '核对实际业务',
-              body: '发起短请求并核对响应，管理面可达与推理可用分别确认。',
-              check: '结果：以实际响应确认业务。',
+              title: '进入业务管理',
+              body: '开始管理该设备上的账号池、网关路由、SSH 开发机与插件实例。',
+              check: '完成：多机控制面已就绪',
               tone: 'success'
             }
           ],
-          result: '流程说明完成：连接已选定，实际业务仍以自己的 Server 返回为准。'
+          result: '目标 Server 已连接并切换，后续操作作用于该设备。'
         },
         failure: {
           label: '认证或连接失败',
           steps: [
             {
-              title: '填写目标连接',
-              body: '使用目标设备的实际地址与管理凭据。',
-              check: '检查：不将本机回环作为远端地址。',
+              title: '确认目标地址可达',
+              body: '检查监听地址、端口、HTTPS 证书或隧道链路是否正常。',
+              check: '命令：aih server status',
               tone: 'normal'
             },
             {
-              title: '读取探测错误',
-              body: '地址不可达、TLS 或认证失败需分别处理。',
-              check: '检查：保留实际错误和时间。',
+              title: '读取探测错误详情',
+              body: '区分网络超时、TLS 错误与 Management Key 认证失败。',
+              check: '命令：aih server config show',
               tone: 'normal'
             },
             {
-              title: '修正后再探测',
-              body: '检查服务监听、隧道、证书与凭据，修正条件后重新验证。',
-              check: '结果：本次失败不能视为目标可用。',
+              title: '修正后重新探测',
+              body: '更新地址或凭据后再次探测，直至连接状态恢复正常。',
+              check: '提示：切换设备前保留原连接配置',
               tone: 'error'
             }
           ],
-          result: '流程说明完成：连接失败保留错误，不把旧设备状态当作新设备结果。'
+          result: '按实际连接或认证错误修正配置后重新探测即可。'
         }
       }
     },
     work: {
       title: '任务：从工作区到结果',
-      intro: '选择 Server、运行设备、目录与模型，文件与回复分别核对。',
+      intro: '串联 Server、运行设备、授权目录与模型，在同一套工作流内推进项目任务。',
       guide: 'docs/guides/workspaces.md',
       scenarios: {
         success: {
@@ -195,54 +194,54 @@
           steps: [
             {
               title: '选择工作入口',
-              body: '从 Chat、Work、CLI 或 SSH 开发机进入当前任务。',
-              check: '检查：使用所需的会话运行模式。',
+              body: '从 WebUI AI 会话、SSH 开发机或终端 CLI（aih ss / aih resume）进入任务。',
+              check: '支持：Chat / Work / 终端会话恢复',
               tone: 'normal'
             },
             {
-              title: '核对设备与目录',
-              body: '选择 Server、工作区或显式授权的 Connector 目录。',
-              check: '检查：目录和工具链在实际运行设备上可用。',
+              title: '绑定设备与目录',
+              body: '选定目标 Server、SSH 主机或显式授权的 Workspace Connector 目录。',
+              check: '命令：aih workspace --help',
               tone: 'normal'
             },
             {
-              title: '选择账号与模型',
-              body: '使用该运行方式对应的可用账号与模型。',
-              check: '检查：本地与远端编号分别解析。',
+              title: '选定账号与模型',
+              body: '根据当前任务复杂度选择对应的 Provider 账号与推理模型。',
+              check: '支持：动态模型目录与推理强度档位',
               tone: 'normal'
             },
             {
-              title: '执行并检查结果',
-              body: '核对回复、实际工作目录与文件变化。',
-              check: '结果：真实任务决定业务是否完成。',
+              title: '执行并交付结果',
+              body: '查看流式回复、文件差异与命令执行输出，完成本次迭代。',
+              check: '完成：产物直接落在目标工作区',
               tone: 'success'
             }
           ],
-          result: '流程说明完成：结果、文件与执行设备都需要在实际会话中核对。'
+          result: '工作区、模型与终端已串联，可持续恢复与推进任务。'
         },
         unavailable: {
           label: '目录或工具不可用',
           steps: [
             {
-              title: '检查运行目标',
-              body: '读取当前 Server、SSH 主机与授权目录。',
-              check: '检查：名称相同不等于工作区身份相同。',
+              title: '检查目标设备状态',
+              body: '查看所选 Server、SSH 连接与 Connector 在线状态。',
+              check: '命令：aih remote target --help',
               tone: 'normal'
             },
             {
-              title: '保留预检失败',
-              body: '目录未登记、权限不足或工具缺失时先处理前提。',
-              check: '检查：Connector 不会自动启动模型或安装工具。',
+              title: '补齐目录授权或工具',
+              body: '确认目标目录已显式授权且所需 CLI 工具链已安装可用。',
+              check: '提示：Connector 仅暴露已授权目录',
               tone: 'normal'
             },
             {
-              title: '修正并重新进入',
-              body: '完成目录授权或工具准备后重新验证当前任务。',
-              check: '结果：预检失败不算任务完成。',
+              title: '重新进入任务',
+              body: '前提就绪后重新启动会话，继续处理工作区文件。',
+              check: '状态：环境准备完成',
               tone: 'error'
             }
           ],
-          result: '流程说明完成：先修正工作区条件，再开始实际执行。'
+          result: '补齐目录授权或工具链后即可重新进入工作区任务。'
         }
       }
     }

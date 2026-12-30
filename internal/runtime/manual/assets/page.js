@@ -427,9 +427,12 @@
   }
 
   function init() {
-    $('#meta-model').textContent = meta.model || '—';
-    $('#meta-server').textContent = meta.server || '—';
-    $('#meta-built').textContent = meta.generatedAt || '—';
+    const metaModel = $('#meta-model');
+    if (metaModel) metaModel.textContent = meta.model || '—';
+    const metaServer = $('#meta-server');
+    if (metaServer) metaServer.textContent = meta.server || '—';
+    const metaBuilt = $('#meta-built');
+    if (metaBuilt) metaBuilt.textContent = meta.generatedAt || '—';
     countEl.textContent = entries.length + ' 条';
     $('#stat-commands').textContent = entries.length;
     $('#stat-groups').textContent = groups.length;

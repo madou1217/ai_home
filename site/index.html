@@ -66,9 +66,9 @@
           </span>
         </a>
         <nav aria-label="主导航">
-          <a href="#capabilities">能力矩阵</a>
-          <a href="#flows">核心流程</a>
-          <a href="#verified">验证与边界</a>
+          <a href="#capabilities">核心能力</a>
+          <a href="#paths">推理路径</a>
+          <a href="#flows">交互流程</a>
           <a href="#start">快速开始</a>
           <a href="guides/index.html">使用指南</a>
         </nav>
@@ -95,8 +95,6 @@
             <div class="eyebrow">
               <span class="status-led" aria-hidden="true"></span>
               <span>AI HOME · CONTROL PLANE</span>
-              <span class="eyebrow-sep">/</span>
-              <time datetime="2026-12-30">2026-12-30</time>
             </div>
             <h1 id="hero-title">
               从一个 Server，<br />
@@ -107,8 +105,8 @@
             </p>
             <div class="hero-actions">
               <a class="button primary" href="#start">快速开始 ↗</a>
-              <a class="button secondary" href="#flows">查看核心流程 ↓</a>
-              <a class="inline-meta-link" href="guides/capabilities.html">支持清单 · <code>20614ff77</code></a>
+              <a class="button secondary" href="#paths">推理路径 ↓</a>
+              <a class="inline-meta-link" href="guides/quick-start.html">使用指南 →</a>
             </div>
             <div class="hero-metrics">
               <span class="metric-pill"><b>16</b> Provider</span>
@@ -209,7 +207,7 @@
 
             <div class="cli-showcase-foot">
               <span class="status-led" aria-hidden="true"></span>
-              <span>CLI HUD 界面预览 · 真实命令语法（不含个人账号或虚构指标）</span>
+              <span>Truecolor · OSC 11 深浅自适应 · 管道 / --json 自动降级纯文本</span>
             </div>
           </div>
         </div>
@@ -222,40 +220,86 @@
             alt="CLI Adaptive HUD 和 WebUI Cyber HUD 进入 AIH Server 控制面，由协议网关转发至 16+ 上游 Provider"
           />
           <figcaption>
-            <span>四层光学拓扑：入口层 → AIH Server 控制面 → 协议网关 → 16+ Provider 上游</span>
-            <span>核对基线 <time datetime="2026-12-30">2026-12-30</time> · <code>20614ff77</code></span>
+            <span>入口层 → AIH Server 控制面 → 协议网关 → 16+ Provider 上游</span>
+            <span>AIH Architecture</span>
           </figcaption>
         </figure>
-        <p class="version-note">
-          本页按 <time datetime="2026-12-30">2026-12-30</time> 的 <code>main</code> 实现生成（公开 v1.0.0 发布于 2026-12-09，早于部分修复）。
-          <a href="guides/quick-start.html">核对版本与安装 →</a>
-        </p>
       </section>
 
       <section id="capabilities" class="section-shell content-section" aria-labelledby="cap-title">
         <div class="section-heading">
           <div>
-            <span class="eyebrow">01 / CAPABILITY MATRIX</span>
-            <h2 id="cap-title">让每一项核心能力，都有明确入口与边界。</h2>
+            <span class="eyebrow">01 / CAPABILITIES</span>
+            <h2 id="cap-title">核心能力</h2>
           </div>
-          <p>从账号池、推理网关到工作区与插件管理。每张卡片直达对应使用指南与前提说明。</p>
+          <p>统一纳管账号池、多协议网关、终端 HUD、多机工作区与插件生态。</p>
         </div>
-        <div class="capability-grid"><article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 24v-3a8 8 0 0 1 16 0v3M22 4a4 4 0 0 1 0 8m1 5a6 6 0 0 1 5 6"/></svg><span class="tag available">实现提供</span></div><h3>Server 与连接</h3><p>启动和检查 AIH Server，在 CLI 与 Web 工作台添加、探测和选择已配置的 Server。</p><p class="card-scope">默认监听本机回环；远程管理需要可达入口、管理凭据与正确设备身份。</p><div class="cap-entry">入口 · aih server / Server</div><a class="card-link" href="guides/server.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 6-10h14l6 10-6 10H9zM9 6l7 10-7 10m14-20-7 10 7 10M3 16h26"/></svg><span class="tag available">实现提供</span></div><h3>账号与模型</h3><p>在所选 Server 管理账号、登录状态、模型与额度，为实际模型请求做好准备。</p><p class="card-scope">登录方式、模型与额度依赖相应 Provider；目录登记不等于推理成功。</p><div class="cap-entry">入口 · 账号管理 / 模型目录</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="3"/><path d="m10 10 4 4-4 4m8 0h5M10 29h12m-6-5v5"/></svg><span class="tag available">实现提供</span></div><h3>模型推理网关</h3><p>经 Server 使用账号池或固定账号调用上游，并与本地 Native Direct 区分。</p><p class="card-scope">固定 Relay 经 Server；Native Direct 使用本地原生账号。跨协议能力需逐项确认。</p><div class="cap-entry">入口 · aih codex / aih claude</div><a class="card-link" href="guides/accounts.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="28" height="20" rx="3"/><path d="M10 29h12m-6-5v5m-3-19 7 4-7 4z"/></svg><span class="tag available">实现提供</span></div><h3>会话与工作区</h3><p>从 Chat、Work 或 CLI 进入任务，连接 SSH 项目与明确授权的工作目录。</p><p class="card-scope">会话恢复受客户端和运行模式约束；Connector 只开放显式目录，不自动启动模型。</p><div class="cap-entry">入口 · AI 会话 / SSH 开发机 / CLI</div><a class="card-link" href="guides/workspaces.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5a3 3 0 0 0-3 3v18a3 3 0 0 0 3 3h15a3 3 0 0 0 3-3v-3M10 3h16a3 3 0 0 1 3 3v14H10zM15 9h9m-9 5h6"/></svg><span class="tag available">实现提供</span></div><h3>用量与运行管理</h3><p>查看已采集用量、服务状态和客户端凭据，按实际入口诊断一次请求。</p><p class="card-scope">CLI 用量读取本机投影；客户端 key 的限流字段当前仅存储和展示，尚未强制执行。</p><div class="cap-entry">入口 · 模型用量 / 设置 / aih usage</div><a class="card-link" href="guides/operations.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>
-<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h8a4 4 0 1 1 6 0h8v8a4 4 0 1 0 0 6v8h-8a4 4 0 1 0-6 0H5v-8a4 4 0 1 1 0-6z"/></svg><span class="tag available">实现提供</span></div><h3>Server 插件管理</h3><p>按所选设备查看插件、安装计划、贡献入口、运行实例与操作结果。</p><p class="card-scope">以已声明且宿主已接入的能力为准；安装完成不代表每项业务已经验收。</p><div class="cap-entry">入口 · 插件管理</div><a class="card-link" href="guides/plugins.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article></div>
+        <div class="capability-grid"><article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 24v-3a8 8 0 0 1 16 0v3M22 4a4 4 0 0 1 0 8m1 5a6 6 0 0 1 5 6"/></svg><span class="tag">SERVER</span></div><h3>Server 与连接</h3><p>启动和检查 AIH Server，在 CLI 与 Web 工作台添加、探测和选择已配置的 Server。</p><div class="cap-entry">入口 · aih server / Server</div><a class="card-link" href="guides/server.html">查看指南 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 6-10h14l6 10-6 10H9zM9 6l7 10-7 10m14-20-7 10 7 10M3 16h26"/></svg><span class="tag">ACCOUNTS</span></div><h3>账号与模型</h3><p>在所选 Server 管理账号、登录状态、模型与额度，为实际模型请求做好准备。</p><div class="cap-entry">入口 · 账号管理 / 模型目录</div><a class="card-link" href="guides/accounts.html">查看指南 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="3"/><path d="m10 10 4 4-4 4m8 0h5M10 29h12m-6-5v5"/></svg><span class="tag">GATEWAY</span></div><h3>模型推理网关</h3><p>经 Server 使用账号池或固定账号调用上游，并与本地 Native Direct 区分。</p><div class="cap-entry">入口 · aih codex / aih claude</div><a class="card-link" href="guides/accounts.html">查看指南 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="28" height="20" rx="3"/><path d="M10 29h12m-6-5v5m-3-19 7 4-7 4z"/></svg><span class="tag">WORKSPACES</span></div><h3>会话与工作区</h3><p>从 Chat、Work 或 CLI 进入任务，连接 SSH 项目与明确授权的工作目录。</p><div class="cap-entry">入口 · AI 会话 / SSH 开发机 / CLI</div><a class="card-link" href="guides/workspaces.html">查看指南 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5a3 3 0 0 0-3 3v18a3 3 0 0 0 3 3h15a3 3 0 0 0 3-3v-3M10 3h16a3 3 0 0 1 3 3v14H10zM15 9h9m-9 5h6"/></svg><span class="tag">TELEMETRY</span></div><h3>用量与运行管理</h3><p>查看已采集用量、服务状态和客户端凭据，按实际入口诊断一次请求。</p><div class="cap-entry">入口 · 模型用量 / 设置 / aih usage</div><a class="card-link" href="guides/operations.html">查看指南 <span aria-hidden="true">↗</span></a></article>
+<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h8a4 4 0 1 1 6 0h8v8a4 4 0 1 0 0 6v8h-8a4 4 0 1 0-6 0H5v-8a4 4 0 1 1 0-6z"/></svg><span class="tag">PLUGINS</span></div><h3>Server 插件管理</h3><p>按所选设备查看插件、安装计划、贡献入口、运行实例与操作结果。</p><div class="cap-entry">入口 · 插件管理</div><a class="card-link" href="guides/plugins.html">查看指南 <span aria-hidden="true">↗</span></a></article></div>
+      </section>
+
+      <section id="paths" class="section-shell content-section" aria-labelledby="paths-title">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">02 / INFERENCE PATHS</span>
+            <h2 id="paths-title">三种推理路径</h2>
+          </div>
+          <p>账号池调度、固定账号 Relay 与本地原生直连，按场景自由切换。</p>
+        </div>
+
+        <figure class="gateway-figure" data-prism-card>
+          <img
+            src="assets/gateway-flow.svg"
+            width="1200"
+            height="420"
+            alt="Gateway 账号池、固定账号 Relay 与 Native Direct 三条推理运行路径对比"
+          />
+          <figcaption>
+            <span>Gateway 账号池 · Fixed Relay · Native Direct</span>
+            <span><a href="guides/accounts.html">账号与推理指南 ↗</a></span>
+          </figcaption>
+        </figure>
+
+        <div class="path-cards">
+          <article class="path-card" data-prism-card>
+            <div class="path-card-head">
+              <span class="path-index cyan">01 / GATEWAY POOL</span>
+              <code class="path-cmd cyan">$ aih codex</code>
+            </div>
+            <h3>账号池路由</h3>
+            <p>使用所选 AIH Server 的可用账号池经协议适配器统一转发，适合日常多账号池化调度与用量集中观测。</p>
+          </article>
+          <article class="path-card" data-prism-card>
+            <div class="path-card-head">
+              <span class="path-index violet">02 / FIXED RELAY</span>
+              <code class="path-cmd violet">$ aih codex relay 1</code>
+            </div>
+            <h3>固定账号 Relay</h3>
+            <p>锁定目标 Server 上指定编号的账号转发至上游，适合定向排障、隔离上下文与跨协议单账号调用。</p>
+          </article>
+          <article class="path-card" data-prism-card>
+            <div class="path-card-head">
+              <span class="path-index emerald">03 / NATIVE DIRECT</span>
+              <code class="path-cmd emerald">$ aih codex 1</code>
+            </div>
+            <h3>本地原生直连</h3>
+            <p>直接读取本机账号并通过原生客户端访问上游，绕过 Server Relay，保留原生认证与全部客户端参数。</p>
+          </article>
+        </div>
       </section>
 
       <section class="workflow-section" id="flows" aria-labelledby="flow-title">
         <div class="section-shell content-section">
           <div class="section-heading">
             <div>
-              <span class="eyebrow">02 / INTERACTIVE FLOW WORKBENCH</span>
-              <h2 id="flow-title">每一步流转，都对应真实实现顺序。</h2>
+              <span class="eyebrow">03 / WORKFLOWS</span>
+              <h2 id="flow-title">核心交互流程</h2>
             </div>
-            <p>切换流程与失败场景，播放或单步查看。本演示仅解释处理路径，不会连接你的 Server。</p>
+            <p>切换模型请求、Server 连接与工作区任务，单步预览完整处理链路。</p>
           </div>
           <div class="flow-workbench" data-flow-player data-prism-card>
             <div class="flow-tabs" role="group" aria-label="选择流程">
@@ -265,7 +309,7 @@
             </div>
             <div class="flow-toolbar">
               <div>
-                <span class="demo-label">可操作的处理顺序</span>
+                <span class="demo-label">Interactive Walkthrough</span>
                 <h3 data-flow-title>模型请求：三种运行方式</h3>
               </div>
               <label class="scenario-label">
@@ -280,9 +324,9 @@
             </p>
             <ol class="flow-track" data-flow-track aria-label="业务步骤">
               <li>选择运行方式</li>
-              <li>核对账号</li>
+              <li>确定账号</li>
               <li>发起请求</li>
-              <li>检查响应</li>
+              <li>查看响应</li>
             </ol>
             <div class="flow-detail">
               <div class="flow-beam" aria-hidden="true"></div>
@@ -290,9 +334,9 @@
                 <div class="step-number" data-flow-number aria-hidden="true">01</div>
                 <div>
                   <span class="small-meta" data-flow-phase>准备</span>
-                  <h4 data-step-title>核对 Server 与账号来源</h4>
-                  <p data-step-body>从实际任务选择合适的运行方式，检查目标账号与模型。</p>
-                  <div class="outcome-line" data-step-check>检查：本地账号与远端 Server 账号分别解析。</div>
+                  <h4 data-step-title>选择运行方式与目标账号</h4>
+                  <p data-step-body>根据任务需要选择账号池、固定 Relay 或本地直连，并指定可用模型。</p>
+                  <div class="outcome-line" data-step-check>要点：确认目标 Server 与模型可用。</div>
                 </div>
               </div>
             </div>
@@ -303,18 +347,12 @@
                 <button class="quiet-button" type="button" data-flow-reset disabled>重置</button>
               </div>
               <p class="flow-status" role="status" aria-live="polite" data-flow-status>
-                启用 JavaScript 后可运行交互；下方保留完整静态步骤。
+                启用 JavaScript 后可单步查看完整流程。
               </p>
             </div>
             <p class="motion-note" data-motion-note></p>
-            <noscript><p class="no-script">交互未启用，可展开下方步骤或进入使用指南。</p></noscript>
+            <noscript><p class="no-script">交互需要 JavaScript，可直接浏览 <a href="guides/index.html">使用指南</a>。</p></noscript>
           </div>
-          <details class="static-flows">
-            <summary>查看全部步骤与失败场景（静态无脚本版）</summary>
-            <article><h3>模型请求：三种运行方式</h3><h4>Gateway 账号池</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>AIH Server 路由</strong>：aih codex 或 aih claude 的账号池模式使用所选 Server 与已配置的普通推理凭据。 检查：Server 可达，模型与可用账号池匹配。</li><li><strong>选择可用账号与上游</strong>：Server 按路由和适配器调用上游，流式结果返回客户端；账号池策略取决于当前实现与配置。 检查：上游响应与用量，不能只凭模型目录判断推理成功。</li><li><strong>客户端收到实际结果</strong>：真实任务中核对完整回复、错误与用量。工具调用及跨协议能力需逐项验证。 结果：以实际模型回复为准，本流程没有调用推理接口。</li></ol><p class="scenario-end">流程说明完成。账号池经过 Server；请用真实短请求确认模型可用。</p><h4>固定账号 Relay</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>目标 Server 解析指定账号</strong>：aih codex relay 1 经目标 Server 固定账号。数字编号由目标 Server 解析，不从本地账号库读取。 检查：账号编号、Provider 和真实模型均属于目标 Server。</li><li><strong>固定账号访问上游</strong>：请求经过 Server 与对应协议适配器；固定账号失败不会换成其他账号。 检查：该账号的成功或错误返回；跨协议能力不保证完全等价。</li><li><strong>返回本次账号的结果</strong>：客户端收到指定账号对应的实际响应。失败需要处理原错误，不能假设已由账号池替换。 结果：固定 Relay 仍经过 Server。</li></ol><p class="scenario-end">流程说明完成。固定 Relay 使用指定账号并经过 Server。</p><h4>Native Direct</h4><ol><li><strong>客户端发出模型请求</strong>：先配置真实可用的模型与凭据，再从 CLI 或网页发出请求。此演示不调用模型，也不生成假回复。 检查：选择的模型实际可用，管理凭据与普通推理凭据用途正确。</li><li><strong>读取本地原生账号</strong>：aih codex 1 使用本地 AIH 账号 1。远程 Server 的同名编号不会自动成为本地账号。 检查：本地账号与原生客户端的登录态可用。</li><li><strong>原生客户端直接访问上游</strong>：该推理不经过 AIH Server Relay。原生工具参数和认证由客户端处理。 检查：原生客户端的请求与输出。</li><li><strong>核对原生响应</strong>：从原生客户端确认实际任务结果。不同运行方式的诊断和账号来源不能混淆。 结果：Native Direct 与固定 Relay 是两条不同路径。</li></ol><p class="scenario-end">流程说明完成。原生直连使用本地账号；请在客户端核对实际结果。</p><h4>请求失败</h4><ol><li><strong>核对 Server 与运行方式</strong>：先确定使用账号池、固定 Relay 还是本地原生账号。 检查：账号编号按正确设备解析。</li><li><strong>发起实际模型请求</strong>：使用目标账号真实可用的模型发送短请求。 检查：目录登记不能替代推理。</li><li><strong>读取原始错误</strong>：认证、额度、模型、限流或协议错误返回客户端，按实际原因处理。 结果：错误不生成成功响应或用量证明。</li></ol><p class="scenario-end">流程说明完成：保留本次错误，修正条件后再发起真实请求。</p></article>
-<article><h3>Server：从连接到正确设备</h3><h4>探测并选择</h4><ol><li><strong>准备连接信息</strong>：在 Server 页面填写名称、实际可达 URL 与管理凭据。 检查：回环地址只属于服务所在设备。</li><li><strong>探测并保存</strong>：Server 验证连接与认证，页面展示实际结果。 检查：设备身份与预期一致。</li><li><strong>选择目标 Server</strong>：选择已保存连接，再读取账号、模型或开发工具清单。 检查：标题与数据对应所选设备。</li><li><strong>核对实际业务</strong>：发起短请求并核对响应，管理面可达与推理可用分别确认。 结果：以实际响应确认业务。</li></ol><p class="scenario-end">流程说明完成：连接已选定，实际业务仍以自己的 Server 返回为准。</p><h4>认证或连接失败</h4><ol><li><strong>填写目标连接</strong>：使用目标设备的实际地址与管理凭据。 检查：不将本机回环作为远端地址。</li><li><strong>读取探测错误</strong>：地址不可达、TLS 或认证失败需分别处理。 检查：保留实际错误和时间。</li><li><strong>修正后再探测</strong>：检查服务监听、隧道、证书与凭据，修正条件后重新验证。 结果：本次失败不能视为目标可用。</li></ol><p class="scenario-end">流程说明完成：连接失败保留错误，不把旧设备状态当作新设备结果。</p></article>
-<article><h3>任务：从工作区到结果</h3><h4>进入任务</h4><ol><li><strong>选择工作入口</strong>：从 Chat、Work、CLI 或 SSH 开发机进入当前任务。 检查：使用所需的会话运行模式。</li><li><strong>核对设备与目录</strong>：选择 Server、工作区或显式授权的 Connector 目录。 检查：目录和工具链在实际运行设备上可用。</li><li><strong>选择账号与模型</strong>：使用该运行方式对应的可用账号与模型。 检查：本地与远端编号分别解析。</li><li><strong>执行并检查结果</strong>：核对回复、实际工作目录与文件变化。 结果：真实任务决定业务是否完成。</li></ol><p class="scenario-end">流程说明完成：结果、文件与执行设备都需要在实际会话中核对。</p><h4>目录或工具不可用</h4><ol><li><strong>检查运行目标</strong>：读取当前 Server、SSH 主机与授权目录。 检查：名称相同不等于工作区身份相同。</li><li><strong>保留预检失败</strong>：目录未登记、权限不足或工具缺失时先处理前提。 检查：Connector 不会自动启动模型或安装工具。</li><li><strong>修正并重新进入</strong>：完成目录授权或工具准备后重新验证当前任务。 结果：预检失败不算任务完成。</li></ol><p class="scenario-end">流程说明完成：先修正工作区条件，再开始实际执行。</p></article>
-          </details>
           <div class="flow-reading">
             <a href="guides/accounts.html">账号与推理指南 ↗</a>
             <a href="guides/server.html">Server 连接指南 ↗</a>
@@ -323,70 +361,12 @@
         </div>
       </section>
 
-      <section id="verified" class="section-shell content-section" aria-labelledby="verified-title">
-        <div class="section-heading">
-          <div>
-            <span class="eyebrow">03 / PATHS, VERIFICATION &amp; BOUNDARY</span>
-            <h2 id="verified-title">三条推理路径与诚实的支持边界。</h2>
-          </div>
-          <p>入口可用与具体任务通过需要分别确认。以目标 Server 上的实际短请求返回为准。</p>
-        </div>
-
-        <figure class="gateway-figure" data-prism-card>
-          <img
-            src="assets/gateway-flow.svg"
-            width="1200"
-            height="420"
-            alt="Gateway 账号池、固定账号 Relay 与 Native Direct 三条推理运行路径对比"
-          />
-          <figcaption>
-            <span>编号与认证按对应设备解析：固定 Relay 失败不会自动切换账号</span>
-            <span>业务示意图 · <a href="guides/accounts.html">详细对比 ↗</a></span>
-          </figcaption>
-        </figure>
-
-        <div class="verification-cards">
-          <article data-prism-card>
-            <span class="small-meta">INFERENCE / ACCOUNT SOURCE</span>
-            <div class="big-number">3<span>种运行方式</span></div>
-            <h3>账号来源与路径明确</h3>
-            <p>账号池与固定 Relay 经过 Server；Native Direct 使用本地原生账号。编号和认证按对应设备解析。</p>
-          </article>
-          <article data-prism-card>
-            <span class="small-meta">WORKSPACE / EXECUTION TARGET</span>
-            <div class="big-number word-number">目录<span>明确授权</span></div>
-            <h3>在正确设备上处理任务</h3>
-            <p>选择 Server、运行目标与工作区，再核对实际文件和回复。Connector 开放显式目录，会话恢复依赖运行模式。</p>
-          </article>
-          <article data-prism-card>
-            <span class="small-meta">OPERATIONS / ACTUAL RECORDS</span>
-            <div class="big-number word-number">结果<span>可以核对</span></div>
-            <h3>服务、用量与原始错误</h3>
-            <p>查看服务状态与已采集用量，按实际错误处理失败。客户端 key 的配额字段尚未强制执行。</p>
-          </article>
-        </div>
-        <div class="limits-heading">
-          <h3>使用前核对这些范围</h3>
-          <p>避免把目录登记、历史报告或未执行字段当作已完成保证。</p>
-        </div>
-        <div class="limit-grid"><article class="limit-item" data-prism-card><span class="limit-state">先核对版本</span><h4>发行包版本</h4><p>公开 v1.0.0 早于部分 main 修复；各设备的 CLI、Server 和网页需要分别核对。</p></article>
-<article class="limit-item" data-prism-card><span class="limit-state">按需实测</span><h4>Provider 与模型</h4><p>登录方式、工具调用、上下文与跨协议适配依赖相应上游，未逐模型全覆盖。</p></article>
-<article class="limit-item" data-prism-card><span class="limit-state">尚未执行</span><h4>客户端 key 配额</h4><p>并发、RPM、TPM 与每日 token 字段当前用于存储和展示，不能作为强制配额保证。</p></article>
-<article class="limit-item" data-prism-card><span class="limit-state">按数据来源判断</span><h4>会话与用量</h4><p>恢复依赖运行模式；本机用量投影与远程 Server、上游账单分别判断。</p></article></div>
-        <p class="source-line">
-          实现基线
-          <a href="https://github.com/madou1217/ai_home/tree/20614ff77214b1d034eb2f2d670f6479229104f8"><code>20614ff77</code></a>
-          · <a href="guides/verification.html">核对方法与版本边界 ↗</a>
-          · <a href="guides/capabilities.html">完整支持清单 ↗</a>
-        </p>
-      </section>
-
       <section id="start" class="start-section">
         <div class="section-shell start-inner">
           <div>
-            <span class="eyebrow">04 / START WITH A REAL REQUEST</span>
+            <span class="eyebrow">04 / QUICK START</span>
             <h2>从一个实际请求与离线手册开始。</h2>
-            <p>检查本机状态、打开 WebUI Cyber HUD、刷新可用模型，或用 <code>aih man</code> 离线检索全部 641 条命令。</p>
+            <p>启动 Server、打开 WebUI Cyber HUD，或用 <code>aih man</code> 离线检索全部 641 条命令。</p>
             <div class="start-actions">
               <a class="button primary" href="guides/quick-start.html">打开开始使用指南 ↗</a>
               <a class="button secondary" href="guides/operations.html">运行管理与手册 →</a>
@@ -395,7 +375,7 @@
           <div class="terminal" data-prism-card>
             <div class="terminal-top">
               <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span>快速启动 · 已安装 AI Home</span>
+              <span>快速启动 · AI Home CLI</span>
               <button
                 type="button"
                 class="copy-button compact"
@@ -422,13 +402,13 @@ aih man</code></pre>
         <img src="assets/mark.png" width="28" height="28" alt="AI Home" />
         <span class="brand-name">AI Home</span>
       </a>
-      <p>Cyber HUD Control Plane · 核对基线 <code>20614ff77</code>（2026-12-30）</p>
+      <p>Unified AI Control Plane · CLI / Server / WebUI</p>
       <nav aria-label="页脚">
+        <a href="guides/quick-start.html">开始使用</a>
+        <a href="guides/accounts.html">账号与推理</a>
+        <a href="guides/server.html">Server 与连接</a>
         <a href="guides/index.html">全部指南</a>
-        <a href="guides/capabilities.html">支持清单</a>
-        <a href="guides/verification.html">验证说明</a>
-        <a href="capabilities.json">capabilities.json</a>
-        <a href="https://github.com/madou1217/ai_home">源码 ↗</a>
+        <a href="https://github.com/madou1217/ai_home">GitHub ↗</a>
       </nav>
     </footer>
   </body>

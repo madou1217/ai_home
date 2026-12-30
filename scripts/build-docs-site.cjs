@@ -10,7 +10,7 @@ const site = path.join(root, 'site');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
 const checkOnly = process.argv.includes('--check');
 // Only these former generated pages are retired. Source reports remain in Git.
-const retiredGuides = ['desktop', 'lumen', 'writing', 'requirements', 'history'];
+const retiredGuides = ['desktop', 'lumen', 'writing', 'requirements', 'history', 'capabilities', 'verification'];
 for (const slug of retiredGuides) {
   const target = path.join(site, 'guides', `${slug}.html`);
   if (!fs.existsSync(target)) continue;
@@ -47,9 +47,7 @@ const guideList = [
   ['docs/guides/plugins.md', 'plugins', '插件管理'],
   ['docs/guides/workspaces.md', 'workspaces', '会话与工作区'],
   ['docs/guides/operations.md', 'operations', '运行管理'],
-  ['docs/guides/troubleshooting.md', 'troubleshooting', '故障处理'],
-  ['docs/capabilities.md', 'capabilities', '支持范围'],
-  ['docs/guides/verification.md', 'verification', '验证说明']
+  ['docs/guides/troubleshooting.md', 'troubleshooting', '故障处理']
 ];
 const guideMap = new Map(guideList.map(([source, slug]) => [source, slug]));
 const guideFor = (id) =>
@@ -131,10 +129,18 @@ const iconPaths = [
   '<path d="M5 5h8a4 4 0 1 1 6 0h8v8a4 4 0 1 0 0 6v8h-8a4 4 0 1 0-6 0H5v-8a4 4 0 1 1 0-6z"/>',
   '<path d="M4 6h18v22H4zM9 12h8m-8 5h6M20 19l8-12 3 2-8 12-4 2z"/>'
 ];
+const domainBadges = {
+  server: 'SERVER',
+  accounts: 'ACCOUNTS',
+  gateway: 'GATEWAY',
+  work: 'WORKSPACES',
+  operations: 'TELEMETRY',
+  plugins: 'PLUGINS'
+};
 const capCards = manifest.capabilities
   .map(
     (cap, index) =>
-      `<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[index]}</svg><span class="tag ${cap.status}">${statusLabels[cap.status]}</span></div><h3>${escape(cap.title)}</h3><p>${escape(cap.description)}</p><p class="card-scope">${escape(cap.scope)}</p><div class="cap-entry">入口 · ${escape(cap.entry)}</div><a class="card-link" href="guides/${guideFor(cap.id)}.html">使用步骤与条件 <span aria-hidden="true">↗</span></a></article>`
+      `<article class="cap-card" data-prism-card><div class="card-top"><svg class="cap-icon" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[index]}</svg><span class="tag">${domainBadges[cap.id] || 'CORE'}</span></div><h3>${escape(cap.title)}</h3><p>${escape(cap.description)}</p><div class="cap-entry">入口 · ${escape(cap.entry)}</div><a class="card-link" href="guides/${guideFor(cap.id)}.html">查看指南 <span aria-hidden="true">↗</span></a></article>`
   )
   .join('\n');
 const routes = manifest.routes
@@ -292,7 +298,7 @@ for (const [source, slug, label] of guideList) {
   const themeBoot = `<script>(function(){try{var t=localStorage.getItem('aih-site-theme')||'dark';document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#eef3f7':'#05080e');}catch(_){}})();</script>`;
   const guideOrb = `<span class="brand-orb" aria-hidden="true"><svg viewBox="0 0 40 40" width="32" height="32"><defs><linearGradient id="guideBrandGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00f0ff"/><stop offset=".55" stop-color="#a855f7"/><stop offset="1" stop-color="#10b981"/></linearGradient></defs><circle class="orb-ring" cx="20" cy="20" r="17" fill="none" stroke="url(#guideBrandGrad)" stroke-width="1.4" stroke-dasharray="7 5"/><polygon points="20,6 32,13 32,27 20,34 8,27 8,13" fill="rgba(11,18,32,0.9)" stroke="url(#guideBrandGrad)" stroke-width="1.6"/><path d="M14.5 25 L20 13.5 L25.5 25 M16.8 21 H23.2" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
   const themeBtn = `<button type="button" class="theme-toggle" data-theme-toggle aria-label="切换深色 / 日光 HUD 主题"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="icon-moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/><g class="icon-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></g></svg><span data-theme-label>日光</span></button>`;
-  const page = `<!doctype html>\n<html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：${escape(label)}。操作步骤、实际范围与证据。"><meta name="theme-color" content="#05080e"><title>${escape(label)} · AI Home</title><link rel="icon" href="../assets/mark.png" type="image/png">${themeBoot}<link rel="stylesheet" href="../style.css"><script src="../app.js" defer></script></head><body><a class="skip-link" href="#main">跳到正文</a><div class="ambient-hud" aria-hidden="true"><div class="hud-grid-plane"></div><div class="prism-shaft shaft-main"></div><div class="ambient-well well-cyan"></div></div><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../">${guideOrb}<span class="brand-text"><span class="brand-name">AI Home</span><span class="brand-caption">CYBER HUD · GUIDE</span></span></a><nav aria-label="主导航"><a href="../#capabilities">能力矩阵</a><a href="../#flows">核心流程</a><a href="index.html">使用指南</a><a href="../#verified">验证与边界</a></nav><div class="header-actions">${themeBtn}<a class="repo-link" href="${repo}">GitHub ↗</a></div></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / FIELD GUIDE</span><nav aria-label="文档导航">${navigation}</nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content"><div class="guide-meta">内容核对 ${manifest.verifiedAt} · 源码基线 <code>${manifest.baseline.slice(0, 9)}</code> · <a href="${repo}/blob/main/${source}">Markdown 原文 ↗</a></div>${renderMarkdown(markdown, source)}<div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../#flows">交互流程与验证范围 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/mark.png" width="28" height="28" alt=""><span class="brand-name">AI Home</span></a><p>Cyber HUD Control Plane · 核对基线 <code>${manifest.baseline.slice(0, 9)}</code>（${manifest.verifiedAt}）</p><nav aria-label="页脚"><a href="index.html">全部指南</a><a href="capabilities.html">支持清单</a><a href="verification.html">验证说明</a><a href="${repo}">源码 ↗</a></nav></footer></body></html>\n`;
+  const page = `<!doctype html>\n<html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="AI Home 使用指南：${escape(label)}。"><meta name="theme-color" content="#05080e"><title>${escape(label)} · AI Home</title><link rel="icon" href="../assets/mark.png" type="image/png">${themeBoot}<link rel="stylesheet" href="../style.css"><script src="../app.js" defer></script></head><body><a class="skip-link" href="#main">跳到正文</a><div class="ambient-hud" aria-hidden="true"><div class="hud-grid-plane"></div><div class="prism-shaft shaft-main"></div><div class="ambient-well well-cyan"></div></div><header class="site-header guide-header"><div class="nav-shell"><a class="brand" href="../">${guideOrb}<span class="brand-text"><span class="brand-name">AI Home</span><span class="brand-caption">CYBER HUD · GUIDE</span></span></a><nav aria-label="主导航"><a href="../#capabilities">核心能力</a><a href="../#paths">推理路径</a><a href="../#flows">交互流程</a><a href="index.html">使用指南</a></nav><div class="header-actions">${themeBtn}<a class="repo-link" href="${repo}">GitHub ↗</a></div></div></header><div class="section-shell guide-shell"><aside class="guide-sidebar"><span class="eyebrow">AI HOME / GUIDE</span><nav aria-label="文档导航">${navigation}</nav><a class="guide-back" href="../">← 返回产品首页</a></aside><main id="main" class="guide-content">${renderMarkdown(markdown, source)}<div class="guide-finish"><a href="index.html">← 全部指南</a><a href="../">返回首页 →</a></div></main></div><footer class="section-shell site-footer"><a class="brand" href="../"><img src="../assets/mark.png" width="28" height="28" alt=""><span class="brand-name">AI Home</span></a><p>Unified AI Control Plane · CLI / Server / WebUI</p><nav aria-label="页脚"><a href="quick-start.html">开始使用</a><a href="accounts.html">账号与推理</a><a href="server.html">Server 与连接</a><a href="index.html">全部指南</a><a href="${repo}">GitHub ↗</a></nav></footer></body></html>\n`;
   write(`site/guides/${slug}.html`, page);
 }
 write('site/capabilities.json', JSON.stringify(manifest, null, 2) + '\n');

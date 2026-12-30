@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	acp "github.com/coder/acp-go-sdk"
 	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
@@ -41,10 +42,10 @@ func normalizeOpenCodeConfig(cfg NativeOpenCodeConfig) (NativeOpenCodeConfig, er
 		return cfg, err
 	}
 	cfg.Model, cfg.Effort = model, effort
-	if cfg.Mode != "" && !safeOpenCodePart(strings.TrimSpace(cfg.Mode)) {
-		return cfg, errors.New("OpenCode mode must be a simple advertised mode ID")
+	if cfg.Mode != "" && cfg.Mode != openCodeAuthorityMode {
+		return cfg, errors.New("native OpenCode requires the trusted authority primary mode")
 	}
-	cfg.Mode = strings.TrimSpace(cfg.Mode)
+	cfg.Mode = openCodeAuthorityMode
 	if cfg.ConfigDir == "" && cfg.AccountHome != "" {
 		cfg.ConfigDir = filepath.Join(cfg.AccountHome, ".config", "opencode")
 	}
@@ -181,8 +182,20 @@ func openCodePaths(cfg NativeOpenCodeConfig, mountpoint string) (openCodePathsRe
 	if err != nil {
 		return out, err
 	}
+	if runtimeDigest != openCodeAuthorityRuntime {
+		return out, errors.New("native OpenCode authority policy requires the exact audited runtime digest before execution")
+	}
 	runtimeVersion, err := openCodeVersion(binary)
 	if err != nil {
+		return out, err
+	}
+	if runtimeVersion != "2.4.3" {
+		return out, errors.New("native OpenCode authority policy requires the exact audited v2.4.3 runtime digest")
+	}
+	if err = validateOpenCodeAuthoritySources(home, configDir); err != nil {
+		return out, err
+	}
+	if _, err = openCodeAuthorityConfig(root); err != nil {
 		return out, err
 	}
 	configDigest, err := openCodeConfigDigest(configDir)
@@ -361,6 +374,15 @@ func hashOpenCodeConfigDir(hash io.Writer, dir string) error {
 		if parseErr = json.Unmarshal(clean, &config); parseErr != nil {
 			return fmt.Errorf("parse OpenCode config %s: %w", name, parseErr)
 		}
+		// The native authority profile accepts only the pre-authorized provider
+		// and model document, never an additional policy/agent/hook source.
+		for key := range config {
+			switch key {
+			case "$schema", "provider", "providers", "model", "small_model", "enabled_providers", "disabled_providers":
+			default:
+				return errors.New("OpenCode authority config contains an unapproved settings key")
+			}
+		}
 		for _, key := range []string{"plugin", "plugins", "mcp", "integration", "integrations", "wellknown", "wellKnown", "tools", "server", "permission", "permissions", "policies", "agents", "references", "worktree", "instructions", "skills", "shell", "experimental"} {
 			if raw, ok := config[key]; ok && !openCodeJSONEmpty(raw) {
 				return fmt.Errorf("OpenCode config key %q is not permitted in the native authority profile", key)
@@ -503,42 +525,49 @@ func (a openCodeAdapter) Start(ctx context.Context, w *NativeWorkspace) (Harness
 	if err != nil {
 		return nil, err
 	}
-	var persistence *openCodeSessionStore
-	if cfg.ControllerID != "" {
-		persistence, err = openOpenCodeSessionStore(
-			w, cfg, paths.home, paths.profile, paths.configDir,
-			paths.binary, paths.runtimeDigest, paths.runtimeVersion, paths.configDigest,
-		)
-		if err != nil {
-			return nil, err
-		}
+	// Ephemeral sessions also exclusively own the private account/root. Only
+	// persistent controllers publish a durable resume record.
+	persistence, err := openOpenCodeSessionStore(
+		w, cfg, paths.home, paths.profile, paths.configDir,
+		paths.binary, paths.runtimeDigest, paths.runtimeVersion, paths.configDigest,
+	)
+	if err != nil {
+		return nil, err
 	}
+	lifetime, cancel := context.WithCancel(ctx)
+	diagnostics := newOpenCodeDiagnostics(cfg.Diagnostics)
+	bridge, err := newOpenCodeAuthorityBridge(lifetime, w, persistence, cfg.Authorize, diagnostics)
+	if err != nil {
+		cancel()
+		return nil, errors.Join(err, persistence.Close())
+	}
+	launchAttempted := false
 	fail := func(cause error, agent *acpclient.Session) (HarnessHandle, error) {
+		cancel()
+		bridgeErr := bridge.Close()
+		var agentErr error
 		if agent != nil {
-			cause = errors.Join(cause, agent.Close())
+			agentErr = agent.Close()
 		}
-		if persistence != nil {
+		cause = errors.Join(cause, bridgeErr, agentErr, persistence.markDirty())
+		if bridge.drained && agentErr == nil && (agent != nil || !launchAttempted) && openCodeTerminalHostSettled(w.Terminals()) {
 			cause = errors.Join(cause, persistence.Close())
 		}
+		// UNKNOWN retains the account lock/root lease and dirty checkpoint.
 		return nil, cause
 	}
 	files, err := acpclient.NewLocalWorkspaceHost(w.Root())
 	if err != nil {
-		if persistence != nil {
-			err = errors.Join(err, persistence.Close())
-		}
-		return nil, err
+		return fail(err, nil)
 	}
-	authorize := cfg.Authorize
-	if authorize == nil {
-		authorize = func(context.Context, acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
-			return acpclient.PermissionDecision{Cancelled: true}, nil
-		}
+	overlay, err := openCodeAuthorityConfig(w.Root())
+	if err != nil {
+		return fail(err, nil)
 	}
-	lifetime, cancel := context.WithCancel(ctx)
+	launchAttempted = true
 	agent, err := acpclient.Start(lifetime, acpclient.Config{
 		Command:    paths.binary,
-		Args:       []string{"--print-logs", "acp"},
+		Args:       []string{"acp"},
 		Dir:        w.Root(),
 		ProcessDir: paths.home,
 		Env: []string{
@@ -548,6 +577,7 @@ func (a openCodeAdapter) Start(ctx context.Context, w *NativeWorkspace) (Harness
 			"XDG_STATE_HOME=" + filepath.Join(paths.home, ".local", "state"),
 			"XDG_CACHE_HOME=" + filepath.Join(paths.home, ".cache"),
 			"OPENCODE_CONFIG_DIR=" + paths.configDir,
+			"OPENCODE_CONFIG_CONTENT=" + overlay,
 			"OPENCODE_CONFIG_PROJECT_DISABLE=1",
 			"OPENCODE_DISABLE_CLAUDE_CODE=1",
 			"OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1",
@@ -562,20 +592,21 @@ func (a openCodeAdapter) Start(ctx context.Context, w *NativeWorkspace) (Harness
 		},
 		ExactEnvironment: true,
 		Files:            files,
-		Terminals:        w.Terminals(),
-		Permissions:      acpclient.FuncBroker(authorize),
+		// Fixed OpenCode has no ACP terminal/create consumer. Do not expose an
+		// alternate execution route; only the session-gated structured HTTP tool.
+		Terminals:   nil,
+		McpServers:  []acp.McpServer{bridge.descriptor()},
+		Permissions: bridge,
 		Events: acpclient.FuncSink(func(eventCtx context.Context, event acpclient.Event) error {
 			switch event.Kind {
 			case acpclient.EventMessageDelta:
 				_, writeErr := io.WriteString(cfg.Output, event.Text)
 				return writeErr
 			case acpclient.EventToolCall, acpclient.EventToolUpdate:
-				if event.ToolCall != nil {
-					_, _ = fmt.Fprintf(cfg.Diagnostics, "\n[opencode %s] %s\n", event.Kind, event.ToolCall.Title)
-				}
+				diagnostics.toolEvent(event)
 			case acpclient.EventNotice:
 				if event.Notice != nil {
-					_, _ = fmt.Fprintf(cfg.Diagnostics, "\n[opencode] %s: %s\n", event.Notice.Title, event.Notice.Description)
+					_, _ = io.WriteString(cfg.Diagnostics, "\n[opencode] notice (details withheld)\n")
 				}
 			}
 			return nil
@@ -592,18 +623,21 @@ func (a openCodeAdapter) Start(ctx context.Context, w *NativeWorkspace) (Harness
 			}
 			return ""
 		}(),
-		RequireSessionList:   persistence != nil,
-		RequireSessionResume: persistence != nil,
+		RequireSessionList:   persistence.persistent,
+		RequireSessionResume: persistence.persistent,
 		RequireSessionClose:  true,
 		RequireModelMatch:    persistence != nil && cfg.ResumeSession,
 		PreferResume:         cfg.ResumeSession,
 		ClientName:           "aih-native-opencode",
-		ClientVersion:        "1",
+		ClientVersion:        openCodeAuthorityPolicy,
 		Handshake:            60 * time.Second,
 	})
 	if err != nil {
+		// ACP Start hides its failed-handshake process handle/close result.
+		// Never infer an original wait or erase this generation marker.
+		// Runtime stderr can contain private headers/provider data; withhold it.
 		cancel()
-		return fail(err, nil)
+		return fail(errors.New("OpenCode ACP startup failed; details withheld and generation retained for owner inspection"), nil)
 	}
 	if !agent.CanClose() {
 		cancel()
@@ -620,9 +654,14 @@ func (a openCodeAdapter) Start(ctx context.Context, w *NativeWorkspace) (Harness
 			return fail(err, agent)
 		}
 	}
+	if err = bridge.bind(agent.SessionID()); err != nil {
+		return fail(err, agent)
+	}
+	diagnostics.bindSession(agent.SessionID())
+	_, _ = io.WriteString(cfg.Diagnostics, "[opencode] authority policy v1; exact runtime, dedicated ACP mode and private MCP descriptor selected; effective tool behavior awaits actual validation\n")
 	s := &openCodeSession{
 		ctx: lifetime, cancel: cancel, agent: agent, terminals: w.Terminals(),
-		persistence: persistence,
+		persistence: persistence, bridge: bridge, diagnostics: diagnostics,
 	}
 	go func() {
 		select {
@@ -640,6 +679,8 @@ type openCodeSession struct {
 	agent       *acpclient.Session
 	terminals   *AuthorityTerminalHost
 	persistence *openCodeSessionStore
+	bridge      *openCodeAuthorityBridge
+	diagnostics *openCodeDiagnostics
 	mu          sync.Mutex
 	once        sync.Once
 	closeErr    error
@@ -656,6 +697,8 @@ func (s *openCodeSession) Prompt(ctx context.Context, prompt string) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
+	s.diagnostics.beginTurn()
+	defer s.diagnostics.endTurn()
 	turn, stop := scopedPTYContext(ctx, s.ctx)
 	defer stop()
 	if s.persistence != nil {
@@ -663,9 +706,16 @@ func (s *openCodeSession) Prompt(ctx context.Context, prompt string) error {
 			return err
 		}
 	}
-	reason, err := s.agent.Prompt(turn, prompt)
-	if err != nil {
+	if err := s.bridge.beginTurn(turn); err != nil {
 		return err
+	}
+	reason, err := s.agent.Prompt(turn, prompt)
+	bridgeErr := s.bridge.endTurn()
+	if err != nil {
+		return errors.Join(errors.New("OpenCode ACP prompt failed; runtime details withheld"), bridgeErr)
+	}
+	if bridgeErr != nil {
+		return bridgeErr
 	}
 	if reason != "end_turn" {
 		return fmt.Errorf("OpenCode turn ended with stop reason %q", reason)
@@ -695,11 +745,34 @@ func openCodeTerminalHostSettled(host *AuthorityTerminalHost) bool {
 
 func (s *openCodeSession) Close() error {
 	s.once.Do(func() {
+		s.bridge.stopAdmission()
 		s.cancel()
-		s.mu.Lock()
+		bridgeErr := s.bridge.Close()
+		s.closeErr = errors.Join(s.closeErr, bridgeErr)
+		if bridgeErr != nil || !s.bridge.drained {
+			// Do not block forever on a prompt or callback after UNKNOWN drain.
+			// The active marker and Closed=false survive even process exit.
+			if s.agent != nil {
+				s.closeErr = errors.Join(s.closeErr, s.agent.Close())
+			}
+			return
+		}
+		locked := s.mu.TryLock()
+		if !locked && s.agent != nil {
+			s.closeErr = errors.Join(s.closeErr, s.agent.Close())
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !locked && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			locked = s.mu.TryLock()
+		}
+		if !locked {
+			s.closeErr = errors.Join(s.closeErr, errors.New("OpenCode prompt join UNKNOWN; retain authority generation"))
+			return
+		}
 		defer s.mu.Unlock()
 		if s.agent != nil {
-			if !openCodeTerminalHostSettled(s.terminals) {
+			if bridgeErr != nil || !s.bridge.drained || !openCodeTerminalHostSettled(s.terminals) {
 				closeErr := errors.New("OpenCode close found unresolved authority terminal work")
 				if s.persistence != nil {
 					closeErr = errors.Join(closeErr, s.persistence.markDirty())
@@ -709,6 +782,9 @@ func (s *openCodeSession) Close() error {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				closeErr := s.agent.CloseSession(ctx)
 				cancel()
+				if closeErr != nil {
+					closeErr = errors.New("OpenCode ACP session close failed; runtime details withheld")
+				}
 				if closeErr != nil && s.persistence != nil {
 					closeErr = errors.Join(closeErr, s.persistence.markDirty())
 				}
@@ -720,10 +796,25 @@ func (s *openCodeSession) Close() error {
 				}
 				s.closeErr = errors.Join(s.closeErr, closeErr)
 			}
-			s.closeErr = errors.Join(s.closeErr, s.agent.Close())
+			agentErr := s.agent.Close()
+			s.closeErr = errors.Join(s.closeErr, agentErr)
 		}
 		if s.persistence != nil {
-			s.closeErr = errors.Join(s.closeErr, s.persistence.Close())
+			if s.closeErr == nil && s.bridge.drained && openCodeTerminalHostSettled(s.terminals) {
+				if s.bridge.failed() {
+					s.closeErr = errors.Join(s.closeErr, s.persistence.markDirty())
+				}
+				// Closed confirms only the generation lifecycle, never clears Dirty
+				// or promotes a failed/cancelled turn to resumable business success.
+				if s.closeErr == nil {
+					s.closeErr = errors.Join(s.closeErr, s.persistence.markClosed())
+				}
+				if s.closeErr == nil {
+					s.closeErr = errors.Join(s.closeErr, s.persistence.Close())
+				}
+			} else {
+				s.closeErr = errors.Join(s.closeErr, s.persistence.markDirty())
+			}
 		}
 	})
 	return s.closeErr

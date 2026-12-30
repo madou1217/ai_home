@@ -489,25 +489,42 @@ func (c *FabricProxyConnector) Renew(ctx context.Context, leaseID string) error 
 }
 
 // Release releases leaseID on the Fabric peer using a bounded background timeout.
-func (c *FabricProxyConnector) Release(leaseID string) {
+// A nil error confirms the peer acknowledged release; an unavailable or rejected
+// acknowledgement must not be presented as successful lease cleanup.
+func (c *FabricProxyConnector) Release(leaseID string) (retErr error) {
 	if c == nil || !validBorrowLeaseID(leaseID) {
-		return
+		return ErrProxyBorrowRejected
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	stream, err := c.dialControl(ctx)
 	if err != nil {
-		return
+		return err
 	}
-	defer stream.Close()
-	_ = stream.SetDeadline(time.Now().Add(5 * time.Second))
-	_ = writeProxyBorrowFrame(stream, ProxyBorrowRequest{
+	defer func() { retErr = errors.Join(retErr, stream.Close()) }()
+	if err := stream.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	if err := writeProxyBorrowFrame(stream, ProxyBorrowRequest{
 		Version: proxyBorrowProtocolVersion,
 		Action:  "release",
 		LeaseID: leaseID,
-	})
+	}); err != nil {
+		return err
+	}
 	var resp ProxyBorrowResponse
-	_ = readProxyBorrowFrame(stream, &resp)
+	if err := readProxyBorrowFrame(stream, &resp); err != nil {
+		return err
+	}
+	if !resp.OK || resp.LeaseID != leaseID {
+		return ErrProxyBorrowRejected
+	}
+	c.mu.Lock()
+	if c.defaultID == leaseID {
+		c.defaultID = ""
+	}
+	c.mu.Unlock()
+	return nil
 }
 
 // DialTCP satisfies Connector using the most recently leased proxy ID.

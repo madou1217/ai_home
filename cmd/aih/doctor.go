@@ -72,7 +72,7 @@ func runDoctorCommand(ctx context.Context, arguments []string, runtime commandRu
 		if err := enc.Encode(report); err != nil {
 			return true, err
 		}
-	} else {
+	} else if !renderDoctorHUD(runtime, report) {
 		writeDoctorTable(runtime.stdout, report)
 	}
 

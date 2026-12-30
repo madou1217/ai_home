@@ -110,6 +110,9 @@ func runProxyRegions(ctx context.Context, arguments []string, runtime commandRun
 		return nil
 	}
 
+	if renderProxyRegionsHUD(runtime, countries, cityCodes, countryCounts, cityCounts, candidatesAvailable, candidateCount) {
+		return nil
+	}
 	if !candidatesAvailable {
 		_, _ = fmt.Fprintln(runtime.stdout, "（未连接 AIH Server：仅显示码表；出口数需要管理密钥）")
 	}

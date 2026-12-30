@@ -28,7 +28,10 @@ func runAccountShow(
 	if err != nil {
 		return fmt.Errorf("读取 Server 账号详情失败: %w", err)
 	}
-	writeAccountDetail(runtime.stdout, newHostAccountView(account))
+	view := newHostAccountView(account)
+	if !renderAccountDetailHUD(runtime, view) {
+		writeAccountDetail(runtime.stdout, view)
+	}
 	return nil
 }
 

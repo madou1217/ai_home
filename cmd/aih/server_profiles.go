@@ -125,6 +125,9 @@ func listServerProfiles(ctx context.Context, home string, args []string, runtime
 		}
 		return writeProfileJSON(runtime, map[string]any{"ok": true, "activeProfileId": active, "profiles": views})
 	}
+	if renderServerProfilesHUD(runtime, profiles, active) {
+		return nil
+	}
 	if len(profiles) == 0 {
 		_, _ = fmt.Fprintln(runtime.stdout, "[aih] no saved servers")
 		return nil

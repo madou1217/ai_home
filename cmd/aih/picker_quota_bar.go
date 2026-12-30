@@ -77,33 +77,9 @@ func loadPickerUsageFacts(ctx context.Context, aiHomeDir string, rows []persiste
 }
 
 // pickerUsageBar 渲染固定宽度（cells 列）细横条：实块 ▰ 与空块 ▱ 合计恰好 cells 个显示列。
+// Truecolor 终端下走多段热力 RGB 渐变，256/16 色自动退化。
 func pickerUsageBar(remainPct float64, cells int, p pickerPalette) string {
-	if cells < 3 {
-		cells = 3
-	}
-	if remainPct < 0 {
-		remainPct = 0
-	}
-	if remainPct > 100 {
-		remainPct = 100
-	}
-	filled := int(math.Round(remainPct / 100 * float64(cells)))
-	if filled < 0 {
-		filled = 0
-	}
-	if filled > cells {
-		filled = cells
-	}
-	barSGR := p.fgPrefix([3]int{248, 113, 113}, 203, 31)
-	switch {
-	case remainPct >= 50:
-		barSGR = p.fgPrefix([3]int{74, 222, 128}, 78, 32)
-	case remainPct >= 20:
-		barSGR = p.fgPrefix([3]int{251, 191, 36}, 214, 33)
-	}
-	emptySGR := p.fgPrefix([3]int{108, 118, 132}, 240, 90)
-	return p.seg(strings.Repeat("▰", filled), barSGR, false) +
-		p.seg(strings.Repeat("▱", cells-filled), emptySGR, false)
+	return cliThermalBar(p, remainPct, cells, "▰", "▱")
 }
 
 func formatPickerUsageSummary(fact pickerUsageFact, p pickerPalette) string {

@@ -88,7 +88,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		return errInvalidCommand
 	}
 	if len(arguments) == 0 || isRootHelp(arguments[0]) {
-		writeUsage(runtime.stdout)
+		if !renderRootHelpHUD(runtime) {
+			writeUsage(runtime.stdout)
+		}
 		return nil
 	}
 	providerID := arguments[0]
@@ -323,7 +325,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		if len(arguments) != 1 {
 			return errInvalidCommand
 		}
-		writeUsage(runtime.stdout)
+		if !renderRootHelpHUD(runtime) {
+			writeUsage(runtime.stdout)
+		}
 		return nil
 	}
 	// aih <provider|name|glob> ls：provider 位支持子串与通配选择器（如 buddy、'*buddy*'、'*'），

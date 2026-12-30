@@ -148,3 +148,5 @@
   - `HudHeader` 的 `ACCOUNTS` 与 `SUCCESS` 接入真实 SVG 轨道进度环；基于 `@property --aih-beam-angle` 实现聚焦输入框与运行中 `EventBlock` 胶囊的流动圆锥棱镜光束，以及运行态金属扫光标题/预览文字；`prefers-reduced-motion` 下全部归零。
 - [x] [P3R·终端艺术] `aih usage` 升级 Truecolor Braille 点阵波形（`⣿`）与多段 RGB 渐变比例条（`cmd/aih/usage_hud.go`）
   - 真实 `Trend.Points` 线性采样至 2×4 子像素 Braille 网格并施以垂直电青→紫罗兰→靛蓝渐变；模型/会话/明细条采用起色→主色→亮白高光尖端 RGB 渐变；110/76 列零溢出、非 TTY/`NO_COLOR` 零 ANSI。
+- [x] [P3R·全命令终端HUD] 抽离共享 CLI HUD 套件并统一覆盖 14 组高频命令（`cmd/aih/cli_hud.go`、`cli_hud_views.go`、`cli_hud_views_ops.go`、`picker_quota_bar.go`）
+  - 覆盖：`aih --help`、`doctor`、`server status/ls`、`models`、`account show/usage`、`clip status/ls`、`limits show`、`client-keys list`、`plugin list/doctor`、`proxy pool/regions`、`usage`，以及 `picker_quota_bar.go` 热力 RGB 渐变条升级；全部保留非 TTY 纯文本、`NO_COLOR` 与 `--json` 兼容。

@@ -119,6 +119,9 @@ func clientKeysList(
 			"ok": true, "keys": keys, "live": liveRows,
 		})
 	}
+	if renderClientKeysHUD(runtime, keys) {
+		return nil
+	}
 	_, _ = fmt.Fprintln(runtime.stdout, "KEY_ID                    NAME                 PREFIX                    ENABLED  MAX_CONC  LAST_USED")
 	for _, key := range keys {
 		lastUsed := "-"

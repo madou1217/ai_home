@@ -70,10 +70,12 @@ func runAccountUsageCommand(
 	if err != nil {
 		return fmt.Errorf("%s Server 账号额度失败: %w", accountUsageAction(command), err)
 	}
-	if command == "refresh" {
-		_, _ = fmt.Fprintln(runtime.stdout, "额度刷新完成。")
+	if !renderAccountUsageHUD(runtime, command == "refresh", result) {
+		if command == "refresh" {
+			_, _ = fmt.Fprintln(runtime.stdout, "额度刷新完成。")
+		}
+		writeAccountUsageResult(runtime.stdout, result)
 	}
-	writeAccountUsageResult(runtime.stdout, result)
 	return nil
 }
 

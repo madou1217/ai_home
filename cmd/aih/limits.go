@@ -91,6 +91,9 @@ func limitsShow(ctx context.Context, home string, runtime commandRuntime, args [
 			"ok": true, "concurrency": config, "enforced": false, "source": "stored",
 		})
 	}
+	if renderLimitsHUD(runtime, config) {
+		return nil
+	}
 	_, _ = fmt.Fprintln(runtime.stdout, "CONCURRENCY（离线配置，实际生效值请在网关查看）")
 	_, _ = fmt.Fprintf(runtime.stdout, "systemMax:          %d\n", config.SystemMax)
 	_, _ = fmt.Fprintf(runtime.stdout, "queueLimit:         %d\n", config.QueueLimit)

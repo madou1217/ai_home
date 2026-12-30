@@ -132,11 +132,15 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return nil
 	}
 	if command == "list" || command == "status" {
-		_, _ = fmt.Fprintln(runtime.stdout, renderPluginList(result))
+		if !renderPluginListHUD(runtime, result) {
+			_, _ = fmt.Fprintln(runtime.stdout, renderPluginList(result))
+		}
 		return nil
 	}
 	if command == "doctor" {
-		_, _ = fmt.Fprintln(runtime.stdout, renderPluginDoctor(result))
+		if !renderPluginDoctorHUD(runtime, result) {
+			_, _ = fmt.Fprintln(runtime.stdout, renderPluginDoctor(result))
+		}
 		return nil
 	}
 	return printPluginJSON(runtime.stdout, result)

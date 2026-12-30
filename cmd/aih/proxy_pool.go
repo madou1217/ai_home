@@ -46,6 +46,9 @@ func runProxyPool(ctx context.Context, args []string, runtime commandRuntime) er
 	if *asJSON {
 		return json.NewEncoder(out).Encode(view)
 	}
+	if renderProxyPoolHUD(runtime, view) {
+		return nil
+	}
 	if !view.Available {
 		fmt.Fprintln(out, "代理池暂无节点")
 	} else if view.Status == nil || !view.Status.Ready {

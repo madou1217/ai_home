@@ -226,6 +226,9 @@ func runClipList(ctx context.Context, service *clipboard.Service, args []string,
 		}
 		return writeClipJSON(runtime.stdout, out)
 	}
+	if renderClipListHUD(runtime, items, kind) {
+		return nil
+	}
 	if len(items) == 0 {
 		_, _ = fmt.Fprintln(runtime.stdout, "(no clipboard items)")
 		return nil
@@ -842,6 +845,9 @@ func runClipStatus(ctx context.Context, service *clipboard.Service, args []strin
 	}
 	if jsonOutput {
 		return writeClipJSON(runtime.stdout, status)
+	}
+	if renderClipStatusHUD(runtime, status) {
+		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "Platform: %s\n", status.Platform)
 	_, _ = fmt.Fprintf(runtime.stdout, "Device:   %s (%s)\n", status.DeviceName, status.DeviceID)

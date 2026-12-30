@@ -66,8 +66,8 @@ Primitive → Semantic → Domain → Layout → HUD
 
 ## 4.1 终端 CLI 自适应 HUD（`cmd/aih/`）
 
-- 共享调色板 `picker_palette.go`（`staticCommandPalette`）：TTY 下通过短超时 OSC 11 + `COLORFGBG` 自动适配深浅底色并执行 WCAG 对比度校准；非 TTY 管道、`NO_COLOR`、`--json` 自动退回纯文本 / JSON，零 ANSI 泄漏。
-- 统一视觉家族：`aih ss`（会话雷达与 `?` 速查、`1-9` 项目直达、详情行）、`aih ls`（账号 HUD 与胶囊坞）、`aih usage`（`usage_hud.go`：总览 KPI 胶囊坞 + Token 组成堆叠条 + 多行日趋势堆叠柱状图 `█`/`▒` + Top 模型比例条 `━`/`─`，覆盖 `stats`/`models`/`sessions`/`session-detail`）。
+- 共享套件与调色板：`picker_palette.go`（`staticCommandPalette`）在 TTY 下通过短超时 OSC 11 + `COLORFGBG` 自动适配深浅底色并执行 WCAG 对比度校准；`cli_hud.go`（`newCLIHUD` / `Section` / `Chips` / `KVGrid` / `Badge` / `ThermalBar`）统一封装圆角线框、自适应单/双列、对称胶囊坞与 Truecolor 热力渐变条；非 TTY 管道、`NO_COLOR`、`--json` 始终退回纯文本 / JSON，零 ANSI 泄漏。
+- 已统一覆盖的高频命令家族：`aih` / `--help`、`aih ss`、`aih ls`、`aih usage`（`stats`/`models`/`sessions`/`session-detail`，含 **2×4 Unicode Braille 点阵波形 `⣿`** 与垂直 Aurora 渐变）、`aih doctor`、`aih server status` / `ls`、`aih <provider|harness> models`、`aih account show` / `usage show|refresh`、`aih clip status` / `ls`、`aih limits show`、`aih client-keys list`、`aih plugin list` / `doctor`、`aih proxy pool` / `regions`。
 
 ## 5. 动效与反馈
 

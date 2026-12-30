@@ -184,6 +184,13 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 	case "status":
 		status, _ := autostart.StatusFor(ctx, options)
 		ready := serverReady(ctx, port)
+		pid := 0
+		if ready {
+			pid = serverPID(options.Home)
+		}
+		if renderServerStatusHUD(runtime, port, ready, status, options.Home, pid) {
+			return true, nil
+		}
 		if ready {
 			_, _ = fmt.Fprintf(runtime.stdout, "[aih] server is running (port=%d)\n", port)
 			_, _ = fmt.Fprintln(runtime.stdout, "  ready: true")
@@ -194,7 +201,7 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 		_, _ = fmt.Fprintf(runtime.stdout, "  autostart: type=%s installed=%t loaded=%t\n",
 			autostartType(), status.Installed, status.Loaded)
 		if ready {
-			if pid := serverPID(options.Home); pid > 0 {
+			if pid > 0 {
 				_, _ = fmt.Fprintf(runtime.stdout, "  pid_file: %s\n", filepath.Join(options.Home, "run", "go-server-runtime.json"))
 				_, _ = fmt.Fprintf(runtime.stdout, "  pid: %d\n", pid)
 			}

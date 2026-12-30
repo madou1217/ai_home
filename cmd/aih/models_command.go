@@ -68,7 +68,9 @@ func runModelsCommand(ctx context.Context, arguments []string, runtime commandRu
 		encoder.SetEscapeHTML(false)
 		return true, encoder.Encode(result)
 	}
-	writeModelsList(runtime.stdout, result)
+	if !renderModelsHUD(runtime, result) {
+		writeModelsList(runtime.stdout, result)
+	}
 	return true, nil
 }
 

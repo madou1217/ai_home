@@ -1169,3 +1169,10 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W7六路径+797/-1源96b262fd3已审、FF/push并核远端；合法legacy数字域误拒已修，真实21CLI/双origin7对象各2973B及27持久文件保护已独审。原observer1与3目录mtime差异保留；authorityAdmission/rootRegistered仍false，不关闭W7。
 - W4 c612首次实际因Book8GB tmpfs门禁失败已收；后续只读证明/var/tmp磁盘可用305GB。新e547实际已用disk-backed根并获两端不同公网候选，但native Mac punch/Book QUIC均actual1、有效payload0；原52190 actual1/所有原句柄wait与EOF/close已收，无SSH数据面替代，不假称P2P通过。
 - 不能将W4 tmpfs问题外推为旧W8 Windows失败原因；W8原/home/model同属ext4。完整原件/提交/剩余边界见[12-31检查点第10节](2026-12-31-remaining-goals-runtime-checkpoint.md)。四包仍开，未清测试证据或同伴工作。
+
+
+## 2026-12-31 W4真实两节点公网通过、源码发布及W8失败收取
+
+- W4新671c真实两native0/outer88584实际0，同物理UDP/STUN/punch/QUIC/Fabric双向65536B＋confirm32＋EOF＋dial正常close，Book late ACK1实到；coordinator130保留。Arendt限定actual PASS；8249d17c7四路径+692经owner整合构建/显式提交、MainFF/push并核远端。三节点/fallback/完整W4仍未签，旧e547失败不改。
+- 另从clean8249实际build Windows CLI0、VCS modified=false/PE x86-64；供新Windows受控stage，不是Windows运行或生产PASS。W8r2 schema前置/r3 SOURCE_BINARY_PIN失败均已异常收原工具1，原角色与native wait/EOF/seal/close及Macworkspace撤销readback已收，route远端正常退役UNKNOWN保留，0秒48h信用。r4源码/新helper build准备不算真实挂载或起钟。
+- 下载交接原文已保留并追加当前四包未完状态。精确sha/commit/原件见[12-31检查点第11节](2026-12-31-remaining-goals-runtime-checkpoint.md)。不新增测试用例、不依赖AWS、不清认证/原件/同伴或测试产物，不称全交接完成。

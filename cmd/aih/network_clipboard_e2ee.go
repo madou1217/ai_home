@@ -88,6 +88,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
   history-segment-authority-leaf-audit <trusted-current-sha256> (selected v10 only; no new authority admission)
   history-hierarchical-stage <trusted-current-sha256> <new-primary> <new-replica> (private import material only; no root admission)
+  history-hierarchical-origin-register <checkpoint> <stage-seal> <stage-primary> <stage-replica> <new-origin-primary> <new-origin-replica> (canonical approval JSON on stdin; components only, NOT Root admission)
+  history-hierarchical-origin-verify <checkpoint> <stage-seal> <origin-seal> <stage-primary> <stage-replica> <origin-primary> <origin-replica> (same explicit approval JSON)
   history-hierarchical-stage-verify <trusted-current-sha256> <trusted-seal-sha256> <primary> <replica> (reselect current authority; never activate)
   history-segment-authority-repack-preview <trusted-current-sha256>
   history-segment-authority-repack <trusted-current-sha256> <approved-plan-sha256> <new-primary> <new-replica>
@@ -181,6 +183,8 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
+	case "history-hierarchical-origin-register", "history-hierarchical-origin-verify":
+		return runHistoryHierarchicalOrigin(ctx, args, r)
 	case "history-hierarchical-stage", "history-hierarchical-stage-verify":
 		return runHistoryHierarchicalStage(ctx, args, r)
 	case "history-segment-authority-leaf-audit":

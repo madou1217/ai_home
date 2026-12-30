@@ -53,7 +53,13 @@ func VerifyStagedHistoryMaterial(ctx context.Context, root, required, expected, 
 	return selectedHistoryMaterial(ctx, root, required, expected, sealDigest, [2]string{primary, replica})
 }
 
-func selectedHistoryMaterial(ctx context.Context, root, required, expected, sealDigest string, paths [2]string) (result ClipboardHierarchicalStageResult, err error) {
+type hierarchicalStageCompletion func(context.Context, *hierarchicalStageStore, hierarchicalStageSeal, *fenceWitness, segmentAuthorityHead) error
+
+func selectedHistoryMaterial(ctx context.Context, root, required, expected, sealDigest string, paths [2]string) (ClipboardHierarchicalStageResult, error) {
+	return selectedHistoryMaterialWithCompletion(ctx, root, required, expected, sealDigest, paths, nil)
+}
+
+func selectedHistoryMaterialWithCompletion(ctx context.Context, root, required, expected, sealDigest string, paths [2]string, complete hierarchicalStageCompletion) (result ClipboardHierarchicalStageResult, err error) {
 	if !wire.ValidBackupDigest(expected) {
 		return result, ErrClipboardHierarchicalStage
 	}
@@ -176,6 +182,19 @@ func selectedHistoryMaterial(ctx context.Context, root, required, expected, seal
 		}
 		if e = errors.Join(store.checkTree(ctx, seal, true), store.checkPayloads(ctx, seal), checkSource()); e != nil {
 			return e
+		}
+		if complete != nil {
+			if sealDigest == "" {
+				return ErrClipboardHierarchicalStage
+			}
+			if e = complete(ctx, store, seal, w, head); e != nil {
+				return e
+			}
+			// No delegate may substitute its own freshness/selection claim.
+			// Recheck the unchanged staged bytes and source after its close.
+			if e = errors.Join(store.checkTree(ctx, seal, true), store.checkPayloads(ctx, seal), checkSource()); e != nil {
+				return e
+			}
 		}
 		state := "prepared"
 		if sealDigest != "" {

@@ -1062,3 +1062,47 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 - 已合入bb7源码的Linux amd64 CLI在Mac经官方builder构建wait0并完成ELF/Go buildinfo静态核对；75,018,400B，SHA256 `c006a170e90f9ba9aba73e39bad7cbdbda542f7102d013f9972e1ac7a66a6eb9`。未部署或执行Book新CLI，未创建私有Gateway key或发生模型调用；配置/入口方案仅源码收敛，不等于真实W3回路。
 - 原Book任务15:13:47 +08:00的新观察为同boot/supervisor/controller及batch23 live；handle131076行仅自报。新单次只读收取并独审第20–22批15个原件：新增8534轮/59738事件（第22批2534轮），累计22批65534轮/458738事件/65534唯一ID。收取wait/EOF/claim与日志语义分开签收，原batch完整终态及数据库容量仍未签收；没有重启/重放、修改时钟或清理原件。
 - 新鲜目录与只读旧库交叉核对没有发现已配置AWS连接/SSH代理候选，不外推成实例不存在。完整W3/W6、原8个未闭环包及自然源/生产门禁均保留。固定证据、原始失败保留及独审hash详见[本日运行时与Book进展第7–9节](2026-12-28-opencode-runtime-and-book-progress.md)。
+
+
+## 2026-12-30 W6原§5.3(1)–(3)：Book原生32代互补实证（限定签收）
+
+本追加块 owner 为 Gauss（`01a2b22d-9aa3-7392-b9f8-1a1eb6e42d13`），仅追加本台账；不重写旧结果、不改12-30 Main报告。用户已退役AWS，本次选择已配置物理Book/Linux补充原W6的必要Linux互补场景，**不是AWS实测、不是全W6或生产签收**。W7容量扩展、W8/自然24–48h、三节点和全平台生产门禁不倒灌为原§5.3(1)–(3)的新硬门槛。
+
+### 本次实际运行、独立结果与保留边界
+
+- 全新 request `47abfd7b-7054-4bca-a364-bd35e36f40f4`；隔离Book root `/home/model/.aih-w6-native32-47abfd7b-7054-4bca-a364-bd35e36f40f4`。官方Linux CLI来自clean source `daaf6f8059a30c1fb8f7f1b0af3767837132f76f`，77,586,592B，SHA256 `03c0287733454c096a45d98e5a48319a3622852697eb58181bd44268e06b86de`；构建原tool28890已收exit0。`.test-artifacts/closure-continuation-20261230-r9/w6/native32-47abfd7b-7054-4bca-a364-bd35e36f40f4/build/BUILD_INFO.json` SHA256 `606fbf705073ee91f4ae905e72ca8699f157b90795e3b620c59f933e9870b952`。不是整发行与旧c2/d7逐字节相同的声明。
+- Halley实际`SOURCE_ONLY_PASS/blockers=[]`绑定manifest `58d870b91f0707b9362feb12f7aacdc9c685f7b271039a570598ed8079ae9f4f`，源审SHA256 `419332ee3fbfc5c92af7fe515a860c112bb127b9750a871e1e17746bb9dc9cdb`。按原入口只运行一次；原tool **71064 exit0**、原SSH **68476 wait0**、双EOF、同FD hash/fsync、close_errors=[]、late=false、无信号。35轮、562条真实原生CLI命令，仍在原35轮/562命令/900s计划内；未重启旧producer、重收已PASS27–30或触碰生产clipboard/identity/global配置。
+- Main独立核验3061原件/1,311,292B及562份原wait/seal/EOF/close：560次exit0，A/B各一次真实满代exit1（ordinal528/535；固定`clipboard_history_segments_invalid`，不是被洗掉的失败）。两role均达到**32代/66行**，拒绝前后保护像及capacity一致；repack **32→1仍66行**；其后**无新key exchange**，追加同一pending delta至**2代/68行**，witness clean、identity same。
+- 独审`.test-artifacts/closure-continuation-20261230-r9/w6/native32-47abfd7b-7054-4bca-a364-bd35e36f40f4/result-review.main.json`：`PASS_BOOK_NATIVE32_FENCE_REPACK_AND_SAME_PENDING_ONLY`，SHA256 **`2ca57af6194abec7cead1a400eda572ec3e79bdefb8df42ca3f923a37faf3569`**，`whole_W6_pass=false`。Main第一次只读复核误把`fills.generation`的key-round标签4..34当代数，已单留`readonly-review-pass1-failure.main.json`（SHA256 `8339bc1effe44d6d013db21344d6155dc68a7a4dc1abc528d318465db67205b9`），本次按actual capacity 2..32重核；这是review脚本失败，**不归为产品失败，也未触发业务重跑**。
+- 原工具回执`.test-artifacts/closure-continuation-20261230-r9/w6/native32-47abfd7b-7054-4bca-a364-bd35e36f40f4/original-runtime-tool-wait.gauss.json` SHA256 `45768d002c7272cd2834138691c1143ae050cb83be3fc13288d326655bb1d844`；传输回执`.test-artifacts/closure-continuation-20261230-r9/w6/native32-47abfd7b-7054-4bca-a364-bd35e36f40f4/attempt/transport-final.gauss.json` SHA256 `fef9e6cefa6ec529606da3150d8687762ffedaa1185408572c5185c48bab1141`；逐件原件索引`.test-artifacts/closure-continuation-20261230-r9/w6/native32-47abfd7b-7054-4bca-a364-bd35e36f40f4/attempt/original-files-manifest.gauss.json`及其`original-files/`为结果审查入口。owner handoff SHA256 `533baa478f3f8c783c081c39f2bfc1763311a1142ed32465c9159fb0788d0343`。
+- 本次owned原生子进程与SSH原wait均已收；隔离数据/证据/worktree保留，未授权删除。旧Book停因仍只证实原180s guard，旧00479-a native wait/底层慢因未补造。已签收旧through30仍为89,534轮/626,738事件；本次35轮不暗并旧ledger。66→68行不冒称262144行容量、资源/性能或完整W6通过。
+
+### 三流式源与当前五文件：只作组件级绑定
+
+只读核查基点为`4a22d9f62a2f83bbfa6c8975ccab054bf8f10065`；`c2=c2cec391d01d82bd826be8836341209c9971f2d1`、`d7=d7f4e5f14d0b6b76cc9444d70d35f4a4549b39b8`。c2/d7三流式源彼此仍同SHA，但**当前三文件不再全部等于c2/d7**。下表五文件的current/worktree、此次daaf构建源及已落地`8b679f1cd9e171271dbabd6b5e1f173685dbf215`逐字节一致；不能扩大为整CLI、全部源码、整制品或跨平台binary相同。
+
+| `internal/adapters/networkidentity/`文件 | c2/d7 SHA256 | current=daaf=8b679 SHA256 | 结论 |
+|---|---|---|---|
+| `clipboard_segment_authority.go` | `4f3d2693a08b87e8eaac0809aea36fdabdf74191190c118635a1535d8a75a86e` | `4f3d2693a08b87e8eaac0809aea36fdabdf74191190c118635a1535d8a75a86e` | 相同 |
+| `clipboard_runtime_generation_runs.go` | `d3b229311e3eb66b40d56f7f450aba563d2af752d3e86b124ae852c326d9c86c` | `cb5b728deb39326d33c7ab171f06fa0cf22836d9b6d97b48b0392ec49afb8a30` | 已审写缓冲/完成边界增量 |
+| `clipboard_runtime_streaming_generation.go` | `7bd69307da74d23b315d352c9200bc379da38ad670324b98974b5e9f3ee64109` | `f47b7c9f2960d25bc4a60bc04408df7c584d11df1a198975f376cf92e25ae8c5` | 已审写缓冲/完成边界增量 |
+| `clipboard_runtime_disk_index.go` | `37498fc9b9b5ae1181721c114d43c3dbe0be8bd74408d6d22d103424e45e3f4b` | `178bf9ef1a489a5ce40209b8f6d48c8197964d615db202bcac6d8b2578c6e338` | 已审写缓冲/完成边界增量 |
+| `clipboard_runtime_disk_writer.go` | 不存在 | `ba9a50a17043b7a77fe48ef3067df6d88abc4c8a776895e25b5e3cca4df78775` | 新增已审 helper |
+
+变化只来自已落地`9e3a98b15c221ef66c7d987cd247628957d18a86`的四路径增量：disposable `runtimeHistoryDisk`已逐record认证字节的有界buffered writes，以及读/完成/发布前flush/finish和粘性错误生命周期；authority文件未改。既有fresh ReadAt/offset/逐record校验、格式/限额不由本次证据削弱。Laplace限定源码PASS SHA256 `b78f6413c40c104679390d363f0df1ef233e531f14f114e70d90ec68d6639a6b`，12-29真实有限业务独审SHA256 `89131ada98c1a75fdf39a3f6f61e9c46cd245d2e10b7a4a83cbe5dabf1d86ab9`（131轮/862 native waits的限定范围）保留。增量pending数组为每同时构建链32,712B，C条链≤32,712×C B，**不是全进程仅32KiB或RSS上界**；不据此宣称已证旧timeout原因/优化幅度。
+
+本次精确源码/报告pins：`.test-artifacts/closure-continuation-20261230-r9/w6/native32-source-component-binding.gauss.json`，SHA256 `0ce786a1089ae6aabf08ecd2734a00c66a1e22fc35c082477df2905b96dda443`；它是离线身份核对，不是新运行或独立全W6签收。
+
+### 原§5.3(1)–(3) requirement / evidence / 剩余表
+
+原handoff仍绑定`/Users/model/Downloads/AIH-remote-network-handoff-2026-12-06.md` SHA256 `ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`，§5.3(1)–(3)。既有退出差额独审SHA256 `204e18daf520259e1c14df90c17cfa5885277385a03ee4042d03259e603eda26`与[资源账本§12.1](2026-12-27-w6-resource-accounting.md#121-按原w6退出条件定位的最小补证与输入可用性)按其原时点保留，以下仅补本次变化。
+
+| 原要求 | 已有精确证据/本次增量 | 当前剩余（不扩门禁） |
+|---|---|---|
+| **5.3(1)：三文件完整diff/入库、双副本/原始行绑定、scratch信任边界、取消/写入/close与重复/父项/outbox/空代/65536/兼容审查。** | c2原三文件独立native review APPROVE及d7交付保留；disk scratch不冒称HMAC索引。当前四路径写缓冲增量另经Laplace限定PASS并已落8b679；上表精确区分相同与变化字节。 | 源码审查层未定位需重开实现的阻断；不要求恢复旧丢失稿或把新实现冒称旧稿。运行事实只按各独审范围，不外推全部失败组合。 |
+| **5.3(1)/(3)：必要真实负例、取消和异常清理。** | 原d7 parser/streamer ENOSPC、parser close EACCES、spool后CLI取消exit130与源保护，以及V7 Close-only既有独审保留；本次另证两次满代拒绝、保护像不变及全部562原wait/EOF/close。 | 既有有限结果不清零；当前没有由本次暴露、必须新增的具体负例。不把原未写的全硬件×全部ctx/故障矩阵列作新W6硬门槛，未观测项也不补写PASS。 |
+| **5.3(2)：量化RSS/峰值、磁盘预留、句柄预算；合并计算parser、分批/链级runs、归并、caller/member等存活资源。** | d7静态scratch正常loader348MiB、另持完整index522MiB和G+7≤39等分账保留，均非RSS/整个进程硬上限；当前写缓冲另计32,712×C B。本次32代仅证功能，没有同步CLI生命周期资源观测。 | **仍开：所选CLI加载/归并路径的生命周期RSS/HWM与实际caller/pins/lease/base FD分账、可复核逐FD(dev/ino/size/blocks)及逻辑/物理空间与具体预留依据。** 旧producer小样本、fstatvfs或32代计数不能代替；不新增RSS阈值或要求所有平台精确瞬时峰值。 |
+| **5.3(2)：评估实际耗时回归。** | 原2266行五轮中位map66.2/stream105.4ms及后续小样本保留；本次Book32与12-29有限业务均非等条件性能A/B。缓冲写源审未宣称性能已证。 | **仍开：固定版本/同源输入/宿主条件下，关联缓存、离散度、探针开销和可接受回归结论的有界评估。** 不强制固定8次或p99，不拿不同producer/CLI的RSS/耗时相减冒称优化。 |
+| **5.3(3)：必要同版Windows大容量、Linux/AWS完整32代互补、当前release构建与指南44/45/R15 scoped交付。** | Windows跨2048行、32代/repack/继续追加的c2历史、d7不改Node/checkpoint重开及独审`017f6a4d9cdb28a36008b0bb5e0f3cee76fed1d9326532bbdf19bde813944a52`保留；旧wrapper失败不抹除。AWS退役后本次Book实体Linux32代由Main限定签收，不冒称AWS；c2/d7原全仓跨平台构建与指南/提交记录保留，daaf本次官方Linux构建独立绑定。 | Windows旧raw固定目录当前缺失、具体归档index未定位替代位置，须诚实区分历史签收与现在原件可访问性，**不因此重造Windows32代**。新Book只补Linux互补功能；现版五文件等价不等于Windows旧binary/整个release同版。原资源/回归项结清后由Main据必要发行范围与既有构建原件作退出判断；本追加块先快审，后仅本doc显式path commit，push由Main统一。 |
+
+本块不执行新业务/模型/远端查询，不新增测试用例、不改产品或同伴文件；全W6及总体handoff保持未签收。

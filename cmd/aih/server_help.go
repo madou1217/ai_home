@@ -15,7 +15,7 @@ const serverUsageText = `
   aih server restart [--graceful|--force]   # 默认强制：立即换进程；--graceful 等进程收尾后再起
   aih server stop [--graceful|--force]      # 默认强制；--graceful 先请求进程优雅退出
   aih server status
-  aih server add [name] --url <server-url> --management-key <key>
+  aih server add [name] --url <server-url> (--management-key <key> | --management-key-stdin) [--json]
   aih server ls [--json]
   aih remote target ls|resolve|doctor [selectors]  # 远端执行目标与预检
   aih workspace connect|ls|enroll|revoke          # 本地工作区 Connector（只暴露显式目录，无模型）
@@ -39,6 +39,7 @@ const serverUsageText = `
   - aih serve is equivalent to aih server start (daemon mode).
   - aih daemon is an alias for aih server.
   - Saved Server connections use only Server URL + Management Key.
+  - server add --management-key-stdin reads a non-TTY pipe/file to EOF (4096 input bytes, 15s deadline); it never echoes the key or falls back to environment input.
   - autostart uses launchd on macOS, systemd user services on Linux, and the Windows Startup folder.
 
 \x1b[33mAdvanced (optional):\x1b[0m

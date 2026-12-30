@@ -39,7 +39,7 @@ func runServerProfiles(ctx context.Context, arguments []string, runtime commandR
 
 func addServerProfile(ctx context.Context, home string, args []string, runtime commandRuntime) error {
 	name, endpoint, managementKey := "", "", ""
-	jsonOutput := false
+	jsonOutput, managementKeyStdin, managementKeyInline := false, false, false
 	for index := 0; index < len(args); index++ {
 		token := args[index]
 		switch {
@@ -56,7 +56,15 @@ func addServerProfile(ctx context.Context, home string, args []string, runtime c
 			endpoint = strings.TrimPrefix(token, "--url=")
 		case strings.HasPrefix(token, "--endpoint="):
 			endpoint = strings.TrimPrefix(token, "--endpoint=")
+		case token == "--management-key-stdin":
+			if managementKeyStdin {
+				return errors.New("--management-key-stdin may only be specified once")
+			}
+			managementKeyStdin = true
+		case strings.HasPrefix(token, "--management-key-stdin="):
+			return errors.New("--management-key-stdin does not accept a value")
 		case token == "--management-key":
+			managementKeyInline = true
 			value, consumed, err := profileFlagValue(args, index, token)
 			if err != nil {
 				return err
@@ -64,6 +72,7 @@ func addServerProfile(ctx context.Context, home string, args []string, runtime c
 			managementKey = value
 			index += consumed - 1
 		case strings.HasPrefix(token, "--management-key="):
+			managementKeyInline = true
 			managementKey = strings.TrimPrefix(token, "--management-key=")
 		case strings.HasPrefix(token, "-"):
 			return fmt.Errorf("unknown option: %s", token)
@@ -74,10 +83,20 @@ func addServerProfile(ctx context.Context, home string, args []string, runtime c
 			name = strings.TrimSpace(token)
 		}
 	}
+	if managementKeyStdin && managementKeyInline {
+		return errors.New("--management-key and --management-key-stdin are mutually exclusive")
+	}
 	endpoint = strings.TrimSuffix(endpoint, "/ui")
 	endpoint = webuicontrolplaneapi.NormalizeEndpoint(endpoint)
 	if endpoint == "" {
 		return errors.New("server URL must be a valid http(s) URL")
+	}
+	if managementKeyStdin {
+		var err error
+		managementKey, err = readServerManagementKeyFromStdin(ctx, runtime.stdin)
+		if err != nil {
+			return err
+		}
 	}
 	managementKey = strings.TrimSpace(managementKey)
 	if managementKey == "" {

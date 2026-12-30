@@ -219,10 +219,9 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
-	if cfg == nil {
-		if err := preparePrivateRoot(root); err != nil {
-			return nil, err
-		}
+	intent, err := prepareIdentityRootIntent(ctx, root, required == nil && !runtime && cfg == nil)
+	if err != nil {
+		return nil, err
 	}
 	info, err := os.Lstat(root)
 	if err != nil {
@@ -241,6 +240,10 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 			retErr = errors.Join(retErr, lease.Close())
 		}
 	}()
+	admission, err := inspectIdentityRootAdmission(ctx, root, info, intent, required)
+	if err != nil {
+		return nil, err
+	}
 	var witness *witnessOwner
 	var idx *receiptIndex
 	if cfg != nil {
@@ -269,6 +272,9 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 			retErr = errors.Join(retErr, witness.close())
 		}
 	}()
+	if err = admission.validateExisting(ctx, root); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(root, "identity.db")
 	var image *os.File
 	if runtime {
@@ -284,14 +290,12 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 				}
 			}
 		}()
-	} else {
+	} else if admission.create {
 		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e == nil {
-			e = f.Close()
-		} else if errors.Is(e, os.ErrExist) {
-			e = nil
-		}
 		if e != nil {
+			return nil, e
+		}
+		if e = f.Close(); e != nil {
 			return nil, e
 		}
 	}

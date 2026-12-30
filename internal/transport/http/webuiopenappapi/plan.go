@@ -278,6 +278,16 @@ func defaultWebTerminalSessionKey(accountRef, harness, model, workdir string) st
 // npm 全局前缀、按 Provider 的安装器声明）仍归 Launcher，解析不到时留空。
 func (handler *Handler) resolveExecutable(ctx context.Context, definition providers.Definition, plan Request) string {
 	if plan.Kind == kindDesktop {
+		if native, ok := handler.launcher.(*NativeLauncher); ok {
+			home := resolveAppHomeDir(firstNonEmptyString(plan.HostHomeDir, native.deps.HostHomeDir))
+			if rec := findInstalledDesktopApp(ctx, native.deps, plan, home); rec != nil {
+				return strings.TrimSpace(rec.ExecutablePath)
+			}
+			return ""
+		}
+		if path, selected := apps.SelectedAppPath(plan.Provider, "desktop", apps.Options{HostHomeDir: handler.hostHomeDir}); selected {
+			return path
+		}
 		return handler.resolveDesktopApp(definition)
 	}
 	if native, ok := handler.launcher.(*NativeLauncher); ok {
@@ -293,8 +303,9 @@ func (handler *Handler) resolveExecutable(ctx context.Context, definition provid
 
 // resolveDesktopApp 按平台声明解析桌面 App 安装位置。
 //
-// macOS 以 manifest 的 installPaths（.app bundle）为准；其它平台先看安装路径，
-// 再用 ExecNames 走 PATH。{hostHomeDir} 占位符按宿主 HOME 展开。
+// macOS 以 manifest 的 installPaths（.app bundle）为准，绝不回落到 LookPath，
+// 避免大小写不敏感文件系统把 CLI（如 codex / claude）误判成桌面客户端；
+// 其它平台先展开安装路径，再用排除同名 CLI 后的 ExecNames 走 PATH。
 func (handler *Handler) resolveDesktopApp(definition providers.Definition) string {
 	if definition.CLI == nil || definition.CLI.DesktopClient == nil {
 		return ""
@@ -304,7 +315,7 @@ func (handler *Handler) resolveDesktopApp(definition providers.Definition) strin
 		return ""
 	}
 	for _, rawPath := range platformConfig.InstallPaths {
-		candidate := strings.ReplaceAll(strings.TrimSpace(rawPath), "{hostHomeDir}", handler.hostHomeDir)
+		candidate := expandDesktopInstallPath(rawPath, handler.hostHomeDir)
 		if candidate == "" {
 			continue
 		}
@@ -312,9 +323,19 @@ func (handler *Handler) resolveDesktopApp(definition providers.Definition) strin
 			return candidate
 		}
 	}
+	if handler.platform == platformMacOS {
+		return ""
+	}
+	cliBin := ""
+	if definition.Clients.CLI {
+		cliBin = binaryName(definition, definition.ID)
+	}
 	for _, rawName := range platformConfig.ExecNames {
 		name := strings.TrimSpace(rawName)
 		if name == "" {
+			continue
+		}
+		if cliBin != "" && strings.EqualFold(strings.TrimSuffix(name, ".exe"), cliBin) {
 			continue
 		}
 		if path, err := handler.lookPath(name); err == nil {
@@ -322,6 +343,37 @@ func (handler *Handler) resolveDesktopApp(definition providers.Definition) strin
 		}
 	}
 	return ""
+}
+
+func expandDesktopInstallPath(rawPath, hostHomeDir string) string {
+	value := strings.TrimSpace(rawPath)
+	if value == "" {
+		return ""
+	}
+	localAppData := os.Getenv("LOCALAPPDATA")
+	if localAppData == "" && hostHomeDir != "" {
+		localAppData = filepath.Join(hostHomeDir, "AppData", "Local")
+	}
+	appData := os.Getenv("APPDATA")
+	if appData == "" && hostHomeDir != "" {
+		appData = filepath.Join(hostHomeDir, "AppData", "Roaming")
+	}
+	programFiles := os.Getenv("ProgramFiles")
+	if programFiles == "" {
+		programFiles = `C:\Program Files`
+	}
+	programFilesX86 := os.Getenv("ProgramFiles(x86)")
+	if programFilesX86 == "" {
+		programFilesX86 = `C:\Program Files (x86)`
+	}
+	replacer := strings.NewReplacer(
+		"{hostHomeDir}", hostHomeDir,
+		"{localAppData}", localAppData,
+		"{appData}", appData,
+		"{programFiles}", programFiles,
+		"{programFilesX86}", programFilesX86,
+	)
+	return strings.TrimSpace(replacer.Replace(value))
 }
 
 // resolveCLI 依次尝试 PATH、$AIHOME/bin、$HOST_HOME/.local/bin 与 Homebrew 前缀。

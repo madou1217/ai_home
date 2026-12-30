@@ -275,14 +275,21 @@ func findInstalledDesktopApp(
 		if rec := deps.DesktopAppFinder(ctx, req.Provider, hostHomeDir); rec != nil && strings.TrimSpace(rec.ExecutablePath) != "" {
 			return rec
 		}
+		return nil
 	}
 	if strings.TrimSpace(req.Executable) != "" {
 		exe := strings.TrimSpace(req.Executable)
+		if !pathExists(exe) {
+			return nil
+		}
 		bundle := ""
 		if strings.HasSuffix(strings.ToLower(exe), ".app") {
 			bundle = exe
 		} else if idx := strings.Index(exe, ".app/"); idx > 0 {
 			bundle = exe[:idx+4]
+		}
+		if normalizePlatformKey(deps.Platform) == "darwin" && bundle == "" {
+			return nil
 		}
 		return &DesktopAppRecord{
 			Provider:       req.Provider,

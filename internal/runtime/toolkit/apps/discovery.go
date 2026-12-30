@@ -419,14 +419,9 @@ func findMacDesktopBundle(cfg *providers.DesktopPlatform, opts Options) string {
 	if home != "" {
 		roots = append(roots, joinPlatformPath(platformMacOS, home, "Applications"))
 	}
-	var patterns []string
-	for _, raw := range cfg.PathIncludes {
-		if trimmed := strings.ToLower(strings.TrimSpace(raw)); trimmed != "" {
-			patterns = append(patterns, trimmed)
-		}
-	}
-	if cfg.ClientName != "" {
-		patterns = append(patterns, strings.ToLower(strings.TrimSpace(cfg.ClientName)))
+	expectedNames := macExpectedBundleNames(cfg)
+	if len(expectedNames) == 0 {
+		return ""
 	}
 	for _, root := range roots {
 		entries, err := os.ReadDir(root)
@@ -437,16 +432,46 @@ func findMacDesktopBundle(cfg *providers.DesktopPlatform, opts Options) string {
 			if !entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".app") {
 				continue
 			}
-			lowerName := strings.ToLower(entry.Name())
-			for _, pat := range patterns {
-				if strings.Contains(lowerName, pat) {
-					full := joinPlatformPath(platformMacOS, root, entry.Name())
-					return full
+			for _, expected := range expectedNames {
+				if strings.EqualFold(entry.Name(), expected) {
+					return joinPlatformPath(platformMacOS, root, entry.Name())
 				}
 			}
 		}
 	}
 	return ""
+}
+
+func macExpectedBundleNames(cfg *providers.DesktopPlatform) []string {
+	var names []string
+	add := func(candidate string) {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed == "" || !strings.HasSuffix(strings.ToLower(trimmed), ".app") {
+			return
+		}
+		names = append(names, trimmed)
+	}
+	for _, bundle := range cfg.BundleNames {
+		add(bundle)
+	}
+	for _, rawPath := range cfg.InstallPaths {
+		trimmed := strings.TrimSpace(rawPath)
+		if trimmed != "" {
+			add(filepath.Base(strings.ReplaceAll(trimmed, "\\", "/")))
+		}
+	}
+	for _, marker := range cfg.PathIncludes {
+		normalized := strings.ReplaceAll(strings.TrimSpace(marker), "\\", "/")
+		for _, segment := range strings.Split(normalized, "/") {
+			add(segment)
+		}
+	}
+	if len(names) == 0 {
+		if clientName := strings.TrimSpace(cfg.ClientName); clientName != "" {
+			add(clientName + ".app")
+		}
+	}
+	return uniqueStrings(names)
 }
 
 func findWindowsRegisteredDesktopClient(ctx context.Context, provider string, cfg *providers.DesktopPlatform, opts Options) *DesktopRecord {

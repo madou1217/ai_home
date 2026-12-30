@@ -4,12 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 
 	codexauth "github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/core/inference"
 )
 
-// encodeRequest 把 Canonical Request 无损映射为 Codex Responses JSON。
+// encodeRequest 把 Canonical Request 映射为 Codex Responses JSON。
+// 仅 Anthropic 入口的工具加载提示按 encodeTools 显式降级为 eager-load。
 func encodeRequest(
 	request inference.Request,
 	effectiveModel string,
@@ -435,6 +437,7 @@ func encodeTools(
 	request inference.Request,
 ) ([]json.RawMessage, error) {
 	definitions := request.Tools()
+	deferredToolCount := 0
 	items := make([]any, 0, len(definitions)+1)
 	namespaceIndexes := make(map[string]int)
 	for _, definition := range definitions {
@@ -443,10 +446,13 @@ func encodeTools(
 		if format, freeform := definition.Freeform(); freeform {
 			wireTool, err = encodeFreeformTool(definition, format)
 		} else {
-			wireTool, err = encodeFunctionTool(definition)
+			wireTool, err = encodeFunctionTool(definition, request.ClientProtocol())
 		}
 		if err != nil {
 			return nil, err
+		}
+		if deferred, _ := definition.DeferLoading(); request.ClientProtocol() == inference.ClientProtocolAnthropicMessages && deferred {
+			deferredToolCount++
 		}
 		namespace, namespaced := definition.Namespace()
 		if !namespaced {
@@ -480,11 +486,19 @@ func encodeTools(
 		}
 		tools[index] = encoded
 	}
+	if deferredToolCount != 0 {
+		// 固定诊断只描述本次编码的兼容降级，不记录工具名、Schema、参数或请求正文。
+		// Preflight 也会编码；这不是上游 POST 或工具执行的计数。
+		log.Printf("codex responses canonical tool-loading source=anthropic.messages compatibility=eager_load deferred_tools=%d total_tools=%d", deferredToolCount, len(definitions))
+	}
 	return tools, nil
 }
 
 // encodeFunctionTool 编码一个函数工具并拒绝 Codex 无法表达的 Claude 执行提示。
-func encodeFunctionTool(definition inference.ToolDefinition) (toolDTO, error) {
+func encodeFunctionTool(
+	definition inference.ToolDefinition,
+	clientProtocol inference.ClientProtocolID,
+) (toolDTO, error) {
 	if len(definition.AllowedCallers()) != 0 {
 		return toolDTO{}, unsupported("tools.allowed_callers")
 	}
@@ -498,6 +512,11 @@ func encodeFunctionTool(definition inference.ToolDefinition) (toolDTO, error) {
 	deferLoading, deferSpecified := definition.DeferLoading()
 	var deferValue *bool
 	if deferSpecified {
+		if clientProtocol == inference.ClientProtocolAnthropicMessages {
+			// Anthropic 完整工具目录跨协议时没有对应 tool_search，只降加载提示为 eager。
+			// 其它入口保留原值；原生 raw relay 不经此编码器，也不注入 hosted 工具。
+			deferLoading = false
+		}
 		deferValue = &deferLoading
 	}
 	return toolDTO{

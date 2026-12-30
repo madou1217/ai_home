@@ -116,3 +116,16 @@ Arendt精确allowlist独审 `main/cold-go-cache-24h-allowlist-review.arendt.json
 用户再次要求继续剩余目标后，下一步已派回原owner：Laplace修复新的唯一W4实测scope中普通stdin投递失败被无限hold的问题；Curie推进W7最小authority/迁移产品接入；Halley定位Windows authority失败并修复新W8 scope的post-wait控制队列；Gauss验证W9损坏inactive回滚包拒绝及当前安装保持。普通可知投递失败不能再等同原Popen身份丢失。所有旧scope不可重放，新的实际运行须各自通过源码/资源核对；此派工不等于代码完成或新业务PASS。
 
 02:55 CST本机剩余约34GiB，32GiB资源保护线不变；复用现成候选，不新增整包构建、不新增测试用例、不依赖AWS、不读签名私钥、不改变共享运行服务。测试产物“全部闭环后清理”的条件仍未满足，本次删除/移动/prune仍0。
+
+
+## 9. 03:07 CST W9损坏旧回滚包的真实拒绝与资源余量
+
+W9新增唯一scope `e8f4cac0-400e-4cc8-8668-3ea76e4b5f12` 已实际完成。复用既有59c冻结Darwin CLI，在全新私有 `--no-service` 家目录安装两份独立inode的同版1.0.0包A→B；从第二次真实安装取得事务 `20261230T190242Z-809b17ddd62bbe8f111c04be`，确认A inactive且rollback list原先verified=true，才只改A server offset0一字节。之后list实际verified=false，正式 `install rollback --id <实际事务> --restore-data --no-service --json` 实际退出 **1**，明确 `rollback_package_unverified`；有效B入口仍返回1.0.0。六个原CLI实际wait为 **0/0/0/0/1/0**，普通capture已fsync/close，不冒充pipe EOF；原outer39382实际0、终态chunk57845a，未重试、未发信号。
+
+Main独立重读四份保护像共1825条并确认完全相等，核对损坏前后唯一差异仅A server，再对当前全部1825路径的集合/元数据、1561常规文件共504525330B逐字节重新hash，全部匹配。当前B、receipt、数据库/sidecar、启动入口、存档事务保持，未产生pre-rollback快照。独审 `result-review.main.json` 为 **LIMITED_ACTUAL_INACTIVE_BUNDLE_ROLLBACK_REJECTION_PASS**，无阻断，SHA256 **`f9c3012149a2ad0b865dd91f8939ee7bd972cbd50b55b3a89530ee95cd13d9ce`**。原结果SHA256 `fcab97f4299c7ad55931b74df796ecdbfa0c27b2218fa8bf6a25ff23a8a7d90e`。证据目录 `.test-artifacts/closure-continuation-20261230-r15/w9/inactive-rollback-gate-e8f4cac0-400e-4cc8-8668-3ea76e4b5f12.gauss/`。
+
+这只关闭“显式回滚先拒绝损坏inactive旧包”这一实际缺口，不签跨版本、真实服务/开机、publisher签名或整个W9；没有真实prepared中断事务，prepared清gate顺序仍只绑定59c源码，不手改journal伪造。原运行新增逻辑空间最大484.43MiB，最低观测free32.872GiB，六个原句柄均已收取。
+
+为避免后续真实长期运行再次被空间保护中止，Main另外维护 **GOCACHE而非测试产物**：仍使用24小时mtime/atime双冷门槛、排除原44个已pin编译输入，只处理独审绑定的512个标准hash `-d`常规输出。Arendt逐条stat/父目录与排除集合核对批准，执行前fresh无Go build/compiler/link/cgo，512个精确path的带超时lsof actual1、stdout/stderr均0；dirfd+O_NOFOLLOW下逐文件完整元数据重验后实际删除512、跳过0、错误0，无扩大年龄阈值、无补选或fallback。allowlist SHA256 `33a47775e11179d885bba480e728d54bdf1d11a1c6a5146651ddf2bbaf21cd17`；本机df available净增2945601536B至38286249984B（约35.66GiB），不排除其他并行磁盘变化，非保证回收量。回执在 `.test-artifacts/closure-continuation-20261230-r16/main/cold-go-cache-exact-512-maintenance-actual.main.json`。
+
+测试产物after-all条件仍不满足，`.test-artifacts/`删除/移动及worktree/branch清理仍0；source、module cache、runtime、认证与有效归档均未删除。W7已获资源slot只用现成CLI验证最小来源材料切片，W8仅准备新source/helper依赖；尚未由此宣称48h开始。整交接仍有W4/W7/W8/W9四包未完整闭环。

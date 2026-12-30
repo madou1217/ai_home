@@ -1156,3 +1156,9 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W4原10480已按身份绑定的单次父owner SIGHUP收原terminal `90cfbc`，actual129；原child wait/EOF及Book侧仍UNKNOWN，不重放。
 - W8原61738已在原角色先收取后异常释放最后dead reporter，原terminal `b3f974` actual1；route原wait255/双EOF/close真实，Windows authority wait1但capture关闭缺口保留，远端UNKNOWN、48h信用0。不是正常回收或业务PASS。
 - 剩余仍W4/W7/W8/W9共4包；原件无W10–W12。下一轮W4投递/收尾、W7产品admission、W8 Windows失败及队列、W9损坏inactive回滚验收已派回原owner，尚不预签结果。精确原证据与边界见[12-31检查点第8节](2026-12-31-remaining-goals-runtime-checkpoint.md)。不删除测试证据、worktree或运行数据。
+
+
+## 2026-12-31 W9损坏inactive旧包真实拒绝补验
+
+- 新私有scope e8f4cac0实际安装同版双包A→B，只改确认inactive A server一字节；list真verified=false，正式restore-data回滚actual1/rollback_package_unverified，有效B仍1.0.0。六原CLI0/0/0/0/1/0、outer39382实际0均已收取。Main独立核四幅1825条保护像、当前1561文件504525330B，全部保持，限定实际PASS。prepared分支/跨版本/服务/boot/签名仍未签，不关闭整W9。
+- 同24h冷缓存门槛精确维护512个已独审、无占用且stat不变GOCACHE输出，未动测试产物/source/module/runtime/auth/worktree；当前free约35.66GiB，32GiB底线不变。全部原证据与哈希见[12-31检查点第9节](2026-12-31-remaining-goals-runtime-checkpoint.md)。剩余四包及测试产物after-all约束不变。

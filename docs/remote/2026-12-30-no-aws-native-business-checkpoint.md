@@ -2,9 +2,9 @@
 
 ## 结论
 
-**原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。此次没有因 AWS 退役减少业务门禁，也没有新增 W3 业务 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
+**原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。 **新增实证（第12节）：OpenCode 已在无 AWS 的 M4↔实体 Ubuntu Book 路线上完成跨机读写、两层委托审批、权威命令、回读、同一 SessionID 恢复及两次 clean checkpoint；独审仅签该候选业务生命周期 PASS，不签整个 W3。**此次没有因 AWS 退役减少业务门禁，也尚未取得全 W3 工作包 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
 
-本次不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，已运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，当时具体失败原因仍 UNKNOWN；后续原会话投影与固定版本源码取证已实证旧overlay的权限resource匹配缺陷，与原read拒绝一致；未证明它是该历史调用的唯一原因，原实际agent/mode与完整生效权限仍未重建（见第8节）。没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
+第2–8节记录的 R2 历史阶段不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，曾运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**R2业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，当时具体失败原因仍 UNKNOWN；后续原会话投影与固定版本源码取证已实证旧overlay的权限resource匹配缺陷，与原read拒绝一致；未证明它是该历史调用的唯一原因，原实际agent/mode与完整生效权限仍未重建（见第8节）。该R2阶段没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
 
 第2节所述 **R2 生命周期**的原工具均已终态收取；该旧 session checkpoint 为2轮、Closed=true、Dirty=false，四个旧依赖已经退役。此句不涵盖第10节之后的 R4：R4 的真实终态和未收尾项见第11节；不得跨生命周期混用“无 live 句柄”或 clean checkpoint 结论。
 
@@ -195,3 +195,57 @@ Curie随后单独一次新授权只读严格SSH观察原R4 root：原观察SSH w
 R5在全新request/root/controller/grant下准备最小复用链，**先完成源码冻结与审查，再启动有限寿命依赖**；原生read→edit→两层委托审批→权威stat→readback→clean close→同SessionID恢复→再次close，必须在同一有效key/endpoint/config窗口内实跑。已审helper继续使用局部profile-ID拼写`cp-w3r4-book/mac`，但存储home全部新建；相同局部标签不等于复用旧profile，无需为改标签重建helper。此时仅准备源码，不记R5业务PASS。
 
 本次未新增测试用例、未删除证据或运行数据、未改五个待业务签收的产品候选、未动同伴路径；W1–W9计数仍为W2历史限定通过，其余8包未完整闭环。
+
+
+## 12. R5 OpenCode 真实业务及同会话恢复限定通过（09:54 CST）
+
+### 实际业务，不是另一次模型目录/编译绿灯
+
+R5使用全新server request `5844f337-2327-4cc3-be04-0dff13433969`、Connector request `1636475e-bec8-4473-87cd-ae97b6a97f13`、workspace `wc-9926347db615178cd0` / connector `cn-d4714be82ca5fb5453`。M4权威目录、Book profile home/root/controller、grant与once均全新；只复用已审程序和局部profile标签拼写，不复用R4消费票/dirty checkpoint。实际模型为新私有入口当场可见并真正用于本轮推理的`aih/gpt-6.1-sol`；gpt-5.4未使用。没有AWS连接、部署或代理依赖。
+
+| 顺序 | 实际发生及证据 |
+|---|---|
+| Stage | 原工具37084 exit0；原SSH/helper均wait0，stdin/双EOF/close无错、stderr0，Book新root dev64512 / inode8291945，CLI/OpenCode哈希匹配。单独Stage限定独审通过 |
+| 原生读写 | 原Native工具75865；固定诊断的第1回合依序为read completed、edit-kind completed、aih_authority_exec completed、read completed，0 failed；edit-kind的Name是OTHER，不伪造具体编辑器名称。Mac-only marker未写入prompt，Mac权威task-result.md实有72B且私有内存比较严格匹配 |
+| 两道实际审批 | Main先观察Harness的精确`aih_authority_exec`输入，再单独批准；随后观察Workspace authority的完整结构化命令与本轮connector/root/journal，再单独批准。各向原75865 TTY发送一次APPROVE，没有预排队、模型自批或默认审批策略变更。批准归属为用户明确委托下的Main，不是真人逐次手输 |
+| Mac命令 | 实际launch `e3bc02f1-34b6-4126-88c0-532666ed63a3`，job `job-e3bc02f134b6412688c0532666ed63a3`；权威spool记录`stat -f %z task-result.md`、正确Mac cwd、State=exited、ExitCode=0、FamilyConfirmed=true、stdout严格72加换行、stderr0、无截断。不是仅凭批准或推算job ID判执行 |
+| 命令后回读/首次关闭 | 实际read完成并只回复MATCH、end_turn；Main正常/exit，原75865 exit0。一次新授权只读SSH投影取得SessionID `ses_d3b61ff87ffelbhgLFYKSZL4Ip`、controller `4ed21473-0a61-4ed6-889c-570ca939724f`、Turns=1、Closed=true、Dirty=false、两个active guard不存在、磁盘exec ownership未决0，root/boot一致 |
+| 同会话真实恢复 | 在同一有效server/key/endpoint/config/root/profile/controller窗口内用独立fresh resume.once启动原工具95688；不是新建空会话。恢复后真实两次原生read完成，只回复MATCH/end_turn，无新命令或审批。正常/exit后原95688 exit0；另一新只读SSH投影证明**相同SessionID，Turns=2、Closed=true、Dirty=false**、guards不存在、磁盘未决0、root/boot一致 |
+
+只读观察的SSH wait与checkpoint不冒充事后重建的Native内部wait；磁盘未决0不冒充全系统内存或所有无关进程消失。OpenCode应用层策略也不是OS sandbox，本次正向业务不外推为全部拒绝路径的负向证明。
+
+Dirac最终结论：**`PASS_OPENCODE_R5_CANDIDATE_BUSINESS_LIFECYCLE_ONLY`**，无blocking finding。报告为`.test-artifacts/w3-native-business-r5-20261230/book-native/final-business-chain-result-review.dirac.json`，SHA `14954161d808679ab15d45aa5176292fb8c730cde24aa40f76af04e8fff99a92`。此PASS不包括其他Harness、整个W3、W1–W9、长期可靠性、凭据轮换迁移或生产放行。
+
+### 全部原R5工具已收取；SSH wrapper非零原样保留
+
+- Native75865与resume95688均正常输入/exit并收原工具exit0；两次只读checkpoint观察也各自wait0/双EOF/close。
+- Connector42386正常owner退役，外层exit0、实际child wait130（owned SIGINT）、faults为空；不伪写child0。
+- Tunnel83761实际接收三份genuine close/resume/final-close pins的`retire-consumers-closed`，随后由原owner对原SSH发SIGINT；取得**SSH wait255、双EOF/close、journal close确认**，owner外层exit1，仅保留`SSH_EXIT_NONZERO`。资源已收取，但不将255涂成0或把wrapper签成全绿。此项与R4的deadline/提前退出失败严格分开。
+- 合并server80886最后禁用并readback本轮临时key `ck_a7e396203da0`，原server wait0、双EOF/close/join；原工具exit0。退役公开收据SHA `62476b40d07224f223a2bb3cf96801a349b8eb5458a2b617874258d31635df1a`。
+- `.test-artifacts/w3-native-business-r5-20261230/all-original-runtime-tools-collected.main.json` SHA `b07e689f0a4eeaf81737ae51de90029edabcca15ba9bd495c82cf2a5c70cb603`：没有待收的R5原runtime句柄。退役之后不得重新启用key或改配置冒充再恢复。
+
+R4遗留隧道亦已另走有明确委托、独立审查边界的异常断链路径：Main重新核原owner/SSH的UID、PPID、start identity及完整固定argv，接受文档化的窄TOCTOU残余后仅对原SSH一次SIGINT，保留原owner/Popen实际收取wait255/双EOF/close及journal-close确认，原24523 exit1。原`HOLD_DEADLINE_RETAINED / SSH_EXIT_BEFORE_FINAL_RETIREMENT / SSH_EXIT_NONZERO`、Dirty checkpoint及Native/lease历史未知仍保留，不虚构consumer-stopped或正常恢复。
+
+准备失败也未覆盖：R5首次Main误用相对`--model-binding`，固定源码要求绝对Path相等，admit返回前拒绝、runtime root不存在；保留旧permit/失败记录后，以绝对argv和新fresh permit进入未消费namespace。没有改gate、重放已消费root或丢失失败历史。
+
+### 源码交付与全局边界
+
+通过业务的产品变更仅5路径：`internal/runtime/remoteworkspace/`下的`opencode_linux.go`、`opencode_session_state_linux.go`、`opencode_bridge_linux.go`、`opencode_mcp_linux.go`、`opencode_diagnostics_linux.go`。原owner已将隔离worktree安全FF到`efc50a9b25b19e6e9996b66e078ee75f9038e2e5`，保留五源固定字节；官方buildGoCLIPlan只替换输出位置，Linux x64与Darwin arm64两次原build均wait0/双EOF/close，无新测试，旧R4二进制未改。Owner显式五路径提交 **`43cf07087dc950a9a2bc90946bac8615c6795762`**（+1289/-79）；Laplace有限构建/提交独审PASS，SHA `b74d5cc840960b02fbb8431084ea37aff1ec9ef356ce9925691e0b4d692496bd`。Main核对仅五路径、字节与review一致、index为空、同伴登录源码/未跟踪测试及Main报告工作字节均保留后，已FF合入并直接push；原Git工具23202 exit0，fresh ls-remote精确为该source commit，无AWS或全局代理修改。
+
+W3的OpenCode欠账已取得上述限定正向闭环；Claude的完整远程循环及全W3签收仍待独立核对。W2保持历史限定通过，**8个工作包尚未完整闭环的总计数不变**；W10–W12仍未定义。W1真实丢响应、W4公网/三节点/NAT、W5完整LAN/fail-closed、W6互补/完整签收、W7迁移产品接入、W8真实24/48h与对照、W9安全发布等门禁未因本次PASS消失。
+
+没有新增测试用例、没有混入或回退同伴源码、没有清理任意证据/凭据/runtime/worktree。用户“所有闭环后清理”的条件尚未整体满足；不为清空`.test-artifacts/`误删仍被引用的原件。
+
+
+### 12.1 源码和制品交付实证（10:05 CST）
+
+| 项目 | 实际结果 |
+|---|---|
+| 主线源码 | `43cf07087dc950a9a2bc90946bac8615c6795762`，仅前述五路径；源提交和main/远端包含关系已核，不把分支上的口头完成当交付 |
+| Linux x64集成制品 | 77,586,592B，SHA `d5258b45f5d7f00cc819c20f797d3ae083654f03e7c3e219137dbc899fb501fb` |
+| Darwin arm64集成制品 | 51,710,162B，SHA `976a40aefc3489f152100b10413e4680eaa6d9c14fa1d5fa8e53208f3575c9e4` |
+| 实际业务所用制品边界 | R5完整正向链使用前述R4候选字节；新集成二进制获得编译、格式、哈希和五源不变复核，**没有冒称对新集成二进制又做了一轮真机业务或正式部署** |
+| 收尾独审 | Arendt `VERIFIED_COLLECTED_WITH_TUNNEL_EXIT_FAILURE`，SHA `c0ddb4c2d7c90231e49b62ddb1a1a1632fc6aae5a7a069a2040d6c13d498ba57`；区分collection=COMPLETE与退出NONZERO，不能无证将255全局放行 |
+| 剩余Harness | Halley有限旧证据核对未找到完整Claude远程链；此前Claude/OpenCode两项显式缺口现只余Claude一项，不能因此升级整个W3。当前Book Claude版本/MCP能力、可信helper和专用投影/真实Messages入口继续独立核，不借用R5退役key |
+
+交付证据在`.test-artifacts/w3-native-business-r5-20261230/integration-build/`：`{source-commit-receipt.curie.json,build-summary.curie.json,result-commit-independent-review.laplace.json,main-landing-receipt.main.json,source-delivery-verified.main.json}`。两个集成制品只放此任务的`linux-x64/aih-go`及`darwin-arm64/aih-go`，没有复制源码树或node_modules。

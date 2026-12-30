@@ -138,6 +138,7 @@ func cliKeepBG(s, bg string) string {
 	}
 	out := strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+bg)
 	out = strings.ReplaceAll(out, "\x1b[49m", bg)
+	out = strings.ReplaceAll(out, "\x1b[22;39;49;27m", "\x1b[22;39;27m"+bg)
 	return out
 }
 
@@ -230,9 +231,9 @@ func cliPrismColorAt(p pickerPalette, t float64, mode cliPrismMode) [3]int {
 			raw = mixRGB(cliPrismMagenta, cliPrismSlate, (t-0.80)/0.20)
 		}
 		if p.lightBG {
-			return mixRGB(raw, p.bgBase(), 0.22)
+			return mixRGB(raw, p.bgBase(), 0.14)
 		}
-		return mixRGB(raw, p.bgBase(), 0.14)
+		return mixRGB(raw, p.bgBase(), 0.05)
 	case cliPrismSection:
 		if t < 0.35 {
 			raw = mixRGB(cliPrismCyan, cliPrismViolet, t/0.35)
@@ -240,9 +241,9 @@ func cliPrismColorAt(p pickerPalette, t float64, mode cliPrismMode) [3]int {
 			raw = mixRGB(cliPrismViolet, cliPrismSlate, (t-0.35)/0.65)
 		}
 		if p.lightBG {
-			return mixRGB(raw, p.bgBase(), 0.36)
+			return mixRGB(raw, p.bgBase(), 0.26)
 		}
-		return mixRGB(raw, p.bgBase(), 0.32)
+		return mixRGB(raw, p.bgBase(), 0.18)
 	case cliPrismBottom:
 		if t < 0.5 {
 			raw = mixRGB(cliPrismSlate, cliPrismCyan, t/0.5)
@@ -250,9 +251,9 @@ func cliPrismColorAt(p pickerPalette, t float64, mode cliPrismMode) [3]int {
 			raw = mixRGB(cliPrismCyan, cliPrismViolet, (t-0.5)/0.5)
 		}
 		if p.lightBG {
-			return mixRGB(raw, p.bgBase(), 0.32)
+			return mixRGB(raw, p.bgBase(), 0.22)
 		}
-		return mixRGB(raw, p.bgBase(), 0.30)
+		return mixRGB(raw, p.bgBase(), 0.14)
 	default:
 		if p.lightBG {
 			return mixRGB(cliPrismSlate, p.bgBase(), 0.45)
@@ -325,6 +326,211 @@ func cliPrismBottomRule(p pickerPalette, width int) string {
 	return cliPrismRule(p, width, "╰", "╯", "", "", cliPrismBottom)
 }
 
+func cliAccentColorAt(p pickerPalette, t float64, startRGB, endRGB [3]int, soft bool) [3]int {
+	t = clamp01(t)
+	var raw [3]int
+	if soft {
+		if t < 0.5 {
+			raw = mixRGB(cliPrismSlate, startRGB, t/0.5)
+		} else {
+			raw = mixRGB(startRGB, endRGB, (t-0.5)/0.5)
+		}
+		if p.lightBG {
+			return mixRGB(raw, p.bgBase(), 0.30)
+		}
+		return mixRGB(raw, p.bgBase(), 0.28)
+	}
+	if t < 0.42 {
+		raw = mixRGB(startRGB, endRGB, t/0.42)
+	} else {
+		raw = mixRGB(endRGB, cliPrismSlate, (t-0.42)/0.58)
+	}
+	if p.lightBG {
+		return mixRGB(raw, p.bgBase(), 0.18)
+	}
+	return mixRGB(raw, p.bgBase(), 0.10)
+}
+
+func cliAccentSpan(p pickerPalette, glyph rune, startCol, count, total int, startRGB, endRGB [3]int, soft bool) string {
+	if count <= 0 {
+		return ""
+	}
+	if p.depth != depthTruecolor {
+		return p.borderRunes(glyph, count)
+	}
+	denom := float64(maxInt(1, total-1))
+	var b strings.Builder
+	for i := 0; i < count; i++ {
+		c := cliAccentColorAt(p, float64(startCol+i)/denom, startRGB, endRGB, soft)
+		b.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm%c", c[0], c[1], c[2], glyph))
+	}
+	b.WriteString("\x1b[39m")
+	return b.String()
+}
+
+func cliAccentChar(p pickerPalette, ch string, col, total int, startRGB, endRGB [3]int, soft bool) string {
+	if p.depth != depthTruecolor {
+		return p.seg(ch, p.borderFg(), false)
+	}
+	c := cliAccentColorAt(p, float64(col)/float64(maxInt(1, total-1)), startRGB, endRGB, soft)
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm%s\x1b[39m", c[0], c[1], c[2], ch)
+}
+
+func cliAccentRule(p pickerPalette, width int, leftCorner, rightCorner, title, meta string, startRGB, endRGB [3]int) string {
+	inner := maxInt(2, width-2)
+	titleW := 0
+	titlePart := ""
+	if strings.TrimSpace(stripANSI(title)) != "" {
+		titlePart = cliAccentSpan(p, '─', 1, 1, width, startRGB, endRGB, false) + " " + title + " "
+		titleW = displayWidth(stripANSI(titlePart))
+	}
+	metaW := 0
+	metaPart := ""
+	if strings.TrimSpace(stripANSI(meta)) != "" {
+		metaPart = " " + meta + " " + cliAccentSpan(p, '─', width-2, 1, width, startRGB, endRGB, false)
+		metaW = displayWidth(stripANSI(metaPart))
+	}
+	if titleW+metaW > inner {
+		metaPart = ""
+		metaW = 0
+		if titleW > inner {
+			titlePart = lsTruncate(titlePart, inner)
+			titleW = displayWidth(stripANSI(titlePart))
+		}
+	}
+	fill := maxInt(0, inner-titleW-metaW)
+	return cliAccentChar(p, leftCorner, 0, width, startRGB, endRGB, false) +
+		titlePart +
+		cliAccentSpan(p, '─', 1+titleW, fill, width, startRGB, endRGB, false) +
+		metaPart +
+		cliAccentChar(p, rightCorner, width-1, width, startRGB, endRGB, false)
+}
+
+func cliAccentBottomRule(p pickerPalette, width int, startRGB, endRGB [3]int) string {
+	inner := maxInt(2, width-2)
+	return cliAccentChar(p, "╰", 0, width, startRGB, endRGB, true) +
+		cliAccentSpan(p, '─', 1, inner, width, startRGB, endRGB, true) +
+		cliAccentChar(p, "╯", width-1, width, startRGB, endRGB, true)
+}
+
+func cliToneStyleFor(p pickerPalette, tone cliTone) (string, [3]int) {
+	switch tone {
+	case cliToneAccent:
+		return lsFgAccent(p), lsToneSky
+	case cliToneOK:
+		return lsFgOK(p), lsToneOK
+	case cliToneWarn:
+		return lsFgAmber(p), lsToneAmber
+	case cliToneErr:
+		return lsFgRose(p), lsToneRose
+	case cliToneViolet:
+		return lsFgViolet(p), lsToneViolet
+	case cliToneSky:
+		return lsFgSky(p), lsToneSky
+	default:
+		return lsFgHeading(p), lsToneMuted
+	}
+}
+
+// renderMetricDeckLines 渲染并排对称的迷你 KPI 瓦片矩阵（供 cliHUD / aih ls / aih ss 共用）。
+func renderMetricDeckLines(p pickerPalette, innerWidth int, cards []cliMetricCard) []string {
+	if len(cards) == 0 {
+		return nil
+	}
+	if innerWidth < 68 {
+		specs := make([]lsChipSpec, 0, len(cards))
+		for _, c := range cards {
+			val := c.Value
+			if c.Unit != "" {
+				val += " " + c.Unit
+			}
+			fg, bgTone := cliToneStyleFor(p, c.Tone)
+			specs = append(specs, lsChipSpec{label: strings.TrimSpace(c.Icon + " " + c.Label + " " + val), fg: fg, tone: bgTone})
+		}
+		return []string{lsPackChips(p, specs, innerWidth, "")}
+	}
+
+	cols := len(cards)
+	if cols > 4 {
+		cols = 4
+	}
+	for cols > 2 && (innerWidth-(cols-1)*2)/cols < 16 {
+		cols--
+	}
+	gap := 2
+	out := make([]string, 0, ((len(cards)+cols-1)/cols)*3)
+	for start := 0; start < len(cards); start += cols {
+		end := start + cols
+		if end > len(cards) {
+			end = len(cards)
+		}
+		batch := cards[start:end]
+		n := len(batch)
+		tileW := (innerWidth - (n-1)*gap) / n
+		if tileW < 12 {
+			specs := make([]lsChipSpec, 0, len(batch))
+			for _, c := range batch {
+				fg, bgTone := cliToneStyleFor(p, c.Tone)
+				specs = append(specs, lsChipSpec{label: strings.TrimSpace(c.Icon + " " + c.Label + " " + c.Value), fg: fg, tone: bgTone})
+			}
+			out = append(out, lsPackChips(p, specs, innerWidth, ""))
+			continue
+		}
+		rem := innerWidth - (n*tileW + (n-1)*gap)
+
+		topParts := make([]string, 0, n)
+		midParts := make([]string, 0, n)
+		botParts := make([]string, 0, n)
+		for idx, c := range batch {
+			w := tileW
+			if idx == n-1 && rem > 0 {
+				w += rem
+			}
+			innerW := maxInt(6, w-4)
+			fg, bgTone := cliToneStyleFor(p, c.Tone)
+			bdrSGR := fg
+			if p.depth == depthTruecolor {
+				bc := mixRGB(bgTone, p.bgBase(), 0.34)
+				if p.lightBG {
+					bc = mixRGB(bgTone, p.bgBase(), 0.28)
+				}
+				bdrSGR = fmt.Sprintf("\x1b[38;2;%d;%d;%dm", bc[0], bc[1], bc[2])
+			}
+			headLabel := strings.TrimSpace(c.Icon + " " + c.Label)
+			headStyled := p.seg(headLabel, fg, false)
+			headW := displayWidth(headLabel)
+			if headW > w-4 {
+				headStyled = lsTruncate(headStyled, w-4)
+				headW = displayWidth(stripANSI(headStyled))
+			}
+			topFill := maxInt(0, w-2-2-headW)
+			var topLine string
+			if w-2 >= headW+3 {
+				topLine = p.seg("╭─", bdrSGR, false) + " " + headStyled + " " + p.seg(strings.Repeat("─", maxInt(0, topFill-1))+"╮", bdrSGR, false)
+			} else {
+				topLine = p.seg("╭"+strings.Repeat("─", maxInt(0, w-2))+"╮", bdrSGR, false)
+			}
+
+			valText := p.seg(c.Value, lsFgHeading(p), true)
+			if strings.TrimSpace(c.Unit) != "" {
+				valText += " " + p.dim(c.Unit)
+			}
+			valCell := lsCell(valText, innerW)
+			if p.depth == depthTruecolor {
+				bg := p.pillTintBG(bgTone)
+				midParts = append(midParts, p.seg("│", bdrSGR, false)+bg+" "+cliKeepBG(valCell, bg)+" \x1b[49m"+p.seg("│", bdrSGR, false))
+			} else {
+				midParts = append(midParts, p.seg("│", bdrSGR, false)+" "+valCell+" "+p.seg("│", bdrSGR, false))
+			}
+			topParts = append(topParts, topLine)
+			botParts = append(botParts, p.seg("╰"+strings.Repeat("─", maxInt(0, w-2))+"╯", bdrSGR, false))
+		}
+		sep := strings.Repeat(" ", gap)
+		out = append(out, strings.Join(topParts, sep), strings.Join(midParts, sep), strings.Join(botParts, sep))
+	}
+	return out
+}
+
 // MetricDeck 渲染并排对称的迷你 KPI 瓦片矩阵（宽屏 4 列 / 中屏 3 或 2 列 / 窄屏自动折叠为胶囊）。
 func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 	if len(cards) == 0 {
@@ -342,85 +548,8 @@ func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 		h.Chips(specs)
 		return
 	}
-
-	cols := len(cards)
-	if cols > 4 {
-		cols = 4
-	}
-	for cols > 2 && (h.inner-(cols-1)*2)/cols < 16 {
-		cols--
-	}
-	gap := 2
-	for start := 0; start < len(cards); start += cols {
-		end := start + cols
-		if end > len(cards) {
-			end = len(cards)
-		}
-		batch := cards[start:end]
-		n := len(batch)
-		tileW := (h.inner - (n-1)*gap) / n
-		if tileW < 12 {
-			specs := make([]lsChipSpec, 0, len(batch))
-			for _, c := range batch {
-				specs = append(specs, h.ChipSpec(strings.TrimSpace(c.Icon+" "+c.Label+" "+c.Value), c.Tone))
-			}
-			h.Chips(specs)
-			continue
-		}
-		rem := h.inner - (n*tileW + (n-1)*gap)
-
-		topParts := make([]string, 0, n)
-		midParts := make([]string, 0, n)
-		botParts := make([]string, 0, n)
-		for idx, c := range batch {
-			w := tileW
-			if idx == n-1 && rem > 0 {
-				w += rem
-			}
-			innerW := maxInt(6, w-4) // "│ " + inner + " │"
-			fg, bgTone := h.toneStyle(c.Tone)
-			bdrSGR := fg
-			if h.p.depth == depthTruecolor {
-				bc := mixRGB(bgTone, h.p.bgBase(), 0.42)
-				if h.p.lightBG {
-					bc = mixRGB(bgTone, h.p.bgBase(), 0.34)
-				}
-				bdrSGR = fmt.Sprintf("\x1b[38;2;%d;%d;%dm", bc[0], bc[1], bc[2])
-			}
-			headLabel := strings.TrimSpace(c.Icon + " " + c.Label)
-			headStyled := h.p.seg(headLabel, fg, false)
-			headW := displayWidth(headLabel)
-			if headW > w-4 {
-				headStyled = lsTruncate(headStyled, w-4)
-				headW = displayWidth(stripANSI(headStyled))
-			}
-			topFill := maxInt(0, w-2-2-headW) // "╭─" + " " + label + " " + fill + "╮" -> handle tight case
-			var topLine string
-			if w-2 >= headW+3 {
-				topLine = h.p.seg("╭─", bdrSGR, false) + " " + headStyled + " " + h.p.seg(strings.Repeat("─", maxInt(0, topFill-1))+"╮", bdrSGR, false)
-			} else {
-				topLine = h.p.seg("╭"+strings.Repeat("─", maxInt(0, w-2))+"╮", bdrSGR, false)
-			}
-
-			valText := h.p.seg(c.Value, lsFgHeading(h.p), true)
-			if strings.TrimSpace(c.Unit) != "" {
-				valText += " " + h.p.dim(c.Unit)
-			}
-			valCell := lsCell(valText, innerW)
-			bg := ""
-			if h.p.depth == depthTruecolor {
-				bg = h.p.pillTintBG(bgTone)
-				midParts = append(midParts, h.p.seg("│", bdrSGR, false)+bg+" "+cliKeepBG(valCell, bg)+" \x1b[49m"+h.p.seg("│", bdrSGR, false))
-			} else {
-				midParts = append(midParts, h.p.seg("│", bdrSGR, false)+" "+valCell+" "+h.p.seg("│", bdrSGR, false))
-			}
-			topParts = append(topParts, topLine)
-			botParts = append(botParts, h.p.seg("╰"+strings.Repeat("─", maxInt(0, w-2))+"╯", bdrSGR, false))
-		}
-		sep := strings.Repeat(" ", gap)
-		h.Row(strings.Join(topParts, sep))
-		h.Row(strings.Join(midParts, sep))
-		h.Row(strings.Join(botParts, sep))
+	for _, line := range renderMetricDeckLines(h.p, h.inner, cards) {
+		h.Row(line)
 	}
 }
 
@@ -493,22 +622,7 @@ func (h *cliHUD) KVGrid(pairs []cliKV) {
 }
 
 func (h *cliHUD) toneStyle(tone cliTone) (string, [3]int) {
-	switch tone {
-	case cliToneAccent:
-		return lsFgAccent(h.p), lsToneSky
-	case cliToneOK:
-		return lsFgOK(h.p), lsToneOK
-	case cliToneWarn:
-		return lsFgAmber(h.p), lsToneAmber
-	case cliToneErr:
-		return lsFgRose(h.p), lsToneRose
-	case cliToneViolet:
-		return lsFgViolet(h.p), lsToneViolet
-	case cliToneSky:
-		return lsFgSky(h.p), lsToneSky
-	default:
-		return lsFgHeading(h.p), lsToneMuted
-	}
+	return cliToneStyleFor(h.p, tone)
 }
 
 func (h *cliHUD) Badge(text string, tone cliTone) string {
@@ -690,13 +804,17 @@ func (h *cliHUD) KeycapFooter(pairs [][2]string) {
 		parts = nil
 		used = 0
 	}
+	tones := []cliTone{cliToneAccent, cliToneViolet, cliToneOK, cliToneErr}
+	toneIdx := 0
 	for _, pair := range pairs {
 		key := strings.TrimSpace(pair[0])
 		label := strings.TrimSpace(pair[1])
 		if key == "" {
 			continue
 		}
-		capStr := lsChip(h.p, key, lsFgAccent(h.p), lsToneSky, "")
+		fg, bgTone := h.toneStyle(tones[toneIdx%len(tones)])
+		toneIdx++
+		capStr := h.p.keycapTone(key, fg, bgTone, "")
 		item := capStr
 		w := displayWidth(key) + 2
 		if label != "" {

@@ -426,9 +426,9 @@ func (p pickerPalette) chipBG() string {
 
 func (p pickerPalette) selectedRowBG() string {
 	if p.lightBG {
-		return p.bgSGR(mixRGB(p.bgBase(), [3]int{96, 165, 250}, 0.22))
+		return p.bgSGR(mixRGB(p.bgBase(), [3]int{2, 132, 199}, 0.18))
 	}
-	return p.bgSGR(mixRGB(p.bgBase(), [3]int{59, 130, 246}, 0.26))
+	return p.bgSGR(mixRGB(p.bgBase(), [3]int{14, 165, 233}, 0.28))
 }
 
 func (p pickerPalette) accentTintBG() string {
@@ -453,7 +453,7 @@ func (p pickerPalette) borderFg() string {
 	if p.lightBG {
 		switch p.depth {
 		case depthTruecolor:
-			return "\x1b[38;2;158;168;182m"
+			return "\x1b[38;2;148;163;184m"
 		case depth256:
 			return "\x1b[38;5;247m"
 		default:
@@ -462,7 +462,7 @@ func (p pickerPalette) borderFg() string {
 	}
 	switch p.depth {
 	case depthTruecolor:
-		return "\x1b[38;2;88;100;118m"
+		return "\x1b[38;2;68;94;126m"
 	case depth256:
 		return "\x1b[38;5;242m"
 	default:
@@ -529,11 +529,23 @@ func (p pickerPalette) keycap(key, bgSGR string) string {
 	}
 }
 
+func (p pickerPalette) keycapTone(key, fgSGR string, tone [3]int, bgSGR string) string {
+	switch p.depth {
+	case depthTruecolor, depth256:
+		bg := p.pillTintBG(tone)
+		return bg + fgSGR + "\x1b[1m " + key + " " + p.restoreLineBG(bgSGR)
+	case depthBasic:
+		return "\x1b[7m " + key + " \x1b[27m" + bgSGR
+	default:
+		return "[" + key + "]"
+	}
+}
+
 func (p pickerPalette) pillTintBG(tone [3]int) string {
 	// 白底终端得到同色相 pastel 浅彩胶囊，深色终端得到宝石色轻底胶囊
-	ratio := 0.16
+	ratio := 0.22
 	if p.lightBG {
-		ratio = 0.13
+		ratio = 0.16
 	}
 	return p.bgSGR(mixRGB(p.bgBase(), tone, ratio))
 }
@@ -549,9 +561,40 @@ func (p pickerPalette) pillTone(icon, label string, count int, iconSGR string, t
 	text := icon + " " + label + " " + fmt.Sprint(count)
 	if p.depth == depth256 || p.depth == depthTruecolor {
 		bg := p.pillTintBG(tone)
-		return bg + " " + iconSGR + text + p.restoreLineBG(bgSGR)
+		return bg + " " + iconSGR + text + " " + p.restoreLineBG(bgSGR)
 	}
 	return p.seg(text, iconSGR, warnWhenNonZero)
+}
+
+func (p pickerPalette) providerRGB(provider string) [3]int {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex":
+		return [3]int{16, 185, 129}
+	case "claude":
+		return [3]int{249, 115, 22}
+	case "agy":
+		return [3]int{168, 85, 247}
+	case "gemini":
+		return [3]int{56, 189, 248}
+	case "kimi":
+		return [3]int{99, 102, 241}
+	case "qoder", "qodercn":
+		return [3]int{245, 158, 11}
+	case "opencode":
+		return [3]int{20, 184, 166}
+	case "grok":
+		return [3]int{192, 132, 252}
+	case "codebuddy", "codebuddycn":
+		return [3]int{59, 130, 246}
+	case "workbuddy", "workbuddycn":
+		return [3]int{167, 139, 250}
+	case "zcode":
+		return [3]int{34, 211, 238}
+	case "cline":
+		return [3]int{94, 234, 212}
+	default:
+		return [3]int{56, 189, 248}
+	}
 }
 
 func (p pickerPalette) providerColor(provider string) string {

@@ -288,11 +288,11 @@ func resolveLSLayout(width int) lsColumnLayout {
 		id, plan, badges, quota, minID int
 	}
 	tiers := []tier{
-		{6, 10, 24, 34, 24},
-		{6, 9, 20, 30, 20},
-		{6, 9, 17, 25, 16},
-		{6, 9, 14, 20, 14},
-		{6, 9, 0, 20, 12},
+		{6, 10, 18, 42, 24},
+		{6, 9, 16, 36, 20},
+		{6, 9, 14, 30, 16},
+		{6, 9, 12, 24, 14},
+		{6, 9, 0, 22, 12},
 		{6, 0, 0, 18, 10},
 		{5, 0, 0, 0, 4},
 	}
@@ -353,11 +353,78 @@ func lsHeaderRow(p pickerPalette, layout lsColumnLayout) string {
 	return lsRenderCells(styled, layout.widths())
 }
 
-func lsTopBorder(geo pickerFrameGeometry) string {
+func lsTopBorder(geo pickerFrameGeometry, m *lsScreenModel, groups []lsGroup) string {
 	p := geo.pal
 	titleStyled := cliGradientText(p, "◈ aih ls", cliPrismCyan, cliPrismViolet, true) +
-		p.seg(" · 账号总览", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
-	return cliPrismRule(p, geo.bodyWidth+4, "╭", "╮", titleStyled, "", cliPrismTop)
+		p.seg(" · 账号指挥舱", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
+	total := len(lsBaseAccounts(m.data))
+	metaPlain := fmt.Sprintf("● LIVE · %d 账号 · %d 组", total, len(groups))
+	metaStyled := p.seg("● ", lsFgOK(p), false) + p.dim(fmt.Sprintf("LIVE · %d 账号 · %d 组", total, len(groups)))
+	if m.syncing {
+		metaPlain = fmt.Sprintf("↻ SYNC · %d 账号", total)
+		metaStyled = p.seg("↻ ", lsFgSky(p), false) + p.dim(fmt.Sprintf("SYNC · %d 账号", total))
+	}
+	if geo.bodyWidth < 56 {
+		metaStyled = ""
+	}
+	_ = metaPlain
+	return cliPrismRule(p, geo.bodyWidth+4, "╭", "╮", titleStyled, metaStyled, cliPrismTop)
+}
+
+func lsCountSummary(m *lsScreenModel) (ok, active, throttled, errs, disabled, total int) {
+	base := lsBaseAccounts(m.data)
+	total = len(base)
+	for _, a := range base {
+		switch lsStatusBucket(a, lsAccountActivity(a, m.activities)) {
+		case "error":
+			errs++
+		case "throttled":
+			throttled++
+		case "disabled":
+			disabled++
+		case "active":
+			active++
+		default:
+			ok++
+		}
+	}
+	return ok, active, throttled, errs, disabled, total
+}
+
+func lsMetricDeckRows(geo pickerFrameGeometry, m *lsScreenModel) []string {
+	ok, active, throttled, errs, disabled, total := lsCountSummary(m)
+	healthyPct := 0
+	if total > 0 {
+		healthyPct = (ok * 100) / total
+	}
+	okTone := cliToneOK
+	if total > 0 && ok == 0 {
+		okTone = cliToneErr
+	}
+	activeIcon := "◈"
+	if active > 0 {
+		activeIcon = lsBrailleFrames[m.animFrame%len(lsBrailleFrames)]
+	}
+	throttleTone := cliToneNeutral
+	if throttled > 0 {
+		throttleTone = cliToneWarn
+	}
+	errTone := cliToneViolet
+	if errs > 0 {
+		errTone = cliToneErr
+	}
+	cards := []cliMetricCard{
+		{Icon: "●", Label: "可用", Value: fmt.Sprintf("%d/%d", ok, total), Unit: fmt.Sprintf("%d%%", healthyPct), Tone: okTone},
+		{Icon: activeIcon, Label: "请求中", Value: fmt.Sprint(active), Unit: "in-flight", Tone: cliToneAccent},
+		{Icon: "◐", Label: "限流", Value: fmt.Sprint(throttled), Unit: "cooldown", Tone: throttleTone},
+		{Icon: "✕", Label: "异常", Value: fmt.Sprint(errs), Unit: fmt.Sprintf("停用 %d", disabled), Tone: errTone},
+	}
+	rawLines := renderMetricDeckLines(geo.pal, geo.bodyWidth, cards)
+	wrapped := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		wrapped = append(wrapped, geo.wrap(line, ""))
+	}
+	return wrapped
 }
 
 // lsStatusBucket 互斥归类：异常 > 限流 > 停用 > 请求中 > 可用，保证胶囊计数相加等于账号数。
@@ -426,13 +493,13 @@ func lsAttentionLine(geo pickerFrameGeometry, m *lsScreenModel, groups []lsGroup
 	return geo.wrap(joinLeftRight(left, p.dim(rightText), geo.bodyWidth), "")
 }
 
-func lsActionLine(geo pickerFrameGeometry, m *lsScreenModel) string {
+func lsActionLine(geo pickerFrameGeometry, m *lsScreenModel, showPoolPrefix bool) string {
 	p := geo.pal
 	if m.help {
 		items := []struct{ k, label string }{{"Esc", "返回列表"}, {"?", "关闭速查"}, {"q", "退出"}}
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
-			parts = append(parts, p.keycap(it.k, "")+" "+p.seg(it.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
+			parts = append(parts, p.keycapTone(it.k, lsFgAccent(p), lsToneSky, "")+" "+p.seg(it.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
 		}
 		return geo.wrap(joinLeftRight(strings.Join(parts, "  "), p.dim("账号池实时面板"), geo.bodyWidth), "")
 	}
@@ -454,7 +521,12 @@ func lsActionLine(geo pickerFrameGeometry, m *lsScreenModel) string {
 		names := lsScopeNames(m.data.ProviderScope, m.data.ProviderScopeOrder)
 		scopeText = strings.Join(names, " · ")
 	}
-	left := p.dim("范围  ") + p.seg("❯ ", lsFgAccent(p), true) + p.seg(lsCleanLine(scopeText), lsFgHeading(p), true)
+	left := ""
+	if showPoolPrefix {
+		total := len(lsBaseAccounts(m.data))
+		left = p.seg(fmt.Sprintf("账号池（%d）", total), lsFgHeading(p), true) + p.dim(" · ")
+	}
+	left += p.dim("范围 ") + p.seg("❯ ", lsFgAccent(p), true) + p.seg(lsCleanLine(scopeText), lsFgHeading(p), true)
 	statusText := "本机实时快照"
 	if m.syncing {
 		statusText = "额度同步中…"
@@ -572,6 +644,25 @@ func lsBadgesCell(p pickerPalette, a *lsAccount, rotation int, tty bool, width i
 	return lsPackChips(p, specs, width, bgSGR)
 }
 
+func lsFirstPercentIn(text string) (int, bool) {
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			continue
+		}
+		j := i
+		for j < len(text) && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		if j < len(text) && text[j] == '%' {
+			if n, err := strconv.Atoi(text[i:j]); err == nil && n >= 0 && n <= 100 {
+				return n, true
+			}
+		}
+		i = j - 1
+	}
+	return 0, false
+}
+
 func lsMinPercentIn(text string) (int, bool) {
 	best := -1
 	for i := 0; i < len(text); i++ {
@@ -595,24 +686,9 @@ func lsMinPercentIn(text string) (int, bool) {
 	return best, true
 }
 
-// lsQuotaBar 用 5 点信号格（实心 ● + 空心 ○）表示额度：字符自带留白，
-// 多行相邻高额度时也不会像背景色块那样连成一根竖柱，且 ● / ○ 宽度与 aih ss 一致恒为 1。
-func lsQuotaBar(p pickerPalette, pct int, fgSGR string) string {
-	filled := (pct*5 + 50) / 100
-	if filled > 5 {
-		filled = 5
-	}
-	if filled < 0 {
-		filled = 0
-	}
-	bar := ""
-	if filled > 0 {
-		bar += p.seg(strings.Repeat("●", filled), fgSGR, false)
-	}
-	if filled < 5 {
-		bar += p.dim(strings.Repeat("○", 5-filled))
-	}
-	return bar
+// lsQuotaBar 使用 1/8 块高精度 Truecolor 热力渐变条表示剩余额度，与 aih usage / aih doctor 视觉完全统一。
+func lsQuotaBar(p pickerPalette, pct int, cells int) string {
+	return cliThermalBar(p, float64(pct), cells, "█", "·")
 }
 
 func lsQuotaCell(p pickerPalette, a *lsAccount, rotation int, tty bool, width int, bgSGR string) string {
@@ -636,7 +712,7 @@ func lsQuotaCell(p pickerPalette, a *lsAccount, rotation int, tty bool, width in
 	if label == "" && a.RemainingPct != nil {
 		label = formatLSPercent(*a.RemainingPct)
 	}
-	pct, ok := lsMinPercentIn(label)
+	pct, ok := lsFirstPercentIn(label)
 	if !ok && a.RemainingPct != nil {
 		pct = truncateLSPercent(*a.RemainingPct)
 		ok = true
@@ -661,7 +737,11 @@ func lsQuotaCell(p pickerPalette, a *lsAccount, rotation int, tty bool, width in
 		return p.dim("额度未知") + p.restoreLineBG(bgSGR)
 	}
 	if width >= 16 && ok {
-		return lsQuotaBar(p, pct, fg) + p.seg(" ", fg, false) + p.seg(lsCleanLine(label), fg, false) + p.restoreLineBG(bgSGR)
+		cells := 5
+		if width >= 22 {
+			cells = 8
+		}
+		return lsQuotaBar(p, pct, cells) + p.seg(" ", fg, false) + p.seg(lsCleanLine(label), fg, false) + p.restoreLineBG(bgSGR)
 	}
 	return p.seg(lsCleanLine(label), fg, false) + p.restoreLineBG(bgSGR)
 }
@@ -746,6 +826,21 @@ func lsHelpLines(geo pickerFrameGeometry) []string {
 	return out
 }
 
+func lsKeycap(p pickerPalette, key string) string {
+	switch key {
+	case "/", "r", "Enter":
+		return p.keycapTone(key, lsFgAccent(p), lsToneSky, "")
+	case "↑↓", "PgUp", "PgDn", "Home/End":
+		return p.keycapTone(key, lsFgViolet(p), lsToneViolet, "")
+	case "?":
+		return p.keycapTone(key, lsFgOK(p), lsToneOK, "")
+	case "Esc", "q":
+		return p.keycapTone(key, lsFgRose(p), lsToneRose, "")
+	default:
+		return p.keycap(key, "")
+	}
+}
+
 func lsActionBarLines(geo pickerFrameGeometry) []string {
 	p := geo.pal
 	type item struct{ key, label string }
@@ -780,7 +875,7 @@ func lsActionBarLines(geo pickerFrameGeometry) []string {
 				budget = 0
 			}
 			label := truncateDisplay(it.label, budget)
-			cell := p.keycap(it.key, "") + " " + p.seg(label, labelSGR, false)
+			cell := lsKeycap(p, it.key) + " " + p.seg(label, labelSGR, false)
 			used := kw + 1 + displayWidth(label)
 			if used < colW {
 				cell += strings.Repeat(" ", colW-used)
@@ -813,12 +908,16 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	p := geo.pal
 	groups := collectLSGroups(m.data, m.query)
 
-	top := []string{
-		lsTopBorder(geo),
-		lsAttentionLine(geo, m, groups),
-		lsActionLine(geo, m),
-		geo.wrap("", ""),
+	showDeck := geo.bodyWidth >= 76 && height >= 20
+	top := []string{lsTopBorder(geo, m, groups)}
+	if showDeck {
+		top = append(top, lsMetricDeckRows(geo, m)...)
+		top = append(top, lsActionLine(geo, m, true))
+	} else {
+		top = append(top, lsAttentionLine(geo, m, groups))
+		top = append(top, lsActionLine(geo, m, false))
 	}
+	top = append(top, geo.wrap("", ""))
 	bottom := append(lsActionBarLines(geo), geo.bottomBorder())
 	fixedTop, fixedBottom := len(top), len(bottom)
 
@@ -848,24 +947,35 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 			if gi > 0 {
 				body = append(body, geo.wrap("", ""))
 			}
-			extraNote := ""
+			provRGB := p.providerRGB(group.provider)
+			provTitle := p.seg("◆ ", lsProviderAccent(p, group.provider), true) + p.seg(group.provider, lsProviderAccent(p, group.provider), true)
+			countNote := fmt.Sprintf("%d 个", len(group.accounts))
 			if strings.TrimSpace(m.query) != "" {
-				extraNote = fmt.Sprintf("全部 %d", baseByProvider[group.provider])
+				countNote = fmt.Sprintf("%d / %d", len(group.accounts), baseByProvider[group.provider])
+			} else if len(group.accounts) > 0 {
+				avail := 0
+				for _, a := range group.accounts {
+					if lsStatusBucket(a, lsAccountActivity(a, m.activities)) == "ok" || lsStatusBucket(a, lsAccountActivity(a, m.activities)) == "active" {
+						avail++
+					}
+				}
+				if avail < len(group.accounts) {
+					countNote = fmt.Sprintf("%d/%d 可用", avail, len(group.accounts))
+				}
 			}
-			meta := pickerBucketMeta{icon: "◆", title: group.provider, colorSGR: lsProviderAccent(p, group.provider)}
-			body = append(body, boxLine(pickerFieldsetTopBorder(meta, len(group.accounts), extraNote, subBody+4, p)))
+			body = append(body, boxLine(cliAccentRule(p, subBody+4, "╭", "╮", provTitle, p.dim(countNote), provRGB, cliPrismViolet)))
 			body = append(body, boxLine(subGeo.wrap(lsHeaderRow(p, layout), p.surfaceBG())))
 			if len(group.accounts) == 0 {
 				body = append(body, boxLine(subGeo.wrap("  "+p.dim("(Empty) 该分组暂无可见账号"), "")))
 			} else {
-				for _, a := range group.accounts {
+				for rowIdx, a := range group.accounts {
 					rotation := lsRotationFor(a, m.rotationStart, now)
 					activity := lsAccountActivity(a, m.activities)
 					row := lsAccountLine(p, layout, a, activity, rotation, true, m.animFrame)
-					body = append(body, boxLine(subGeo.wrap(row, "")))
+					body = append(body, boxLine(subGeo.wrapZebra(rowIdx, row)))
 				}
 			}
-			body = append(body, boxLine(subGeo.bottomBorder()))
+			body = append(body, boxLine(cliAccentBottomRule(p, subBody+4, provRGB, cliPrismViolet)))
 		}
 	}
 	available := height - fixedTop - fixedBottom

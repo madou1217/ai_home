@@ -242,7 +242,7 @@ func renderUsageDashboardHUD(
 	deck.MetricDeck([]cliMetricCard{
 		{Icon: "●", Label: "CALLS", Value: fmt.Sprint(stats.TotalCalls), Unit: fmt.Sprintf("%d sess", stats.TotalSessions), Tone: cliToneSky},
 		{Icon: "◆", Label: "TOKENS", Value: formatTokenCount(stats.TotalTokens), Tone: cliToneAccent},
-		{Icon: "⟳", Label: "CACHE HIT", Value: cacheVal, Tone: cliToneViolet},
+		{Icon: "◈", Label: "CACHE HIT", Value: cacheVal, Tone: cliToneViolet},
 		{Icon: "$", Label: "COST", Value: formatUsageCost(stats.TotalCostUSD), Tone: cliToneOK},
 	})
 	lines = append(lines, deck.lines...)

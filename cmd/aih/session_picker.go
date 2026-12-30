@@ -846,8 +846,8 @@ func runSessionPicker(
 	width, height := terminalSize(runtime.stdout)
 	previousLines := []string(nil)
 	draw := func() {
-		lines, selectedLine := buildPickerFrame(state, labels, width)
-		lines, _ = fitPickerFrame(lines, selectedLine, height, 3, 4)
+		lines, selectedLine, fixedTop := buildPickerFrameLayout(state, labels, width, height)
+		lines, _ = fitPickerFrame(lines, selectedLine, height, fixedTop, 4)
 		var body strings.Builder
 		if previousLines == nil {
 			// 仅首帧与终端尺寸变化时清一次屏；周期刷新永不整屏清屏。

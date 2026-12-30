@@ -129,16 +129,39 @@ func (g pickerFrameGeometry) wrap(content, bgSGR string) string {
 	pad := strings.Repeat(" ", maxInt(0, g.bodyWidth-used))
 	inner := truncated + pad
 	if bgSGR != "" && g.pal.depth != depthNone {
-		inner = bgSGR + inner + "\x1b[0m"
+		inner = bgSGR + cliKeepBG(inner, bgSGR) + "\x1b[0m"
 	}
 	return g.pal.border() + " " + inner + " " + g.pal.border()
 }
 
+func (g pickerFrameGeometry) wrapZebra(index int, content string) string {
+	if index%2 == 1 && g.pal.depth == depthTruecolor {
+		if bg := cliSubtleRowBG(g.pal); bg != "" {
+			return g.wrap(content, bg)
+		}
+	}
+	return g.wrap(content, "")
+}
+
 func (g pickerFrameGeometry) topBorder() string {
+	return g.topBorderWithMeta(0, 0)
+}
+
+func (g pickerFrameGeometry) topBorderWithMeta(running, total int) string {
 	p := g.pal
 	titleStyled := cliGradientText(p, "◈ aih ss", cliPrismCyan, cliPrismViolet, true) +
 		p.seg(" · 会话雷达", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
-	return cliPrismRule(p, g.bodyWidth+4, "╭", "╮", titleStyled, "", cliPrismTop)
+	metaStyled := ""
+	if g.bodyWidth >= 56 {
+		if running > 0 {
+			metaStyled = p.seg("● ", lsFgOK(p), false) + p.dim(fmt.Sprintf("%d 运行中 · 1-9 直达", running))
+		} else if total > 0 {
+			metaStyled = p.seg("● ", lsFgSky(p), false) + p.dim("RADAR LIVE · 1-9 直达")
+		} else {
+			metaStyled = p.dim("RADAR READY")
+		}
+	}
+	return cliPrismRule(p, g.bodyWidth+4, "╭", "╮", titleStyled, metaStyled, cliPrismTop)
 }
 
 func (g pickerFrameGeometry) bottomBorder() string {
@@ -146,9 +169,54 @@ func (g pickerFrameGeometry) bottomBorder() string {
 }
 
 func (g pickerFrameGeometry) sepBorder() string {
-	return g.pal.seg("├", g.pal.borderFg(), false) +
-		g.pal.borderRunes('─', g.bodyWidth+2) +
-		g.pal.seg("┤", g.pal.borderFg(), false)
+	return cliPrismRule(g.pal, g.bodyWidth+4, "├", "┤", "", "", cliPrismSection)
+}
+
+func pickerCountSummary(state *pickerState) (running, waiting, idle, ended, projects int, base []persistent.SessionRow) {
+	base = state.baseVisibleRows()
+	seenProj := make(map[string]bool)
+	for _, row := range base {
+		seenProj[sessionProjectPath(row)] = true
+		switch globalSessionState(row).Kind {
+		case "running":
+			running++
+		case "waiting":
+			waiting++
+		case "ended":
+			ended++
+		default:
+			idle++
+		}
+	}
+	return running, waiting, idle, ended, len(seenProj), base
+}
+
+func (g pickerFrameGeometry) metricDeckLines(state *pickerState) []string {
+	running, waiting, idle, ended, projects, base := pickerCountSummary(state)
+	runIcon := "●"
+	if running > 0 {
+		runIcon = runningSpinnerFrames[state.animationFrame%len(runningSpinnerFrames)]
+	}
+	waitTone := cliToneNeutral
+	if waiting > 0 {
+		waitTone = cliToneWarn
+	}
+	allUnit := fmt.Sprintf("%d 项目", projects)
+	if ended > 0 {
+		allUnit = fmt.Sprintf("结束 %d", ended)
+	}
+	cards := []cliMetricCard{
+		{Icon: runIcon, Label: "运行中", Value: fmt.Sprint(running), Unit: "active", Tone: cliToneOK},
+		{Icon: "◐", Label: "待你处理", Value: fmt.Sprint(waiting), Unit: "waiting", Tone: waitTone},
+		{Icon: "○", Label: "空闲", Value: fmt.Sprint(idle), Unit: "idle", Tone: cliToneSky},
+		{Icon: "◈", Label: "全部会话", Value: fmt.Sprint(len(base)), Unit: allUnit, Tone: cliToneViolet},
+	}
+	rawLines := renderMetricDeckLines(g.pal, g.bodyWidth, cards)
+	wrapped := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		wrapped = append(wrapped, g.wrap(line, ""))
+	}
+	return wrapped
 }
 
 // attentionLine 顶部注意力汇总行：活跃持久会话（N）+ 各状态胶囊 + 右侧统计/过滤提示。
@@ -200,8 +268,8 @@ func (g pickerFrameGeometry) attentionLine(state *pickerState) string {
 	return g.wrap(content, bg)
 }
 
-// actionLine 固定第 3 行（上下文状态条）：确认态（最高优先）> 过滤输入态 > 速查态 > 当前焦点上下文。
-func (g pickerFrameGeometry) actionLine(state *pickerState) string {
+// actionLine 固定上下文状态条：确认态（最高优先）> 过滤输入态 > 速查态 > 当前焦点上下文。
+func (g pickerFrameGeometry) actionLine(state *pickerState, includeCount bool) string {
 	p := g.pal
 	if state.confirm != nil {
 		return g.wrap(p.seg("! "+state.confirm.label, p.fgPrefix([3]int{253, 211, 77}, 220, 93), true), p.warnBG())
@@ -223,15 +291,24 @@ func (g pickerFrameGeometry) actionLine(state *pickerState) string {
 		items := []struct{ k, label string }{{"Esc", "返回列表"}, {"?", "关闭速查"}, {"q", "退出"}}
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
-			parts = append(parts, p.keycap(it.k, barBG)+" "+p.seg(it.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
+			parts = append(parts, pickerKeycap(p, it.k, barBG)+" "+p.seg(it.label, p.fgPrefix([3]int{198, 208, 222}, 250, 37), false))
 		}
 		left := strings.Join(parts, "  ")
 		right := p.dim("过滤态下所有按键仅输入搜索词")
 		return g.wrap(joinLeftRight(left, right, g.bodyWidth), barBG)
 	}
-	left := p.dim("焦点  ") + p.seg("❯ ", p.fgPrefix([3]int{110, 235, 255}, 51, 96), true)
+	left := ""
+	if includeCount {
+		base := state.baseVisibleRows()
+		countLabel := "活跃持久会话（" + fmt.Sprint(len(base)) + "）"
+		if strings.TrimSpace(state.filterQuery) != "" {
+			countLabel = "过滤会话（" + fmt.Sprint(len(state.visibleRows())) + "/" + fmt.Sprint(len(base)) + "）"
+		}
+		left = p.seg(countLabel, p.fgPrefix([3]int{236, 242, 250}, 255, 97), true) + p.dim(" · ")
+	}
+	left += p.dim("焦点 ") + p.seg("❯ ", p.fgPrefix([3]int{0, 240, 255}, 51, 96), true)
 	if row := state.current(); row != nil {
-		left += p.seg(truncateDisplay(globalSessionTitle(*row), maxInt(8, g.bodyWidth/2)), p.fgPrefix([3]int{232, 238, 248}, 255, 37), true)
+		left += p.seg(truncateDisplay(globalSessionTitle(*row), maxInt(8, g.bodyWidth/2-12)), p.fgPrefix([3]int{232, 238, 248}, 255, 37), true)
 	} else {
 		left += p.dim("无选中会话")
 	}
@@ -259,7 +336,22 @@ func joinLeftRight(left, right string, width int) string {
 
 type pickerKeyLabel struct{ key, label string }
 
-// actionBarLines 钉在面板底部的键帽动作列（sep 分隔线 + 两行按列宽对齐的键帽网格）。
+func pickerKeycap(p pickerPalette, key, bgSGR string) string {
+	switch key {
+	case "Enter", "/":
+		return p.keycapTone(key, lsFgAccent(p), lsToneSky, bgSGR)
+	case "↑↓", "Space", "d":
+		return p.keycapTone(key, lsFgViolet(p), lsToneViolet, bgSGR)
+	case "c", "y", "?":
+		return p.keycapTone(key, lsFgOK(p), lsToneOK, bgSGR)
+	case "x", "x*", "X":
+		return p.keycapTone(key, lsFgRose(p), lsToneRose, bgSGR)
+	default:
+		return p.keycap(key, bgSGR)
+	}
+}
+
+// actionBarLines 钉在面板底部的键帽动作列（Prism 分隔线 + 两行按列宽对齐的颜色编码键帽网格）。
 // 固定返回 3 行，与 bottomBorder 一起构成固定底部 4 行，行 diff 与窗口裁剪数学保持不变。
 func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
 	p := g.pal
@@ -282,7 +374,6 @@ func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
 	for r := 0; r < 2; r++ {
 		items := rows[r]
 		cols := len(items)
-		// colW = (bodyWidth - 列间 gutter) / cols，保证每行总宽恰好铺满 bodyWidth。
 		gutter := 2
 		if cols == 6 && g.bodyWidth >= 112 {
 			gutter = 3
@@ -293,14 +384,14 @@ func (g pickerFrameGeometry) actionBarLines(state *pickerState) []string {
 		}
 		cells := make([]string, 0, cols)
 		for _, it := range items {
-			kw := displayWidth(it.key) + 2 // keycap 渲染为 " key "（含左右空格）
+			kw := displayWidth(it.key) + 2
 			budget := colW - kw - 1
 			if budget < 0 {
 				budget = 0
 			}
 			label := truncateDisplay(it.label, budget)
 			labelStyled := p.seg(label, labelSGR, false)
-			cell := p.keycap(it.key, barBG) + " " + labelStyled
+			cell := pickerKeycap(p, it.key, barBG) + " " + labelStyled
 			used := kw + 1 + displayWidth(label)
 			if used < colW {
 				cell += strings.Repeat(" ", colW-used)
@@ -439,17 +530,30 @@ func buildPickerLines(state *pickerState, labels map[string]string, width int) [
 }
 
 func buildPickerFrame(state *pickerState, labels map[string]string, width int) ([]string, int) {
+	lines, selectedLine, _ := buildPickerFrameLayout(state, labels, width, 0)
+	return lines, selectedLine
+}
+
+func buildPickerFrameLayout(state *pickerState, labels map[string]string, width int, height int) ([]string, int, int) {
 	geo := newPickerFrameGeometry(width)
 	visible := state.visibleRows()
 	p := geo.pal
 
-	lines := make([]string, 0, len(visible)+28)
-	selectedLine := 3
-	lines = append(lines, geo.topBorder())
-	lines = append(lines, geo.attentionLine(state))
-	lines = append(lines, geo.actionLine(state))
+	running, _, _, _, _, base := pickerCountSummary(state)
+	showDeck := geo.bodyWidth >= 76 && (height == 0 || height >= 22)
+
+	lines := make([]string, 0, len(visible)+32)
+	lines = append(lines, geo.topBorderWithMeta(running, len(base)))
+	if showDeck {
+		lines = append(lines, geo.metricDeckLines(state)...)
+		lines = append(lines, geo.actionLine(state, true))
+	} else {
+		lines = append(lines, geo.attentionLine(state))
+		lines = append(lines, geo.actionLine(state, false))
+	}
+	fixedTop := len(lines)
 	lines = append(lines, geo.wrap("", ""))
-	selectedLine = len(lines) - 1
+	selectedLine := len(lines) - 1
 
 	if state.help {
 		lines = append(lines, geo.helpLines()...)
@@ -458,7 +562,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			lines = append(lines, line)
 		}
 		lines = append(lines, geo.bottomBorder())
-		return lines, selectedLine
+		return lines, selectedLine, fixedTop
 	}
 
 	if len(visible) == 0 {
@@ -478,7 +582,6 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		if subBody < 12 {
 			subBody = 12
 		}
-		subGeo := pickerFrameGeometry{pal: p, bodyWidth: subBody}
 		subLayout := resolvePickerLayout(subBody)
 		boxLine := func(boxFull string) string { return geo.wrap(" "+boxFull+" ", "") }
 
@@ -522,7 +625,8 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 					quietNote = fmt.Sprint(quietCount) + " 安静"
 				}
 			}
-			lines = append(lines, boxLine(pickerFieldsetTopBorder(meta, boxCount, quietNote, subBody+4, p)))
+			startRGB, endRGB := pickerBucketGradient(run.rank)
+			lines = append(lines, boxLine(pickerFieldsetTopBorderTone(meta, boxCount, quietNote, subBody+4, p, startRGB, endRGB)))
 			lines = append(lines, boxLine(formatPickerTableHeader(subLayout, subBody, p)))
 
 			projectCounts := make(map[string]int)
@@ -536,12 +640,14 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 			}
 
 			currentProject := "\x00"
+			rowIdx := 0
 			for vi := run.start; vi < run.end; vi++ {
 				row := visible[vi]
 				proj := sessionProjectPath(row)
 				if proj != currentProject {
 					lines = append(lines, boxLine(formatPickerProjectHeader(proj, projectCounts[proj], projectWorking[proj], proj == state.activeProject, subBody, p, ordByProj[proj])))
 					currentProject = proj
+					rowIdx = 0
 				}
 				if vi == state.selected {
 					selectedLine = len(lines)
@@ -551,9 +657,10 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 					depth = 1
 				}
 				hasChildren := state.childCount(row.NativeID) > 0
-				lines = append(lines, boxLine(formatPickerRow(row, vi == state.selected, labels, subLayout, subBody, state.animationFrame, depth, hasChildren, state.expanded[strings.TrimSpace(row.NativeID)], state.filterQuery, p)))
+				lines = append(lines, boxLine(formatPickerRowIndexed(row, vi == state.selected, rowIdx, labels, subLayout, subBody, state.animationFrame, depth, hasChildren, state.expanded[strings.TrimSpace(row.NativeID)], state.filterQuery, p)))
+				rowIdx++
 			}
-			lines = append(lines, boxLine(subGeo.bottomBorder()))
+			lines = append(lines, boxLine(cliAccentBottomRule(p, subBody+4, startRGB, endRGB)))
 		}
 	}
 
@@ -594,7 +701,7 @@ func buildPickerFrame(state *pickerState, labels map[string]string, width int) (
 		lines = append(lines, line)
 	}
 	lines = append(lines, geo.bottomBorder())
-	return lines, selectedLine
+	return lines, selectedLine, fixedTop
 }
 
 type pickerBucketMeta struct {
@@ -648,30 +755,34 @@ func quietDurationLabel(since time.Duration) string {
 	return fmt.Sprint(hours/24) + "天"
 }
 
-// pickerFieldsetTopBorder 生成 OpenFactory 式标题内嵌的 fieldset 上边框（宽度精确为 width）。
+func pickerBucketGradient(rank int) ([3]int, [3]int) {
+	switch rank {
+	case 0:
+		return [3]int{245, 158, 11}, [3]int{244, 63, 94}
+	case 1:
+		return [3]int{16, 185, 129}, [3]int{0, 240, 255}
+	case 2:
+		return [3]int{56, 189, 248}, [3]int{168, 85, 247}
+	default:
+		return [3]int{244, 63, 94}, [3]int{78, 98, 126}
+	}
+}
+
+// pickerFieldsetTopBorder 生成标题内嵌的 Prism 渐变 fieldset 上边框（宽度精确为 width）。
 func pickerFieldsetTopBorder(meta pickerBucketMeta, count int, extraNote string, width int, p pickerPalette) string {
+	return pickerFieldsetTopBorderTone(meta, count, extraNote, width, p, cliPrismCyan, cliPrismViolet)
+}
+
+func pickerFieldsetTopBorderTone(meta pickerBucketMeta, count int, extraNote string, width int, p pickerPalette, startRGB, endRGB [3]int) string {
 	if width < 12 {
 		width = 12
 	}
-	borderSGR := p.borderFg()
 	countText := fmt.Sprint(count) + " 个"
 	if extraNote != "" {
 		countText += " · " + extraNote
 	}
-	plainLeft := meta.icon + " " + meta.title
-	// 结构：╭ + ─ + " " + plainLeft + " " + 填充 + " " + countText + " " + ─ + ╮
-	fixed := 1 + 1 + 1 + displayWidth(plainLeft) + 1 + 1 + displayWidth(countText) + 1 + 1 + 1
-	fill := width - fixed
-	if fill < 1 {
-		fill = 1
-	}
-	return p.seg("╭", borderSGR, false) +
-		p.borderRunes('─', 1) + " " +
-		p.seg(meta.icon, meta.colorSGR, true) + " " + p.seg(meta.title, meta.colorSGR, true) + " " +
-		p.borderRunes('─', fill) + " " +
-		p.dim(countText) + " " +
-		p.borderRunes('─', 1) +
-		p.seg("╮", borderSGR, false)
+	title := p.seg(meta.icon, meta.colorSGR, true) + " " + p.seg(meta.title, meta.colorSGR, true)
+	return cliAccentRule(p, width, "╭", "╮", title, p.dim(countText), startRGB, endRGB)
 }
 
 type pickerDetailEvent struct {
@@ -846,16 +957,15 @@ func formatPickerProjectHeader(project string, count int, working int, active bo
 	ordPrefix := ""
 	ordExtra := 0
 	if ordinal >= 1 && ordinal <= 9 {
-		bgHdr := ""
-		ordPrefix = p.keycap(fmt.Sprint(ordinal), bgHdr) + " "
+		ordPrefix = p.keycapTone(fmt.Sprint(ordinal), lsFgAccent(p), lsToneSky, "") + " "
 		ordExtra = displayWidth(fmt.Sprint(ordinal)) + 4
 	}
 	projectText := truncateDisplay(project, maxInt(8, bodyWidth-20-ordExtra))
-	left := ordPrefix + p.seg("▸", dotSGR, true) + " " + p.seg(projectText, p.fgPrefix([3]int{160, 225, 255}, 117, 36), active) +
+	left := ordPrefix + p.seg("◈", dotSGR, true) + " " + p.seg(projectText, p.fgPrefix([3]int{160, 225, 255}, 117, 36), active) +
 		p.dim("  ("+fmt.Sprint(count)+")")
 	right := ""
 	if working > 0 {
-		right = p.seg("● "+fmt.Sprint(working)+" 运行中", p.fgPrefix([3]int{74, 222, 128}, 78, 32), false)
+		right = lsChip(p, "● "+fmt.Sprint(working)+" 运行中", lsFgOK(p), lsToneOK, "")
 	}
 	leftW := displayWidth(stripANSI(left))
 	if right != "" {
@@ -881,10 +991,27 @@ func formatPickerRow(
 	filterQuery string,
 	p pickerPalette,
 ) string {
+	return formatPickerRowIndexed(row, selected, 0, labels, layout, bodyWidth, frame, depth, hasChildren, expanded, filterQuery, p)
+}
+
+func formatPickerRowIndexed(
+	row persistent.SessionRow,
+	selected bool,
+	rowIdx int,
+	labels map[string]string,
+	layout pickerColumnLayout,
+	bodyWidth int,
+	frame int,
+	depth int,
+	hasChildren bool,
+	expanded bool,
+	filterQuery string,
+	p pickerPalette,
+) string {
 	geo := pickerFrameGeometry{pal: p, bodyWidth: bodyWidth}
 	marker := "  "
 	if selected {
-		marker = p.seg("> ", p.fgPrefix([3]int{110, 240, 255}, 51, 96), true)
+		marker = p.seg("> ", p.fgPrefix([3]int{0, 240, 255}, 51, 96), true)
 	}
 	status := globalSessionState(row)
 	quietSince, isQuiet := pickerQuietDuration(row)
@@ -954,16 +1081,15 @@ func formatPickerRow(
 		}
 	}
 
-	bg := ""
 	if selected {
-		bg = p.selectedRowBG()
+		return geo.wrap(joinCells(cells), p.selectedRowBG())
 	}
-	return geo.wrap(joinCells(cells), bg)
+	return geo.wrapZebra(rowIdx, joinCells(cells))
 }
 
 func formatLatestMessageCell(padded string, p pickerPalette) string {
 	plain := strings.TrimRight(padded, " ")
-	rest := strings.TrimSuffix(padded, plain)
+	rest := strings.TrimPrefix(padded, plain)
 	for _, prefix := range []string{"AI", "我"} {
 		if strings.HasPrefix(plain, prefix+" · ") || plain == prefix {
 			roleSGR := p.fgPrefix([3]int{110, 225, 255}, 51, 36)

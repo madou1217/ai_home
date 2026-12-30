@@ -2,6 +2,8 @@
 
 ## 结论
 
+**20:00 CST 最新累计签收：W1 在用户已授权的无 AWS 设备替代范围内闭环；W2 保持历史限定通过，仍有 W3–W9 共 7 包未完整关闭。原件未定义 W10–W12。见第24节。以下“8包”均为其对应历史 checkpoint 的当时口径，不倒改历史。**
+
 **R9续行：用户已授权继续至全部需求完成，并指定 `gpt-6.1-sol / xhigh`。该路线已有全新实际HTTP200及精确用量记录；TCC全仓构建阻塞已修复、全仓构建通过并推送，见第18节。原Claude业务失败及8包未完整closed的事实不因此改写。**
 
 **14:30 CST 后续：R7 Claude 仍失败；参数错误误报500的两行修复已提交主线 `4c0becf09` 并推送。原 R7 Tunnel/Connector/临时服务已实际收取，task key已撤销；Tunnel异常非零和Native consumer/lease UNKNOWN均保留。详见第15–17节；不是整体闭环或部署验收。**
@@ -430,3 +432,37 @@ R11证据根 `.test-artifacts/closure-continuation-20261230-r11/w3/`：`{candida
 - 本轮新快照`.test-artifacts/`约10G；两个既有条件缓存leaf实际为npm `_cacache`约269M和`__pycache__`24K。它们仍需owner/占用/恢复依赖确认及用户“全部闭环后清理”的先决条件；不是立即可回收量。当前立即删除白名单为空、删除0文件，worktree/源码/认证/runtime/原失败/唯一证据均未清。
 
 原交接仍为W1–W9、W2历史限定通过、其余8包未整体closed；W1真实丢committed-response和W3完整Native业务下一scope正在准备。W4公网受限协调资源、W7后续产品接入、W8真实24/48h、W9全发行/安装回滚/OS门禁均没有因此次局部成功而消失。无需等待普通审批，但没有实证的需求不能改成完成。
+
+
+## 24. W1 真实在途响应丢失签收及累计结项（2026-12-30）
+
+**原交接尚未全部完成，但 W1 的最后一个已定位欠项已经真实完成并独审；按用户取消 AWS、保留适用 Mac/Windows/本地设备的替代范围，W1 现可累计 closed，未完整闭环包数从8降为7。** W2 仍只是历史限定通过，W3–W9 不改分类；W10/W11/W12 在指定原文中未定义，不虚构完成或欠账。此计数不表示本轮重新全量审计其余7包，也不是全局生产签收。
+
+### 24.1 本轮不是脚本准备或源码 PASS
+
+- Main 唯一 dispatch：原工具 `60138`、R2 manifest `df5465308d480da0e716cfa74723067a51dc8a7999d48b2f130a832ac4aafae4`；原 poll `62a3c0` 实际 **exit0**。原工具为 PTY 合流，不虚构两根外层 pipe 的独立 EOF；真实 child 的 wait/EOF/close 以各原件分别计。
+- 真实 Mac APFS 权威端 ↔ Book 原生 `fuse.aih-remotefs`，独占新目录、原生产品 RFS2 协议；不是 Mirror、模型叙述、模拟文件系统或重放旧票。
+- mutation `fa01c8e3-3a52-47d1-8a7d-2687bf418e46`：append 实际只转发 **1次**；权威端已返回 `committed/written60/HTTP200` 后，Gate 实际丢弃响应 **1次**，目标下游响应 **0B**。产品自行用**同一 ID**查回 `committed`，没有再发 append。
+- Book 单次 `write(60)`、fsync 成功，writer FD 关闭；挂载侧及 Mac 直接盘面都是 **48+60=108B**，payload仅1份，SHA256 同为 `6ae753bd25a486c92e363d5e7b0585d16630ed38d2798fce696646d8ede6bf75`，权威 inode 未换。
+- 原 writer SSH、mount、Gate、route SSH、Hub 各对应 wait0；Connector **wait130** 原样保留。真实 lease-close ACK、卸载后 mount absent、Book/owner FD与journal关闭均已收。900s 最终 guard 位于收尾及终帧交付后；原 outer0支持该最终采样通过。`13.516802791s` 只是预收尾 intent 时间，不拿它冒充精确总耗时；中间 `accepted:false/null/pending` 未被回写成成功。
+
+### 24.2 累计结项，不重跑已签历史，也不伪造旧原件
+
+| 原 W1 退出条件 | 当前累计依据 |
+|---|---|
+| 同时 open、6写者1200唯一逐条追加、fsync与SHA | 12-05既已签收索引的1200条及权威hash；12-25固定候选另有6×200及盘面对账 |
+| 跨 Server/session 同FD继续、不重复 | 既已签收同六FD续写至1320；不拿已完成写后的重启替代本次在途丢响应分支 |
+| 外部同长覆盖拒绝、原子保存 | 既已签收两次EAGAIN且外部字节保持；270次原子替换及固定候选30次替换 |
+| journal/lease/恢复及真实已提交响应丢失 | 既已签收1314 operations/1314 terminal/uncertain0，加本轮真实 same-ID recovery 与原工具收取 |
+
+历史范围依据为两份既已签收独审及其精确索引；本轮不是重验旧 AWS，也没有重建丢失的历史日志。累计独审明确记录：所列旧 raw 精确路径目前 **NOT_LOCATED**，本轮只核封存的既有索引、历史已签结果及本轮新原件；不声称重新逐字节校验全部历史 raw。旧 Watch失败4次、非零退出、UNKNOWN、历史8包快照均继续保留，不因此归零或洗白。
+
+### 24.3 可核对原件
+
+证据根 `.test-artifacts/closure-continuation-20261230-r10/w1/dependencies/attempt-76b3e0b6-4ec2-481f-a693-3aca2b747bdc/`：
+
+- `original-outer-collection.main.json` SHA256 `39bec996be41a3d24d32d091358bd613b272e2de1a1efb58fa79733d47c72cc4`，绑定原公开工具记录，不是新运行。
+- `result-review.arendt.json` SHA256 `8e1e19e11d5520c3937a3cf8996effae06e96120e785702915c315a002010ac4`：真实在途分支限定 PASS，19条Gate事件、8条Book原件及10项收取。
+- `cumulative-w1-exit-review.arendt.json` SHA256 `59050d3cc4eea7d045558ad52f2173a7a45fc572cd2faafd4bcc82832f9e27c8`：`PASS_W1_CUMULATIVELY_CLOSED_FOR_CURRENT_AUTHORIZED_DEVICE_REPLACEMENT_SCOPE`，blockers=[]，支持8→7；不是单次分支独自覆盖整个W1。
+
+**清理先决条件仍未满足：**用户要求“所有闭环后清理”，W3–W9仍开放；本次没有删除、移动、prune、清空测试产物、worktree、runtime、认证或唯一原件。W1结项不自动授权删除本轮或历史证据。

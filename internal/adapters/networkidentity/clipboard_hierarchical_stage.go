@@ -59,6 +59,8 @@ type hierarchicalStageSelection struct {
 	pair   *segmentAuthorityPair
 	index  *receiptIndex
 	source *os.File
+	info   os.FileInfo
+	lease  *os.File
 }
 
 type hierarchicalStageCompletion func(context.Context, *hierarchicalStageStore, hierarchicalStageSeal, *fenceWitness, segmentAuthorityHead, hierarchicalStageSelection) error
@@ -195,7 +197,7 @@ func selectedHistoryMaterialWithCompletion(ctx context.Context, root, required, 
 			if sealDigest == "" {
 				return ErrClipboardHierarchicalStage
 			}
-			if e = complete(ctx, store, seal, w, head, hierarchicalStageSelection{pair, index, source}); e != nil {
+			if e = complete(ctx, store, seal, w, head, hierarchicalStageSelection{pair: pair, index: index, source: source, info: info, lease: lease}); e != nil {
 				return e
 			}
 			// No delegate may substitute its own freshness/selection claim.

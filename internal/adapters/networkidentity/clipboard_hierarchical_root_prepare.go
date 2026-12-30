@@ -30,11 +30,20 @@ type ClipboardHierarchicalRootResult struct {
 	ResourceReservation  bool                            `json:"resourceReservation"`
 }
 
+// The completion is package-private and executes before the original source,
+// witness, selected archive and both Root owners are released. A caller cannot
+// persist or manufacture it as an admission certificate.
+type hierarchicalRootCompletion func(context.Context, *fenceWitness, segmentAuthorityHead, hierarchicalStageSelection, ClipboardHierarchicalRoot, ClipboardHierarchicalRootResult) error
+
 // The initial-root constructor is executable, but deliberately not an IMPORT
 // commit. Q5/Q6 still own W1/S1, pending/current/outcome, recovery and startup.
 // The receipt does not pretend diskspace.Require is a reservation or certify
 // whole-process RSS. The fixed old import and metadata ceilings remain intact.
 func PrepareClipboardHierarchicalRoot(ctx context.Context, root, required, expected, stagePin, originPin, rootPin string, stagePaths, originPaths, rootPaths [2]string, approval ClipboardHierarchicalOriginApproval, policy ClipboardHierarchicalRootPolicy) (result ClipboardHierarchicalRootResult, err error) {
+	return prepareHierarchicalRootWithCompletion(ctx, root, required, expected, stagePin, originPin, rootPin, stagePaths, originPaths, rootPaths, approval, policy, nil)
+}
+
+func prepareHierarchicalRootWithCompletion(ctx context.Context, root, required, expected, stagePin, originPin, rootPin string, stagePaths, originPaths, rootPaths [2]string, approval ClipboardHierarchicalOriginApproval, policy ClipboardHierarchicalRootPolicy, completion hierarchicalRootCompletion) (result ClipboardHierarchicalRootResult, err error) {
 	if !policy.valid() || !approval.valid() || approval.Binding != policy.Binding || approval.StageSeal != stagePin || !clipboardHierarchicalHex(originPin, 64, true) || rootPin != "" && !clipboardHierarchicalHex(rootPin, 64, true) {
 		return result, ErrClipboardHierarchicalRoot
 	}
@@ -236,6 +245,9 @@ func PrepareClipboardHierarchicalRoot(ctx context.Context, root, required, expec
 			state = "initial-root-reopened-and-verified-before-import"
 		}
 		result = ClipboardHierarchicalRootResult{Format: hierarchicalRootCandidateFormat, State: state, Root: rootRef, Policy: policyRef, SourceCheckpoint: seal.SourceCheckpoint, WitnessRevision: seal.SourceWitness.Revision, Totals: value.Totals, Objects: int64(len(store.objects)), ObjectBytesPerCopy: store.bytes, SourceReconciled: true, GlobalIndexBijection: true, BothCopiesVerified: true}
+		if completion != nil {
+			return completion(ctx, w, head, selection, value, result)
+		}
 		return nil
 	}
 	_, err = selectedHistoryMaterialWithCompletion(ctx, root, required, expected, stagePin, stagePaths, complete)
@@ -291,12 +303,10 @@ func preflightHierarchicalRootResources(stage *hierarchicalStageStore, seal hier
 	// selection, bounded parser indexes, <=2048-entry batches and two-way
 	// authenticated merges. These estimates are NOT observed whole-process RSS
 	// or an atomic reservation across unrelated installations.
-	entries := rows + 2*outbox
-	slots := int64(2)
-	for slots < 4*rows {
-		slots *= 2
+	scratch, e := hierarchicalRootScratchBytes(rows, outbox)
+	if e != nil {
+		return e
 	}
-	scratch := 9*entries*runtimeDiskRecordBytes + 2*slots*segmentIndexSlotBytes + (2 << 20)
 	members := selection.pair.memberCounts()
 	if scratch > c.MaxScratchBytes || c.MaxScratchFiles < 2*streamingGenerationLevels+8 || c.MaxTaskFDs < members[0]+members[1]+2*streamingGenerationLevels+40 {
 		return ErrClipboardHierarchicalLimit
@@ -308,4 +318,18 @@ func preflightHierarchicalRootResources(stage *hierarchicalStageStore, seal hier
 		}
 	}
 	return nil
+}
+
+// The same conservative legacy-bounded retained scratch must also be counted
+// by a same-lease IMPORT source prediction; the completion does not make the
+// selected source index disappear. No Q4 reservation certificate is implied.
+func hierarchicalRootScratchBytes(rows, outbox int64) (int64, error) {
+	if rows < 0 || rows > segmentAppendTotalRows || outbox < 0 || outbox > rows {
+		return 0, ErrClipboardHierarchicalLimit
+	}
+	slots := int64(2)
+	for slots < 4*rows {
+		slots *= 2
+	}
+	return 9*(rows+2*outbox)*runtimeDiskRecordBytes + 2*slots*segmentIndexSlotBytes + (2 << 20), nil
 }

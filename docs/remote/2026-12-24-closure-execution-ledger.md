@@ -1149,3 +1149,10 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W9源c4146428b入main/push：安装器消费官方CLI pin并拒绝缺失/非普通/不符CLI。可信候选私有no-service有效安装0、五无效输入拒绝1且有效安装受保护、有效已装版本0；七原wait真实，未执行坏包或旧基线安装。不是签名、公证、生产/boot或全W9。
 - W8三机正式bench fs一次低负载基线均native0（Mac58.415ms/Book121.586ms/Windows102.747ms）。48h真实FUSE owner已冻结但本记录时尚未启动；新48h依赖owner在准备，不延长旧900s或抵扣历史时长，不冒三节点长期/VSCode/四网络/故障矩阵PASS。
 - 证据根 `.test-artifacts/closure-continuation-20261230-r15/`；精确SHA/提交/独审和剩余边界见[状态页第27节](2026-12-30-no-aws-native-business-checkpoint.md)。本轮无新增测试用例、无AWS、无共享服务重启或同伴回退；主index/同伴hash核验保留。整体原W4/W5/W7/W8/W9仍未完整closed，清理删除/移动/prune仍0。
+
+
+## 2026-12-31 02:57 CST异常原工具终态与后续推进
+
+- W4原10480已按身份绑定的单次父owner SIGHUP收原terminal `90cfbc`，actual129；原child wait/EOF及Book侧仍UNKNOWN，不重放。
+- W8原61738已在原角色先收取后异常释放最后dead reporter，原terminal `b3f974` actual1；route原wait255/双EOF/close真实，Windows authority wait1但capture关闭缺口保留，远端UNKNOWN、48h信用0。不是正常回收或业务PASS。
+- 剩余仍W4/W7/W8/W9共4包；原件无W10–W12。下一轮W4投递/收尾、W7产品admission、W8 Windows失败及队列、W9损坏inactive回滚验收已派回原owner，尚不预签结果。精确原证据与边界见[12-31检查点第8节](2026-12-31-remaining-goals-runtime-checkpoint.md)。不删除测试证据、worktree或运行数据。

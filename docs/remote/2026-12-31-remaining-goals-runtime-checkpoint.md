@@ -102,3 +102,17 @@ H03原结果SHA256 `c33ba4547457ec766b2feda8614c51a98d89602f951aa0640e4dbacbc5f0
 空间维护严格区分用户约定的“所有闭环后清理测试产物”：本轮**没有删除任何 `.test-artifacts/`、有效归档、source、module cache、runtime、凭据、branch或worktree**。只对 `go env GOCACHE` 指定的 `/Users/model/Library/Caches/go-build` 可再生编译输出做精确维护：24小时未使用、标准两层hash `-d`、UID501常规文件、nlink1且无symlink的98项；44条固定编译输入排除，执行前无Go build/compiler/linker、所选路径lsof无消费者，逐文件device/inode/size/mtime/atime/uid/nlink/mode仍匹配才unlink，无递归、无整缓存清空、无fallback。
 
 Arendt精确allowlist独审 `main/cold-go-cache-24h-allowlist-review.arendt.json` SHA256 `dc1b1ae03483bc1370625fa3424b3569186edc7f7f3afd30dfc6ba9206c69756`；实际回执 `main/cold-go-cache-maintenance-actual.main.json` 记录98删除/0跳过、df available实测增加约 **2.001GiB**，维护后约 **33.902GiB**。这不是把st_blocks估计当保证；不授权扩大清理范围。测试产物的after-all条件仍未满足、其删除/移动/prune仍0；W5闭环及剩余4包口径不变。
+
+
+## 8. 02:57 CST卡住的两个原工具已异常终态收取，继续剩余工程
+
+这次完成的是异常收尾，不是W4或W8业务验收；剩余仍为W4/W7/W8/W9四包。
+
+- **W4原10480**：对原PID85684的UID/父进程/进程组/启动时间/完整命令摘要、冻结源码及输入重新核对，直接子进程确为空后，按Arendt既有限定审查只向该正PID发送一次SIGHUP。Main随后实际收取原工具，terminal chunk **`90cfbc`，exit129、输出0字节**。不采用130/0代填；未导出的原child wait/EOF/close以及Book consumer/session/lease继续UNKNOWN。旧UUID和私有根保留，不重放、不删除。审查SHA256 `3902a14a2cbcc7e2a60a67239606e3d45df671f37a93f7cae598c39d054ba572`，实际意图、系统调用结果及终态在 `w4/native-direct-once-7415733d-6b7a-4686-a551-938cf179a4ea-revision2/`。
+- **W8原61738**：Connector/Hub/guard均先经各自Python owner和原Popen收取，owner wait0、双EOF及capture关闭，非直接杀native。Windows route74085在身份重新核对后一次正PID SIGTERM，由原driver实际收取 **wait255**、stdin close、双EOF、同FD seal/fsync/close，close errors为空。七次原dispatch全部已有原wait；Windows-authority仍为 **wait1且缺capture EOF/seal/close**，不补造。只在原角色均已退出、直接子进程为空后，经Dirac独审对最后卡住的原reporter73657一次正PID SIGKILL，无进程组信号或core dump请求。Main收原工具terminal chunk **`b3f974`，实际exit1、输出0字节**，不从信号推填137/-9。Windows远端holder/helper状态仍UNKNOWN，READY前失败、48h信用为0；不是全资源clean。最后释放审查SHA256 `c05242406e81a05ed33071cf545632d0bed41759cb14c9fcc65c6bbc671f7a70`，原件在 `w8/three-node48h-b5035c9a-63bf-44b2-98fa-e7a853f3bd9b.halley/revision3-stop-publication-guard/`。
+
+上述证据目录均相对于 `.test-artifacts/closure-continuation-20261230-r15/`。两次原工具已终态，不再把它们报告为运行中。原Windows capture缺口和其他UNKNOWN不会被进程退出或OS资源回收洗掉。
+
+用户再次要求继续剩余目标后，下一步已派回原owner：Laplace修复新的唯一W4实测scope中普通stdin投递失败被无限hold的问题；Curie推进W7最小authority/迁移产品接入；Halley定位Windows authority失败并修复新W8 scope的post-wait控制队列；Gauss验证W9损坏inactive回滚包拒绝及当前安装保持。普通可知投递失败不能再等同原Popen身份丢失。所有旧scope不可重放，新的实际运行须各自通过源码/资源核对；此派工不等于代码完成或新业务PASS。
+
+02:55 CST本机剩余约34GiB，32GiB资源保护线不变；复用现成候选，不新增整包构建、不新增测试用例、不依赖AWS、不读签名私钥、不改变共享运行服务。测试产物“全部闭环后清理”的条件仍未满足，本次删除/移动/prune仍0。

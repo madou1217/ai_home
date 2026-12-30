@@ -128,6 +128,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	codexSession := fs.String("codex-session-id", "", "explicit persistent Codex controller UUID")
 	codexResume := fs.Bool("codex-resume", false, "resume only exact committed Codex thread")
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
+	claudeEffort := fs.String("claude-effort", "", "optional explicit Claude effort (low, medium, high, xhigh or max; empty preserves vendor default)")
 	claudeSession := fs.String("claude-session-id", "", "explicit persistent Claude session UUID")
 	claudeResume := fs.Bool("claude-resume", false, "resume only exact committed Claude history")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
@@ -173,14 +174,17 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("Pi executable, provider and session flags require --harness pi")
 	}
 	if *harness == "claude" {
+		if err := remoteworkspace.ValidateClaudeEffort(*claudeEffort); err != nil {
+			return err
+		}
 		if *claudeResume && *claudeSession == "" {
 			return errors.New("--claude-resume requires --claude-session-id")
 		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || !filepath.IsAbs(*claudeBinary) || !filepath.IsAbs(*helper) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
 			return errors.New("Claude restricted adapter requires explicit executable, bridge helper, model, account and mount; AGY-only flags unsupported")
 		}
-	} else if *claudeBinary != "" || *claudeSession != "" || *claudeResume {
-		return errors.New("Claude executable and session flags require --harness claude")
+	} else if *claudeBinary != "" || *claudeEffort != "" || *claudeSession != "" || *claudeResume {
+		return errors.New("Claude executable, effort and session flags require --harness claude")
 	}
 	if *harness == "codex" {
 		if *codexResume && *codexSession == "" {
@@ -207,7 +211,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return errors.New("--opencode-resume requires --opencode-session-id")
 		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" ||
-			*piBinary != "" || *piProvider != "" || *piSession != "" || *piResume || *claudeBinary != "" || *claudeSession != "" || *claudeResume ||
+			*piBinary != "" || *piProvider != "" || *piSession != "" || *piResume || *claudeBinary != "" || *claudeEffort != "" || *claudeSession != "" || *claudeResume ||
 			*codexBinary != "" || *codexSession != "" || *codexResume || *dshNode != "" || *dshEntry != "" || *dshEffort != "" || *dshSession != "" || *dshResume ||
 			!filepath.IsAbs(*opencodeBinary) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" || (*opencodeConfigDir != "" && !filepath.IsAbs(*opencodeConfigDir)) {
 			return errors.New("OpenCode ACP requires explicit executable, model, account and mount; other harness-specific flags are not supported")
@@ -346,7 +350,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativeClaude(runCtx, client, remoteworkspace.NativeClaudeConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *claudeBinary, Helper: *helper, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *claudeSession, ResumeSession: *claudeResume, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		session, err := remoteworkspace.StartNativeClaude(runCtx, client, remoteworkspace.NativeClaudeConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *claudeBinary, Helper: *helper, Model: *model, Effort: *claudeEffort, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *claudeSession, ResumeSession: *claudeResume, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
 		if err != nil {
 			return err
 		}

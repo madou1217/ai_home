@@ -379,3 +379,26 @@ R5原SSH255、R6首次控制误发的inner wait UNKNOWN，以及本次Native关�
 - **后续实际入口**：新scope仅一次官方Claude请求，使用新key/root/UUID和一次性loopback forwarder取证，核对CLI到wire/journal的xhigh；不重搭无关六段、不重放R7或向远端下发共享management key。此处尚未发起该Native诊断，也尚未补齐产品Native effort入口及跨机业务验收，不报W3通过。W1/W5、W4三物理机、W6现存32代证据及W7–W9已分owner并行推进。
 
 本节证据根 `.test-artifacts/closure-continuation-20261230-r9/`：`{current-model-and-effort,real-sol-xhigh-inference,actual-route-and-effort.safe,original-native-failure-effort.safe}.main.json`、`tcc/{candidate-manifest.dirac,build-result.dirac,real-helper-exec.main,source-review.main,source-delivery.main}.json`。本轮仍无新增测试用例、生产重启或证据删除；指定模型路线通过不等于全部需求完成。
+
+
+## 19. R10真实出站强度已签收，原生拒绝字段已定位（非W3通过）
+
+用户指定的 `gpt-6.1-sol / xhigh` 已不止目录或入口回显：全新诊断 `db369453-d83e-400c-8b62-28e7e2e287dc` 先在新任务私服创建实际账号专用 `xhigh→xhigh` 规则，POST/GET唯一规则及generation读回；共享9527规则未改。官方Claude客户端使用任务API key而非Claude订阅登录。本次不是R9重放，未改一次性forwarder的body，也未放松strict-xhigh。
+
+- **限定PASS**：Halley结果独审 `PASS_EXACT_RESPONSES_WIRE_MODEL_EFFORT_ONLY`，报告SHA256 `b8a530ce1bed69b8b94664210cd0f096b545193fa9dfb5b520dbcae26ca3934a`。实际发往共享网关的Responses body满足模型精确匹配、`wire_effort_enum=xhigh / exact=true`。只允许并实际发生一次共享网关POST；SDK后续重试均在本地拒绝，不新增上游调用。
+- **实际失败不隐去**：唯一POST返回HTTP400，`invalid_request_error / param=tools.defer_loading`，request-ID精确匹配 `05c0e0a0-63de-4e9d-8f49-2d959a27b3e7`，response EOF/close/flush完整，运输错误为空。这是已实证的拒绝参数，不证明它是唯一剩余缺陷。forwarder的upstream是共享网关，未独立观测最终外部Provider wire。
+- **使用记录边界**：按该exact request-ID、当日、scan=false只读查询得到唯一failed400、hasUsage=false、reasoningEffort空；不把该失败行填成xhigh，不宣称零计费或外部模型成功。
+- **原工具已收部分**：producer10256 actual0；caller3355 actual0/SSH0/双EOF/close[]，但native vendor actual1、is_error=true。Tunnel46621经原stdin retire后actualSSH0、双EOF、journal-close确认及outer0；consumer/lease仍NOT_ASSESSED，不外推正常业务退休。Forwarder41616经原前台SIGINT后actual0、listener_closed=true。
+- **私服异常收尾**：原owner42392由Dirac负责。实际0038回执证明task key disable/readback、child wait0、双EOF/close/join、owned resources空且无resource/mutation UNKNOWN；仅缺inference_closed/inference_joined/main_joined，故记录abnormally_collected、normal_retirement_pass=false、intended owner exit1。此追加时Main尚未拿到原outer terminal回执，不能用intended1或进程消失替代actual wait。
+- **后续代码归属**：Dirac在独立临时worktree修canonical→Codex工具加载提示兼容，保留全部工具、Schema和权限，不在forwarder删字段、不擅自注入新的hosted工具、不影响原生Responses透传；候选尚待独审及新scope真实回归，不能提前报修复完成。
+
+本节证据根 `.test-artifacts/closure-continuation-20261230-r10/w3/`：`source-review-r10.halley.json`、`result-review-r10.halley.json`、`actual-route-and-effort.safe.main.json`、`original-tool-collection.main.json`、两份attempt/collection的原result以及原tunnel journal。原失败UUID/root/key均不复用；本轮没有新增测试用例、生产重启、全局网络配置或文件清理。
+
+## 20. W5真实LAN失败与W6交付补记（不升级整包状态）
+
+- Arendt已按已审唯一候选执行Windows→Book原生LAN probe一次：原native wait1，准确错误为TCP dial到Book任务监听端口超时，尚未到Fabric认证握手/32B challenge。Book listener原owned SIGINT后wait130保留；所有原派发进程收取，不改写为成功，不用SSH隧道冒充LAN。
+- 随后定向只读状态表明双方route为on-link、邻居Reachable，Windows缓存Book MAC匹配；这不是原失败时TCP可达证明。无密码sudo-n只读nft成功，Book IPv4 INPUT默认drop，但兼容xt/set/conntrack谓词未完整展开，入站过滤仅是具体因果候选。尚无产品缺陷定论，也未关闭防火墙、插入白名单、改变policy或重跑失败票。证据在r9 `w5-lan/attempt-9113a863-e824-4b44-bed2-a8eb688a9cd0/`、`network-state-40f5c516-cdb6-437f-addd-cbee75772945/`、`book-filter-read-216c254f-065e-469a-a0ab-dd2c7790ca7d/`。
+- W6原生32代既有实证已由原owner scoped commit `fbf78187afcc2fc6ffd3609a16ad9af99a0f7213`，Main实际push0且ls-remote exact确认。仅ledger末尾追加44行/删除0；不是新造32代或全W6。交付证据为r10 `w6-doc-delivery.main.json`。
+- W6下一只读资源候选已获Laplace `SOURCE_ONLY_PASS`；实际第一条native后失败、第二条未运行，原件11份及SSH1/双EOF/close[]已收。源准入通过不等于native容量或资源结论；原保护后像UNKNOWN、RSS/性能结论未获签收，原因由原owner核原捕获继续定位，不重放消费票、不换源洗白。
+
+原handoff SHA256仍为 `ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`，其范围只有W1–W9。W2历史限定通过，其余8包仍未整体closed；W10–W12不能凭空补造为完成。用户“全部闭环后清理”的条件未满足，立即删除白名单仍为空，当前删除0文件；现有证据、失败、认证/runtime、worktree和同伴文件全部保留。

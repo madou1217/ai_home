@@ -28,7 +28,26 @@ type claudeSessionRecord struct {
 	Bytes                                                          int64
 	Turns                                                          uint64
 	Dirty                                                          bool
+	// Appended optional fields leave legacy empty-effort JSON unchanged.
+	Effort       string `json:"Effort,omitempty"`
+	ConfigDigest string `json:"ConfigDigest,omitempty"`
 }
+
+// This nonsecret binding covers launch selection only, not credentials,
+// endpoint rotation, binary bytes or a persisted authentication snapshot.
+// Existing scope/path/transcript checks remain independent requirements.
+func claudeLaunchConfigDigest(model, effort string) string {
+	// Do not synthesize a digest for historical/default-effort sessions.
+	if effort == "" {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Schema, Model, Effort, Policy string
+	}{"claude-launch-selection-v1", model, effort, claudePersistencePolicy})
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:])
+}
+
 type claudeSessionStore struct {
 	owner             *diskExecOwnership
 	profile           *os.Root
@@ -50,7 +69,7 @@ func openClaudeSessionStore(w *NativeWorkspace, c NativeClaudeConfig, home, bina
 	if err != nil {
 		return nil, err
 	}
-	s := &claudeSessionStore{owner: owner, profile: profile, profilePath: path, name: "native-claude-session-" + c.SessionID + ".json", record: claudeSessionRecord{Scope: owner.scope, ID: c.SessionID, Root: w.Root(), Account: home, Executable: binary, Helper: helper, Model: c.Model, Policy: claudePersistencePolicy}}
+	s := &claudeSessionStore{owner: owner, profile: profile, profilePath: path, name: "native-claude-session-" + c.SessionID + ".json", record: claudeSessionRecord{Scope: owner.scope, ID: c.SessionID, Root: w.Root(), Account: home, Executable: binary, Helper: helper, Model: c.Model, Policy: claudePersistencePolicy, Effort: c.Effort, ConfigDigest: claudeLaunchConfigDigest(c.Model, c.Effort)}}
 	fail := func(e error) (*claudeSessionStore, error) { return nil, errors.Join(e, s.Close()) }
 	if err = s.checkProfile(); err != nil {
 		return fail(err)
@@ -83,6 +102,11 @@ func openClaudeSessionStore(w *NativeWorkspace, c NativeClaudeConfig, home, bina
 			return fail(err)
 		}
 		x := s.record
+		// Both empty preserves legacy sessions; an explicit selection requires
+		// its exact digest. Never upgrade, downgrade or rewrite the old record.
+		if r.Effort != x.Effort || r.ConfigDigest != x.ConfigDigest {
+			return fail(errors.New("Claude launch selection binding differs or is unresolved"))
+		}
 		if r.Scope != x.Scope || r.ID != x.ID || r.Root != x.Root || r.Account != x.Account || r.Executable != x.Executable || r.Helper != x.Helper || r.Model != x.Model || r.Policy != x.Policy || r.Dirty || r.Turns == 0 || r.RuntimeVersion == "" || r.ResolvedModel == "" || r.Bytes <= 0 || !validTranscriptDigest(r.Digest) || !validCodexID(r.LastMessage) {
 			return fail(errors.New("Claude session identity differs or prior turn unresolved"))
 		}

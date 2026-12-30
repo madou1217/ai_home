@@ -26,13 +26,25 @@ import (
 // Restricted mode is application policy, not an adversarial OS sandbox.
 // Default ephemeral; optional exact native session persistence.
 type NativeClaudeConfig struct {
-	Workspace, Mountpoint, AccountHome, Binary, Helper, Model, ExecStateDir string
-	RecoverJobs                                                             bool
-	SessionID                                                               string
-	ResumeSession                                                           bool
-	Approve                                                                 Approve
-	Output, Diagnostics                                                     io.Writer
+	Workspace, Mountpoint, AccountHome, Binary, Helper, Model, Effort, ExecStateDir string
+	RecoverJobs                                                                     bool
+	SessionID                                                                       string
+	ResumeSession                                                                   bool
+	Approve                                                                         Approve
+	Output, Diagnostics                                                             io.Writer
 }
+
+// ValidateClaudeEffort accepts an optional vendor-advertised launch selection.
+// Empty preserves the legacy vendor default; explicit values are never normalized.
+func ValidateClaudeEffort(effort string) error {
+	switch effort {
+	case "", "low", "medium", "high", "xhigh", "max":
+		return nil
+	default:
+		return errors.New("unsupported Claude effort; use low, medium, high, xhigh or max")
+	}
+}
+
 type claudeAdapter struct{ cfg NativeClaudeConfig }
 
 func (a claudeAdapter) Manifest() HarnessManifest {
@@ -43,6 +55,9 @@ func (a claudeAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	c := a.cfg
+	if err := ValidateClaudeEffort(c.Effort); err != nil {
+		return err
+	}
 	if (c.SessionID != "" && !validLaunchID(c.SessionID)) || (c.ResumeSession && c.SessionID == "") {
 		return errors.New("explicit canonical Claude session UUID required")
 	}
@@ -93,8 +108,12 @@ func (a claudeAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHa
 	if err != nil {
 		return nil, err
 	}
+	auth, err := loadClaudeProfileAuth(home)
+	if err != nil {
+		return nil, err
+	}
 	lifetime, cancel := context.WithCancel(ctx)
-	s := &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, cfg: a.cfg}
+	s := &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, auth: auth, cfg: a.cfg}
 	if a.cfg.SessionID != "" {
 		s.persistence, err = openClaudeSessionStore(w, a.cfg, home, binary, helper)
 		if err != nil {
@@ -138,6 +157,7 @@ type claudeSession struct {
 	cancel                     context.CancelFunc
 	host                       *AuthorityTerminalHost
 	persistence                *claudeSessionStore
+	auth                       *claudeProfileAuth
 	root, home, binary, helper string
 	cfg                        NativeClaudeConfig
 	mu                         sync.Mutex
@@ -176,6 +196,9 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 			s.cancel()
 		}
 	}()
+	if err := s.auth.check(s.home); err != nil {
+		return err
+	}
 	turn, cancel := scopedPTYContext(ctx, s.ctx)
 	defer cancel()
 	id := uuid.NewString()
@@ -230,6 +253,10 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	// and certain Claude-owned files. Managed policy still applies.
 	// No project MCP or Bash, and no ambient management credentials.
 	args := []string{"--print", "--restricted", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--model", s.cfg.Model, "--tools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", claudeShellTool, "--strict-mcp-config", "--mcp-config", config, "--disable-slash-commands", "--append-system-prompt", "This workspace is mounted from its authority. Use native file tools only inside the workspace. Use mcp__aih_authority__shell for all commands, with relative paths. No local Bash. Every authority command requires human approval."}
+	// Preserve the legacy argv when no effort was explicitly selected.
+	if s.cfg.Effort != "" {
+		args = append(args, "--effort", s.cfg.Effort)
+	}
 	if s.persistence == nil {
 		args = append(args, "--no-session-persistence", "--session-id", id)
 	} else if s.persistence.record.Turns == 0 {
@@ -241,7 +268,8 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	args = append(args, "--")
 	cmd := exec.CommandContext(turn, s.binary, args...)
 	cmd.Dir = s.root
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, providerroot.ConfigDir("claude")), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
+	// Only the dedicated, validated static-auth snapshot joins the clean env.
+	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, providerroot.ConfigDir("claude")), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}, s.auth.environment...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = strings.NewReader(text)
@@ -255,6 +283,9 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	cmd.Stdout = write
 	stopRead := context.AfterFunc(turn, func() { _ = out.Close() })
 	defer stopRead()
+	if err = s.auth.check(s.home); err != nil {
+		return err
+	}
 	if err = cmd.Start(); err != nil {
 		return err
 	}

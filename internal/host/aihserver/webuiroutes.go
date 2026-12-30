@@ -1234,6 +1234,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "POST " + remoteconnector.AgentTerminalPath + "/bridge", Handler: connectorAgentTerminal},
 		{Pattern: "GET " + proxyleaseapi.CandidatesPath, Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.LeasesPath, Handler: proxyAPI},
+		{Pattern: "POST " + proxyleaseapi.InspectPath, Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.OutcomePath, Handler: proxyAPI},
 		{Pattern: "DELETE " + proxyleaseapi.LeasesPath + "/{id}", Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.LeasesPath + "/{id}/renew", Handler: proxyAPI},

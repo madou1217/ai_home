@@ -146,3 +146,31 @@ Main独立重读四份保护像共1825条并确认完全相等，核对损坏前
 W8原consumer任务根原本在 `/home/model`，**不能将W4的tmpfs问题归为旧W8 Windows失败根因**。W8尚未消费的新revision只将运行根统一到已实测的 `/var/tmp` 并更新直接pins，既有Windows helper源码和真实build0证明不变；双挂载READY前不启动48h时钟。其新运行事实另记，不由本节推定。
 
 当前仍有W4/W7/W8/W9四包未完整闭环；W2仍仅历史限定通过。测试产物after-all条件未满足，`.test-artifacts/`删除/移动、worktree/branch清理仍0；此前维护的仅为精确已审GOCACHE输出。
+
+
+## 11. 两真机原生公网实测与当前Windows制品已交付，W8仍未取得48h时长
+
+**W4两真机限定实证已通过并交付 `8249d17c7098407a449222f59e523d21d230c200`。** 671c56ae新scope原工具88584、终态 `f49a9d` 实际0，Mac/Book各native0；两端物理interface、同一UDP socket STUN/punch/QUIC、不同实际公网IPv4与对称selected endpoint均成立，双向各65536B、相同payload SHA256、32B确认、双EOF，dial端正常peer QUIC close。Book `postPunchRequests=1/postPunchAcks=1` 实际覆盖新late responder。coordinator受控SIGINT一次、actual130单列；两个SSH均0且只承载控制；所有本地及Book原child wait/EOF/stdin/capture close齐全，failures=[]。数据及退役窗1.6106秒、整体12.1917秒，不是吞吐/稳定性结论。原结果SHA256 `ee99bb4c5248bd5ed3d1dde2dc8d657649f473ff3411b1ad02fd7f384e437e8e`；独立实际审SHA256 `fa811fbc37eef51236cb60b316a6821617797ae6f02af57d0c8b556aa03fc5a5`，PASS/blocking=[]，**whole_W4_PASS=false**。Main一次metadata导出KeyError已保留，未重跑/改写业务0。原字节、terminal与审查均在 `r16/w4/671c56ae-89e0-4dcb-83e9-2b55d7c772af/`。
+
+产品修复相对旧冻结源仅补QUIC握手期间有界late-punch responder、复用既有已认证selected-peer校验回ACK并停止/join、固定step/errorCode诊断和强制收尾错误传播；没有放宽TLS/Fabric认证、120s/4s/8s时窗、64KiB/确认/EOF条件。源码可证明原来单方先完成punch后没有继续回ACK的接线缺口，但不把它改写为e547唯一历史根因。Gauss合最新main后完成依赖/两CLI增量构建，再显式4路径提交（+692）；Main核clean owner、单提交及精确scope后FF/push，原37001终态 `0d4241` actual0，远端同8249。旧candidate业务制品、merged-base构建及clean commit各自的来源清楚区分，不冒称旧候选就是clean8249发行包。W4仍缺Windows/三物理节点及同操作fallback/resume、统一业务接线与完整放行。
+
+**当前main的Windows正式CLI另外实际交叉构建0。** 使用clean8249隔离worktree，原36309终态 `7e088b` actual0；`go version -m`确认为8249且`vcs.modified=false`，PE32+ x86-64，57438208B、SHA256 `aba43c1b50505999b8400c351f63697922cf0b01c13cdfd4095d9836f9f981e9`。制品及BUILD_INFO在 `r16/main/windows-cli-8249d17c7/`，用于Windows受控接收/hash核验，不再假设历史C盘临时路径永久存在。此处只签build事实，未据此签Windows新业务、开机或生产。
+
+**W8 r2/r3都是真失败且已异常收取，仍为0秒48h信用。** r2原79244在Hub wrapper构造native之前因namespace schema不一致失败（三原role0/0/1、双EOF/seal/close已收）；原retire gate错误要求不存在的Hub retired event导致reporter hold。按独审及fresh身份/原收据/children空检查，只对最后dead reporter一次正PID KILL，原终态 `112c4f` actual1，不假填137。r2没有native Hub、consumer或任何48h挂载。
+
+新r3修正版本契约后，Hub/Mac connector实际启动成功，但Windows在 `BINARY_COPY_AND_CONSOLE` 的固定 `SOURCE_BINARY_PIN` 前置失败，未执行Windows authority native。route-holder已发retire仍未正常退出，Main按同一独审序列一次正SSH PID TERM，再分别通知Python owner让其原Popen收native；七role原wait为0/0/Hub0/guard0/Connector0/route255/authority1，Connector内层0/0/130、Hub内层0、guard journal正常close，实际双EOF/seal/FDclose齐全。精确任务workspace用既有private profile正式revoke/ls各0且readback state=revoked；revoke实际为固定human成功行，Main误按JSON解析的metadata错误保留，没有重复行政操作或改写结果。最后only-dead reporter一次正PID KILL后，原34677终态 `08437c` actual1；Windows route远端正常退役仍UNKNOWN，不能称全资源normal clean。原件在 `r16/w8/three-node48h-47a456ad-6f6f-49cf-869d-6b475759df6d.halley-preflight-r3/`，不重放。
+
+下一尚未运行的r4改为显式stage当前main的Windows CLI并核bytes/hash/SID/ACL，使用新helper的无authority子进程Go route mode消费有限stdin retire/TTL，替换原PowerShell holder，并对已知失败做有限收取，不吞真Popen/EOF/close UNKNOWN。新的helper source已有Main实际build0，独立源码审与实际启动另记；**未READY不算开始48h，不能把反复源码/编译通过记成长期通过。** W7下一初始Root图11路径仍在独立审查/实际验证前，不因+1680源码或build0提前签迁移。
+
+本节r15/r16证据路径均以 `.test-artifacts/closure-continuation-20261230-` 对应目录为根；完整路径保留在原receipt/index。原交接文件 `/Users/model/Downloads/AIH-remote-network-handoff-2026-12-06.md` 已追加2026-12-31真实状态，原45789B逐字节前缀、inode/权限保留，不把历史AWS快照改成当前环境。整交接仍有W4/W7/W8/W9四包未完整闭环；原件无W10–W12。测试产物删除/移动、worktree/branch清理仍0。
+
+
+## 12. 04:36 CST W8 r4已真正派发，前置旧pin被拒且全部原句柄已收
+
+Main核对revision4完整62项源码/外部pin共288125975B全部匹配、实际新helper build0及制品、原once claim与本地Hub/Connector根均不存在，资源约34.1GiB满足原门槛。Arendt固定源码独审为SOURCE_ONLY_PASS，SHA256 `7afa8caa66f30683b6e21f6f0dccb4fbe3028581a54c2336e43563f7bbdeb306`。随后通过原launch接口实际单次启动，未改资源或认证门槛。
+
+**原工具terminal `2166ce`实际exit1，未启动48h。** 唯一book-upload原child actual1，其stderr明确在 `book-prepare-owner.v3.py:93` 因 `revision2_manifest_pin` 拒绝：fresh peer manifest为`82bce34c…f9996c`，包装器却内嵌旧`044706c7…2065df`。这是本次有原stderr支持的直接失败点，发生在该包装器首次SSH invoke之前，不外推为之前Windows失败原因。源码/manifest文件哈希相符不代表内部版本引用相容，旧SOURCE_ONLY_PASS结论不改写。
+
+原child的stdin close、actual wait1、双pipe EOF、同FD hash/fsync/seal及capture close均已收且close_errors=[]；driver实际发布 `DRIVER_TERMINAL_ALL_ORIGINALS_COLLECTED`，最终failures仅BOOK_PREPARATION_NONZERO，未派发Hub/Connector/Windows或建立任务workspace，不需伪造revoke。未发任何信号、未重放原scope，48h信用仍0。Main已要求原owner最小修复内部fresh candidate/namespace pin引用闭包，保留合法历史制品parent绑定，使用新未消费scope；字节未变的helper/CLI复用，不新增整包构建或测试用例。
+
+原始结果与收取位于 `.test-artifacts/closure-continuation-20261230-r16/w8/three-node48h-56d3d6db-d1cf-4485-8daf-0fa96f7be429.halley-windows-stage-r4/revision4/attempt-driver-56d3d6db-d1cf-4485-8daf-0fa96f7be429/`；Main原终态绑定在同r16的 `main/w8-r4-original-terminal.main.json`。W4 Windows-native新方向由Laplace唯一适配，W7实际Root图由Dirac独审、Curie原owner提交；都不以派工计完成。**仍有W4/W7/W8/W9四包未完整闭环，当前没有正在计时的48h。** `.test-artifacts/`只读统计约15GiB，全部闭环后清理条件未满足，删除/移动/prune仍0。

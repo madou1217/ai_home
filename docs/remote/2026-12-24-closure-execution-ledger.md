@@ -1162,3 +1162,10 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 
 - 新私有scope e8f4cac0实际安装同版双包A→B，只改确认inactive A server一字节；list真verified=false，正式restore-data回滚actual1/rollback_package_unverified，有效B仍1.0.0。六原CLI0/0/0/0/1/0、outer39382实际0均已收取。Main独立核四幅1825条保护像、当前1561文件504525330B，全部保持，限定实际PASS。prepared分支/跨版本/服务/boot/签名仍未签，不关闭整W9。
 - 同24h冷缓存门槛精确维护512个已独审、无占用且stat不变GOCACHE输出，未动测试产物/source/module/runtime/auth/worktree；当前free约35.66GiB，32GiB底线不变。全部原证据与哈希见[12-31检查点第9节](2026-12-31-remaining-goals-runtime-checkpoint.md)。剩余四包及测试产物after-all约束不变。
+
+
+## 2026-12-31 W7持久来源材料切片交付与W4实际native失败
+
+- W7六路径+797/-1源96b262fd3已审、FF/push并核远端；合法legacy数字域误拒已修，真实21CLI/双origin7对象各2973B及27持久文件保护已独审。原observer1与3目录mtime差异保留；authorityAdmission/rootRegistered仍false，不关闭W7。
+- W4 c612首次实际因Book8GB tmpfs门禁失败已收；后续只读证明/var/tmp磁盘可用305GB。新e547实际已用disk-backed根并获两端不同公网候选，但native Mac punch/Book QUIC均actual1、有效payload0；原52190 actual1/所有原句柄wait与EOF/close已收，无SSH数据面替代，不假称P2P通过。
+- 不能将W4 tmpfs问题外推为旧W8 Windows失败原因；W8原/home/model同属ext4。完整原件/提交/剩余边界见[12-31检查点第10节](2026-12-31-remaining-goals-runtime-checkpoint.md)。四包仍开，未清测试证据或同伴工作。

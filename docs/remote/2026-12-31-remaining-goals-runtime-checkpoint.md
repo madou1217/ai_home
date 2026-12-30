@@ -129,3 +129,20 @@ Main独立重读四份保护像共1825条并确认完全相等，核对损坏前
 为避免后续真实长期运行再次被空间保护中止，Main另外维护 **GOCACHE而非测试产物**：仍使用24小时mtime/atime双冷门槛、排除原44个已pin编译输入，只处理独审绑定的512个标准hash `-d`常规输出。Arendt逐条stat/父目录与排除集合核对批准，执行前fresh无Go build/compiler/link/cgo，512个精确path的带超时lsof actual1、stdout/stderr均0；dirfd+O_NOFOLLOW下逐文件完整元数据重验后实际删除512、跳过0、错误0，无扩大年龄阈值、无补选或fallback。allowlist SHA256 `33a47775e11179d885bba480e728d54bdf1d11a1c6a5146651ddf2bbaf21cd17`；本机df available净增2945601536B至38286249984B（约35.66GiB），不排除其他并行磁盘变化，非保证回收量。回执在 `.test-artifacts/closure-continuation-20261230-r16/main/cold-go-cache-exact-512-maintenance-actual.main.json`。
 
 测试产物after-all条件仍不满足，`.test-artifacts/`删除/移动及worktree/branch清理仍0；source、module cache、runtime、认证与有效归档均未删除。W7已获资源slot只用现成CLI验证最小来源材料切片，W8仅准备新source/helper依赖；尚未由此宣称48h开始。整交接仍有W4/W7/W8/W9四包未完整闭环。
+
+
+## 10. W7来源材料切片已交付；W4磁盘根修正后出现真正native连接失败
+
+**W7源码 `96b262fd311001eee983b3962c2db4ca5268cc1a`** 已由Curie六路径显式提交，Main核查owner树clean、仅一条side提交、+797/-1及FF条件后快进main并直接push；原工具55698终态chunk `b41141` actual0，远端main同SHA。只新增/修改剪贴板CLI、Origin codec/store与stage组合，不带入主树其他会话UI、登录或测试改动。
+
+新CLI `history-hierarchical-origin-register` 与 `history-hierarchical-origin-verify` 使已认证v10源及双副本stage具备两份持久SourceAnchor/CopySet/provenance材料，可用固定seal重新打开核验。首轮真实register暴露合法legacy catalog数字被stage lexer误拒；原失败、保护像与冻结revision6均保留。revision7只修origin codec的既定legacy数字域，不放宽其他类型、重复/未知键、canonical或有界限制。Darwin增量实际build0；新scope21个原CLI全部收取，register/固定seal reopen/拒绝后reopen均0，10项预期拒绝均1；两份origin各7对象/2973B。27个原持久文件的hash、inode、size、mode、mtime以及v10 binding/checkpoint/clean witness41保持。
+
+原observer最终因三个目录mtime相等断言实际退出 **1**，不改为0；目录身份、成员及持久文件未变。既有索引代码的创建/unlink spool路径是源码解释，不把它当成已捕捉到唯一历史因果。Dirac独立结果审为 **PASS_FINITE_CODEC_SOURCE_AND_ACTUAL_PERSISTENT_ORIGIN_SCOPE**、blocking=[]，支持此次六路径提交，SHA256 **`c44edc351f85bf9374047d75c74264dbe3fbae52cf2e659e62d512f94229ee3d`**。此切片明确 `authorityAdmission=false`、`rootRegistered=false`，未注册新可写layout、未切换authority、未完成迁移或整个W7。证据 `.test-artifacts/closure-continuation-20261230-r15/w7/revision7-origin-legacy-numeric/`。
+
+**W4已实际跑过两次不同新scope，不重复旧票。** c6126c2d 首次在Book `BOOK_DISK_BELOW_32_GIB` 门禁失败，native未启动；原terminal `af13a0` actual1，三本地原wait0/0/1、双EOF及close齐全，不再无限hold。独立只读盘点证明Book `/tmp` 为总8,063,012,864B的tmpfs，不可能满足32GiB，不是整块磁盘被填满。随后另一次只读SSH实测 `/var/tmp` 与 `/home/model` 同ext4/dev64512，可用305,078,804,480B，目录链无symlink、UID1000可写/可搜索；没有清Book缓存、没有改mount，也没有预先mkdir或预留空间。证据 `r16/main/book-filesystem-probe-5a71f449-8320-4617-9069-3c7a371d1fac/`，原SSH0、双EOF及close齐全。
+
+经仅root/UUID delta独审后，新 **e54738ee** 单次使用Book `/var/tmp` 任务根，32GiB门槛和reserve不变，实际完成身份/六边信任和STUN，取得两端不同公网候选；但Mac native止于punch、Book native止于QUIC，二者actual1、有效payload及confirmation均0。原工具 **52190** 终态chunk **`6dc781` actual1**，coordinator实际130且受控SIGINT仅一次，setup/control SSH为0/1；本地及Book原native的wait、双EOF、stdin/capture close均已收，无需再异常杀owner。原结果SHA256 **`54c6eee5195a17318c4513e8e5757633f985af339c05fd5a9d5264071a3a626c`**，Main原字节/终态保存在 `.test-artifacts/closure-continuation-20261230-r16/w4/e54738ee-6bb6-4f97-8acf-d6b081b93385/`。这是真native连接失败，不是通过，未用SSH/relay/LAN冒充数据面；缺失的原raw stderr不能补造，产品owner正定位最小可证明故障。
+
+W8原consumer任务根原本在 `/home/model`，**不能将W4的tmpfs问题归为旧W8 Windows失败根因**。W8尚未消费的新revision只将运行根统一到已实测的 `/var/tmp` 并更新直接pins，既有Windows helper源码和真实build0证明不变；双挂载READY前不启动48h时钟。其新运行事实另记，不由本节推定。
+
+当前仍有W4/W7/W8/W9四包未完整闭环；W2仍仅历史限定通过。测试产物after-all条件未满足，`.test-artifacts/`删除/移动、worktree/branch清理仍0；此前维护的仅为精确已审GOCACHE输出。

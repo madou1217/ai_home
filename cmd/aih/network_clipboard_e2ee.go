@@ -86,6 +86,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-archive-list (independently registered historical copies)
   metadata-archive-verify <absolute-private-directory> <revision>
   history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
+  history-segment-authority-leaf-audit <trusted-current-sha256> (selected v10 only; no new authority admission)
   history-segment-authority-repack-preview <trusted-current-sha256>
   history-segment-authority-repack <trusted-current-sha256> <approved-plan-sha256> <new-primary> <new-replica>
   history-segment-authority-repack-recover <running-revision>
@@ -178,6 +179,8 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
+	case "history-segment-authority-leaf-audit":
+		return runHistorySegmentLeafAudit(ctx, args, r)
 	case "history-segment-authority-repack-preview", "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
 		return runHistorySegmentMaintenance(ctx, args, r)
 	case "history-segment-authority-bind", "history-segment-authority-recover", "history-segment-authority-append", "history-segment-authority-repack", "history-segment-authority-repack-recover":

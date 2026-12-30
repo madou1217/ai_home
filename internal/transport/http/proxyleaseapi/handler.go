@@ -52,6 +52,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(w, 201, map[string]any{"ok": true, "id": lease.ID, "name": lease.Name, "proxyUrl": lease.ProxyURL})
 		return
 	}
+	if path == InspectPath {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		h.inspect(w, r)
+		return
+	}
 	if path == OutcomePath && r.Method == http.MethodPost {
 		var body struct {
 			Selector string `json:"selector"`

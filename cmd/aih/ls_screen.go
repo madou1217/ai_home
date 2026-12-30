@@ -355,15 +355,9 @@ func lsHeaderRow(p pickerPalette, layout lsColumnLayout) string {
 
 func lsTopBorder(geo pickerFrameGeometry) string {
 	p := geo.pal
-	innerW := geo.bodyWidth + 2
-	titleStyled := p.borderRunes('─', 1) +
-		p.seg(" aih ls", lsFgAccent(p), true) +
-		p.seg(" 账号总览 ", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
-	fill := innerW - displayWidth(stripANSI(titleStyled))
-	if fill < 0 {
-		fill = 0
-	}
-	return p.seg("╭", p.borderFg(), false) + titleStyled + p.borderRunes('─', fill) + p.seg("╮", p.borderFg(), false)
+	titleStyled := cliGradientText(p, "◈ aih ls", cliPrismCyan, cliPrismViolet, true) +
+		p.seg(" · 账号总览", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
+	return cliPrismRule(p, geo.bodyWidth+4, "╭", "╮", titleStyled, "", cliPrismTop)
 }
 
 // lsStatusBucket 互斥归类：异常 > 限流 > 停用 > 请求中 > 可用，保证胶囊计数相加等于账号数。

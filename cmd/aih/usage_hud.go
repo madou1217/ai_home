@@ -38,42 +38,23 @@ func usageInnerWidth(width int) int {
 }
 
 func usageRoundedRule(p pickerPalette, width int, leftCorner, rightCorner, title, meta string) string {
-	inner := maxInt(2, width-2)
-	titlePart := ""
-	if strings.TrimSpace(title) != "" {
-		titlePart = p.borderRunes('─', 1) + " " + title + " "
+	mode := cliPrismSection
+	if leftCorner == "╭" {
+		mode = cliPrismTop
+	} else if leftCorner == "╰" {
+		mode = cliPrismBottom
+	} else if strings.TrimSpace(stripANSI(title)) == "" {
+		mode = cliPrismSub
 	}
-	metaPart := ""
-	if strings.TrimSpace(meta) != "" {
-		metaPart = " " + meta + " " + p.borderRunes('─', 1)
-	}
-	titleW := displayWidth(stripANSI(titlePart))
-	metaW := displayWidth(stripANSI(metaPart))
-	if titleW+metaW > inner {
-		// 窄屏优先保留标题，丢弃右侧次要元信息
-		metaPart = ""
-		metaW = 0
-		if titleW > inner {
-			titlePart = lsTruncate(titlePart, inner)
-			titleW = displayWidth(stripANSI(titlePart))
-		}
-	}
-	fill := maxInt(0, inner-titleW-metaW)
-	return p.seg(leftCorner, p.borderFg(), false) +
-		titlePart +
-		p.borderRunes('─', fill) +
-		metaPart +
-		p.seg(rightCorner, p.borderFg(), false)
+	return cliPrismRule(p, width, leftCorner, rightCorner, title, meta, mode)
 }
 
 func usageRoundedRow(p pickerPalette, width int, content string) string {
-	inner := usageInnerWidth(width)
-	return p.border() + " " + lsCell(content, inner) + " " + p.border()
+	return cliPrismRow(p, width, content)
 }
 
 func usageRoundedBottom(p pickerPalette, width int) string {
-	inner := maxInt(2, width-2)
-	return p.seg("╰", p.borderFg(), false) + p.borderRunes('─', inner) + p.seg("╯", p.borderFg(), false)
+	return cliPrismBottomRule(p, width)
 }
 
 func usagePropBar(p pickerPalette, ratio float64, cells int, fillFG string) string {
@@ -241,7 +222,7 @@ func renderUsageDashboardHUD(
 	stats := dash.Stats
 	var lines []string
 
-	title := p.seg("AI HOME · MODEL USAGE", lsFgAccent(p), true)
+	title := cliGradientText(p, "AI HOME · MODEL USAGE", cliPrismCyan, cliPrismViolet, true)
 	metaText := fmt.Sprintf("%s ~ %s", rng.From, rng.To)
 	if query.Provider != "" {
 		metaText = query.Provider + " · " + metaText
@@ -252,28 +233,19 @@ func renderUsageDashboardHUD(
 	meta := p.dim(metaText)
 	lines = append(lines, usageRoundedRule(p, width, "╭", "╮", title, meta))
 
-	// KPI 胶囊坞
-	specs := []lsChipSpec{
-		{label: fmt.Sprintf("● 调用 %d", stats.TotalCalls), fg: lsFgSky(p), tone: lsToneSky},
-		{label: fmt.Sprintf("◎ 会话 %d", stats.TotalSessions), fg: lsFgViolet(p), tone: lsToneViolet},
-		{label: fmt.Sprintf("◆ Tokens %s", formatTokenCount(stats.TotalTokens)), fg: lsFgAccent(p), tone: lsToneSky},
-		{label: fmt.Sprintf("$ 成本 %s", formatUsageCost(stats.TotalCostUSD)), fg: lsFgOK(p), tone: lsToneOK},
-	}
-	if stats.TotalPrompts > 0 {
-		specs = append(specs, lsChipSpec{
-			label: fmt.Sprintf("▸ Prompt %d", stats.TotalPrompts),
-			fg:    lsFgHeading(p),
-			tone:  lsToneMuted,
-		})
-	}
+	// 4 格棱镜 KPI 瓦片矩阵（自动适配宽度，窄屏折叠为胶囊）
+	cacheVal := "—"
 	if pct, ok := usageCacheHitPct(stats.InputTokens, stats.CacheReadInputTokens); ok {
-		specs = append(specs, lsChipSpec{
-			label: fmt.Sprintf("⟳ 缓存 %.0f%%", pct),
-			fg:    lsFgAmber(p),
-			tone:  lsToneAmber,
-		})
+		cacheVal = fmt.Sprintf("%.0f%%", pct)
 	}
-	lines = append(lines, usageRoundedRow(p, width, lsPackChips(p, specs, inner, "")))
+	deck := &cliHUD{p: p, width: width, inner: inner}
+	deck.MetricDeck([]cliMetricCard{
+		{Icon: "●", Label: "CALLS", Value: fmt.Sprint(stats.TotalCalls), Unit: fmt.Sprintf("%d sess", stats.TotalSessions), Tone: cliToneSky},
+		{Icon: "◆", Label: "TOKENS", Value: formatTokenCount(stats.TotalTokens), Tone: cliToneAccent},
+		{Icon: "⟳", Label: "CACHE HIT", Value: cacheVal, Tone: cliToneViolet},
+		{Icon: "$", Label: "COST", Value: formatUsageCost(stats.TotalCostUSD), Tone: cliToneOK},
+	})
+	lines = append(lines, deck.lines...)
 
 	// Token 组成堆叠条
 	lines = append(lines, usageRoundedRule(p, width, "├", "┤", p.seg("Token 组成", lsFgHeading(p), true), p.dim(formatTokenCount(stats.TotalTokens))))
@@ -382,7 +354,7 @@ func renderUsageDashboardHUD(
 			line := lsCell(p.seg(row.Provider, provFG, true), provW) + "  " +
 				lsCell(p.seg(usageShortModel(row.Model, modelW), lsFgHeading(p), false), modelW)
 			if showBar {
-				line += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(row.Provider))
+				line += "  " + cliHighResBar(p, ratio, barW, usageProviderBaseRGB(row.Provider), cliPrismCyan)
 			}
 			line += "  " + usageRightPad(p.dim(fmt.Sprint(row.Calls)), callsW) +
 				"  " + usageRightPad(p.seg(formatTokenCount(row.TotalTokens), lsFgAccent(p), false), tokW) +
@@ -391,10 +363,14 @@ func renderUsageDashboardHUD(
 		}
 	}
 
-	// 底部操作提示
-	lines = append(lines, usageRoundedRule(p, width, "├", "┤", "", ""))
-	hint := p.dim("aih usage models") + p.dim("  ·  ") + p.dim("aih usage sessions") + p.dim("  ·  ") + p.dim("aih usage --json")
-	lines = append(lines, usageRoundedRow(p, width, hint))
+	// 底部操作提示（雕塑感键帽栏）
+	footHUD := &cliHUD{p: p, width: width, inner: inner}
+	footHUD.KeycapFooter([][2]string{
+		{"aih usage models", "模型明细"},
+		{"aih usage sessions", "会话明细"},
+		{"aih usage --json", "导出 JSON"},
+	})
+	lines = append(lines, footHUD.lines...)
 	lines = append(lines, usageRoundedBottom(p, width))
 
 	return strings.Join(lines, "\n") + "\n"
@@ -501,9 +477,9 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 	}
 	peak := points[peakIdx]
 	peakDate := time.UnixMilli(peak.BucketStartMS).Format(timeFmt)
-	peakLabel := fmt.Sprintf("峰值 %s · %s", peakDate, formatTokenCount(peak.TotalTokens))
+	peakLabel := fmt.Sprintf("◈ 峰值 %s · %s", peakDate, formatTokenCount(peak.TotalTokens))
 	lines := []string{
-		usageRoundedRule(p, width, "├", "┤", p.seg("消耗波形", lsFgHeading(p), true), p.dim(peakLabel)),
+		usageRoundedRule(p, width, "├", "┤", p.seg("◈ ", lsFgAccent(p), false)+p.seg("消耗波形", lsFgHeading(p), true), p.dim(peakLabel)),
 	}
 
 	for r := 0; r < chartRows; r++ {
@@ -665,7 +641,7 @@ func renderUsageModelsHUD(
 		row := lsCell(p.seg(r.Provider, provFG, true), provW) + "  " +
 			lsCell(p.seg(usageShortModel(r.Model, modelW), lsFgHeading(p), false), modelW)
 		if showBar {
-			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
+			row += "  " + cliHighResBar(p, ratio, barW, usageProviderBaseRGB(r.Provider), cliPrismCyan)
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.TotalTokens), lsFgAccent(p), false), tokW)
@@ -751,7 +727,7 @@ func renderUsageSessionsHUD(
 			lsCell(p.dim(r.SessionID), sidW) + "  " +
 			lsCell(p.seg(proj, lsFgHeading(p), false), projW)
 		if showBar {
-			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
+			row += "  " + cliHighResBar(p, ratio, barW, usageProviderBaseRGB(r.Provider), cliPrismCyan)
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.TotalTokens), lsFgAccent(p), false), tokW) +
@@ -826,7 +802,7 @@ func renderUsageSessionDetailHUD(
 		row := lsCell(p.seg(r.Provider, provFG, true), provW) + "  " +
 			lsCell(p.seg(usageShortModel(r.Model, modelW), lsFgHeading(p), false), modelW)
 		if showBar {
-			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
+			row += "  " + cliHighResBar(p, ratio, barW, usageProviderBaseRGB(r.Provider), cliPrismCyan)
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.InputTokens), lsFgSky(p), false), inW) +

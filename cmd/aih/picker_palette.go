@@ -206,12 +206,12 @@ func hueChannel(p, q, t float64) float64 {
 		t -= 1
 	}
 	switch {
-	case t < 1/6:
-		return p + (q-p)*6*t
-	case t < 1/2:
+	case t < 1.0/6.0:
+		return p + (q-p)*6.0*t
+	case t < 0.5:
 		return q
-	case t < 2/3:
-		return p + (q-p)*(2/3-t)*6
+	case t < 2.0/3.0:
+		return p + (q-p)*(2.0/3.0-t)*6.0
 	default:
 		return p
 	}
@@ -229,9 +229,9 @@ func hslToRGB(h, s, l float64) [3]int {
 	}
 	p := 2*l - q
 	return [3]int{
-		int(math.Round(hueChannel(p, q, h+1/3) * 255)),
+		int(math.Round(hueChannel(p, q, h+1.0/3.0) * 255)),
 		int(math.Round(hueChannel(p, q, h) * 255)),
-		int(math.Round(hueChannel(p, q, h-1/3) * 255)),
+		int(math.Round(hueChannel(p, q, h-1.0/3.0) * 255)),
 	}
 }
 
@@ -252,19 +252,8 @@ func (p pickerPalette) adaptForeground(rgb [3]int) [3]int {
 		return v.([3]int)
 	}
 	h, s, lOrig := rgbToHSL(rgb)
-	maxC, minC := rgb[0], rgb[1]
-	if rgb[2] > maxC {
-		maxC = rgb[2]
-	}
-	if rgb[2] < minC {
-		minC = rgb[2]
-	}
-	if rgb[1] > maxC {
-		maxC = rgb[1]
-	}
-	if rgb[1] < minC {
-		minC = rgb[1]
-	}
+	maxC := maxInt(rgb[0], maxInt(rgb[1], rgb[2]))
+	minC := minInt(rgb[0], minInt(rgb[1], rgb[2]))
 	chroma := maxC - minC
 	avg := (rgb[0] + rgb[1] + rgb[2]) / 3
 

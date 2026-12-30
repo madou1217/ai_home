@@ -135,24 +135,14 @@ func (g pickerFrameGeometry) wrap(content, bgSGR string) string {
 }
 
 func (g pickerFrameGeometry) topBorder() string {
-	innerW := g.bodyWidth + 2
-	titleStyled := g.pal.borderRunes('─', 1) +
-		g.pal.seg(" aih ss", g.pal.fgPrefix([3]int{110, 225, 255}, 51, 36), true) +
-		g.pal.seg(" 会话雷达 ", g.pal.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
-	titlePlain := " aih ss 会话雷达 "
-	fill := innerW - displayWidth(titlePlain) - 1 // 已含前导 "─"
-	if fill < 0 {
-		fill = 0
-	}
-	return g.pal.seg("╭", g.pal.borderFg(), false) +
-		titleStyled + g.pal.borderRunes('─', fill) +
-		g.pal.seg("╮", g.pal.borderFg(), false)
+	p := g.pal
+	titleStyled := cliGradientText(p, "◈ aih ss", cliPrismCyan, cliPrismViolet, true) +
+		p.seg(" · 会话雷达", p.fgPrefix([3]int{150, 165, 185}, 247, 37), false)
+	return cliPrismRule(p, g.bodyWidth+4, "╭", "╮", titleStyled, "", cliPrismTop)
 }
 
 func (g pickerFrameGeometry) bottomBorder() string {
-	return g.pal.seg("╰", g.pal.borderFg(), false) +
-		g.pal.borderRunes('─', g.bodyWidth+2) +
-		g.pal.seg("╯", g.pal.borderFg(), false)
+	return cliPrismBottomRule(g.pal, g.bodyWidth+4)
 }
 
 func (g pickerFrameGeometry) sepBorder() string {

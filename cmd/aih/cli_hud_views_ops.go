@@ -40,11 +40,11 @@ func renderAccountDetailHUD(runtime commandRuntime, account aihaccount.AccountVi
 		credTone = cliToneOK
 		credLabel = "✓ 凭据已配"
 	}
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(strings.ToUpper(account.ProviderID), cliToneSky),
-		h.ChipSpec(userLabel, userTone),
-		h.ChipSpec(credLabel, credTone),
-		h.ChipSpec(accountAuthLabel(account), cliToneViolet),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: "◈", Label: "PROVIDER", Value: strings.ToUpper(account.ProviderID), Tone: cliToneSky},
+		{Icon: "●", Label: "STATUS", Value: userLabel, Tone: userTone},
+		{Icon: "✓", Label: "CREDENTIAL", Value: credLabel, Tone: credTone},
+		{Icon: "◆", Label: "AUTH", Value: accountAuthLabel(account), Tone: cliToneViolet},
 	})
 
 	h.Section("身份与资料", "")
@@ -125,12 +125,12 @@ func renderAccountUsageHUD(runtime commandRuntime, refreshed bool, result manage
 	}
 	h.Row(head)
 
-	for _, entry := range entries {
+	for i, entry := range entries {
 		label := accountUsageLimitLabel(entry)
 		if scope := accountUsageScopeLabel(entry); scope != "" && scope != label {
 			label += " · " + scope
 		}
-		bar := h.p.dim(strings.Repeat("─", barW))
+		bar := h.p.dim(strings.Repeat("·", barW))
 		pctText := h.p.dim("unknown")
 		if bp, known := entry.RemainingBasisPoints(); known {
 			pct := float64(bp) / 100.0
@@ -158,7 +158,7 @@ func renderAccountUsageHUD(runtime commandRuntime, refreshed bool, result manage
 		if resetW > 0 {
 			row += "  " + lsCell(h.p.dim(accountTimeLabel(entry.ResetAt())), resetW)
 		}
-		h.Row(row)
+		h.ZebraRow(i, row)
 	}
 	h.Footer("aih account usage refresh "+string(snapshot.AccountRef()), "aih ls")
 	h.WriteTo(runtime.stdout)
@@ -172,23 +172,23 @@ func renderClipStatusHUD(runtime commandRuntime, status clipboard.Status) bool {
 		return false
 	}
 
-	capChip := h.ChipSpec("○ 采集已停", cliToneWarn)
+	capVal, capTone := "PAUSED", cliToneWarn
 	if !status.Capture.Supported {
-		capChip = h.ChipSpec("✕ 采集不支持", cliToneErr)
+		capVal, capTone = "UNSUPPORTED", cliToneErr
 	} else if status.Capture.Running {
-		capChip = h.ChipSpec("● 采集运行中", cliToneOK)
+		capVal, capTone = "RUNNING", cliToneOK
 	} else if status.Capture.Enabled {
-		capChip = h.ChipSpec("◐ 采集已启用", cliToneSky)
+		capVal, capTone = "ENABLED", cliToneSky
 	}
-	syncChip := h.ChipSpec("○ 同步关闭", cliToneNeutral)
+	syncVal, syncTone := "OFF", cliToneNeutral
 	if status.Sync.Enabled {
-		syncChip = h.ChipSpec("● 加密同步开", cliToneAccent)
+		syncVal, syncTone = "ENCRYPTED", cliToneAccent
 	}
-	h.Chips([]lsChipSpec{
-		capChip,
-		syncChip,
-		h.ChipSpec(fmt.Sprintf("◆ 记录 %d", status.ItemCount), cliToneSky),
-		h.ChipSpec(fmt.Sprintf("★ 置顶 %d", status.PinnedCount), cliToneViolet),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: "●", Label: "CAPTURE", Value: capVal, Tone: capTone},
+		{Icon: "◈", Label: "SYNC", Value: syncVal, Tone: syncTone},
+		{Icon: "◆", Label: "ITEMS", Value: fmt.Sprint(status.ItemCount), Tone: cliToneSky},
+		{Icon: "★", Label: "PINNED", Value: fmt.Sprint(status.PinnedCount), Tone: cliToneViolet},
 	})
 
 	h.Section("设备与密钥", "")
@@ -263,11 +263,11 @@ func renderClipListHUD(runtime commandRuntime, items []clipboard.Item, kind clip
 		if preview == "" {
 			preview = "—"
 		}
-		h.Row(lsCell(h.Paint(ref, cliToneAccent, false), idxW) + "  " +
-			pin + "  " +
-			lsCell(h.Badge(strings.ToUpper(string(item.Kind)), kindTone), kindW) + "  " +
-			lsCell(h.p.dim(formatRelativeTime(now, item.LastSeenAtMs)), ageW) + "  " +
-			usageRightPad(h.p.dim(formatClipBytes(item.ByteSize)), sizeW) + "  " +
+		h.ZebraRow(i, lsCell(h.Paint(ref, cliToneAccent, false), idxW)+"  "+
+			pin+"  "+
+			lsCell(h.Badge(strings.ToUpper(string(item.Kind)), kindTone), kindW)+"  "+
+			lsCell(h.p.dim(formatRelativeTime(now, item.LastSeenAtMs)), ageW)+"  "+
+			usageRightPad(h.p.dim(formatClipBytes(item.ByteSize)), sizeW)+"  "+
 			lsCell(h.Paint(preview, cliToneNeutral, false), prevW))
 	}
 	h.Footer("aih clip show #1", "aih clip paste #1", "aih clip pick")
@@ -281,12 +281,11 @@ func renderLimitsHUD(runtime commandRuntime, config concurrency.Config) bool {
 		return false
 	}
 
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(fmt.Sprintf("SYSTEM MAX %d", config.SystemMax), cliToneAccent),
-		h.ChipSpec(fmt.Sprintf("QUEUE %d", config.QueueLimit), cliToneSky),
-		h.ChipSpec(fmt.Sprintf("WAIT %dms", config.QueueWaitTimeoutMS), cliToneViolet),
-		h.ChipSpec(fmt.Sprintf("RETRY %ds", config.RetryAfterSeconds), cliToneWarn),
-		h.ChipSpec(fmt.Sprintf("ACCOUNT DEF %d", config.AccountDefault), cliToneOK),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: "◆", Label: "SYSTEM MAX", Value: fmt.Sprint(config.SystemMax), Tone: cliToneAccent},
+		{Icon: "◈", Label: "QUEUE", Value: fmt.Sprint(config.QueueLimit), Unit: fmt.Sprintf("%dms", config.QueueWaitTimeoutMS), Tone: cliToneSky},
+		{Icon: "⟳", Label: "RETRY", Value: fmt.Sprintf("%ds", config.RetryAfterSeconds), Tone: cliToneWarn},
+		{Icon: "●", Label: "ACCOUNT DEF", Value: fmt.Sprint(config.AccountDefault), Tone: cliToneOK},
 	})
 
 	providers := sortedProviderDefaults(config.ProviderDefaults)
@@ -304,11 +303,11 @@ func renderLimitsHUD(runtime commandRuntime, config concurrency.Config) bool {
 			maxVal = 1
 		}
 		barW := minInt(24, maxInt(10, h.inner-28))
-		for _, prov := range providers {
+		for i, prov := range providers {
 			v := config.ProviderDefaults[prov]
 			ratio := float64(v) / float64(maxVal)
-			h.Row(lsCell(h.p.seg(prov, lsProviderAccent(h.p, prov), true), 14) + "  " +
-				usageGradientBar(h.p, ratio, barW, lsProviderAccent(h.p, prov), usageProviderBaseRGB(prov)) + "  " +
+			h.ZebraRow(i, lsCell(h.p.seg(prov, lsProviderAccent(h.p, prov), true), 14)+"  "+
+				cliHighResBar(h.p, ratio, barW, usageProviderBaseRGB(prov), cliPrismCyan)+"  "+
 				h.Paint(fmt.Sprint(v), cliToneAccent, true))
 		}
 	}
@@ -351,7 +350,7 @@ func renderClientKeysHUD(runtime commandRuntime, keys []coreclientkeys.Key) bool
 		lsCell(h.p.dim("LAST USED"), lastW))
 	h.Divider()
 
-	for _, key := range keys {
+	for i, key := range keys {
 		badge := h.Badge("○ OFF", cliToneWarn)
 		if key.Active() {
 			badge = h.Badge("● ON", cliToneOK)
@@ -360,11 +359,11 @@ func renderClientKeysHUD(runtime commandRuntime, keys []coreclientkeys.Key) bool
 		if key.LastUsedAtMS > 0 {
 			lastUsed = time.UnixMilli(key.LastUsedAtMS).Format("01-02 15:04")
 		}
-		h.Row(lsCell(badge, stateW) + "  " +
-			lsCell(h.Paint(key.Name, cliToneNeutral, key.Active()), nameW) + "  " +
-			lsCell(h.p.dim(key.Prefix), prefixW) + "  " +
-			lsCell(h.Paint(key.ID, cliToneSky, false), idW) + "  " +
-			usageRightPad(h.p.dim(fmt.Sprint(key.Limits.MaxConcurrency)), concW) + "  " +
+		h.ZebraRow(i, lsCell(badge, stateW)+"  "+
+			lsCell(h.Paint(key.Name, cliToneNeutral, key.Active()), nameW)+"  "+
+			lsCell(h.p.dim(key.Prefix), prefixW)+"  "+
+			lsCell(h.Paint(key.ID, cliToneSky, false), idW)+"  "+
+			usageRightPad(h.p.dim(fmt.Sprint(key.Limits.MaxConcurrency)), concW)+"  "+
 			lsCell(h.p.dim(lastUsed), lastW))
 	}
 	h.Footer("aih client-keys show <id>", "aih client-keys create --name <n>", "aih client-keys list --json")
@@ -386,10 +385,10 @@ func renderPluginListHUD(runtime commandRuntime, result map[string]any) bool {
 	if !ok {
 		return false
 	}
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(fmt.Sprintf("◆ 已安装 %d", len(installed)), cliToneSky),
-		h.ChipSpec(fmt.Sprintf("● 已启用 %d", enabledCount), cliToneOK),
-		h.ChipSpec(fmt.Sprintf("○ 实例共 %d", len(instances)), cliToneViolet),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: "◆", Label: "INSTALLED", Value: fmt.Sprint(len(installed)), Unit: "pkg", Tone: cliToneSky},
+		{Icon: "●", Label: "ENABLED", Value: fmt.Sprint(enabledCount), Unit: "inst", Tone: cliToneOK},
+		{Icon: "◈", Label: "INSTANCES", Value: fmt.Sprint(len(instances)), Unit: "total", Tone: cliToneViolet},
 	})
 
 	h.Section("已安装插件包", pluginInventorySummary(result))
@@ -446,15 +445,15 @@ func renderPluginDoctorHUD(runtime commandRuntime, result map[string]any) bool {
 	issues, _ := result["issues"].([]any)
 	warnings, _ := result["warnings"].([]any)
 
-	overall := h.ChipSpec("● HEALTHY", cliToneOK)
+	overallVal, overallIcon, overallTone := "HEALTHY", "●", cliToneOK
 	if !healthy {
-		overall = h.ChipSpec("✕ ISSUES", cliToneErr)
+		overallVal, overallIcon, overallTone = "ISSUES", "✕", cliToneErr
 	}
-	h.Chips([]lsChipSpec{
-		overall,
-		h.ChipSpec(fmt.Sprintf("✕ 问题 %d", len(issues)), boolErrTone(len(issues) > 0)),
-		h.ChipSpec(fmt.Sprintf("▲ 警告 %d", len(warnings)), boolWarnTone(len(warnings) > 0)),
-		h.ChipSpec("REV "+rev, cliToneSky),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: overallIcon, Label: "STATUS", Value: overallVal, Tone: overallTone},
+		{Icon: "✕", Label: "ISSUES", Value: fmt.Sprint(len(issues)), Tone: boolErrTone(len(issues) > 0)},
+		{Icon: "▲", Label: "WARNINGS", Value: fmt.Sprint(len(warnings)), Tone: boolWarnTone(len(warnings) > 0)},
+		{Icon: "◈", Label: "REVISION", Value: rev, Tone: cliToneSky},
 	})
 
 	if summary := pluginHostSummary(result); summary != "" {
@@ -556,7 +555,7 @@ func renderProxyPoolHUD(runtime commandRuntime, view *managementproxy.PoolPage) 
 			meta = fmt.Sprintf("第 %d/%d 页 · 共 %d 节点", pg.Page, pg.PageCount, pg.Total)
 		}
 		h.Section("节点列表", meta)
-		for _, n := range view.Nodes {
+		for i, n := range view.Nodes {
 			st := h.Badge("READY", cliToneOK)
 			if n.Blocked {
 				st = h.Badge("BLOCK", cliToneErr)
@@ -573,8 +572,8 @@ func renderProxyPoolHUD(runtime commandRuntime, view *managementproxy.PoolPage) 
 			if len(names) > 0 {
 				poolText = strings.Join(names, "、")
 			}
-			h.Row(lsCell(st, 7) + "  " +
-				lsCell(h.Paint(displayEgressName(n.Label), cliToneNeutral, true), 26) + "  " +
+			h.ZebraRow(i, lsCell(st, 7)+"  "+
+				lsCell(h.Paint(displayEgressName(n.Label), cliToneNeutral, true), 26)+"  "+
 				h.p.dim(poolText))
 		}
 	}

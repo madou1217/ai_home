@@ -12,10 +12,16 @@ import (
 )
 
 // cli_hud_views.go：核心高频 CLI 命令（root help / doctor / server status / server ls / models）
-// 的自适应 HUD 视图渲染层。所有函数仅在彩色 TTY 下返回 true，非 TTY 退回原有纯文本。
+// 的旗舰 Cyber HUD × OpenBot Prism 视图渲染层。仅在彩色 TTY 下返回 true，非 TTY 退回纯文本。
+
+var cliHeroWordmark = [3]string{
+	"▄▀▀█ ▀█▀   █  █ ▄▀▀▄ █▄ ▄█ █▀▀▀",
+	"█▀▀█  █    █▀▀█ █  █ █ ▀ █ █▀▀ ",
+	"▀  ▀ ▀▀▀   ▀  ▀  ▀▀  ▀   ▀ ▀▀▀▀",
+}
 
 func renderRootHelpHUD(runtime commandRuntime) bool {
-	h, ok := newCLIHUD(runtime, "AI HOME · COMMAND CENTER", "aih man · 可搜索手册")
+	h, ok := newCLIHUD(runtime, "AI HOME · COMMAND CENTER", "v2 · TRUECOLOR PRISM HUD")
 	if !ok {
 		return false
 	}
@@ -30,39 +36,67 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 		}
 	}
 
-	// 一级命令：宽屏双列，窄屏单列
+	// 旗舰 3 行半块棱镜字符画 Hero（窄屏优雅折叠）
+	if h.inner >= 72 {
+		h.Row("")
+		wave := cliTriGradientText(h.p, "⣀⣤⣶⣿⣶⣤⣀⣤⣶⣿⣶⣤⣀⣤", cliPrismCyan, cliPrismViolet, cliPrismEmerald, false)
+		meta := [3]string{
+			cliGradientText(h.p, "UNIFIED AI CONTROL PLANE", cliPrismCyan, cliPrismViolet, true),
+			h.p.dim("Multi-Provider Gateway · Adaptive HUD · Offline Manual"),
+			wave + "  " + h.p.seg("● READY", lsFgOK(h.p), false),
+		}
+		for i, line := range cliHeroWordmark {
+			art := cliTriGradientText(h.p, line, cliPrismCyan, cliPrismViolet, cliPrismEmerald, true)
+			h.Row(" " + art + "   " + meta[i])
+		}
+		h.Row("")
+	} else {
+		h.Row(cliTriGradientText(h.p, "◈ AI HOME", cliPrismCyan, cliPrismViolet, cliPrismEmerald, true) + "  " + h.p.dim("Unified AI Control Plane"))
+	}
+
+	h.MetricDeck([]cliMetricCard{
+		{Icon: "◆", Label: "COMMANDS", Value: fmt.Sprint(len(cmds)), Unit: "top-level", Tone: cliToneAccent},
+		{Icon: "◈", Label: "PROVIDERS", Value: fmt.Sprint(len(provs)), Unit: "integrated", Tone: cliToneViolet},
+		{Icon: "≡", Label: "MANUAL", Value: "641", Unit: "aih man", Tone: cliToneSky},
+		{Icon: "●", Label: "TERMINAL", Value: "HUD", Unit: "truecolor", Tone: cliToneOK},
+	})
+
+	// 一级命令：宽屏双列斑马底纹，窄屏单列
 	h.Section("一级命令", fmt.Sprintf("%d 项", len(cmds)))
 	formatCmd := func(e completion.RootHelpEntry, nameW, descW int) string {
 		label := e.Name
 		if len(e.Aliases) > 0 {
 			label += " (" + strings.Join(e.Aliases, ",") + ")"
 		}
-		return lsCell(h.p.seg(label, lsFgAccent(h.p), true), nameW) + " " + lsCell(h.p.dim(e.Summary), descW)
+		return lsCell(h.p.seg("▸ ", lsFgAccent(h.p), false)+h.p.seg(label, lsFgHeading(h.p), true), nameW) +
+			" " + lsCell(h.p.dim(e.Summary), descW)
 	}
 	if h.inner >= 92 {
 		colW := (h.inner - 3) / 2
-		nameW := 20
+		nameW := 22
 		descW := maxInt(8, colW-nameW-1)
+		rowIdx := 0
 		for i := 0; i < len(cmds); i += 2 {
 			left := formatCmd(cmds[i], nameW, descW)
 			if i+1 < len(cmds) {
 				right := formatCmd(cmds[i+1], nameW, descW)
-				h.Row(lsCell(left, colW) + "   " + right)
+				h.ZebraRow(rowIdx, lsCell(left, colW)+"   "+right)
 			} else {
-				h.Row(left)
+				h.ZebraRow(rowIdx, left)
 			}
+			rowIdx++
 		}
 	} else {
-		nameW := 22
+		nameW := 24
 		descW := maxInt(8, h.inner-nameW-1)
-		for _, e := range cmds {
-			h.Row(formatCmd(e, nameW, descW))
+		for i, e := range cmds {
+			h.ZebraRow(i, formatCmd(e, nameW, descW))
 		}
 	}
 
 	// Provider 胶囊坞
 	if len(provs) > 0 {
-		h.Section("Provider", fmt.Sprintf("%d 个", len(provs)))
+		h.Section("Provider 矩阵", fmt.Sprintf("%d 个", len(provs)))
 		specs := make([]lsChipSpec, 0, len(provs))
 		for _, e := range provs {
 			specs = append(specs, lsChipSpec{
@@ -75,20 +109,25 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 	}
 
 	// 高频速查
-	h.Section("高频速查", "")
+	h.Section("高频速查", "QUICK ACTIONS")
 	quick := []cliKV{
 		{Key: "aih ss", Value: h.p.dim("交互式会话雷达（? 速查 / 1-9 直达）")},
-		{Key: "aih ls", Value: h.p.dim("自适应账号列表 HUD")},
-		{Key: "aih usage", Value: h.p.dim("用量 Braille 波形与成本分布")},
-		{Key: "aih doctor", Value: h.p.dim("宿主 / DB / 网络健康诊断")},
+		{Key: "aih ls", Value: h.p.dim("自适应账号池 HUD")},
+		{Key: "aih usage", Value: h.p.dim("Braille 点阵波形与成本分布")},
+		{Key: "aih doctor", Value: h.p.dim("宿主 / DB / 网络健康体检")},
 		{Key: "aih server status", Value: h.p.dim("服务端口、PID 与自启状态")},
 		{Key: "aih clip ls", Value: h.p.dim("Lumen 剪贴板历史列表")},
 		{Key: "aih <p> models", Value: h.p.dim("只读目标 Server 模型目录")},
-		{Key: "aih <cmd> --proxy", Value: h.p.dim("自动经出口代理执行外部命令")},
+		{Key: "aih <cmd> --proxy", Value: h.p.dim("自动经出口代理执行命令")},
 	}
 	h.KVGrid(quick)
 
-	h.Footer("aih man", "aih <cmd> --help", "aih --version", "AIH_HOME_DIR")
+	h.KeycapFooter([][2]string{
+		{"aih man", "离线手册"},
+		{"aih <cmd> --help", "子命令帮助"},
+		{"aih --version", "版本"},
+		{"NO_COLOR=1", "纯文本"},
+	})
 	h.WriteTo(runtime.stdout)
 	return true
 }
@@ -100,14 +139,17 @@ func renderDoctorHUD(runtime commandRuntime, report doctor.Report) bool {
 		return false
 	}
 
-	overallText := "● HEALTHY"
+	overallText := "HEALTHY"
 	overallTone := cliToneOK
+	overallIcon := "●"
 	if !report.Healthy || report.Summary.Fail > 0 {
-		overallText = "✕ UNHEALTHY"
+		overallText = "UNHEALTHY"
 		overallTone = cliToneErr
+		overallIcon = "✕"
 	} else if report.Summary.Warn > 0 {
-		overallText = "▲ DEGRADED"
+		overallText = "DEGRADED"
 		overallTone = cliToneWarn
+		overallIcon = "▲"
 	}
 
 	total := report.Summary.Pass + report.Summary.Warn + report.Summary.Fail
@@ -115,22 +157,23 @@ func renderDoctorHUD(runtime commandRuntime, report doctor.Report) bool {
 	if total > 0 {
 		passPct = float64(report.Summary.Pass) / float64(total) * 100.0
 	}
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(overallText, overallTone),
-		h.ChipSpec(fmt.Sprintf("✓ PASS %d", report.Summary.Pass), cliToneOK),
-		h.ChipSpec(fmt.Sprintf("▲ WARN %d", report.Summary.Warn), cliToneWarn),
-		h.ChipSpec(fmt.Sprintf("✕ FAIL %d", report.Summary.Fail), cliToneErr),
+	h.MetricDeck([]cliMetricCard{
+		{Icon: overallIcon, Label: "STATUS", Value: overallText, Tone: overallTone},
+		{Icon: "◈", Label: "SCORE", Value: fmt.Sprintf("%.0f%%", passPct), Unit: fmt.Sprintf("%d/%d", report.Summary.Pass, total), Tone: overallTone},
+		{Icon: "✓", Label: "PASS", Value: fmt.Sprint(report.Summary.Pass), Tone: cliToneOK},
+		{Icon: "▲", Label: "WARN/FAIL", Value: fmt.Sprintf("%d/%d", report.Summary.Warn, report.Summary.Fail), Tone: boolWarnTone(report.Summary.Warn > 0 || report.Summary.Fail > 0)},
 	})
-	h.Row(h.p.dim("健康度 ") + h.ThermalBar(passPct, minInt(24, maxInt(10, h.inner-24))) + " " +
-		h.Paint(fmt.Sprintf("%.0f%%", passPct), overallTone, true) +
-		h.p.dim(fmt.Sprintf("  ·  %d/%d 通过", report.Summary.Pass, total)))
+
+	gaugeW := minInt(48, maxInt(16, h.inner-24))
+	h.Row(h.p.dim("健康度  ") + h.ThermalBar(passPct, gaugeW) + "  " +
+		h.Paint(fmt.Sprintf("%.0f%%", passPct), overallTone, true))
 
 	h.Section("诊断明细", fmt.Sprintf("%d 项检查", len(report.Checks)))
 	idW := 24
 	if h.inner < 76 {
 		idW = 18
 	}
-	for _, check := range report.Checks {
+	for i, check := range report.Checks {
 		var badge string
 		switch check.Status {
 		case doctor.StatusPass:
@@ -143,15 +186,19 @@ func renderDoctorHUD(runtime commandRuntime, report doctor.Report) bool {
 		line := lsCell(badge, 6) + "  " +
 			lsCell(h.Paint(check.ID, cliToneNeutral, true), idW) + "  " +
 			h.p.dim(lsCleanLine(check.Summary))
-		h.Row(line)
+		h.ZebraRow(i, line)
 		if check.Status != doctor.StatusPass && strings.TrimSpace(check.Remediation) != "" {
-			h.Row("        " + h.Paint("↳ fix: ", cliToneWarn, false) + h.p.dim(lsCleanLine(check.Remediation)))
+			h.Row("        " + h.Paint("↳ fix: ", cliToneWarn, true) + h.p.dim(lsCleanLine(check.Remediation)))
 		}
 	}
 
-	h.Section("环境", "")
+	h.Section("宿主环境", "")
 	h.KV("AIH_HOME", h.p.dim(report.Host.AIHomeDir), 10)
-	h.Footer("aih doctor --strict", "aih doctor --json", "aih server status")
+	h.KeycapFooter([][2]string{
+		{"aih doctor --strict", "严格模式"},
+		{"aih doctor --json", "JSON 输出"},
+		{"aih server status", "服务状态"},
+	})
 	h.WriteTo(runtime.stdout)
 	return true
 }
@@ -170,25 +217,27 @@ func renderServerStatusHUD(
 		return false
 	}
 
-	stateChip := h.ChipSpec("○ STOPPED", cliToneErr)
+	stateVal, stateIcon, stateTone := "STOPPED", "○", cliToneErr
 	if ready {
-		stateChip = h.ChipSpec("● RUNNING", cliToneOK)
+		stateVal, stateIcon, stateTone = "RUNNING", "●", cliToneOK
 	}
-	chips := []lsChipSpec{
-		stateChip,
-		h.ChipSpec(fmt.Sprintf("PORT %d", port), cliToneSky),
-	}
+	pidVal := "—"
 	if ready && pid > 0 {
-		chips = append(chips, h.ChipSpec(fmt.Sprintf("PID %d", pid), cliToneViolet))
+		pidVal = fmt.Sprint(pid)
 	}
-	autoTone := cliToneNeutral
+	autoVal, autoTone := "OFF", cliToneNeutral
 	if status.Loaded {
-		autoTone = cliToneOK
+		autoVal, autoTone = "ACTIVE", cliToneOK
 	} else if status.Installed {
-		autoTone = cliToneWarn
+		autoVal, autoTone = "INSTALLED", cliToneWarn
 	}
-	chips = append(chips, h.ChipSpec(fmt.Sprintf("AUTOSTART %s", autostartType()), autoTone))
-	h.Chips(chips)
+
+	h.MetricDeck([]cliMetricCard{
+		{Icon: stateIcon, Label: "STATE", Value: stateVal, Tone: stateTone},
+		{Icon: "◈", Label: "PORT", Value: fmt.Sprint(port), Unit: "loopback", Tone: cliToneSky},
+		{Icon: "▸", Label: "PID", Value: pidVal, Tone: cliToneViolet},
+		{Icon: "⟳", Label: "AUTOSTART", Value: autoVal, Unit: autostartType(), Tone: autoTone},
+	})
 
 	h.Section("运行详情", "")
 	pairs := []cliKV{
@@ -199,12 +248,16 @@ func renderServerStatusHUD(
 	}
 	if ready && pid > 0 {
 		pairs = append(pairs,
-			cliKV{Key: "PID", Value: h.Paint(fmt.Sprint(pid), cliToneViolet, true)},
+			cliKV{Key: "WEBUI", Value: h.Paint(baseURL+"/ui/", cliToneSky, false)},
 			cliKV{Key: "PID FILE", Value: h.p.dim(filepath.Join(home, "run", "go-server-runtime.json"))},
 		)
 	}
 	h.KVGrid(pairs)
-	h.Footer("aih server restart", "aih server stop --graceful", "aih server ls")
+	h.KeycapFooter([][2]string{
+		{"aih server restart", "重启"},
+		{"aih server stop --graceful", "优雅停止"},
+		{"aih server ls", "配置列表"},
+	})
 	h.WriteTo(runtime.stdout)
 	return true
 }
@@ -216,7 +269,7 @@ func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, 
 	}
 	if len(profiles) == 0 {
 		h.Empty("暂无已保存的 Server 配置")
-		h.Footer("aih server add <name> --url <url> --management-key <key>")
+		h.KeycapFooter([][2]string{{"aih server add <name> --url <url> --management-key <key>", "添加 Server"}})
 		h.WriteTo(runtime.stdout)
 		return true
 	}
@@ -232,7 +285,7 @@ func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, 
 	h.Row(head)
 	h.Divider()
 
-	for _, profile := range profiles {
+	for i, profile := range profiles {
 		view := sanitizeServerProfile(profile, active)
 		mark := h.p.dim("  —")
 		if view["active"] == true {
@@ -249,13 +302,17 @@ func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, 
 		if view["managementKeyConfigured"] == true {
 			keyBadge = h.Badge("✓ KEY", cliToneOK)
 		}
-		h.Row(lsCell(mark, markW) + "  " +
-			lsCell(h.Paint(fmt.Sprint(view["name"]), cliToneNeutral, view["active"] == true), nameW) + "  " +
-			lsCell(h.p.dim(fmt.Sprint(view["endpoint"])), endW) + "  " +
-			lsCell(h.Badge(strings.ToUpper(state), stTone), stateW) + "  " +
+		h.ZebraRow(i, lsCell(mark, markW)+"  "+
+			lsCell(h.Paint(fmt.Sprint(view["name"]), cliToneNeutral, view["active"] == true), nameW)+"  "+
+			lsCell(h.p.dim(fmt.Sprint(view["endpoint"])), endW)+"  "+
+			lsCell(h.Badge(strings.ToUpper(state), stTone), stateW)+"  "+
 			lsCell(keyBadge, keyW))
 	}
-	h.Footer("aih server use <name>", "aih server add <name> --url <url>", "aih server ls --json")
+	h.KeycapFooter([][2]string{
+		{"aih server use <name>", "切换目标"},
+		{"aih server add <name> --url <url>", "新增"},
+		{"aih server ls --json", "JSON"},
+	})
 	h.WriteTo(runtime.stdout)
 	return true
 }
@@ -278,16 +335,17 @@ func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool 
 	}
 	h.Chips([]lsChipSpec{
 		h.ChipSpec(fmt.Sprintf("◆ 模型 %d", len(result.Data)), cliToneAccent),
+		h.ChipSpec("◈ "+strings.ToUpper(provider), cliToneViolet),
 		h.ChipSpec("READONLY CACHE", cliToneNeutral),
 	})
 	if len(result.Data) == 0 {
 		h.Empty("当前没有可见模型。")
-		h.Footer("只读目标 Server 缓存目录", "aih <provider> models --json")
+		h.KeycapFooter([][2]string{{"aih <provider> models --json", "JSON"}})
 		h.WriteTo(runtime.stdout)
 		return true
 	}
 
-	h.Section("模型列表", "")
+	h.Section("模型列表", fmt.Sprintf("%d 项", len(result.Data)))
 	showMod := h.inner >= 92
 	provW, modW, reasonW := 18, 0, 18
 	if showMod {
@@ -305,7 +363,7 @@ func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool 
 	head += "  " + lsCell(h.p.dim("REASONING"), reasonW)
 	h.Row(head)
 
-	for _, m := range result.Data {
+	for i, m := range result.Data {
 		provText := modelListLabel(m.Providers)
 		provFG := lsFgSky(h.p)
 		if len(m.Providers) == 1 {
@@ -326,9 +384,12 @@ func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool 
 		} else {
 			row += "  " + lsCell(h.Paint(reason, cliToneViolet, false), reasonW)
 		}
-		h.Row(row)
+		h.ZebraRow(i, row)
 	}
-	h.Footer("来源: 目标 Server 缓存目录", "aih <provider> models --json")
+	h.KeycapFooter([][2]string{
+		{"aih <provider> models --json", "导出 JSON"},
+		{"aih ls", "账号池"},
+	})
 	h.WriteTo(runtime.stdout)
 	return true
 }

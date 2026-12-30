@@ -2,6 +2,8 @@
 
 ## 结论
 
+**23:02 CST 续行实证：W5 新 LAN 已完成实际独审；代理释放确认、W7 七 lane 索引审计、W9 安装 CLI 完整性三段源码已入 main 并推送。三机原生文件系统单次基线已完成，48h Remote Workspace owner 已冻结但尚未启动；新代理完整生命周期和 W7 后续集成仍在推进。此增量不改变第26.4节的整包计数，也不启动全闭环后的清理。见第27节。**
+
 **21:15 CST 当前原包累计：W1、W3、W6 已在各自原退出条件和当前无AWS设备替代范围内闭环；W2仍为历史限定通过。尚未完整闭环的是 W4/W5/W7/W8/W9，共5包；原文未定义W10–W12。见第24–26节。下文8→7→6均保留其对应历史时点，不重写旧结论；整个handoff和生产仍未完成。**
 
 **20:32 CST 最新累计范围：W1 与原W6流式化工作包已按各自原退出条件及无AWS设备替代范围结清；W2保持历史限定通过，仍有 W3/W4/W5/W7/W8/W9 共6包未完整闭环。W10–W12原件未定义。见第24–25节；下文7包/8包均保留其历史时点含义，不倒改旧签收。**
@@ -545,3 +547,43 @@ R12完整业务/恢复的限定PASS与TTL异常收取仍保留；R13时钟准入
 | W9 | 未完整闭环：完整发行/签名/安全审查、目标部署、安装/备份/迁移/回滚及开机恢复 |
 
 **共5包未完整closed，整个handoff仍未完成；W10–W12原件未定义。** 本轮没有重分类其余五包，不把限定闭环写成全R01–R18或全部98子项通过。用户要求“所有闭环后清理”的前提仍未满足；删除/移动/prune仍0。认证、有效运行数据、有效归档、同伴工作与唯一失败证据均保留，未来清理只针对已释放、确认可再生的精确产物。
+
+
+## 27. R15 实际推进：LAN 独审、三段源码交付与真实三机基线（2026-12-30）
+
+本段继续执行原目标，不重复已签 W1/W3/W6，不把源码/构建、限定验收和完整工作包混为一谈。根证据为 `.test-artifacts/closure-continuation-20261230-r15/`，所有旧失败与 consumed scope 保留，不重放 R3。
+
+### 27.1 W5：一次真实 Windows→Book LAN 和精确规则回收
+
+新 request `ba16fffd-492b-4c48-85bf-b24fe2deefb7` 由 Main 在固定源审通过后单次派发。修复的是验收脚本的规则归属读回：插入使用 iptables comment，原 nft JSON 没有暴露该 comment 值；现在以 iptables `-S` 的同一表示做有界完整 selector 与精确任务标记校验，前0/后1、精确 `-C`，不以 tuple 或猜测的 nft handle 代替身份。
+
+- Windows `192.168.3.76` → Book `192.168.3.8:40413`，实际 CLI probe **1次、ok=true、lan-interface、94ms**。产品内32B challenge/echo校验不冒称独立 wire 字节测量。
+- 原 outer `71758` 实际 exit0；15条原 SSH/SCP collection均0，listener原native **130**由owned SIGINT产生并保留。实际双EOF与close收据完整，不外推系统/其他会话全局无进程。
+- 临时规则 exact-D 实际0，marker消失；完整 IPv4 filter canonical SHA回到 `44c0b908651ac0434ac796520841d92181702527697620e734361203aeffb509`。`normal_cleanup=true`，`nft_handle=null`且明确身份方法，不改policy/持久设置。
+- 原结果 `w5/attempt-ba16fffd-492b-4c48-85bf-b24fe2deefb7/result.json` SHA256 `f27f2af7a97f2c4f6af0d6a54aec146e390b528e18a754c997ef96e192e2587c`；Arendt独立实际审 `result-review.arendt.json` SHA256 `7905a7019b0bc43dd15556db3a78e808a4294428c105576c0dbd3d566af6c824`，限定PASS，wholeW5=false。
+
+另已提交并推送 **`d14cc14727b18ebfcdd4026cf120f40e3693697f`**，仅 `cmd/aih/proxy_serve_fabric.go` 和 `internal/runtime/proxytransport/fabric.go`：Fabric Release 不再吞掉 dial/deadline/write/read/negative ACK/close 错误；成功确认必须绑定精确 LeaseID，CLI 保留原错误并追加释放未确认。独立v2源审通过，Mac/Linux/Windows CLI构建均0。这不是实际代理释放已通过；全新正常释放及失链/拒绝/owner回收生命周期正在准备，旧v1审查发现和制品均保留。
+
+### 27.2 W7：真实双副本原始行索引审计已接入 CLI
+
+源提交 **`762660a7b`**，经 `0d89b1aac` 整合入 main并推送，仅三 focused index/shard模块和两 CLI dispatcher/help路径。正式入口 `aih network clipboard-e2ee history-segment-index-audit <primary> <replica> <revision>` 现在实际可用：保持注册旧 archive、独立解析双副本全部 canonical 原行、外部有界排序、七 lane 完整目录遍历与逐 key/完整 RowRef locator 相等；临时索引不注册为历史权威，不扩大旧限额或删原历史。
+
+真实 Store API生成2050条 exchange历史后，通过正式CLI导出、双副本stage及新audit；跨2048行分片，**7目录页、8 shards、complete=true、authorityAdmission=false**。六个原CLI wait0/双EOF/close无错误，audit前后checkpoint与8个原文件inode/大小/SHA全同。actual记录 `w7/actual-cli/result.curie.json` SHA256 `adbdd6df37bce1787c41d64a004c1a3df7813decaf3b6670df30601933eabcee`；Main固定源/实际结果审 `w7/revision1/independent-review.main.json` SHA256 `e6a16f65d7109383538d69b3471f16315a6fe92b6abf95f71132579bdf826bf3`。
+
+本次仅exchange lane非空；未声称旧累计上限以外、真实桌面剪贴板交互、persistent root注册、完整F0–F5、迁移、掉电回退或三节点生产已通过。Archive/Unit叶对象及选定authority/source映射后续切片仍在实现。
+
+### 27.3 W9：可信安装器消费原生 CLI 完整性 pin，真实私有安装验收
+
+**`c4146428b`**已入main并推送，严格两安装源码加必要安装指南。现有builder已发出的 `go_core.cli.binary/sha256` 现在实际作为安装准入：固定native leaf、Lstat常规文件、完整SHA匹配；缺失/不符拒绝，不从待安装字节重算可信pin。
+
+候选可信CLI通过正式 `install --package-root ... --no-service --json` 在新私有Mac目录实际完成有效包安装0；五种无效输入由修复后的验证器分别拒绝1且无超时。每次均核已有有效安装收据、launcher/binding、受管二进制、DB/sidecar、sentinel和事务journal摘要不变；最后只执行有效已装entry，version精确1.0.0/exit0。没有让旧验证器安装坏包、没有执行无效包内程序。七原子进程实际wait与已关闭普通文件capture保留，不伪称pipe EOF；有效安装179B正常状态日志也保留。
+
+原结果 `w9/actual-install-v2/result.dirac.json` SHA256 `bb03817c934ef5c9ce825e8709a51a61dce7139fa0ab665a98f46d7bb63a7dee`；Main实际/doc独审 `w9/independent-actual-and-doc-review-v2.main.json` SHA256 `d5c0f8584989bbb3a24aea04c140699308641b7412f4bcb760a0f68e77694643`。SHA校验不等于发布者认证、公证或Windows签名；不覆盖共享服务/生产切换/开机恢复或全W9。
+
+### 27.4 W8：已有三机一次真实基线，48h 尚未开始
+
+同参数正式 `bench fs`（1MiB/1writer/5rounds/10files）在新私有目录实际完成：M4 Mac 58.415ms、Book 121.586ms、Windows 102.747ms，各native wait0、两项数据完整性通过；Book/Windows原SSH也0，Windows222B既有SSH提示和native stderr0B分账。原件 `w8/baseline-results-and-owner-handoff.halley.json`。这只是一次各机原生文件系统基线，不是Remote Workspace、同条件VS Code对照或总体300ms达标证明。
+
+48h model-free真实Workspace FUSE＋原生盘对照owner已冻结，request `e24ea9cd-7781-4fca-9cdf-1feb1435a602`。实际新私有Hub/Connector/SSH路由、profile/grant和authority准备正在推进，**本记录时未启动，不借R14旧900s或基线时长抵48h**。物理故障、四网络/VSCode对照、长期第三节点和独立wire流量仍未冒签。
+
+当前各整包计数沿用第26.4节：本次完成的是上述精确工程/业务切片，而不是整个handoff。用户“全部闭环后清理”的条件仍未满足；本轮不删认证/有效归档/唯一失败证据/同伴工作，删除、移动和worktree prune均0。所有新源码pathspec提交已先核stage/show；主workspace同伴两文件hash保持，主index为空。未新增测试用例，使用真实产品CLI/Store操作。

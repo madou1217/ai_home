@@ -1138,3 +1138,12 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - Halley实际结果审SHA `fc7c0242ca7f4cdf813f667f03580671f6bc755146ea910e1b2fe295bf2392ee`，Arendt原包累计审SHA `2ca31ab5456249257d465dcaa8c63fc8a4d647fed1d252bd8a22bba1aa98b171`。后者结合既已签收AGY/Codex/Pi/DSH与R5 OpenCode，支持当前无AWS设备替代范围W3累计closed，6→5；未扩大到全账号/模型笛卡尔积或生产。证据根 `.test-artifacts/closure-continuation-20261230-r14/w3/main-actual/`。
 - 当前W1/W3/W6按各自原范围累计结项、W2历史限定通过；仍未完整闭环W4/W5/W7/W8/W9共5包。原件无W10–W12；全handoff/生产仍未完成。最新逐包清单及完整边界见 [12-30状态页第26节](2026-12-30-no-aws-native-business-checkpoint.md)。
 - 此块及状态页须按独立冻结文档审查显式pathspec提交/推送完成本次交付；清理前提未满足，删除/移动/worktree prune仍0，不清认证、运行数据、有效归档或原件。
+
+
+## 2026-12-30 R15继续实测与源码交付（整包状态不外推）
+
+- W5新ba16fffd单次Windows→Book原生LAN probe成功94ms；原outer71758/transport全收，listener130保留，exact-D0/marker absent/full filter baseline相同。Arendt实际独审限定PASS，结果/旧失败均不改写。代理Release精确LeaseID ACK及错误回传源码d14cc1472已入main/push，实际正常/失链借用生命周期另在推进。
+- W7源762660a7b经0d89b1aac入main/push：七lane有界index-shard与正式history-segment-index-audit；真实2050 exchange历史、双原副本、7页8shards、checkpoint及8源文件不变。authorityAdmission=false；后续Archive/Unit叶对象、选定authority/source及迁移仍开。
+- W9源c4146428b入main/push：安装器消费官方CLI pin并拒绝缺失/非普通/不符CLI。可信候选私有no-service有效安装0、五无效输入拒绝1且有效安装受保护、有效已装版本0；七原wait真实，未执行坏包或旧基线安装。不是签名、公证、生产/boot或全W9。
+- W8三机正式bench fs一次低负载基线均native0（Mac58.415ms/Book121.586ms/Windows102.747ms）。48h真实FUSE owner已冻结但本记录时尚未启动；新48h依赖owner在准备，不延长旧900s或抵扣历史时长，不冒三节点长期/VSCode/四网络/故障矩阵PASS。
+- 证据根 `.test-artifacts/closure-continuation-20261230-r15/`；精确SHA/提交/独审和剩余边界见[状态页第27节](2026-12-30-no-aws-native-business-checkpoint.md)。本轮无新增测试用例、无AWS、无共享服务重启或同伴回退；主index/同伴hash核验保留。整体原W4/W5/W7/W8/W9仍未完整closed，清理删除/移动/prune仍0。

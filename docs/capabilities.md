@@ -1,8 +1,8 @@
 # AIH Server 支持范围
 
-本文件由 `node scripts/build-docs-site.cjs` 从 [capabilities.json](capabilities.json) 生成。核对日期：2026-12-12；实现基线：`624eaab4b1c1900c20bb04e2b4eaccfa702e3648`。
+本文件由 `node scripts/build-docs-site.cjs` 从 [capabilities.json](capabilities.json) 生成。核对日期：2026-12-30；实现基线：`20614ff77214b1d034eb2f2d670f6479229104f8`。
 
-本清单按 2026-12-12 的 main 实现编写。当天核对的公开 v1.0.0 发布于 2026-12-09，早于部分 main 修复。
+本清单按 2026-12-30 的 main 实现编写（含 WebUI Cyber HUD 与自适应 CLI HUD）。公开 v1.0.0 发布于 2026-12-09，早于部分 main 修复。
 
 ## 核心能力
 

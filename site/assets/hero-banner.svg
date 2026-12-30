@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-labelledby="heroBannerTitle heroBannerDesc">
+  <title id="heroBannerTitle">AI Home — Cyber HUD Control Plane</title>
+  <desc id="heroBannerDesc">Void Black and Electric Cyan prism banner representing AI Home unified AI control plane, multi-provider gateway, adaptive CLI HUD, WebUI Cyber HUD, and offline command manual.</desc>
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="1200" height="340" rx="24"/>
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#05080e"/>
+      <stop offset="55%" stop-color="#070d18"/>
+      <stop offset="100%" stop-color="#060a13"/>
+    </linearGradient>
+    <pattern id="cyberGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#00f0ff" stroke-opacity="0.065" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="gridFade" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="gridMask">
+      <rect width="1200" height="340" fill="url(#gridFade)"/>
+    </mask>
+    <radialGradient id="cyanWell" cx="76%" cy="8%" r="54%">
+      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#0284c7" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violetWell" cx="92%" cy="34%" r="48%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.36"/>
+      <stop offset="50%" stop-color="#6d28d9" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="magentaWell" cx="62%" cy="98%" r="44%">
+      <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="prismBeam1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0"/>
+      <stop offset="42%" stop-color="#00f0ff" stop-opacity="0.26"/>
+      <stop offset="64%" stop-color="#a855f7" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="prismBeam2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0"/>
+      <stop offset="48%" stop-color="#f43f5e" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#00f0ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="coreGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f0ff"/>
+      <stop offset="52%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#a855f7" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="62%" stop-color="#e0f7ff"/>
+      <stop offset="100%" stop-color="#7df9ff"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00f0ff"/>
+      <stop offset="55%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="shaftBlur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Base Void Canvas -->
+    <rect width="1200" height="340" fill="url(#bgGrad)"/>
+
+    <!-- Technical 32px Cyber Grid -->
+    <rect width="1200" height="340" fill="url(#cyberGrid)" mask="url(#gridMask)"/>
+
+    <!-- OpenBot Prism Optical Wells -->
+    <rect width="1200" height="340" fill="url(#cyanWell)"/>
+    <rect width="1200" height="340" fill="url(#violetWell)"/>
+    <rect width="1200" height="340" fill="url(#magentaWell)"/>
+
+    <!-- Diagonal Prism Light Shafts -->
+    <polygon points="690,-40 830,-40 1240,260 1120,380" fill="url(#prismBeam1)" filter="url(#shaftBlur)"/>
+    <polygon points="860,-40 945,-40 1250,185 1175,260" fill="url(#prismBeam2)" filter="url(#shaftBlur)"/>
+    <line x1="740" y1="-10" x2="1195" y2="310" stroke="#00f0ff" stroke-opacity="0.28" stroke-width="1"/>
+    <line x1="875" y1="-10" x2="1220" y2="230" stroke="#a855f7" stroke-opacity="0.26" stroke-width="1"/>
+
+    <!-- Top Hairline Telemetry Bar -->
+    <g transform="translate(52, 34)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" letter-spacing="1.6">
+      <circle cx="5" cy="-3" r="3.5" fill="#10b981"/>
+      <text x="18" y="1" fill="#94a3b8">AIH · CONTROL PLANE</text>
+      <text x="200" y="1" fill="#334155">/</text>
+      <text x="220" y="1" fill="#00f0ff">CYBER HUD × PRISM</text>
+      <text x="1096" y="1" text-anchor="end" fill="#64748b">GATEWAY · RELAY · NATIVE DIRECT</text>
+    </g>
+
+    <!-- Orbital Emblem -->
+    <g transform="translate(132, 178)">
+      <circle cx="0" cy="0" r="76" fill="#00f0ff" fill-opacity="0.04" stroke="#00f0ff" stroke-opacity="0.18" stroke-width="1"/>
+      <circle cx="0" cy="0" r="62" fill="none" stroke="#a855f7" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="8 7"/>
+      <circle cx="0" cy="0" r="48" fill="none" stroke="#00f0ff" stroke-opacity="0.55" stroke-width="1.1" stroke-dasharray="24 12"/>
+      <!-- Orbital telemetry nodes -->
+      <circle cx="0" cy="-62" r="3.5" fill="#00f0ff" filter="url(#softGlow)"/>
+      <circle cx="53.7" cy="31" r="3" fill="#a855f7"/>
+      <circle cx="-48" cy="0" r="2.8" fill="#10b981"/>
+      <!-- Inner Prism Hexagon Core -->
+      <polygon points="0,-38 33,-19 33,19 0,38 -33,19 -33,-19" fill="#0b1322" stroke="url(#coreGrad)" stroke-width="2.2" filter="url(#softGlow)"/>
+      <polygon points="0,-24 21,-12 21,12 0,24 -21,12 -21,-12" fill="url(#coreGrad)" fill-opacity="0.16" stroke="#00f0ff" stroke-opacity="0.45" stroke-width="1"/>
+      <path d="M-12 12 L0 -13 L12 12 M-6.5 3.5 H6.5" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Primary Title & Subtitle -->
+    <g transform="translate(248, 114)">
+      <text x="0" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="62" font-weight="800" letter-spacing="-1.6" fill="url(#titleGrad)">AI HOME</text>
+      <text x="2" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="18.5" font-weight="500" fill="#cbd5e1">统一 AI 控制面 · 多 Provider 网关 · 自适应终端 HUD 与离线手册</text>
+      <text x="2" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" letter-spacing="0.4" fill="#64748b">Unified AI Control Plane · Server / CLI / WebUI / Multi-Workspace</text>
+
+      <!-- Capability Chips (clean single row, zero overlap) -->
+      <g transform="translate(0, 126)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600">
+        <rect x="0" y="0" width="194" height="34" rx="17" fill="#0b1626" stroke="#00f0ff" stroke-opacity="0.4"/>
+        <circle cx="17" cy="17" r="3" fill="#00f0ff"/>
+        <text x="30" y="21" fill="#e2f7ff">Go Core · 16 Providers</text>
+
+        <rect x="208" y="0" width="166" height="34" rx="17" fill="#0f1526" stroke="#a855f7" stroke-opacity="0.44"/>
+        <circle cx="225" cy="17" r="3" fill="#a855f7"/>
+        <text x="238" y="21" fill="#f3e8ff">Adaptive CLI HUD</text>
+
+        <rect x="388" y="0" width="166" height="34" rx="17" fill="#0b1824" stroke="#10b981" stroke-opacity="0.44"/>
+        <circle cx="405" cy="17" r="3" fill="#10b981"/>
+        <text x="418" y="21" fill="#d1fae5">WebUI Cyber HUD</text>
+
+        <rect x="568" y="0" width="162" height="34" rx="17" fill="#141121" stroke="#f43f5e" stroke-opacity="0.4"/>
+        <circle cx="585" cy="17" r="3" fill="#f43f5e"/>
+        <text x="598" y="21" fill="#ffe4e6">Offline aih man</text>
+      </g>
+    </g>
+
+    <!-- Upper-Right OpenFactory Braille Telemetry Panel (clear breathing room) -->
+    <g transform="translate(888, 92)">
+      <rect x="0" y="0" width="260" height="86" rx="14" fill="#070d18" fill-opacity="0.82" stroke="#00f0ff" stroke-opacity="0.28"/>
+      <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" letter-spacing="1.4" fill="#7f9bb3">OPENFACTORY BRAILLE HUD</text>
+      <circle cx="240" cy="19" r="3" fill="#00f0ff" filter="url(#softGlow)"/>
+      <text x="16" y="53" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18.5" letter-spacing="1.6" fill="url(#waveGrad)">⣀⣤⣶⣿⣶⣤⣀⣤⣶⣿⣶⣤</text>
+      <text x="16" y="72" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#94a3b8">$ aih usage   ·   $ aih doctor</text>
+    </g>
+
+    <!-- Outer Hairline Rim -->
+    <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="23.25" fill="none" stroke="url(#rimGrad)" stroke-width="1.5"/>
+  </g>
+</svg>

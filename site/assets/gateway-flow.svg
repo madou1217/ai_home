@@ -1,1 +1,134 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="510" viewBox="0 0 1200 510" fill="none" role="img" aria-labelledby="title desc"><title id="title">账号池、固定 Relay 与 Native Direct 的路径示意</title><desc id="desc">账号池和固定 Relay 经过 AIH Server，Native Direct 由原生客户端直接连接上游；固定账号与账号池的账号选择方式不同。</desc><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="m1 1 8 4-8 4" stroke="#87a393" stroke-width="1.5"/></marker></defs><rect width="1200" height="510" rx="24" fill="#f1f5ef"/><g font-family="-apple-system,'Segoe UI','Microsoft YaHei','PingFang SC',sans-serif"><text x="48" y="53" fill="#507666" font-size="13" letter-spacing="2">INFERENCE / THREE MODES</text><text x="48" y="94" fill="#173e30" font-size="27" font-weight="600">先选运行方式，再核对账号与模型。</text><g stroke="#88a594" stroke-width="2" marker-end="url(#a)"><path d="M307 188h113m360 0h104M307 290h113m360 0h104M307 392h577"/></g><g fill="#fff" stroke="#d2dfd4"><rect x="48" y="144" width="259" height="86" rx="14"/><rect x="48" y="247" width="259" height="86" rx="14"/><rect x="48" y="350" width="259" height="86" rx="14"/><rect x="884" y="144" width="268" height="86" rx="14"/><rect x="884" y="247" width="268" height="86" rx="14"/><rect x="884" y="350" width="268" height="86" rx="14"/></g><rect x="420" y="144" width="360" height="189" rx="16" fill="#173e32"/><g font-size="20" fill="#1b3e30" font-weight="600"><text x="69" y="181">Gateway 账号池</text><text x="69" y="284">固定账号 Relay</text><text x="69" y="387">Native Direct</text><text x="905" y="181">可用账号 → 上游</text><text x="905" y="284">指定账号 → 上游</text><text x="905" y="387">本地原生账号 → 上游</text></g><g font-size="12" fill="#6d8675"><text x="69" y="208">aih codex</text><text x="69" y="311">aih codex relay 1</text><text x="69" y="414">aih codex 1</text><text x="905" y="208">按可用账号池路由</text><text x="905" y="311">失败不切换到其他账号</text><text x="905" y="414">不经过 Server 的推理 Relay</text></g><text x="449" y="191" fill="#fff" font-size="27" font-weight="600">AIH Server</text><text x="449" y="225" fill="#c8dfce" font-size="14">模型路由 / 适配器 / 用量</text><path d="M449 246h302" stroke="#456b56"/><text x="449" y="278" fill="#c8dfce" font-size="13">账号池或固定账号，由启动方式决定</text><text x="449" y="307" fill="#9fbea9" font-size="12">固定 Relay 的数字编号由目标 Server 解析</text><text x="48" y="477" fill="#6d8675" font-size="12">示意图 · 账号 1 仅为语法示例；跨协议能力与模型可用性需逐项确认。</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-labelledby="gwTitle gwDesc">
+  <title id="gwTitle">AI Home 三种推理运行路径对比</title>
+  <desc id="gwDesc">对比 Gateway 账号池、固定账号 Relay 与 Native Direct 三条路径的账号来源、是否经过 AIH Server 以及请求流向。</desc>
+  <defs>
+    <clipPath id="gwClip">
+      <rect x="0" y="0" width="1200" height="420" rx="22"/>
+    </clipPath>
+    <linearGradient id="gwBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#05080e"/>
+      <stop offset="55%" stop-color="#070e1a"/>
+      <stop offset="100%" stop-color="#050911"/>
+    </linearGradient>
+    <pattern id="gwGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#00f0ff" stroke-opacity="0.048" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="gwRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.4"/>
+      <stop offset="50%" stop-color="#a855f7" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.38"/>
+    </linearGradient>
+    <radialGradient id="gwWell1" cx="50%" cy="28%" r="42%">
+      <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gwWell2" cx="50%" cy="56%" r="42%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gwWell3" cx="50%" cy="84%" r="42%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#05080e" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 z" fill="#00f0ff"/>
+    </marker>
+    <marker id="arrowViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 z" fill="#10b981"/>
+    </marker>
+  </defs>
+
+  <g clip-path="url(#gwClip)">
+    <rect width="1200" height="420" fill="url(#gwBg)"/>
+    <rect width="1200" height="420" fill="url(#gwGrid)"/>
+    <rect width="1200" height="420" fill="url(#gwWell1)"/>
+    <rect width="1200" height="420" fill="url(#gwWell2)"/>
+    <rect width="1200" height="420" fill="url(#gwWell3)"/>
+
+    <!-- Header -->
+    <g transform="translate(42, 36)">
+      <circle cx="5" cy="-4" r="3.5" fill="#00f0ff"/>
+      <text x="18" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" letter-spacing="1.5" fill="#94a3b8">THREE INFERENCE PATHS · 三种推理运行路径</text>
+      <text x="1116" y="0" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#475569">示例编号 1 需替换为实际账号</text>
+      <line x1="0" y1="14" x2="1116" y2="14" stroke="#1e293b" stroke-width="1"/>
+    </g>
+
+    <!-- Track 01: Gateway Pool -->
+    <g transform="translate(42, 74)">
+      <rect x="0" y="0" width="1116" height="92" rx="16" fill="#071321" fill-opacity="0.88" stroke="#00f0ff" stroke-opacity="0.34"/>
+      <rect x="18" y="18" width="186" height="56" rx="10" fill="#0a1c2e" stroke="#00f0ff" stroke-opacity="0.4"/>
+      <text x="34" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="14" font-weight="700" fill="#e0f7ff">01 · Gateway 账号池</text>
+      <text x="34" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#00f0ff">$ aih codex</text>
+
+      <!-- Path -->
+      <line x1="214" y1="46" x2="294" y2="46" stroke="#00f0ff" stroke-width="2" marker-end="url(#arrowCyan)"/>
+      <rect x="304" y="20" width="160" height="52" rx="10" fill="#0b1525" stroke="#334155"/>
+      <text x="384" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#f1f5f9">CLI / WebUI</text>
+      <text x="384" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#94a3b8">推理凭据</text>
+
+      <line x1="472" y1="46" x2="546" y2="46" stroke="#00f0ff" stroke-width="2" marker-end="url(#arrowCyan)"/>
+      <rect x="556" y="16" width="248" height="60" rx="12" fill="#091d2f" stroke="#00f0ff" stroke-opacity="0.65" stroke-width="1.3"/>
+      <text x="680" y="41" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13.5" font-weight="700" fill="#e0f7ff">AIH Server 账号池路由</text>
+      <text x="680" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#7dd3fc">Pool Router · Quota Balance</text>
+
+      <line x1="812" y1="46" x2="886" y2="46" stroke="#00f0ff" stroke-width="2" marker-end="url(#arrowCyan)"/>
+      <rect x="896" y="20" width="202" height="52" rx="10" fill="#0b1525" stroke="#00f0ff" stroke-opacity="0.32"/>
+      <text x="997" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#f1f5f9">Upstream Provider</text>
+      <text x="997" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#7dd3fc">经 Server 统一转发</text>
+    </g>
+
+    <!-- Track 02: Fixed Relay -->
+    <g transform="translate(42, 184)">
+      <rect x="0" y="0" width="1116" height="92" rx="16" fill="#100f24" fill-opacity="0.88" stroke="#a855f7" stroke-opacity="0.36"/>
+      <rect x="18" y="18" width="186" height="56" rx="10" fill="#1a1536" stroke="#a855f7" stroke-opacity="0.45"/>
+      <text x="34" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="14" font-weight="700" fill="#f3e8ff">02 · 固定账号 Relay</text>
+      <text x="34" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#c084fc">$ aih codex relay 1</text>
+
+      <line x1="214" y1="46" x2="294" y2="46" stroke="#a855f7" stroke-width="2" marker-end="url(#arrowViolet)"/>
+      <rect x="304" y="20" width="160" height="52" rx="10" fill="#131227" stroke="#334155"/>
+      <text x="384" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#f1f5f9">CLI / 指定目标</text>
+      <text x="384" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#94a3b8">Server 侧编号 #1</text>
+
+      <line x1="472" y1="46" x2="546" y2="46" stroke="#a855f7" stroke-width="2" marker-end="url(#arrowViolet)"/>
+      <rect x="556" y="16" width="248" height="60" rx="12" fill="#1a1335" stroke="#a855f7" stroke-opacity="0.7" stroke-width="1.3"/>
+      <text x="680" y="41" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13.5" font-weight="700" fill="#f3e8ff">目标 AIH Server 固定转发</text>
+      <text x="680" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#d8b4fe">Pinned #1 · 失败不切换</text>
+
+      <line x1="812" y1="46" x2="886" y2="46" stroke="#a855f7" stroke-width="2" marker-end="url(#arrowViolet)"/>
+      <rect x="896" y="20" width="202" height="52" rx="10" fill="#131227" stroke="#a855f7" stroke-opacity="0.34"/>
+      <text x="997" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#f1f5f9">Upstream Provider</text>
+      <text x="997" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#d8b4fe">严格返回该账号结果</text>
+    </g>
+
+    <!-- Track 03: Native Direct -->
+    <g transform="translate(42, 294)">
+      <rect x="0" y="0" width="1116" height="92" rx="16" fill="#071816" fill-opacity="0.88" stroke="#10b981" stroke-opacity="0.36"/>
+      <rect x="18" y="18" width="186" height="56" rx="10" fill="#0a2420" stroke="#10b981" stroke-opacity="0.45"/>
+      <text x="34" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="14" font-weight="700" fill="#d1fae5">03 · Native Direct</text>
+      <text x="34" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#34d399">$ aih codex 1</text>
+
+      <line x1="214" y1="46" x2="294" y2="46" stroke="#10b981" stroke-width="2" marker-end="url(#arrowEmerald)"/>
+      <rect x="304" y="20" width="160" height="52" rx="10" fill="#0a1f1c" stroke="#10b981" stroke-opacity="0.42"/>
+      <text x="384" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#ecfdf5">本地原生 CLI</text>
+      <text x="384" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#6ee7b7">读取本地账号 #1</text>
+
+      <!-- Bypass dash line -->
+      <line x1="472" y1="46" x2="886" y2="46" stroke="#10b981" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrowEmerald)"/>
+      <rect x="576" y="30" width="208" height="32" rx="16" fill="#051311" stroke="#10b981" stroke-opacity="0.45"/>
+      <text x="680" y="50" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#6ee7b7">直连上游 · 绕过 Server Relay</text>
+
+      <rect x="896" y="20" width="202" height="52" rx="10" fill="#0a1f1c" stroke="#10b981" stroke-opacity="0.34"/>
+      <text x="997" y="43" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#f1f5f9">Upstream Provider</text>
+      <text x="997" y="60" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#6ee7b7">原生认证与参数直通</text>
+    </g>
+
+    <!-- Bottom Note -->
+    <text x="42" y="405" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#475569">NOTE: 远程 Server 编号与本地原生编号分别解析；业务是否成功以真实短请求返回为准。</text>
+
+    <!-- Outer Rim -->
+    <rect x="0.75" y="0.75" width="1198.5" height="418.5" rx="21.25" fill="none" stroke="url(#gwRim)" stroke-width="1.5"/>
+  </g>
+</svg>

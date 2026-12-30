@@ -20,6 +20,8 @@ import (
 // runProxyServeFabric borrows a proxy lease over Network Fabric's mTLS
 // proxy-borrow service without requiring a remote Management Key or shell.
 func runProxyServeFabric(ctx context.Context, options proxyServeOptions, runtime commandRuntime) (retErr error) {
+	// This runs last, after every lease/ingress/manager/store close defer.
+	defer func() { retErr = markManagedOwnerFailure(retErr) }()
 	target := n.NodeID(options.fabric)
 	if !n.ValidNodeID(target) {
 		return n.ErrIdentity

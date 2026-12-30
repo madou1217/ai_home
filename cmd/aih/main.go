@@ -372,9 +372,10 @@ func executeWithSignals(args []string, runtime commandRuntime, dispatch func(con
 	err := dispatch(ctx, args, runtime)
 	select {
 	case received := <-signalCh:
-		// A managed clipboard owner joins workers and commits its final receipt.
-		// Report that outcome to the service manager, including any cleanup error.
-		if (received == os.Interrupt || received == syscall.SIGTERM) && isClipboardResidentRun(args) {
+		// Managed owners must report actual finalization errors instead of hiding
+		// them behind a handled signal. Successful Fabric owners retain the
+		// conventional signal code; clipboard resident policy stays unchanged.
+		if ((received == os.Interrupt || received == syscall.SIGTERM) && isClipboardResidentRun(args)) || isManagedOwnerFailure(err) {
 			break
 		}
 		switch received {

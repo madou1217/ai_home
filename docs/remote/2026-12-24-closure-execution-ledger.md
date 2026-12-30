@@ -1176,3 +1176,10 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W4新671c真实两native0/outer88584实际0，同物理UDP/STUN/punch/QUIC/Fabric双向65536B＋confirm32＋EOF＋dial正常close，Book late ACK1实到；coordinator130保留。Arendt限定actual PASS；8249d17c7四路径+692经owner整合构建/显式提交、MainFF/push并核远端。三节点/fallback/完整W4仍未签，旧e547失败不改。
 - 另从clean8249实际build Windows CLI0、VCS modified=false/PE x86-64；供新Windows受控stage，不是Windows运行或生产PASS。W8r2 schema前置/r3 SOURCE_BINARY_PIN失败均已异常收原工具1，原角色与native wait/EOF/seal/close及Macworkspace撤销readback已收，route远端正常退役UNKNOWN保留，0秒48h信用。r4源码/新helper build准备不算真实挂载或起钟。
 - 下载交接原文已保留并追加当前四包未完状态。精确sha/commit/原件见[12-31检查点第11节](2026-12-31-remaining-goals-runtime-checkpoint.md)。不新增测试用例、不依赖AWS、不清认证/原件/同伴或测试产物，不称全交接完成。
+
+
+## 2026-12-31 Root图及stdin产品依赖已提交，继续真实未完目标
+
+- W7初始Root图11path源5a5ac0cec经独立源码/19CLI实际复核，Main FF整合c3d134b7c并直推远端；双Root31对象/1059593B及41保护文件/62目录保持。不签authority、IMPORT、超容量或整W7。
+- W8r5已原派发52968/009f77 actual1，全十driver角色已收；Windows PROFILE_ADD未知stdin flag的44B错误与源诊断hash精确一致。缺失3path产品依赖现已2baa1246e审过/显式提交/FF/push；clean当前Windows release CLI真实build0、57622016B。旧seal失败和0秒48h均保持，不把新build当新runtime。
+- W4新Windows方向原70913/6fd0c9 actual1，setupSSH写入截止、远端状态UNKNOWN，原句柄已收；未进入native数据不算新WindowsPASS。W9两个源阻断在执行前拦下。79个大型旧制品约5.04GiB仅清理候选，after-all条件及占用/引用核实未满足，未删除。详见[12-31检查点第13节](2026-12-31-remaining-goals-runtime-checkpoint.md)，W4/W7/W8/W9仍四包未完。

@@ -25,6 +25,9 @@ import (
 // The offline administrative CLI owns the installation lease exclusively.
 // Stop probe-listen before changing its trust; no remote management API exists.
 func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr error) {
+	if len(args) > 0 && (args[0] == "p2p-coordinator" || args[0] == "p2p-probe") {
+		return runNetworkP2P(ctx, args, r)
+	}
 	if len(args) > 0 && args[0] == "clipboard-e2ee" {
 		return runNetworkClipboardE2EE(ctx, args[1:], r)
 	}
@@ -46,6 +49,8 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
   p2p-gather [--stun host:port] [--timeout seconds]
+  p2p-coordinator <loopback-ipv4:port> (TCP control only; maximum120s)
+  p2p-probe <dial|accept> <coordinator-node> <peer-node> <loopback-coordinator-ip:port> <physical-interface> <source-ipv4> <stun-ipv4:port> [second-stun-ipv4:port] (public UDP only; one64KiB echo, maximum120s)
   rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
   rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ipv4-or-ipv6>
   path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port> [--service <service-id>]

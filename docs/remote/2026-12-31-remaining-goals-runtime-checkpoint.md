@@ -4,7 +4,7 @@
 
 原交接 `/Users/model/Downloads/AIH-remote-network-handoff-2026-12-06.md` 尚未整体完成。本轮继续真实执行，不重复已消费任务，不把源码审查、交叉构建或挂载就绪记成业务/生产通过。
 
-原件只定义 W1–W9，没有 W10–W12。沿用 [12-30 累计签收](2026-12-30-no-aws-native-business-checkpoint.md) 的原退出范围：W1/W3/W6 为当前设备替代范围内累计闭环；W2 保持历史限定通过；W4/W5/W7/W8/W9 共5包尚未完整闭环。W2 不是本轮完整全平台/生产复验通过。
+**最新累计：W5 已按原退出条件及已授权设备替代范围闭环，剩余 W4/W7/W8/W9 共4包未完整闭环。** 原件只定义 W1–W9，没有 W10–W12。W1/W3/W6 保持各自当前设备替代范围内累计闭环，W2 仍仅历史限定通过，不是本轮完整全平台/生产复验。原 [12-30 累计签收](2026-12-30-no-aws-native-business-checkpoint.md) 以及本页首轮 `e2b151610` checkpoint 的5包口径保留其历史时点；本次5→4依据见第5节，不改写旧失败或旧独审。
 
 设备仍只使用已配置的现有用户设备，不再依赖已退役 AWS，不扫描局域网、不唤醒可选 Intel Mini。没有新增测试用例，构建和实际业务验收分别记录。
 
@@ -52,18 +52,38 @@
 
 ## 3. W4 当前可用资源与Windows第三lane边界
 
-W4 本轮只做了被动本机metadata读取：本机 `en1` 为 `192.168.31.8/24`、默认网关 `192.168.31.1`；三个原命令wait0。Book/Windows既有 `192.168.3.0/24` 记录与本机不同，但不同私有网段不证明不同公网NAT。当前已知索引尚未定位到可用且身份绑定的原生公网UDP peer或双方可达rendezvous/coordinator；缺的是资源事实，不是新增批准。既有SSH端口不替代原生公网路径。报告 `w4/public-topology-gap-and-next-action.gauss.json` SHA256 `d5f088830a056b1bf80f248a89351a9bec35c277d098d3dd21c61fd8273d42d9`。
+W4 本轮只做了被动本机metadata读取：本机 `en1` 为 `192.168.31.8/24`、默认网关 `192.168.31.1`；三个原命令wait0。Book/Windows既有 `192.168.3.0/24` 记录与本机不同，但不同私有网段不证明不同公网NAT。该次已知索引尚未定位到可用且身份绑定的原生公网UDP peer或双方可达rendezvous/coordinator；这是限定索引结果，不是断言全局无资源，也不是等待新增批准的理由。既有SSH数据面不替代原生公网路径。报告 `w4/public-topology-gap-and-next-action.gauss.json` SHA256 `d5f088830a056b1bf80f248a89351a9bec35c277d098d3dd21c61fd8273d42d9`。
 
-Windows第三lane输入owner已切换正式 `server add --management-key-stdin`，原构建wait0，产物3607040B、SHA256 `aeafe9c71eaebd59c3647fb4570127a5431e7c2830e3c47383ede628c85cc214`；这是本机构建，不是Windows目标运行。新候选 `w8/windows-lane-cli-input-5f2fe4dd-7e04-463e-b76f-5946a0901890.halley/candidate-manifest.halley.json` SHA256 `8b4a5078f84b2f34668c2cf76c7ced01e4cf42ca306b006e6633da8b22f601f9`，仍须独立源审、私有路由、实际Connector/双挂载READY和独立三节点owner整合。不能热接或借用当前两节点48h的Hub、key、时钟；并行负载也不能称无干扰。
+Windows第三lane首轮输入owner已切换正式 `server add --management-key-stdin`，原构建wait0，产物3607040B、SHA256 `aeafe9c71eaebd59c3647fb4570127a5431e7c2830e3c47383ede628c85cc214`；这是本机构建，不是Windows目标运行。新候选 `w8/windows-lane-cli-input-5f2fe4dd-7e04-463e-b76f-5946a0901890.halley/candidate-manifest.halley.json` SHA256 `8b4a5078f84b2f34668c2cf76c7ced01e4cf42ca306b006e6633da8b22f601f9`；其阻断和旧字节保留。revision2已修stdin join/故障同步、seal/close真实结果和控制帧错误分类，取得独立 SOURCE_ONLY_PASS（`revision2/source-review.gauss.json` SHA256 `8f87448aaae8e34a4dec5e4f17869229a1ff8d342ac686764f3c2623443b4c97`）。全新三节点整包 `w8/three-node48h-b5035c9a-63bf-44b2-98fa-e7a853f3bd9b.halley/` 已冻结，manifest SHA256 `5618db33a4753e36818d70eeaf7e6d59697df514afcd392afceb3e43a11caeac`；本检查点尚待整包独审/实际启动，不计时。不能热接或借用当前两节点48h的Hub、key、时钟；并行负载也不能称无干扰。
+
+后续W4源码核验已定位产品接线缺口：旧rendezvous TCP+UDP观测不能仅靠TCP反向转发，但现有Signaling V3允许loopback TCP，可用严格SSH仅承载控制面。`GatherCandidates`/`RunPunch` 已有实现；stock CLI尚未把V3、同一个活UDP socket的gather/punch及认证QUIC串成生产调用链，旧 `p2p-gather` 返回前还会关闭临时UDP socket。Gauss正按focused owner推进必要接线；不是继续等待AWS或重复LAN。报告 `w4/ssh-control-native-direct-feasibility.gauss.json` SHA256 `10935df55391f02c92145c94d7d6ec82d85ce97f81327882e9a302b51ac33f5e`，本报告没有公网direct实际通过。
 
 ## 4. 当前剩余与清理
 
 | 工作包 | 仍须真实完成 |
 |---|---|
-| W4 | 原生公网direct、三节点/不同NAT、fallback/resume；SSH不算P2P |
-| W5 | 新正常释放实跑及限定独审PASS；撤销/断链fail-closed、凭据及租约完整回收仍须逐实际路径验收 |
+| W4 | V3/同活UDP socket/gather-punch/认证QUIC生产接线；原生公网direct、三节点/不同NAT、fallback/resume；SSH数据面不算P2P |
 | W7 | persistent root/authority admission、长期层接入、迁移/旧版拒绝/崩溃回退、三节点宿主/证书 |
 | W8 | 本轮48h自然终态及退休、第三节点、完整对照/资源/流量/物理故障矩阵 |
 | W9 | 完整发行/签名/安全审查、目标部署、安装/备份/迁移/回滚及开机恢复 |
 
 本轮真实盘点 `.test-artifacts/` 为 **13.663 GiB allocated、172个顶层目录**；该总量不是可释放量。清单为 `.test-artifacts/cleanup-inventory-20261231-main/inventory.main.json`。用户要求“全部闭环后清理”的条件尚未满足，当前删除/移动/prune仍0，立即删除白名单为空。认证、有效运行数据、有效归档、同伴工作、运行中的48h证据及唯一失败证据全部保留。候选缓存与可再生构建产物仍须逐路径确认owner释放和无进程占用后才能清理，不能整目录盲删。
+
+
+## 5. W5原包累计闭环：补齐异常生命周期与最后H03实证
+
+新增撤销scope `22585f48-d2a2-48cd-acf3-1d69298e2674` 在原same-CONNECT两次HTTP200后，仅撤销任务peer到epoch3。原连接真实reset/broken-pipe，非timeout/本地shutdown；一个新CONNECT实际502+EOF，无owner retry/direct fallback。CLI最终确实显示Release未确认，原 **outer1/Native1/SSH1/server0/agent2** 均保留；owner清理前lease仍present/active、tracked0。随后只删除新建且身份核对的私有task exit，产品回收hook后实际absent/inactive/tracked0。**这是显式owner代收，不是client自动Release成功或自然TTL到期。** 所有原句柄、双EOF和close已收。实际独审 `w5-proxy/22585f48-d2a2-48cd-acf3-1d69298e2674/revision3/result-review.arendt.json` 为限定PASS，SHA256 `5e2546b887928276ecabca5ba5d7310d6c21c2634f676d2369dcefd49f6b6bfd`；35份公开原字节及真实outer工具21793终态在其 `actual-public-receipts/`。
+
+原H03最后缺口不是unsigned或同版本冲突。新task `21169d9f-ecd2-4556-bdf2-a1b724981998` 使用既有已签Tailscale0.3.2原包37979B及同一既有public trust，仅在私有副本改动connector.py一个载荷字节，metadata/manifest/signature原字节和长度不变。正式CLI `plugin install ... --require-signed --json` 实际1并明确“文件被篡改：connector.py”，没有版本冲突；私有host前后状态完全相等、accepted/extracted为空，未enable/load/call。一次CLI触发既有内建upload回退，未谎称只有一个HTTP请求。server0/trust0/install1、真实双EOF/close及三个server close标记齐全，原outer69496实际1保留。
+
+H03原结果SHA256 `c33ba4547457ec766b2feda8614c51a98d89602f951aa0640e4dbacbc5f0cf73`；独审 `w5-h03/21169d9f-ecd2-4556-bdf2-a1b724981998/revision2/result-review.arendt.json` SHA256 `d9684747baa6108898bb5c734aa05923d418e2be6a0ef8afd8485819e4fb9b44`，结论 `ACTUAL_H03_PAYLOAD_TAMPER_REJECTION_AND_STATE_NONADMISSION_PASS`。未读取签名私钥、未重签、未改共享trust或生产安装、未新增测试用例。
+
+最终累计独审 `w5/independent-cumulative/cumulative-w5-exit-review-v2.arendt.json` SHA256 **`15c250e24cb73acdd7947f6a27028bcfe922024206323a34274bef4a65cc3e6d`**，结论 **`CUMULATIVE_W5_ORIGINAL_DEVICE_REPLACEMENT_SCOPE_PASS`**，whole_W5_PASS=true、blocking_findings=[]。依据原退出矩阵，将既有WG/Tailscale/Cloudflare限定历史、实际LAN、正常lease/reuse、撤销fail-closed/owner代收与H03实证累计绑定；没有新增TTL、48h、抓包、publisher等门禁，也没有据此签整个handoff或W9生产资格。原v1 H03缺口报告及所有已消费失败保留。**本次仅W5从open转closed，5→4；其余四包不改签。**
+
+## 6. 同步交付的W7/W9 focused源码，不扩大整包结论
+
+- **W7 slice3**：原固定 `4aca68038` 已按精确八路径原字节，以等价提交 **`684515278c240576c2b7195159cf752a2b080203`** 合入并推送main；`git cherry main 4aca...`为 `-`，没有丢失原提交或历史重写。真实双副本材料stage/reopen与预期拒绝共19份原CLI收据、两目标构建已有独审，双副本各6对象/298018B。它只准备和重验材料，authorityAdmission=false，不完成迁移或root切换。报告 `w7/revision3-staging/source-and-actual-review.gauss.json` SHA256 `0a41ea79fdaf6622063e5435d8ae7510ef22f475f34bc4f5edad0cab6fdc0e5d`。
+- **W7 slice4**：**`91f09a7ee6f057d445543d9b021be45e90ec5425`** 三路径已审提交并推送main，防止unknown/partial/缺source/缺identity行等根目录在writer前被静默创建或reseed。当前Darwin frozen binary构建0；16条实际CLI及额外indexed-v10正式 `network identity` 两次普通启动补验均有原wait/EOF/close，身份、schema10、binding35、source/guard/archive字节、inode/mtime/checkpoint保持，witness正常clean39→43。补充独审 `w7/revision4-root-admission/indexed-v10-supplement-review.gauss.json` SHA256 `361ff7c590e76e9a7c9af2f439ef47be5d19caab22984ac5a63171facf8809fa`。不注册新可写layout，不声称Windows runtime或完整W7通过。
+- **W9 rollback gate**：**`59c0dcd41386e384654880b8d66aab65bf8f574e`** 三源及必要回滚文档已审提交、main fast-forward和推送。旧receipt指向包先通过既有ReadBuild和receipt字段关联，校验覆盖prepared清gate/恢复文件/服务激活之前，避免旧服务先启动后检查。新私有 `--no-service` 正式安装→同包reapply→真实事务 `--restore-data` 回滚→旧已装入口1.0.0，共5原child wait0，普通capture已fsync/close（不冒充pipe EOF）；before/after及当前live后像摘要独立重查相等。独审 `w9/rollback-target-4bbfa649-3aba-49c4-82f9-748857d34e78/revision2/actual-and-doc-review.main.json` SHA256 `e7e65020ec3d77315484646caf25081c770086b3ff2082c62ff2c82a2276afb5`。仍未验跨版本/损坏inactive旧包/真实服务恢复/开机/发布者签名公证，不能关闭完整W9。
+
+所有构建和实际收据均按各自冻结源码pins说明；本次整合没有冒称新HEAD的全发行构建或所有平台/runtime全绿。现有两节点48h继续由原42330持有；磁盘32GiB guard不变，新的focused构建须量化并协调，不为过40GiB全发行预检盲删证据。主工作区同伴UI/登录改动保留，提交仅显式pathspec，清理仍0。

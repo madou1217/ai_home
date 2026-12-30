@@ -8,6 +8,9 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1px;
   margin-bottom: var(--space-6);
+  border: 1px solid var(--hud-border-glass, var(--color-border));
+  border-radius: var(--hos-radius-lg, 12px);
+  overflow: hidden;
   background: var(--color-border);
 }
 
@@ -15,16 +18,16 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-4) var(--space-5);
+  gap: 6px;
+  padding: 16px 20px;
   background: var(--hud-panel-bg, var(--color-surface));
 }
 
 .scheduled-tasks-kpi-cell > span {
-  color: var(--color-faint);
-  font-size: 10px;
+  color: var(--color-muted);
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: var(--tracking-caps);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   line-height: var(--leading-snug);
 }
@@ -32,7 +35,9 @@
 .scheduled-tasks-kpi-cell > strong {
   color: var(--color-heading);
   font-family: var(--font-mono);
-  font-size: var(--hos-text-h2);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums slashed-zero;
   line-height: var(--leading-tight);
 }

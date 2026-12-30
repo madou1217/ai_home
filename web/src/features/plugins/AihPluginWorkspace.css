@@ -59,8 +59,8 @@
 .apw-summary > button {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-5) var(--space-6);
+  gap: 6px;
+  padding: 16px 20px;
   border: 0;
   min-width: 0;
   background: var(--hud-panel-bg);
@@ -80,21 +80,28 @@
 
 .apw-summary > div > span,
 .apw-summary > button > span {
-  color: var(--color-faint);
-  font-size: 10px;
+  color: var(--color-muted);
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: var(--tracking-caps);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .apw-summary strong,
 .apw-summary .apw-health strong {
   font-family: var(--font-mono);
-  font-size: var(--hos-text-h2);
+  font-size: 24px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: var(--leading-tight);
   font-variant-numeric: tabular-nums slashed-zero;
   color: var(--color-heading);
+}
+
+.apw-summary .apw-health strong {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
 }
 
 .apw-summary-ok {

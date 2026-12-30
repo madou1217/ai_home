@@ -67,18 +67,18 @@ function readCssVariable(element: HTMLElement, name: string, fallback: string) {
 function readPalette(element: HTMLElement): UsageChartPalette {
   const isDark = readThemeMode() === 'dark' || document.body.classList.contains('dark');
   return {
-    heading: readCssVariable(element, '--color-heading', isDark ? '#f2fbff' : '#07121f'),
-    text: readCssVariable(element, '--color-text', isDark ? '#e2f1f8' : '#13233a'),
-    muted: readCssVariable(element, '--color-muted', isDark ? '#7f9bb3' : '#4f6a83'),
-    faint: readCssVariable(element, '--color-faint', isDark ? '#5c7890' : '#6f879c'),
-    border: readCssVariable(element, '--color-border', isDark ? '#15263d' : '#cbd8e3'),
-    surface: readCssVariable(element, '--color-surface-raised', isDark ? '#0c1524' : '#f7fafc'),
-    neutral: readCssVariable(element, '--color-disabled', isDark ? '#3a5068' : '#aabdcd'),
-    brand: readCssVariable(element, '--color-accent', isDark ? '#00f0ff' : '#0086a0'),
-    success: readCssVariable(element, '--color-success', isDark ? '#00ff66' : '#00874a'),
-    amber: readCssVariable(element, '--color-warning', isDark ? '#ffaa00' : '#b86e00'),
-    danger: readCssVariable(element, '--color-danger', isDark ? '#ff0055' : '#c20042'),
-    violet: readCssVariable(element, '--event-thinking', isDark ? '#c38bff' : '#7c3aed'),
+    heading: readCssVariable(element, '--color-heading', isDark ? '#f4f8fc' : '#0f172a'),
+    text: readCssVariable(element, '--color-text', isDark ? '#dce7f3' : '#1e293b'),
+    muted: readCssVariable(element, '--color-muted', isDark ? '#7d96ae' : '#475569'),
+    faint: readCssVariable(element, '--color-faint', isDark ? '#5b738b' : '#64748b'),
+    border: readCssVariable(element, '--color-border', isDark ? '#1e293b' : '#cbd5e1'),
+    surface: readCssVariable(element, '--color-surface-raised', isDark ? '#111927' : '#f8fafc'),
+    neutral: readCssVariable(element, '--color-disabled', isDark ? '#3f5368' : '#94a3b8'),
+    brand: readCssVariable(element, '--color-accent', isDark ? '#22d3ee' : '#0284c7'),
+    success: readCssVariable(element, '--color-success', isDark ? '#10b981' : '#059669'),
+    amber: readCssVariable(element, '--color-warning', isDark ? '#f59e0b' : '#d97706'),
+    danger: readCssVariable(element, '--color-danger', isDark ? '#f43f5e' : '#e11d48'),
+    violet: readCssVariable(element, '--event-thinking', isDark ? '#c084fc' : '#7c3aed'),
     fontMono: readCssVariable(element, '--font-mono', "'JetBrains Mono', ui-monospace, monospace"),
     glow: isDark ? 8 : 0
   };
@@ -91,7 +91,7 @@ export function buildChartTooltipStyle(palette: UsageChartPalette) {
     borderColor: palette.brand,
     borderWidth: 1,
     textStyle: { color: palette.text, fontSize: 12, fontFamily: palette.fontMono },
-    extraCssText: 'box-shadow: var(--elevation-3), var(--hud-glow-accent); border-radius: 0; font-family: var(--font-mono);'
+    extraCssText: 'box-shadow: var(--elevation-3), var(--hud-glow-accent); border-radius: 10px; font-family: var(--font-mono);'
   };
 }
 

@@ -14,8 +14,11 @@
  * ---------------------------------------------------------------------- */
 body {
   font-family: var(--font-body);
-  font-size: 13px;
-  letter-spacing: 0.01em;
+  font-size: var(--hos-text-body, 14px);
+  letter-spacing: -0.005em;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
@@ -301,20 +304,21 @@ details > summary:hover {
   align-items: center;
   gap: var(--space-4);
   font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: var(--tracking-wide);
-  color: var(--color-accent);
-  text-shadow: var(--hud-text-glow);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+  color: var(--color-heading);
+  text-shadow: none;
 }
 
 .ant-pro-card.unified-section-card .ant-pro-card-title::before {
   content: '';
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   flex: none;
   background: var(--color-accent);
-  box-shadow: var(--hud-glow-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--color-accent) 60%, transparent);
 }
 
 .ant-pro-card.unified-section-card > .ant-pro-card-header {
@@ -332,21 +336,21 @@ details > summary:hover {
  * ---------------------------------------------------------------------- */
 .ant-page-header-heading-title {
   font-family: var(--font-display) !important;
+  font-size: var(--hos-text-h1, 22px) !important;
   font-weight: 700 !important;
-  letter-spacing: 0.06em !important;
+  letter-spacing: -0.025em !important;
   color: var(--color-heading) !important;
-  /* 大号中文标题用柔和光晕：强光晕在密集汉字后面会连成一块，叠加扫描线后读成矩形底 */
-  text-shadow: var(--hud-text-glow-soft);
+  text-shadow: none;
 }
 
 .ant-page-header-heading-sub-title {
   font-family: var(--font-body) !important;
+  font-size: 13px !important;
   color: var(--color-muted) !important;
 }
 
 .ant-page-header-heading-sub-title::before {
-  content: '// ';
-  color: var(--color-faint);
+  content: none;
 }
 
 /* 数据数值：等宽粗体；标题也使用同一等宽字体，不引入展示型字体。 */
@@ -693,11 +697,11 @@ details > summary:hover {
 .ant-modal .ant-modal-title,
 .ant-modal-confirm-title {
   font-family: var(--font-display) !important;
-  font-size: 14px !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.05em;
-  color: var(--color-accent) !important;
-  text-shadow: var(--hud-text-glow);
+  font-size: 15.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.015em;
+  color: var(--color-heading) !important;
+  text-shadow: none;
 }
 
 .ant-modal-mask,
@@ -1545,9 +1549,10 @@ a.ant-typography:hover { text-shadow: var(--hud-text-glow); }
 }
 .ant-card:not(.ant-pro-card) .ant-card-head-title {
   font-family: var(--font-display);
-  font-size: 12px;
-  letter-spacing: 0.05em;
-  color: var(--color-accent);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-heading);
 }
 
 /* Segmented：选中项青色描边发光 + 等宽 */

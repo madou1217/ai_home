@@ -113,8 +113,9 @@
 }
 
 .statValue {
-  font-family: var(--font-display);
-  font-size: 17px;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
   color: var(--color-heading);
   text-shadow: var(--hud-text-glow-soft);
 }

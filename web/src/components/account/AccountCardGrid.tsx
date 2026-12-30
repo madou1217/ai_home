@@ -117,7 +117,7 @@ export const AccountCardGrid = memo(function AccountCardGrid({
         <HudStateView
           compact
           code="NO_ACCOUNTS"
-          title={`暂无配置的 ${provider.toUpperCase()} 账号`}
+          title={provider === 'all' ? '暂无已接入账号' : `暂无配置的 ${provider.toUpperCase()} 账号`}
           description="点击右上角添加账号或导入凭据即可接入网关调度池。"
         />
       </div>

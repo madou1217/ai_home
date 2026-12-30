@@ -149,6 +149,9 @@
   padding: var(--space-8) var(--space-8) var(--space-2);
   background: var(--color-surface-sunken) !important;
 }
+[data-theme='light'] .settings-form-panel.hud-panel {
+  background: var(--color-surface-raised) !important;
+}
 .settings-form-panel .ant-form-item + .ant-form-item {
   padding-top: var(--space-6);
   border-top: 1px solid var(--color-border);

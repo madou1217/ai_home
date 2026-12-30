@@ -477,26 +477,27 @@
   box-shadow: none;
 }
 .accounts-stat-group .ant-pro-statistic-card > .ant-pro-card-body {
-  padding: var(--space-7, 14px) var(--space-8, 16px);
+  padding: 16px 20px;
 }
-/* 标签：HUD 小标签（同 .hud-label：10px 大写字距、faint） */
+/* 标签：HUD 小标签（与 kpi-strip.css 统一） */
 .ant-pro-card.accounts-stat-group .ant-statistic-title {
-  margin-bottom: var(--space-2, 4px);
+  margin-bottom: 6px;
   font-family: var(--font-body);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: var(--tracking-caps);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   line-height: var(--leading-snug, 1.4);
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 .ant-pro-card.accounts-stat-group .ant-statistic-content {
   /* 数值用等宽粗体（Orbitron 的 0 在空状态下读成 ⊘，只留给标题） */
   font-family: var(--font-mono);
   font-weight: 700;
   font-variant-numeric: tabular-nums slashed-zero;
-  font-size: 22px;
-  line-height: var(--leading-tight, 1.25);
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
 }
 .accounts-stat-group .ant-statistic-content-value,
 .accounts-stat-group .ant-statistic-content-value-int,
@@ -556,6 +557,10 @@
 .accounts-stat-group .ant-pro-card-statistic-wrapper:has(> .ant-pro-card-statistic-status) .ant-statistic-content {
   grid-column: 2;
   grid-row: 2;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .accounts-stat-group .ant-pro-card-statistic-wrapper:has(> .ant-pro-card-statistic-status) .ant-pro-card-statistic-description {
   grid-column: 1 / -1;

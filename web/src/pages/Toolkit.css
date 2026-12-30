@@ -397,11 +397,11 @@
 }
 
 .toolkit-status-track-label {
-  color: var(--color-faint);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: var(--weight-bold);
-  letter-spacing: var(--tracking-caps);
+  color: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   overflow-wrap: anywhere;
   text-transform: uppercase;
 }
@@ -411,9 +411,11 @@
   overflow: hidden;
   color: var(--color-heading);
   font-family: var(--font-mono);
-  font-size: var(--hos-text-h3);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums slashed-zero;
-  line-height: var(--leading-snug);
+  line-height: 1.24;
   overflow-wrap: anywhere;
 }
 

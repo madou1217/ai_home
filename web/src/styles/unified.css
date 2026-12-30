@@ -1,11 +1,11 @@
 :root {
-  --unified-page-padding: var(--space-10, 20px);
-  --unified-card-padding: var(--space-8, 16px);
+  --unified-page-padding: 24px;
+  --unified-card-padding: 18px;
   /* 全局统一圆角：卡片容器 12px，与 hud.css 圆角体系一致 */
   --unified-card-border-radius: var(--hos-radius-lg, 12px);
-  --unified-pagination-margin: var(--space-8, 16px);
-  --unified-section-gap: var(--space-8, 16px);
-  --unified-grid-gap: var(--space-8, 16px);
+  --unified-pagination-margin: 18px;
+  --unified-section-gap: 18px;
+  --unified-grid-gap: 16px;
 }
 
 /* 1. 统一页面布局：PageScaffold 标准模式采用 wrapper + content 兄弟结构，
@@ -332,7 +332,10 @@
 .unified-page-wrapper .ant-btn:disabled,
 .unified-page-wrapper .ant-btn.ant-btn-disabled {
   cursor: not-allowed;
-  opacity: 0.52;
+  opacity: 0.72;
+  background: color-mix(in srgb, var(--color-surface-raised) 84%, transparent);
+  border-color: var(--color-border);
+  color: var(--color-muted);
 }
 
 .unified-page-wrapper .ant-tabs-tab:focus-visible,

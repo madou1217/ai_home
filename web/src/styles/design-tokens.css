@@ -20,54 +20,53 @@
   color-scheme: light;
 
   /* ---------------------------------------------------------------------------
-   * 0. 字阶（Typography Scale）— 桌面 8 级
+   * 0. 字阶（Typography Scale）— 桌面 8 级（精密层级与舒适呼吸感）
    * ------------------------------------------------------------------------ */
-  --hos-text-display: 28px;
-  --hos-text-h1: 20px;
+  --hos-text-display: 30px;
+  --hos-text-h1: 22px;
   --hos-text-h2: 16px;
-  --hos-text-h3: 14px;
+  --hos-text-h3: 14.5px;
   --hos-text-body: 14px;
   --hos-text-body-sm: 13px;
   --hos-text-caption: 12px;
-  --hos-text-micro: 11px;
+  --hos-text-micro: 10.5px;
 
   /* ---------------------------------------------------------------------------
-   * 1. PRIMITIVES — Color ramps
-   * 中性色为 zinc 系（无蓝偏），强调色为克制的蓝，主操作为墨色。
+   * 1. PRIMITIVES — Color ramps（Harmonized Obsidian × Prism Slate）
    * ------------------------------------------------------------------------ */
 
-  /* Neutral (zinc) */
+  /* Neutral (cool slate) */
   --c-neutral-0:  #ffffff;
-  --c-neutral-25: #f7fafc;
-  --c-neutral-50: #eef3f7;
-  --c-neutral-100:#e6edf3;
-  --c-neutral-150:#dce5ed;
-  --c-neutral-200:#cbd8e3;
-  --c-neutral-300:#aabdcd;
-  --c-neutral-400:#7f96aa;
-  --c-neutral-500:#4f6a83;
-  --c-neutral-600:#34506b;
-  --c-neutral-700:#233a52;
-  --c-neutral-800:#13233a;
-  --c-neutral-900:#07121f;
-  --c-neutral-950:#03080f;
+  --c-neutral-25: #f8fafc;
+  --c-neutral-50: #f1f5f9;
+  --c-neutral-100:#e8eef5;
+  --c-neutral-150:#e2e8f0;
+  --c-neutral-200:#cbd5e1;
+  --c-neutral-300:#94a3b8;
+  --c-neutral-400:#64748b;
+  --c-neutral-500:#475569;
+  --c-neutral-600:#334155;
+  --c-neutral-700:#1e293b;
+  --c-neutral-800:#0f172a;
+  --c-neutral-900:#090f1d;
+  --c-neutral-950:#04070e;
 
-  /* Accent (restrained blue) — 历史名 brand */
-  --c-brand-soft:  rgba(0, 134, 160, 0.10);
-  --c-brand-500:   #00a3c2;
-  --c-brand-600:   #0086a0;
-  --c-brand-700:   #006d83;
-  --c-brand-900:   #004e5e;
+  /* Accent (Daylight Sky-Cyan) */
+  --c-brand-soft:  rgba(2, 132, 199, 0.10);
+  --c-brand-500:   #0ea5e9;
+  --c-brand-600:   #0284c7;
+  --c-brand-700:   #0369a1;
+  --c-brand-900:   #0c4a6e;
 
-  /* Status hues */
-  --c-info-500:    #00a3c2;
-  --c-info-600:    #0086a0;
-  --c-success-500: #00a856;
-  --c-success-600: #00874a;
-  --c-warning-500: #b86e00;
-  --c-warning-600: #8f5500;
-  --c-danger-500:  #e0004c;
-  --c-danger-600:  #c20042;
+  /* Status hues（Modern Tailwind / Prism harmony） */
+  --c-info-500:    #0ea5e9;
+  --c-info-600:    #0284c7;
+  --c-success-500: #10b981;
+  --c-success-600: #059669;
+  --c-warning-500: #d97706;
+  --c-warning-600: #b45309;
+  --c-danger-500:  #f43f5e;
+  --c-danger-600:  #e11d48;
   --c-purple-500:  #8b5cf6;
   --c-purple-600:  #7c3aed;
   --c-teal-500:    #0d9488;
@@ -91,44 +90,44 @@
   --c-cline:   #1c1c24;  /* Cline "Black Russian"（官方 favicon cline-outline.svg 的填充色） */
 
   /* ---------------------------------------------------------------------------
-   * 2. PRIMITIVES — Typography
-   * 字体随包分发（@fontsource），不从外网 CDN 加载（桌面端 / 内网离线可用）。
+   * 2. PRIMITIVES — Typography（UI 无衬线与数据等宽严格分离）
+   * - UI 标题 / 正文 / 按钮 / 导航 / 对话长文：精致现代无衬线（SF Pro / Inter / PingFang SC）
+   * - KPI 数值 / 代码 / 命令 / 模型 ID / 时间戳 / 终端：JetBrains Mono 等宽
    * ------------------------------------------------------------------------ */
-  /* 统一等宽字体：界面、标题、长文全部使用同一套 monospace，优先中文等宽字体，
-   * 不引入展示型/衬线字体。字体随包分发（@fontsource，见 app.tsx），不依赖外网 CDN。 */
-  --font-mono: 'JetBrains Mono', 'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'Noto Sans Mono SC', 'WenQuanYi Zen Hei Mono', 'MS Gothic', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
-  --font-body: 'JetBrains Mono', 'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'WenQuanYi Zen Hei Mono', 'MS Gothic', 'HarmonyOS Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', ui-monospace, Menlo, Consolas, monospace;
-  --font-display: var(--font-body);
-  --font-prose: var(--font-body);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-body: var(--font-sans);
+  --font-prose: var(--font-sans);
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
 
   /* 旧字阶别名，逐档指向 8 级字阶 */
-  --text-2xs: var(--hos-text-micro);   /* 11px */
+  --text-2xs: var(--hos-text-micro);   /* 10.5px */
   --text-xs:  var(--hos-text-caption); /* 12px */
   --text-sm:  var(--hos-text-caption); /* 12px */
   --text-base:var(--hos-text-body-sm); /* 13px */
   --text-md:  var(--hos-text-body);    /* 14px */
   --text-lg:  var(--hos-text-h2);      /* 16px */
   --text-xl:  var(--hos-text-h2);      /* 16px */
-  --text-2xl: var(--hos-text-h1);      /* 20px */
-  --text-3xl: 24px;
-  --text-4xl: var(--hos-text-display); /* 28px */
+  --text-2xl: var(--hos-text-h1);      /* 22px */
+  --text-3xl: 26px;
+  --text-4xl: var(--hos-text-display); /* 30px */
 
-  --leading-tight: 1.25;
-  --leading-snug:  1.4;
-  --leading-normal:1.55;
-  --leading-relaxed:1.7;
+  --leading-tight: 1.24;
+  --leading-snug:  1.42;
+  --leading-normal:1.58;
+  --leading-relaxed:1.72;
 
-  /* 标题 600、标签 500、正文 400；bold 收敛为 600，不用超粗 */
+  /* 标题 600–700、标签 500–600、正文 400 */
   --weight-regular: 400;
   --weight-medium:  500;
   --weight-semibold:600;
   --weight-bold:    600;
   --weight-extrabold:700;
 
-  --tracking-tight: -0.01em;
+  --tracking-tight: -0.02em;
   --tracking-normal: 0;
-  --tracking-wide: 0.04em;
-  --tracking-caps: 0.12em;
+  --tracking-wide: 0.03em;
+  --tracking-caps: 0.10em;
 
   /* ---------------------------------------------------------------------------
    * 3. PRIMITIVES — Spacing scale (4px base)
@@ -566,152 +565,151 @@
 }
 
 /* =============================================================================
- * 11. 深色主题（与浅色同时设计）
+ * 11. 深色主题（Obsidian × Prism）
  * ========================================================================== */
 [data-theme='dark'],
 .dark-theme,
 body.dark {
   color-scheme: dark;
 
-  /* Void Black 画布 + 深海军蓝面板 */
-  --color-bg: #05080e;
-  --color-bg-elevated: #0c1524;
-  --color-surface: #0a101a;
-  --color-surface-raised: #0c1524;
-  --color-surface-muted: #0e1a2a;
-  --color-surface-soft: #070c14;
-  --color-surface-sunken: #03060b;
-  --color-border: #15263d;
-  --color-border-strong: #23405f;
-  --color-border-subtle: rgba(0, 240, 255, 0.07);
+  /* Obsidian 画布 + 分层深海军蓝玻璃面板 */
+  --color-bg: #060911;
+  --color-bg-elevated: #111927;
+  --color-surface: #0b111c;
+  --color-surface-raised: #111927;
+  --color-surface-muted: #151f30;
+  --color-surface-soft: #080d16;
+  --color-surface-sunken: #09101d;
+  --color-border: rgba(148, 184, 218, 0.13);
+  --color-border-strong: rgba(148, 184, 218, 0.24);
+  --color-border-subtle: rgba(148, 184, 218, 0.07);
 
-  /* Ice White/Blue 文本。规范 muted #5c7890 在 #0a101a 上仅 ~3.9:1，
-   * 因此它只用于 faint（标签 / 元信息）；正文次级色上调到 #7f9bb3（~6.3:1）。 */
-  --color-heading: #f2fbff;
-  --color-text: #e2f1f8;
-  --color-muted-strong: #a9c2d6;
-  --color-muted: #7f9bb3;
-  --color-faint: #5c7890;
-  --color-disabled: #3a5068;
+  /* Crisp Ice-Slate 文本（WCAG 高对比，不发雾） */
+  --color-heading: #f4f8fc;
+  --color-text: #dce7f3;
+  --color-muted-strong: #a3b8cc;
+  --color-muted: #7d96ae;
+  --color-faint: #5b738b;
+  --color-disabled: #3f5368;
 
-  --color-overlay-subtle: rgba(0, 240, 255, 0.03);
-  --color-overlay: rgba(0, 240, 255, 0.07);
-  --color-scrim: rgba(2, 4, 8, 0.78);
+  --color-overlay-subtle: rgba(34, 211, 238, 0.04);
+  --color-overlay: rgba(34, 211, 238, 0.08);
+  --color-scrim: rgba(2, 5, 11, 0.76);
 
-  /* 主操作 = Electric Cyan 实底 + 虚空黑字 */
-  --color-ink: #00f0ff;
-  --color-ink-hover: #6ff7ff;
-  --color-on-ink: #05080e;
+  /* 主操作 = Harmonized Prism Cyan */
+  --color-ink: #22d3ee;
+  --color-ink-hover: #67e8f9;
+  --color-on-ink: #04101a;
 
-  --color-accent: #00f0ff;
-  --color-accent-hover: #6ff7ff;
-  --color-accent-soft: rgba(0, 240, 255, 0.12);
-  --color-on-accent: #05080e;
+  --color-accent: #22d3ee;
+  --color-accent-hover: #67e8f9;
+  --color-accent-soft: rgba(34, 211, 238, 0.12);
+  --color-on-accent: #04101a;
 
-  /* 状态：Matrix Green / Amber / Rose */
-  --color-success: #00ff66;
-  --color-success-soft: rgba(0, 255, 102, 0.12);
-  --color-warning: #ffaa00;
-  --color-warning-soft: rgba(255, 170, 0, 0.13);
-  --color-danger: #ff0055;
-  --color-danger-soft: rgba(255, 0, 85, 0.14);
-  --color-attention: #ffaa00;
-  --color-attention-soft: rgba(255, 170, 0, 0.13);
-  --health-scale-100: #00ff66;
-  --health-scale-97: #7aff3d;
-  --health-scale-95: #c8ff1f;
-  --health-scale-90: #ffe100;
-  --health-scale-75: #ffaa00;
-  --health-scale-50: #ff6a00;
-  --health-scale-0: #ff0055;
+  /* 精致现代语义色：Emerald / Amber / Rose（取代刺眼荧光） */
+  --color-success: #10b981;
+  --color-success-soft: rgba(16, 185, 129, 0.13);
+  --color-warning: #f59e0b;
+  --color-warning-soft: rgba(245, 158, 11, 0.13);
+  --color-danger: #f43f5e;
+  --color-danger-soft: rgba(244, 63, 94, 0.13);
+  --color-attention: #f59e0b;
+  --color-attention-soft: rgba(245, 158, 11, 0.13);
+  --health-scale-100: #10b981;
+  --health-scale-97: #34d399;
+  --health-scale-95: #84cc16;
+  --health-scale-90: #eab308;
+  --health-scale-75: #f59e0b;
+  --health-scale-50: #f97316;
+  --health-scale-0: #f43f5e;
 
-  --c-opencode: #a9c2d6;
-  /* Cline 记号近黑（#1C1C24），在深色画布上不可见；官方 favicon 的深色变体即 #f4f4f5。 */
+  --c-opencode: #a3b8cc;
   --c-cline: #f4f4f5;
-  --event-tool: #7f9bb3;
-  --event-thinking: #c38bff;
-  --event-plan: #00f0ff;
-  --event-goal: #00ffc6;
-  --event-memory: #ffaa00;
-  --event-notify: #00f0ff;
-  --event-ask: #c38bff;
-  --event-plan-soft: rgba(0, 240, 255, 0.10);
-  --event-notify-soft: rgba(0, 240, 255, 0.10);
+  --event-tool: #7d96ae;
+  --event-thinking: #c084fc;
+  --event-plan: #22d3ee;
+  --event-goal: #2dd4bf;
+  --event-memory: #fbbf24;
+  --event-notify: #22d3ee;
+  --event-ask: #c084fc;
+  --event-plan-soft: rgba(34, 211, 238, 0.11);
+  --event-notify-soft: rgba(34, 211, 238, 0.11);
 
-  --tint-info: rgba(0, 240, 255, 0.12);
-  --ink-info: #7ff8ff;
-  --tint-success: rgba(0, 255, 102, 0.12);
-  --ink-success: #7dffb0;
-  --bd-success: rgba(0, 255, 102, 0.35);
-  --tint-warning: rgba(255, 170, 0, 0.14);
-  --ink-warning: #ffc95c;
-  --tint-danger: rgba(255, 0, 85, 0.14);
-  --ink-danger: #ff6b9a;
-  --bd-danger: rgba(255, 0, 85, 0.40);
-  --tint-neutral: rgba(92, 120, 144, 0.16);
-  --ink-neutral: #a9c2d6;
+  --tint-info: rgba(34, 211, 238, 0.12);
+  --ink-info: #67e8f9;
+  --tint-success: rgba(16, 185, 129, 0.13);
+  --ink-success: #34d399;
+  --bd-success: rgba(16, 185, 129, 0.34);
+  --tint-warning: rgba(245, 158, 11, 0.13);
+  --ink-warning: #fbbf24;
+  --tint-danger: rgba(244, 63, 94, 0.13);
+  --ink-danger: #fb7185;
+  --bd-danger: rgba(244, 63, 94, 0.36);
+  --tint-neutral: rgba(125, 150, 174, 0.14);
+  --ink-neutral: #cbd5e1;
 
-  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.5);
-  --elevation-2: 0 4px 14px rgba(0, 0, 0, 0.55);
-  --elevation-3: 0 0 0 1px rgba(0, 240, 255, 0.12), 0 14px 36px rgba(0, 0, 0, 0.68);
-  --elevation-4: 0 0 0 1px rgba(0, 240, 255, 0.24), 0 0 32px rgba(0, 240, 255, 0.14), 0 24px 60px rgba(0, 0, 0, 0.78);
-  --elevation-5: 0 0 0 1px rgba(0, 240, 255, 0.28), 0 0 36px rgba(0, 240, 255, 0.16), 0 0 48px rgba(168, 85, 247, 0.12), 0 28px 72px rgba(0, 0, 0, 0.82);
-  --ring-focus: 0 0 0 1px #00f0ff, 0 0 12px rgba(0, 240, 255, 0.45);
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --elevation-2: 0 6px 18px rgba(0, 0, 0, 0.48);
+  --elevation-3: 0 0 0 1px rgba(148, 184, 218, 0.14), 0 14px 36px rgba(0, 0, 0, 0.62);
+  --elevation-4: 0 0 0 1px rgba(34, 211, 238, 0.22), 0 0 28px rgba(34, 211, 238, 0.10), 0 24px 60px rgba(0, 0, 0, 0.72);
+  --elevation-5: 0 0 0 1px rgba(34, 211, 238, 0.26), 0 0 36px rgba(34, 211, 238, 0.14), 0 0 48px rgba(168, 85, 247, 0.10), 0 28px 72px rgba(0, 0, 0, 0.78);
+  --ring-focus: 0 0 0 1px #22d3ee, 0 0 0 4px rgba(34, 211, 238, 0.20);
   --ring-focus-info: var(--ring-focus);
 
   --hud-violet: #a855f7;
-  --hud-violet-soft: rgba(168, 85, 247, 0.14);
-  --hud-glow-violet: 0 0 22px rgba(168, 85, 247, 0.28);
-  --hud-magenta: #ff2a85;
-  --hud-magenta-soft: rgba(255, 42, 133, 0.14);
-  --hud-top-rail: linear-gradient(90deg, rgba(0, 240, 255, 0.85) 0%, rgba(168, 85, 247, 0.55) 48%, rgba(255, 42, 133, 0.28) 76%, transparent 100%);
-  --hud-panel-bg: rgba(10, 16, 26, 0.78);
-  --hud-panel-blur: blur(16px) saturate(155%);
+  --hud-violet-soft: rgba(168, 85, 247, 0.13);
+  --hud-glow-violet: 0 0 20px rgba(168, 85, 247, 0.22);
+  --hud-magenta: #f43f5e;
+  --hud-magenta-soft: rgba(244, 63, 94, 0.13);
+  --hud-top-rail: linear-gradient(90deg, rgba(34, 211, 238, 0.85) 0%, rgba(168, 85, 247, 0.55) 48%, rgba(244, 63, 94, 0.24) 78%, transparent 100%);
+  --hud-panel-bg: rgba(11, 17, 28, 0.88);
+  --hud-panel-blur: blur(16px) saturate(145%);
   --hud-glass-gradient: linear-gradient(
     145deg,
-    rgba(16, 28, 46, 0.82) 0%,
-    rgba(9, 15, 26, 0.76) 56%,
-    rgba(16, 18, 36, 0.82) 100%
+    rgba(17, 26, 42, 0.86) 0%,
+    rgba(10, 16, 27, 0.78) 58%,
+    rgba(16, 19, 36, 0.84) 100%
   );
   --hud-glass-raised-gradient: linear-gradient(
     155deg,
-    rgba(18, 31, 50, 0.94) 0%,
-    rgba(11, 18, 31, 0.90) 68%,
-    rgba(17, 19, 38, 0.93) 100%
+    rgba(20, 30, 48, 0.94) 0%,
+    rgba(13, 20, 33, 0.92) 70%,
+    rgba(18, 21, 38, 0.94) 100%
   );
-  --hud-glass-specular: rgba(162, 246, 255, 0.14);
+  --hud-glass-specular: rgba(226, 242, 255, 0.08);
   --hud-glass-sheen: linear-gradient(
     112deg,
-    transparent 22%,
-    rgba(0, 240, 255, 0.08) 45%,
-    rgba(168, 85, 247, 0.07) 55%,
+    transparent 24%,
+    rgba(34, 211, 238, 0.07) 46%,
+    rgba(168, 85, 247, 0.06) 56%,
     transparent 78%
   );
-  --hud-border-glass: rgba(0, 240, 255, 0.22);
-  --hud-border-glass-hover: rgba(0, 240, 255, 0.62);
-  --hud-ambient-cyan: rgba(0, 240, 255, 0.125);
-  --hud-ambient-violet: rgba(168, 85, 247, 0.115);
-  --aurora-cool-alpha: 10%;
-  --aurora-warm-alpha: 8%;
-  --aurora-violet-alpha: 9%;
-  --prism-core: rgba(255, 255, 255, 0.92);
-  --prism-cyan: rgba(0, 240, 255, 0.26);
-  --prism-violet: rgba(168, 85, 247, 0.28);
-  --prism-magenta: rgba(236, 72, 153, 0.20);
-  --prism-rim-peak: rgba(165, 248, 255, 0.92);
-  --prism-rim-mid: rgba(168, 85, 247, 0.62);
-  --hud-grid-line: rgba(0, 240, 255, 0.062);
-  --hud-grid-major-line: rgba(0, 240, 255, 0.135);
-  --hud-grid-dot: rgba(0, 240, 255, 0.42);
-  --hud-glow-accent: 0 0 16px rgba(0, 240, 255, 0.28), inset 0 0 10px rgba(0, 240, 255, 0.08);
-  --hud-glow-panel-hover: inset 0 1px 0 rgba(162, 246, 255, 0.26), inset 0 0 32px rgba(0, 240, 255, 0.11);
-  --hud-text-glow: 0 0 10px rgba(0, 240, 255, 0.52), 0 0 20px rgba(0, 240, 255, 0.16);
-  --hud-text-glow-soft: 0 0 8px rgba(0, 240, 255, 0.30);
-  --hud-text-glow-success: 0 0 10px rgba(0, 255, 102, 0.50);
-  --hud-text-glow-warning: 0 0 10px rgba(255, 170, 0, 0.48);
-  --hud-text-glow-danger: 0 0 12px rgba(255, 0, 85, 0.54);
-  --hud-scanline: rgba(0, 0, 0, 0.26);
-  --hud-vignette: radial-gradient(ellipse 86% 86% at 50% 44%, transparent 56%, rgba(2, 5, 12, 0.56) 100%);
+  --hud-border-glass: rgba(56, 189, 248, 0.18);
+  --hud-border-glass-hover: rgba(34, 211, 238, 0.46);
+  --hud-ambient-cyan: rgba(34, 211, 238, 0.11);
+  --hud-ambient-violet: rgba(168, 85, 247, 0.10);
+  --aurora-cool-alpha: 9%;
+  --aurora-warm-alpha: 7%;
+  --aurora-violet-alpha: 8%;
+  --prism-core: rgba(255, 255, 255, 0.86);
+  --prism-cyan: rgba(34, 211, 238, 0.24);
+  --prism-violet: rgba(168, 85, 247, 0.24);
+  --prism-magenta: rgba(244, 63, 94, 0.16);
+  --prism-rim-peak: rgba(103, 232, 249, 0.86);
+  --prism-rim-mid: rgba(168, 85, 247, 0.56);
+  --hud-grid-line: rgba(56, 189, 248, 0.048);
+  --hud-grid-major-line: rgba(56, 189, 248, 0.10);
+  --hud-grid-dot: rgba(34, 211, 238, 0.34);
+  --hud-glow-accent: 0 0 14px rgba(34, 211, 238, 0.20), inset 0 0 8px rgba(34, 211, 238, 0.06);
+  --hud-glow-panel-hover: inset 0 1px 0 rgba(226, 242, 255, 0.12), 0 8px 28px rgba(0, 0, 0, 0.32);
+  /* 精致排版：去除中文标题发虚光晕，保留极克制的微光给等宽数值 */
+  --hud-text-glow: none;
+  --hud-text-glow-soft: none;
+  --hud-text-glow-success: none;
+  --hud-text-glow-warning: none;
+  --hud-text-glow-danger: none;
+  --hud-scanline: rgba(0, 0, 0, 0.20);
+  --hud-vignette: radial-gradient(ellipse 88% 88% at 50% 44%, transparent 58%, rgba(2, 5, 12, 0.44) 100%);
 }
 
 /* =============================================================================

@@ -37,32 +37,32 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  padding: var(--space-6) var(--space-8);
+  padding: 16px 20px;
 }
 .hos-kpi-strip .ant-statistic-title {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-bottom: var(--space-2);
-  color: var(--color-faint);
+  margin-bottom: 6px;
+  color: var(--color-muted);
   font-family: var(--font-body);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: var(--tracking-caps);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 .hos-kpi-strip .ant-statistic-content {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--color-accent);
+  color: var(--color-heading);
   font-family: var(--font-mono);
-  font-size: var(--hos-text-h1);
+  font-size: 26px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums slashed-zero;
-  line-height: var(--leading-tight);
-  text-shadow: var(--hud-text-glow);
+  line-height: 1.18;
+  text-shadow: none;
 }
 .hos-kpi-strip .ant-statistic-content-value {
   display: inline-block;
@@ -73,7 +73,7 @@
 }
 /* 深色 HUD：辉光跟随数值自身的状态色（valueStyle 设置的 success / danger 等） */
 [data-theme='dark'] .hos-kpi-strip .ant-statistic-content {
-  text-shadow: 0 0 10px color-mix(in srgb, currentColor 55%, transparent);
+  text-shadow: none;
 }
 .hos-kpi-strip .ant-statistic-content-suffix,
 .hos-kpi-strip .ant-statistic-content-prefix {

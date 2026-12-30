@@ -88,6 +88,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
   history-segment-authority-leaf-audit <trusted-current-sha256> (selected v10 only; no new authority admission)
   history-hierarchical-stage <trusted-current-sha256> <new-primary> <new-replica> (private import material only; no root admission)
+  history-hierarchical-root-prepare <checkpoint> <stage-seal> <origin-seal> <stage-primary> <stage-replica> <origin-primary> <origin-replica> <new-root-primary> <new-root-replica> (two canonical stdin records: inventory, policy; complete initial Root, NOT IMPORT)
+  history-hierarchical-root-verify <checkpoint> <stage-seal> <origin-seal> <root-digest> <stage-primary> <stage-replica> <origin-primary> <origin-replica> <root-primary> <root-replica> (full original-row/index verification; never select by latest filename)
   history-hierarchical-origin-register <checkpoint> <stage-seal> <stage-primary> <stage-replica> <new-origin-primary> <new-origin-replica> (canonical approval JSON on stdin; components only, NOT Root admission)
   history-hierarchical-origin-verify <checkpoint> <stage-seal> <origin-seal> <stage-primary> <stage-replica> <origin-primary> <origin-replica> (same explicit approval JSON)
   history-hierarchical-stage-verify <trusted-current-sha256> <trusted-seal-sha256> <primary> <replica> (reselect current authority; never activate)
@@ -183,6 +185,8 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
+	case "history-hierarchical-root-prepare", "history-hierarchical-root-verify":
+		return runHistoryHierarchicalRoot(ctx, args, r)
 	case "history-hierarchical-origin-register", "history-hierarchical-origin-verify":
 		return runHistoryHierarchicalOrigin(ctx, args, r)
 	case "history-hierarchical-stage", "history-hierarchical-stage-verify":

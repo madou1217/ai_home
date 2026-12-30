@@ -53,7 +53,15 @@ func VerifyStagedHistoryMaterial(ctx context.Context, root, required, expected, 
 	return selectedHistoryMaterial(ctx, root, required, expected, sealDigest, [2]string{primary, replica})
 }
 
-type hierarchicalStageCompletion func(context.Context, *hierarchicalStageStore, hierarchicalStageSeal, *fenceWitness, segmentAuthorityHead) error
+// Reuse the exact already-leased source and selected index. This is an
+// operation-local capability, not a persistent admission certificate.
+type hierarchicalStageSelection struct {
+	pair   *segmentAuthorityPair
+	index  *receiptIndex
+	source *os.File
+}
+
+type hierarchicalStageCompletion func(context.Context, *hierarchicalStageStore, hierarchicalStageSeal, *fenceWitness, segmentAuthorityHead, hierarchicalStageSelection) error
 
 func selectedHistoryMaterial(ctx context.Context, root, required, expected, sealDigest string, paths [2]string) (ClipboardHierarchicalStageResult, error) {
 	return selectedHistoryMaterialWithCompletion(ctx, root, required, expected, sealDigest, paths, nil)
@@ -187,7 +195,7 @@ func selectedHistoryMaterialWithCompletion(ctx context.Context, root, required, 
 			if sealDigest == "" {
 				return ErrClipboardHierarchicalStage
 			}
-			if e = complete(ctx, store, seal, w, head); e != nil {
+			if e = complete(ctx, store, seal, w, head, hierarchicalStageSelection{pair, index, source}); e != nil {
 				return e
 			}
 			// No delegate may substitute its own freshness/selection claim.

@@ -54,7 +54,7 @@ func RegisterClipboardHierarchicalOrigin(ctx context.Context, root, required, ex
 	if _, e = DecodeClipboardHierarchicalOriginApproval(request); e != nil {
 		return result, e
 	}
-	complete := func(ctx context.Context, stage *hierarchicalStageStore, seal hierarchicalStageSeal, w *fenceWitness, head segmentAuthorityHead) error {
+	complete := func(ctx context.Context, stage *hierarchicalStageStore, seal hierarchicalStageSeal, w *fenceWitness, head segmentAuthorityHead, _ hierarchicalStageSelection) error {
 		if approval.Binding != seal.Binding || approval.WitnessRevision != seal.SourceWitness.Revision {
 			return ErrClipboardHierarchicalOrigin
 		}

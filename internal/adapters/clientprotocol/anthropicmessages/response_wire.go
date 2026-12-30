@@ -348,6 +348,8 @@ func ErrorTypeForFailure(failure inference.ResponseFailure) string {
 		"rate_limit_error",
 		"api_error",
 		"overloaded_error":
+	case string(runtimecore.FailureInvalidRequest):
+		errorType = "invalid_request_error"
 	case string(runtimecore.FailureRateLimited),
 		string(runtimecore.FailureQuotaExhausted):
 		errorType = "rate_limit_error"

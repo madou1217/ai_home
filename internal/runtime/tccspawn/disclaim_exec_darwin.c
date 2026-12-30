@@ -1,3 +1,5 @@
+//go:build ignore
+
 // In-place TCC responsibility disclaim launcher for third-party macOS apps
 // spawned by AIH (for example Chrome/Edge inside accountbrowserhost).
 //

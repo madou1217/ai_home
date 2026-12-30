@@ -93,8 +93,12 @@ func (a claudeAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHa
 	if err != nil {
 		return nil, err
 	}
+	auth, err := loadClaudeProfileAuth(home)
+	if err != nil {
+		return nil, err
+	}
 	lifetime, cancel := context.WithCancel(ctx)
-	s := &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, cfg: a.cfg}
+	s := &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, auth: auth, cfg: a.cfg}
 	if a.cfg.SessionID != "" {
 		s.persistence, err = openClaudeSessionStore(w, a.cfg, home, binary, helper)
 		if err != nil {
@@ -138,6 +142,7 @@ type claudeSession struct {
 	cancel                     context.CancelFunc
 	host                       *AuthorityTerminalHost
 	persistence                *claudeSessionStore
+	auth                       *claudeProfileAuth
 	root, home, binary, helper string
 	cfg                        NativeClaudeConfig
 	mu                         sync.Mutex
@@ -176,6 +181,9 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 			s.cancel()
 		}
 	}()
+	if err := s.auth.check(s.home); err != nil {
+		return err
+	}
 	turn, cancel := scopedPTYContext(ctx, s.ctx)
 	defer cancel()
 	id := uuid.NewString()
@@ -241,7 +249,8 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	args = append(args, "--")
 	cmd := exec.CommandContext(turn, s.binary, args...)
 	cmd.Dir = s.root
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, providerroot.ConfigDir("claude")), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
+	// Only the dedicated, validated static-auth snapshot joins the clean env.
+	cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, providerroot.ConfigDir("claude")), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}, s.auth.environment...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = strings.NewReader(text)
@@ -255,6 +264,9 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	cmd.Stdout = write
 	stopRead := context.AfterFunc(turn, func() { _ = out.Close() })
 	defer stopRead()
+	if err = s.auth.check(s.home); err != nil {
+		return err
+	}
 	if err = cmd.Start(); err != nil {
 		return err
 	}

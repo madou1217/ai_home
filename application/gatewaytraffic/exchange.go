@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/core/requestid"
 )
 
@@ -71,6 +72,21 @@ func (x *Exchange) Requested(model, effort string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.result.Model = model
+	x.result.Effort = effort
+}
+
+// ForwardedEffort records only the explicit effort in the final encoded outbound
+// payload. It is a dispatch fact, not evidence that a provider honored the hint.
+// Missing/invalid values clear requested or previous-attempt metadata.
+func (x *Exchange) ForwardedEffort(effort string) {
+	if x == nil {
+		return
+	}
+	if !inference.ReasoningEffort(effort).IsValid() {
+		effort = ""
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	x.result.Effort = effort
 }
 

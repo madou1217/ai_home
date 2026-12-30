@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
+	"github.com/madou1217/ai_home/application/gatewaytraffic"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	codexauth "github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
@@ -57,6 +58,9 @@ func accountNamespace(ctx context.Context, credential accountapp.Credential) str
 }
 
 func (adapter *Adapter) RoundTripNative(ctx context.Context, credential accountapp.Credential, payload []byte, header http.Header, localAuthority string) (*http.Response, error) {
+	// An attempt rejected before dispatch must not inherit requested/previous effort.
+	exchange := gatewaytraffic.From(ctx)
+	exchange.ForwardedEffort("")
 	auth, err := projectAuth(credential)
 	if err != nil || adapter == nil || adapter.client == nil {
 		return nil, ErrInvalidInvocation
@@ -101,6 +105,10 @@ func (adapter *Adapter) RoundTripNative(ctx context.Context, credential accounta
 	// 中继 hop 头只用于另一台 aih 的环检测；官方 OAuth 上游不带。
 	if auth.kind == codexauth.AuthKindAPIKey {
 		request.Header.Set(NativeHopHeader, strconv.Itoa(NativeRelayHop(header)+1))
+	}
+	// Observe the exact final body used above, never the requested/default effort.
+	if exchange != nil {
+		exchange.ForwardedEffort(nativeForwardedEffort(payload))
 	}
 	return adapter.client.Do(request)
 }

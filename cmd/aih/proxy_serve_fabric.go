@@ -83,13 +83,17 @@ func runProxyServeFabric(ctx context.Context, options proxyServeOptions, runtime
 	if err != nil {
 		return err
 	}
-	defer func() { _ = connector.Close() }()
+	defer func() { retErr = errors.Join(retErr, connector.Close()) }()
 
 	lease, err := connector.Lease(ctx, options.selector)
 	if err != nil {
 		return fmt.Errorf("Fabric 节点借用代理失败: %w", err)
 	}
-	defer connector.Release(lease.ID)
+	defer func() {
+		if releaseErr := connector.Release(lease.ID); releaseErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("Fabric 代理租约释放未确认: %w", releaseErr))
+		}
+	}()
 
 	listenAddress := func(port int) string {
 		if port <= 0 {

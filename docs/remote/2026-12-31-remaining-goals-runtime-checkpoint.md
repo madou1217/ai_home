@@ -33,6 +33,8 @@
 
 ## 2. W8：全新两节点48h已实际通过挂载就绪并开始计时
 
+**02:00 CST 后续终态：本轮被Mac资源保护器中止，实际负载4100.690051821992秒，不是48h；原工具42330实际1，全部原句柄已收、mount已消失、workspace已撤销。下文开跑和00:54状态是历史时点，不再表示仍在运行。新scope须独立开始时钟，见第7节。**
+
 首轮旧任务在 `ACTUAL_AIH_MOUNT_REQUIRED` 检查阶段失败，未进入48h计时。旧 mount 原wait0只含native统计；所有旧原始句柄已收取。失败当时没有完整mountinfo快照，不能将短读、namespace或protocol中的任何一项冒称唯一历史根因。
 
 新候选补齐proc元数据读至实际EOF和私有就绪收据，仍要求唯一任务mountpoint、`fuse.aih-remotefs`及精确workspace source全部匹配；未延长或放松就绪门禁。全新UUID、运行根、profile、grant和独立审查与旧任务隔离。
@@ -64,7 +66,7 @@ Windows第三lane首轮输入owner已切换正式 `server add --management-key-s
 |---|---|
 | W4 | V3/同活UDP socket/gather-punch/认证QUIC生产接线；原生公网direct、三节点/不同NAT、fallback/resume；SSH数据面不算P2P |
 | W7 | persistent root/authority admission、长期层接入、迁移/旧版拒绝/崩溃回退、三节点宿主/证书 |
-| W8 | 本轮48h自然终态及退休、第三节点、完整对照/资源/流量/物理故障矩阵 |
+| W8 | 两节点已资源保护中止；新三节点须fixture边界修正/安全余量与整包审查后首次启动，全新48h及完整对照/资源/流量/物理故障矩阵仍开 |
 | W9 | 完整发行/签名/安全审查、目标部署、安装/备份/迁移/回滚及开机恢复 |
 
 本轮真实盘点 `.test-artifacts/` 为 **13.663 GiB allocated、172个顶层目录**；该总量不是可释放量。清单为 `.test-artifacts/cleanup-inventory-20261231-main/inventory.main.json`。用户要求“全部闭环后清理”的条件尚未满足，当前删除/移动/prune仍0，立即删除白名单为空。认证、有效运行数据、有效归档、同伴工作、运行中的48h证据及唯一失败证据全部保留。候选缓存与可再生构建产物仍须逐路径确认owner释放和无进程占用后才能清理，不能整目录盲删。
@@ -86,4 +88,17 @@ H03原结果SHA256 `c33ba4547457ec766b2feda8614c51a98d89602f951aa0640e4dbacbc5f0
 - **W7 slice4**：**`91f09a7ee6f057d445543d9b021be45e90ec5425`** 三路径已审提交并推送main，防止unknown/partial/缺source/缺identity行等根目录在writer前被静默创建或reseed。当前Darwin frozen binary构建0；16条实际CLI及额外indexed-v10正式 `network identity` 两次普通启动补验均有原wait/EOF/close，身份、schema10、binding35、source/guard/archive字节、inode/mtime/checkpoint保持，witness正常clean39→43。补充独审 `w7/revision4-root-admission/indexed-v10-supplement-review.gauss.json` SHA256 `361ff7c590e76e9a7c9af2f439ef47be5d19caab22984ac5a63171facf8809fa`。不注册新可写layout，不声称Windows runtime或完整W7通过。
 - **W9 rollback gate**：**`59c0dcd41386e384654880b8d66aab65bf8f574e`** 三源及必要回滚文档已审提交、main fast-forward和推送。旧receipt指向包先通过既有ReadBuild和receipt字段关联，校验覆盖prepared清gate/恢复文件/服务激活之前，避免旧服务先启动后检查。新私有 `--no-service` 正式安装→同包reapply→真实事务 `--restore-data` 回滚→旧已装入口1.0.0，共5原child wait0，普通capture已fsync/close（不冒充pipe EOF）；before/after及当前live后像摘要独立重查相等。独审 `w9/rollback-target-4bbfa649-3aba-49c4-82f9-748857d34e78/revision2/actual-and-doc-review.main.json` SHA256 `e7e65020ec3d77315484646caf25081c770086b3ff2082c62ff2c82a2276afb5`。仍未验跨版本/损坏inactive旧包/真实服务恢复/开机/发布者签名公证，不能关闭完整W9。
 
-所有构建和实际收据均按各自冻结源码pins说明；本次整合没有冒称新HEAD的全发行构建或所有平台/runtime全绿。现有两节点48h继续由原42330持有；磁盘32GiB guard不变，新的focused构建须量化并协调，不为过40GiB全发行预检盲删证据。主工作区同伴UI/登录改动保留，提交仅显式pathspec，清理仍0。
+所有构建和实际收据均按各自冻结源码pins说明；本次整合没有冒称新HEAD的全发行构建或所有平台/runtime全绿。当时两节点原句柄42330现已异常终态收取（见第7节）；磁盘32GiB guard不变，新的focused构建须量化并协调，不为过40GiB全发行预检盲删证据。主工作区同伴UI/登录改动保留，提交仅显式pathspec，清理仍0。
+
+
+## 7. 02:00 CST资源中止与受控缓存维护：不冒充长期通过
+
+原两节点工具42330终态chunk `0bc61b` 实际退出1。resource guard的原观察在epoch1798653603.327146记录 `free_bytes=34324992000`，低于32GiB阈值；依赖日志只有35626B，未到16MiB。故障码为 `DEPENDENCY_EXIT_BEFORE_CONSUMER_CLOSE_mac-resource-guard`，不把外部磁盘空间继续下降改写成产品协议失败或自然48h完成。
+
+原remote owner实际负载 **4100.690051821992秒**、exit1、all_original_handles_collected=true、owned_mount_absent=true；driver最终Hub/Connector/Tunnel/revoke/readback均0，guard1、remoteSSH1保留，task_workspace_revoked=true、all_driver_original_handles_collected=true、unknown_originals_discarded=false。证据为 `w8/fresh48h-5b3257e9-5df4-47d3-b49b-852945f5e47a.dirac/attempt-driver-5b3257e9-5df4-47d3-b49b-852945f5e47a/0015-remote-actual-terminal.json` 与 `0026-final-result.json`，以及其原guard `observations.jsonl`；根证据仍为本文第1节所列r15目录。本轮已消费，不重放、不借用其时长，也不称正常退休或wholeW8 PASS。
+
+三节点未执行的原5618包虽有源码PASS，但补充预算指出忽略bench清理失败时Mac fixture可累积1.136GiB，连同其他已知项约1.329GiB，不能在当时余量下安全准入。Main没有降低保护阈值或提前启动，要求最小新revision在每bench后/下一dispatch前核对任务专属fixture的entries/bytes/残留，失败即停止并收原句柄，保留残留而非偷偷删除；48h、576×3、1MiB和bench产品源码保持。新的完整运行仍需新实际源码pins和足够空间，不以原源码PASS冒实际资源资格。
+
+空间维护严格区分用户约定的“所有闭环后清理测试产物”：本轮**没有删除任何 `.test-artifacts/`、有效归档、source、module cache、runtime、凭据、branch或worktree**。只对 `go env GOCACHE` 指定的 `/Users/model/Library/Caches/go-build` 可再生编译输出做精确维护：24小时未使用、标准两层hash `-d`、UID501常规文件、nlink1且无symlink的98项；44条固定编译输入排除，执行前无Go build/compiler/linker、所选路径lsof无消费者，逐文件device/inode/size/mtime/atime/uid/nlink/mode仍匹配才unlink，无递归、无整缓存清空、无fallback。
+
+Arendt精确allowlist独审 `main/cold-go-cache-24h-allowlist-review.arendt.json` SHA256 `dc1b1ae03483bc1370625fa3424b3569186edc7f7f3afd30dfc6ba9206c69756`；实际回执 `main/cold-go-cache-maintenance-actual.main.json` 记录98删除/0跳过、df available实测增加约 **2.001GiB**，维护后约 **33.902GiB**。这不是把st_blocks估计当保证；不授权扩大清理范围。测试产物的after-all条件仍未满足、其删除/移动/prune仍0；W5闭环及剩余4包口径不变。

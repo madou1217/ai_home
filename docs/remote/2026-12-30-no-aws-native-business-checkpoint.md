@@ -249,3 +249,30 @@ W3的OpenCode欠账已取得上述限定正向闭环；Claude的完整远程循�
 | 剩余Harness | Halley有限旧证据核对未找到完整Claude远程链；此前Claude/OpenCode两项显式缺口现只余Claude一项，不能因此升级整个W3。当前Book Claude版本/MCP能力、可信helper和专用投影/真实Messages入口继续独立核，不借用R5退役key |
 
 交付证据在`.test-artifacts/w3-native-business-r5-20261230/integration-build/`：`{source-commit-receipt.curie.json,build-summary.curie.json,result-commit-independent-review.laplace.json,main-landing-receipt.main.json,source-delivery-verified.main.json}`。两个集成制品只放此任务的`linux-x64/aih-go`及`darwin-arm64/aih-go`，没有复制源码树或node_modules。
+
+
+## 13. R6 Claude 准备、控制误发与异常收取（11:59 CST checkpoint）
+
+本阶段**尚无 Claude 业务或 Messages PASS**，不能升级 W3 或整体交接状态。此前候选源审与此处真实异常收取也不能互相替代。
+
+- Book 任务私有目录中的 Claude 2.1.352 已通过官方签名 manifest 对照及实际 `--version` / `--help` 资格检查；Linux trusted authority helper 已构建。未运行全局安装器、改全局 keyring 或回退到旧模型。
+- Main 首次启动 R6 服务后，误发 `{"action":"provision"}`，而该 owner 只接受严格 `id/op` 控制帧；服务在创建推理账号、托管 client key、Connector、Tunnel、Stage 或模型请求之前拒绝此帧并进入 retained。**这是 Main 的控制误发，不是已实证的 Claude/模型产品失败。** 私有 management grant 在 start 时已经存在，不能声称“没有任何凭据”。
+- 原 owner 在 retained 中没有正常退休出口。独审限定允许身份绑定的异常收尾后，Main 重新核对原 UID/PPID/start/full argv/root/listener，只给原服务一次 SIGTERM，观察到同身份 zombie 及原 listener 撤除，再只给不可恢复的原 owner 一次 SIGKILL。原工具 `98726` 的真实收取结果是 **exit1**，不是预期 signal9 表示，也没有改写成0。
+- 原服务 inner wait 保持 **UNKNOWN**；原 capture 的 EOF/close/join/same-FD seal 没有证据，不作补造。post-stop raw hash/marker 快照不是原句柄收尾证明。首个收尾观察脚本因 zombie 的 argv 变为 `<defunct>` 而中止，后续只续收，没有重发子服务 signal。
+- 异常结果独审为 `PASS_ABNORMAL_TERMINATION_RECORD_ONLY_NOT_NORMAL_RETIREMENT`，仅签异常记录，不签正常退休、业务或全局安全。旧源码、许可、根、私有 grant、原失败与报告均保留；该窗口不得复用。
+- 全新第二服务 request 为 `ecff1e49-55b8-4cda-a482-26a2a436245b`，其余确未消费的 Stage/Native/Connector/Tunnel IDs 保留并有限重绑。新 server 只增加了严格限定的控制拒绝后原 owner 异常收取出口，错误粘性保留、异常必须非零；不放宽 mutation/resource UNKNOWN。新 server、Stage/Native 与 Tunnel 分别获得新字节的 source-only 独审，不是 runtime PASS。
+- 一次只读 clock 命令的 Python 语法错误已保留；独立第二次实际观察取得 Book uid/gid1000、MacBookPro12,1、同 boot、新任务 root 不存在，原 SSH wait0、双 EOF/close。实测 Book-minus-Mac 时钟区间约 `[-1.078,-0.650]` 秒，后续许可必须同时满足实际两端时钟，不延长硬期限。
+- post-Stage Messages producer 的初次独审阻断了失败响应安全投影、全请求 deadline、Popen/部分 reader 创建 UNKNOWN 三项。作者已提交聚焦修复，**本 checkpoint 尚未取得其新 PASS，未为等审而开启第二依赖窗口，也未发起模型请求**。正常顺序仍为 Stage → 一次真实 Messages → 独立结果审查 → Claude 原生业务 → 同会话恢复与收尾。
+
+证据根：`.test-artifacts/w3-claude-native-business-r6-20261230/`。
+
+| 证据 | SHA256 / 结果 |
+|---|---|
+| `combined-server/abnormal-termination-result.main.json` | `2475a14f190497fd870f83453ce176ca7ada618259349b30f874558c41495ff3` |
+| `combined-server/abnormal-termination-result-review.halley.json` | `e80a91cdec30e94e522c5970b09628ecab90a16435bb6b937d928c7a2e32960e` |
+| 新 common namespace | `43b002df55df359675821c7f494b119174443f32deddc1b76d0f8e7214b83c07` |
+| 新 server source review | `a3d602bccf7429840a1acba235d14c318631e534a3e0df39226fe2b8a4e5d1bb`，SOURCE_ONLY_PASS |
+| Book Stage/Native manifest | `d3a5691bbfaeae8bb58e966a7506748871d259d66aefcc76cf530db12cf117d0`；两项增量 source review 无阻断 |
+| `book-native/book-clock2-local-collection.main.json` | complete=true、actual SSH wait0、stdout/stderr EOF+close；不代表业务 |
+
+本阶段没有新增测试用例、回退或提交同伴文件，也没有删除任何 `.test-artifacts/`、runtime 或 worktree。2026-12-30 11:40 前后的 `du -sh .test-artifacts` 快照约 **8.9G**；该体量不等于可删除量。用户要求“所有闭环后清理”的整体条件仍未满足。

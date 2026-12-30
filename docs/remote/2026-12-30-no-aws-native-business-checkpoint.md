@@ -402,3 +402,31 @@ R5原SSH255、R6首次控制误发的inner wait UNKNOWN，以及本次Native关�
 - W6下一只读资源候选已获Laplace `SOURCE_ONLY_PASS`；实际第一条native后失败、第二条未运行，原件11份及SSH1/双EOF/close[]已收。源准入通过不等于native容量或资源结论；原保护后像UNKNOWN、RSS/性能结论未获签收，原因由原owner核原捕获继续定位，不重放消费票、不换源洗白。
 
 原handoff SHA256仍为 `ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`，其范围只有W1–W9。W2历史限定通过，其余8包仍未整体closed；W10–W12不能凭空补造为完成。用户“全部闭环后清理”的条件未满足，立即删除白名单仍为空，当前删除0文件；现有证据、失败、认证/runtime、worktree和同伴文件全部保留。
+
+
+## 21. R11原生单请求真实回归通过，仍不是完整W3业务验收
+
+- **确证缺陷与源码交付**：`42bceab12de94bb6145451a433e9ffaf28c84909` 仅修 `internal/adapters/codex/responses/{request_encoder,wire}.go`，24+/3-；只有Anthropic入口的显式延迟加载提示映射为eager false，保留全部工具/namespace/schema/strictness/tool choice及权限拒绝条件。其它入口保留原值、原生Responses raw relay未改，不注入hosted工具。固定低敏日志只记降级数量，preflight日志不冒充POST计数。Main独审PASS后原owner显式提交、合入61451d1a1并实际push0/远端exact核对。
+- **固定候选实际构建**：clean `61451d1a1e6afb8c57b59cd7194a23a1614b0718` 的官方Darwin server+CLI构建原tool57445实际0；server76,169,074B，SHA256 `fc51417d101b204d823adcceea339ffb6ae861977b168bc44609121137a04d91`，buildinfo vcs.modified=false。R11实际使用该binary，不把后来main其它源码说成已由此binary验收。
+- **全新一次实跑**：R11 request `1b2f8750-d2b0-49cc-a978-a3c1f1842ba8`，shared request-ID `f13ac563-7992-41f7-ad95-0ca6e2b41184`，新root/key/session/namespace；仍是官方vendor的固定非敏诊断prompt，非Mac marker或authority工具业务。一次共享网关POST实际HTTP200，model精确Sol、wire enum=xhigh/exact=true、原defer true变为false（FALSE1/MISSING5），response EOF/close完整、运输错误0。没有重放R10或更改forwarder body/guard/预算。
+- **原生与正常收取**：producer33789 actual0；caller61911 actual0/SSH0/vendor0、result_is_error=false、vendor_reported_success=true、双EOF/close[]。Tunnel21423原stdin retire后actualSSH0/双EOF/journal-close/outer0；consumer/lease仍NOT_ASSESSED，不外推authority正常退休。Forwarder71157原前台SIGINT actual0/listener_closed=true。Gateway原31617 actual0、child0，key disable+readback，双EOF/close/join，实际四finalization markers齐全、event=retired；正常收尾不是R10缺marker分支的豁免。
+- **用量缺项不补造**：exact request-ID当日scan=false只读查询唯一`succeeded200/codex/gpt-6.1-sol/hasUsage=true`，input2531/output12/reasoning0/total2543；`reasoningEffort`字段实际仍为空。第一跳body的xhigh证据不被清零，但不能把用量空字段写成xhigh，也未独立抓取最终外部Provider wire。Dirac继续有限定位元数据链，不重启共享9527或用requested值冒充effective。
+- **独立结果签收**：Halley `PASS_NATIVE_ONE_SHOT_COMPAT_REGRESSION_AND_FIRST_HOP_EXACT_MODEL_EFFORT_ONLY`，报告SHA256 `a352d50ca097c551f46b7c84cc60e746c587f6957f9785cd1d67daf211533b05`。只签原生单请求兼容回归及第一跳精确模型/强度；不签全W3、authority工具、业务正常退休或AIH Native生命周期恢复。
+- **R10旧收尾补证**：原42392的Dirac实际terminal已核为exit1，child0/key disable及缺三marker事实均保留；第19节“当时Main未拿outer terminal”是历史边界，本补证不把它改记成normal0。
+
+R11证据根 `.test-artifacts/closure-continuation-20261230-r11/w3/`：`{candidate-manifest.main,source-review.halley,result-review.halley,actual-route-and-effort.safe.main,original-tool-collection.main}.json`、forwarder/caller原result、原tunnel journal、`private-gateway/gateway-original-tool-terminal.dirac.json`。上一段R10失败原件、消费票和模型拒绝记录原样保留。
+
+## 22. 既有源码欠账已交付主线，W7仅第一slice
+
+- 原profile-auth依赖 `df780db925d47d999eac7fab6f4c9fa66bb9b83b` 与新effort提交 `65ef2e050` 已保留原历史，在owner worktree合并main后以 `45643751d51ed65e777c6cd78acf47409f697c8c` 由Main fast-forward/push0，远端exact确认。相对此前main仅四个NativeClaude路径，316+/13-；专用静态auth投影与显式`--claude-effort`、session选择绑定均已源码审查，Linux官方builder实际0、binary77,619,360B/SHA256 `952928d44e1d1859f0f64549375c27416cc5c3393abc3e834dad38b15b4489f8`。不声称OAuth/cloud-helper或凭据轮换验收，也不拿R11直启vendor替代AIH Native产品入口的真实业务/恢复测试。
+- Curie的W7第一slice `fcc064c15` 新增有界目录codec与iterator两文件679+/0-；Main按既有协议候选逐项独审，Linux/Darwin实际package builds0，源码哈希冻结。经owner merge main后Main以 `82be68fc72b943bdf722f51f98e6333e7b8c9460` fast-forward/push0、远端exact确认。默认authority/GC/restore/migration/格式注册均未改；缺leaf/index-shard/F0-F5、CLI/store接点、真实超旧上限及三节点业务，**不是W7完成**。
+- 上述auth/effort/codec提交已在main，不再仅存在侧分支；未重写、reset或回退同伴工作。主共享index为空；同伴登录改动/未跟踪文件未纳入这些提交。没有新增测试用例、生产部署、共享服务重启、全局代理或网络配置。
+
+## 23. 当前仍开放的真实边界与清理
+
+- W5已有真实TCP timeout及定向route/neighbor/filter观测；兼容iptables/ipset读数支持当前新任务TCP流的INPUT drop路径，但未取得原历史丢包packet。Arendt的新scope仅任务随机端口/固定source+interface的可撤销例外已被独审阻断W5-LPE-B1：缺少删自有规则后的全filter基线比较，正在最小修正，未执行配置变更或新probe；不能豁免readback，也不重跑旧票、关闭防火墙、改policy或持久配置。
+- W6资源观察第一条native0.057秒即exit1，准确stderr=`clipboard_backup_witness_unclean_session`；非late、非旧命令不支持。原捕获已收，第二条未执行。随后唯一同源官方witness-status已实际返回running/revision186、同boot，native/SSH/外层均wait0、双EOF/close[]；原supervisor/controller精确PID均absent。witness186不等于binding181，不补原append是否提交或原native wait。标准authority-recover186仅新候选准备待独审，尚未执行；不reset、不换源洗白、不签性能或全W6。
+- 本机只读签名能力盘点发现一个有效Apple Development identity；未使用或导出private key，**不能称没有任何证书，也不能把开发身份盘点升级为最终发行签名/notarization/平台信任通过**。
+- 本轮新快照`.test-artifacts/`约10G；两个既有条件缓存leaf实际为npm `_cacache`约269M和`__pycache__`24K。它们仍需owner/占用/恢复依赖确认及用户“全部闭环后清理”的先决条件；不是立即可回收量。当前立即删除白名单为空、删除0文件，worktree/源码/认证/runtime/原失败/唯一证据均未清。
+
+原交接仍为W1–W9、W2历史限定通过、其余8包未整体closed；W1真实丢committed-response和W3完整Native业务下一scope正在准备。W4公网受限协调资源、W7后续产品接入、W8真实24/48h、W9全发行/安装回滚/OS门禁均没有因此次局部成功而消失。无需等待普通审批，但没有实证的需求不能改成完成。

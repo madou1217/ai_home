@@ -29,6 +29,53 @@
   100% { color: inherit; }
 }
 
+/* 棱镜圆锥光束原语（@property 驱动平滑角度旋转，mask-composite 仅保留 1.5px 边框环） */
+@property --aih-beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes aih-beam-orbit {
+  to {
+    --aih-beam-angle: 360deg;
+  }
+}
+
+.aih-beam-ring {
+  position: relative;
+}
+
+.aih-beam-ring::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 3;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--aih-beam-angle),
+    transparent 64%,
+    var(--color-accent) 82%,
+    var(--hud-violet, #a855f7) 91%,
+    var(--prism-core, #ffffff) 96%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: aih-beam-orbit 3.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aih-beam-ring::after {
+    animation: none;
+    background: none;
+  }
+}
+
 /* ── 1. 路由进场与二级面板切换：统一由 route-view-transition / use-surface-switch 驱动，
  * 不在壳层挂无条件 opacity:0 CSS 动画，彻底避免 data-vt-kind 清理后动画重播引发的二次黑闪。 ── */
 

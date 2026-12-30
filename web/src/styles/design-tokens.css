@@ -391,6 +391,12 @@
   --aurora-cool-alpha: 7%;
   --aurora-warm-alpha: 6%;
   --aurora-violet-alpha: 6%;
+  --prism-core: rgba(255, 255, 255, 0.88);
+  --prism-cyan: rgba(0, 163, 194, 0.22);
+  --prism-violet: rgba(124, 58, 237, 0.18);
+  --prism-magenta: rgba(236, 72, 153, 0.14);
+  --prism-rim-peak: rgba(0, 134, 160, 0.72);
+  --prism-rim-mid: rgba(124, 58, 237, 0.44);
   --hud-grid-size: 32px;
   --hud-grid-major-size: 128px;
   --hud-grid-line: rgba(0, 134, 160, 0.065);
@@ -688,6 +694,12 @@ body.dark {
   --aurora-cool-alpha: 10%;
   --aurora-warm-alpha: 8%;
   --aurora-violet-alpha: 9%;
+  --prism-core: rgba(255, 255, 255, 0.92);
+  --prism-cyan: rgba(0, 240, 255, 0.26);
+  --prism-violet: rgba(168, 85, 247, 0.28);
+  --prism-magenta: rgba(236, 72, 153, 0.20);
+  --prism-rim-peak: rgba(165, 248, 255, 0.92);
+  --prism-rim-mid: rgba(168, 85, 247, 0.62);
   --hud-grid-line: rgba(0, 240, 255, 0.062);
   --hud-grid-major-line: rgba(0, 240, 255, 0.135);
   --hud-grid-dot: rgba(0, 240, 255, 0.42);

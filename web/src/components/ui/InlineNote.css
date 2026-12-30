@@ -1,19 +1,44 @@
-/* 行内提示（DESIGN.md §6「行内提示」）：HUD 风格 —— 状态色发光图标 + 等宽正文，
- * 不做整块彩底；只留一条极淡的状态色发丝框，读作 HUD 读数条而不是 Alert 大块。 */
+/* 行内提示（DESIGN.md §6「行内提示」）：原生 HUD 玻璃质感 ——
+ * 抬升玻璃表面 + 1px 顶部语义微光 + 雕刻感圆形状态徽章，
+ * 摒弃整块刺眼粉/黄/蓝底色与全红等宽报错墙，浅色/深色主题同样克制通透。 */
+@keyframes hos-inline-note-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .hos-inline-note {
   --hos-inline-note-tone: var(--color-accent);
+  position: relative;
   display: flex;
   min-width: 0;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--hos-inline-note-tone) 22%, transparent);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--hos-inline-note-tone) 18%, var(--color-border));
   border-radius: var(--radius-control, 10px);
-  background: color-mix(in srgb, var(--hos-inline-note-tone) 4%, transparent);
-  color: var(--color-muted-strong);
-  font-family: var(--font-mono);
+  background:
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--hos-inline-note-tone) 46%, transparent) 18%,
+      color-mix(in srgb, var(--hos-inline-note-tone) 18%, transparent) 52%,
+      transparent 88%
+    ) 0 0 / 100% 1px no-repeat,
+    color-mix(in srgb, var(--color-surface-raised) 88%, var(--color-surface));
+  box-shadow:
+    inset 0 1px 0 var(--hud-glass-specular, transparent),
+    0 2px 10px -6px rgb(0 0 0 / 16%);
+  color: var(--color-text);
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
   font-size: var(--hos-text-body-sm);
-  line-height: var(--leading-normal);
+  line-height: 1.45;
+  animation: hos-inline-note-in 220ms var(--ease-spring-soft, var(--ease-standard)) backwards;
 }
 
 .hos-inline-note--info { --hos-inline-note-tone: var(--color-accent); }
@@ -21,27 +46,41 @@
 .hos-inline-note--warning { --hos-inline-note-tone: var(--color-warning); }
 .hos-inline-note--error { --hos-inline-note-tone: var(--color-danger); }
 
-.hos-inline-note-icon {
+.hos-inline-note-badge {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  height: calc(var(--hos-text-body-sm) * 1.55);
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--hos-inline-note-tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--hos-inline-note-tone) 28%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--hos-inline-note-tone) 20%, transparent);
   color: var(--hos-inline-note-tone);
-  font-size: var(--hos-text-body-sm);
+  font-size: 12px;
 }
-
-.hos-inline-note--error .hos-inline-note-text { color: var(--color-danger); }
 
 .hos-inline-note-body {
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
+}
+
+.hos-inline-note-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
 }
 
 .hos-inline-note-text {
   min-width: 0;
+  color: var(--color-heading);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -52,9 +91,51 @@
   overflow-wrap: anywhere;
 }
 
+.hos-inline-note-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 9999px;
+  background: var(--color-surface-sunken);
+  color: var(--color-muted-strong);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.hos-inline-note-detail-btn:hover {
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  background: var(--color-accent-soft);
+}
+
+.hos-inline-note-detail-popover {
+  max-width: 320px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
 .hos-inline-note-action {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   margin-inline-start: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hos-inline-note {
+    animation: none;
+  }
+  .hos-inline-note-detail-btn {
+    transition: none;
+  }
 }

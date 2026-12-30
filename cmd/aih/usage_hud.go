@@ -77,6 +77,12 @@ func usageRoundedBottom(p pickerPalette, width int) string {
 }
 
 func usagePropBar(p pickerPalette, ratio float64, cells int, fillFG string) string {
+	return usageGradientBar(p, ratio, cells, fillFG, [3]int{0, 240, 255})
+}
+
+// usageGradientBar 在 Truecolor 终端渲染多段 RGB 渐变进度条（起色→主色→亮白高光尖端），
+// 256/16 色终端自动优雅退化为单色校准前景。
+func usageGradientBar(p pickerPalette, ratio float64, cells int, fallbackFG string, baseRGB [3]int) string {
 	if cells <= 0 {
 		return ""
 	}
@@ -96,12 +102,53 @@ func usagePropBar(p pickerPalette, ratio float64, cells int, fillFG string) stri
 	rest := cells - filled
 	var b strings.Builder
 	if filled > 0 {
-		b.WriteString(p.seg(strings.Repeat("━", filled), fillFG, false))
+		if p.depth == depthTruecolor {
+			tip := mixRGB(baseRGB, [3]int{255, 255, 255}, 0.34)
+			if p.lightBG {
+				tip = mixRGB(baseRGB, [3]int{15, 23, 42}, 0.20)
+			}
+			tail := mixRGB(baseRGB, p.bgBase(), 0.22)
+			for i := 0; i < filled; i++ {
+				t := 0.5
+				if filled > 1 {
+					t = float64(i) / float64(filled-1)
+				}
+				var c [3]int
+				if t < 0.65 {
+					c = mixRGB(tail, baseRGB, t/0.65)
+				} else {
+					c = mixRGB(baseRGB, tip, (t-0.65)/0.35)
+				}
+				c = p.adaptForeground(c)
+				b.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm━\x1b[39m", c[0], c[1], c[2]))
+			}
+		} else {
+			b.WriteString(p.seg(strings.Repeat("━", filled), fallbackFG, false))
+		}
 	}
 	if rest > 0 {
 		b.WriteString(p.dim(strings.Repeat("─", rest)))
 	}
 	return b.String()
+}
+
+func usageProviderBaseRGB(provider string) [3]int {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "codex", "chatgpt", "openai":
+		return [3]int{56, 189, 248}
+	case "claude", "anthropic":
+		return [3]int{251, 146, 60}
+	case "gemini", "agy", "antigravity":
+		return [3]int{167, 139, 250}
+	case "grok", "xai":
+		return [3]int{244, 114, 182}
+	case "zcode", "codebuddy", "codebuddycn":
+		return [3]int{45, 212, 191}
+	case "workbuddy", "workbuddycn":
+		return [3]int{129, 140, 248}
+	default:
+		return [3]int{0, 240, 255}
+	}
 }
 
 func usageCacheHitPct(input, cacheRead int64) (float64, bool) {
@@ -335,7 +382,7 @@ func renderUsageDashboardHUD(
 			line := lsCell(p.seg(row.Provider, provFG, true), provW) + "  " +
 				lsCell(p.seg(usageShortModel(row.Model, modelW), lsFgHeading(p), false), modelW)
 			if showBar {
-				line += "  " + usagePropBar(p, ratio, barW, provFG)
+				line += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(row.Provider))
 			}
 			line += "  " + usageRightPad(p.dim(fmt.Sprint(row.Calls)), callsW) +
 				"  " + usageRightPad(p.seg(formatTokenCount(row.TotalTokens), lsFgAccent(p), false), tokW) +
@@ -359,34 +406,95 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 	}
 	inner := usageInnerWidth(width)
 	yAxisW := 9
-	plotW := inner - yAxisW
-	if plotW < 9 {
+	plotCols := inner - yAxisW - 1
+	if plotCols < 12 {
 		return nil
 	}
-	maxBuckets := plotW / 3
-	if maxBuckets > 24 {
-		maxBuckets = 24
-	}
-	if maxBuckets < 1 {
-		maxBuckets = 1
+	if plotCols > 72 {
+		plotCols = 72
 	}
 	points := trend.Points
-	if len(points) > maxBuckets {
-		points = points[len(points)-maxBuckets:]
-	}
-	var maxTok int64
+	var maxTok, totalFresh, totalCache int64
 	peakIdx := 0
 	for i, pt := range points {
 		if pt.TotalTokens > maxTok {
 			maxTok = pt.TotalTokens
 			peakIdx = i
 		}
+		c := pt.CacheReadInputTokens + pt.CacheCreationInputTokens
+		f := pt.TotalTokens - c
+		if f < 0 {
+			f = 0
+		}
+		totalCache += c
+		totalFresh += f
 	}
 	if maxTok <= 0 {
 		return nil
 	}
 
-	const chartRows = 5
+	const chartRows = 6
+	subH := chartRows * 4
+	subW := plotCols * 2
+	// 将真实 Trend.Points 线性采样到 2×4 Braille 子像素网格（无虚构尖峰）
+	heights := make([]int, subW)
+	for x := 0; x < subW; x++ {
+		var val float64
+		if len(points) == 1 {
+			val = float64(points[0].TotalTokens)
+		} else {
+			pos := float64(x) / float64(subW-1) * float64(len(points)-1)
+			i0 := int(math.Floor(pos))
+			i1 := int(math.Ceil(pos))
+			if i1 >= len(points) {
+				i1 = len(points) - 1
+			}
+			frac := pos - float64(i0)
+			val = float64(points[i0].TotalTokens)*(1-frac) + float64(points[i1].TotalTokens)*frac
+		}
+		h := int(math.Round(val / float64(maxTok) * float64(subH)))
+		if val > 0 && h == 0 {
+			h = 1
+		}
+		if h > subH {
+			h = subH
+		}
+		heights[x] = h
+	}
+
+	// OpenFactory 风格垂直 Aurora 渐变：顶峰电青 -> 中部紫罗兰 -> 底部深靛蓝
+	auroraStops := [3][3]int{
+		{0, 240, 255},
+		{168, 85, 247},
+		{99, 102, 241},
+	}
+	rowColor := func(rowFromTop int) string {
+		if p.depth == depthTruecolor {
+			t := float64(rowFromTop) / float64(chartRows-1)
+			var rgb [3]int
+			if t <= 0.5 {
+				rgb = mixRGB(auroraStops[0], auroraStops[1], t*2)
+			} else {
+				rgb = mixRGB(auroraStops[1], auroraStops[2], (t-0.5)*2)
+			}
+			rgb = p.adaptForeground(rgb)
+			return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", rgb[0], rgb[1], rgb[2])
+		}
+		if rowFromTop <= 1 {
+			return lsFgAccent(p)
+		}
+		if rowFromTop <= 3 {
+			return lsFgViolet(p)
+		}
+		return lsFgSky(p)
+	}
+
+	// Unicode Braille 位掩码：左列 (0,1,2,6) 右列 (3,4,5,7)
+	dotBit := [2][4]rune{
+		{0x01, 0x02, 0x04, 0x40},
+		{0x08, 0x10, 0x20, 0x80},
+	}
+
 	timeFmt := "01-02"
 	if trend.BucketMS > 0 && trend.BucketMS < 24*60*60*1000 {
 		timeFmt = "15:04"
@@ -395,68 +503,59 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 	peakDate := time.UnixMilli(peak.BucketStartMS).Format(timeFmt)
 	peakLabel := fmt.Sprintf("峰值 %s · %s", peakDate, formatTokenCount(peak.TotalTokens))
 	lines := []string{
-		usageRoundedRule(p, width, "├", "┤", p.seg("消耗趋势", lsFgHeading(p), true), p.dim(peakLabel)),
+		usageRoundedRule(p, width, "├", "┤", p.seg("消耗波形", lsFgHeading(p), true), p.dim(peakLabel)),
 	}
 
-	// 按行从高到底绘制：底层为新输入/输出(█)，上层为缓存(▒)
-	for row := chartRows; row >= 1; row-- {
+	for r := 0; r < chartRows; r++ {
 		var yText string
-		switch row {
-		case chartRows:
+		switch r {
+		case 0:
 			yText = formatTokenCount(maxTok)
-		case (chartRows + 1) / 2:
+		case chartRows / 2:
 			yText = formatTokenCount(maxTok / 2)
-		case 1:
+		case chartRows - 1:
 			yText = "0"
 		}
 		var b strings.Builder
 		b.WriteString(usageRightPad(p.dim(yText), yAxisW-2))
 		b.WriteString(" ")
 		b.WriteString(p.border())
-		for _, pt := range points {
-			totalUnits := int(math.Round(float64(pt.TotalTokens) / float64(maxTok) * float64(chartRows)))
-			if pt.TotalTokens > 0 && totalUnits == 0 {
-				totalUnits = 1
-			}
-			cache := pt.CacheReadInputTokens + pt.CacheCreationInputTokens
-			fresh := pt.TotalTokens - cache
-			if fresh < 0 {
-				fresh = 0
-			}
-			cacheUnits := 0
-			if pt.TotalTokens > 0 && cache > 0 {
-				cacheUnits = int(math.Round(float64(cache) / float64(pt.TotalTokens) * float64(totalUnits)))
-				if cacheUnits > totalUnits {
-					cacheUnits = totalUnits
+		b.WriteString(" ")
+		fg := rowColor(r)
+		var cellRunes strings.Builder
+		for cx := 0; cx < plotCols; cx++ {
+			var mask rune
+			for dx := 0; dx < 2; dx++ {
+				h := heights[cx*2+dx]
+				for dy := 0; dy < 4; dy++ {
+					// yFromBottom: 0 在最底，subH-1 在最顶
+					yFromTop := r*4 + dy
+					yFromBottom := subH - 1 - yFromTop
+					if yFromBottom < h {
+						mask |= dotBit[dx][dy]
+					}
 				}
 			}
-			freshUnits := totalUnits - cacheUnits
-			if fresh > 0 && totalUnits >= 2 && freshUnits == 0 {
-				freshUnits = 1
-			}
-			b.WriteString(" ")
-			if row <= freshUnits {
-				b.WriteString(p.seg("██", lsFgSky(p), false))
-			} else if row <= totalUnits {
-				b.WriteString(p.seg("▒▒", lsFgViolet(p), false))
+			if mask == 0 {
+				cellRunes.WriteRune(' ')
 			} else {
-				b.WriteString("  ")
+				cellRunes.WriteRune(0x2800 + mask)
 			}
 		}
+		b.WriteString(p.seg(cellRunes.String(), fg, false))
 		lines = append(lines, usageRoundedRow(p, width, b.String()))
 	}
 
 	// X 轴底线
-	axisW := len(points) * 3
-	axisLine := strings.Repeat(" ", yAxisW-1) + p.seg("└", p.borderFg(), false) + p.borderRunes('─', axisW)
+	axisLine := strings.Repeat(" ", yAxisW-1) + p.seg("└", p.borderFg(), false) + p.borderRunes('─', plotCols+1)
 	lines = append(lines, usageRoundedRow(p, width, axisLine))
 
-	// X 轴时间刻度（首 / 中 / 尾，按 BucketMS 自动选 HH:MM 或 MM-DD）
+	// X 轴时间刻度（首 / 中 / 尾）
 	startDate := time.UnixMilli(points[0].BucketStartMS).Format(timeFmt)
 	endDate := time.UnixMilli(points[len(points)-1].BucketStartMS).Format(timeFmt)
-	var labelBuf []rune
-	for i := 0; i < axisW; i++ {
-		labelBuf = append(labelBuf, ' ')
+	labelBuf := make([]rune, plotCols)
+	for i := range labelBuf {
+		labelBuf[i] = ' '
 	}
 	placeDate := func(pos int, text string) {
 		if pos < 0 {
@@ -468,26 +567,27 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 		if pos < 0 {
 			return
 		}
-		for i, r := range text {
-			labelBuf[pos+i] = r
+		for i, ch := range text {
+			labelBuf[pos+i] = ch
 		}
 	}
-	placeDate(1, startDate)
+	placeDate(0, startDate)
 	if len(points) >= 3 {
 		mid := len(points) / 2
 		midDate := time.UnixMilli(points[mid].BucketStartMS).Format(timeFmt)
-		midPos := mid*3 + 1 - len(midDate)/2
-		if midPos > len(startDate)+2 && midPos+len(midDate)+2 < axisW-len(endDate) {
+		midPos := plotCols/2 - len(midDate)/2
+		if midPos > len(startDate)+2 && midPos+len(midDate)+2 < plotCols-len(endDate) {
 			placeDate(midPos, midDate)
 		}
 	}
-	if len(points) >= 2 && axisW >= len(startDate)+len(endDate)+2 {
-		placeDate(axisW-len(endDate), endDate)
+	if len(points) >= 2 && plotCols >= len(startDate)+len(endDate)+2 {
+		placeDate(plotCols-len(endDate), endDate)
 	}
-	lines = append(lines, usageRoundedRow(p, width, strings.Repeat(" ", yAxisW)+p.dim(string(labelBuf))))
+	lines = append(lines, usageRoundedRow(p, width, strings.Repeat(" ", yAxisW+1)+p.dim(string(labelBuf))))
 
-	legend := p.seg("██", lsFgSky(p), false) + " " + p.dim("新输入/输出") + "   " +
-		p.seg("▒▒", lsFgViolet(p), false) + " " + p.dim("缓存")
+	legend := p.seg("⣿", lsFgAccent(p), false) + " " + p.dim("总消耗波形") +
+		"  ·  " + p.seg("●", lsFgSky(p), false) + " " + p.dim("新输入/输出 ") + p.seg(formatTokenCount(totalFresh), lsFgHeading(p), false) +
+		"  ·  " + p.seg("●", lsFgViolet(p), false) + " " + p.dim("缓存 ") + p.seg(formatTokenCount(totalCache), lsFgHeading(p), false)
 	lines = append(lines, usageRoundedRow(p, width, legend))
 	return lines
 }
@@ -565,7 +665,7 @@ func renderUsageModelsHUD(
 		row := lsCell(p.seg(r.Provider, provFG, true), provW) + "  " +
 			lsCell(p.seg(usageShortModel(r.Model, modelW), lsFgHeading(p), false), modelW)
 		if showBar {
-			row += "  " + usagePropBar(p, ratio, barW, provFG)
+			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.TotalTokens), lsFgAccent(p), false), tokW)
@@ -651,7 +751,7 @@ func renderUsageSessionsHUD(
 			lsCell(p.dim(r.SessionID), sidW) + "  " +
 			lsCell(p.seg(proj, lsFgHeading(p), false), projW)
 		if showBar {
-			row += "  " + usagePropBar(p, ratio, barW, provFG)
+			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.TotalTokens), lsFgAccent(p), false), tokW) +
@@ -726,7 +826,7 @@ func renderUsageSessionDetailHUD(
 		row := lsCell(p.seg(r.Provider, provFG, true), provW) + "  " +
 			lsCell(p.seg(usageShortModel(r.Model, modelW), lsFgHeading(p), false), modelW)
 		if showBar {
-			row += "  " + usagePropBar(p, ratio, barW, provFG)
+			row += "  " + usageGradientBar(p, ratio, barW, provFG, usageProviderBaseRGB(r.Provider))
 		}
 		row += "  " + usageRightPad(p.dim(fmt.Sprint(r.Calls)), callsW) +
 			"  " + usageRightPad(p.seg(formatTokenCount(r.InputTokens), lsFgSky(p), false), inW) +

@@ -57,35 +57,76 @@
 }
 
 .root[data-running='true'] {
-  border-color: color-mix(in srgb, var(--evt) 48%, var(--color-border));
+  border-color: color-mix(in srgb, var(--evt) 42%, var(--color-border));
 }
 
+/* 运行中胶囊：沿圆角周界循环行进的棱镜圆锥光束 + 金属扫光文字 */
 .root[data-running='true']::after {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 42%;
-  height: 2px;
-  pointer-events: none;
+  inset: -1px;
   z-index: 3;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--evt) 45%,
-    var(--color-accent) 70%,
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--aih-beam-angle),
+    transparent 60%,
+    var(--evt) 78%,
+    var(--color-accent) 88%,
+    var(--prism-core, #ffffff) 95%,
     transparent 100%
   );
-  animation: evtScanRail 1.8s var(--ease-in-out) infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: aih-beam-orbit 2.8s linear infinite;
+}
+
+.root[data-running='true'] .title,
+.root[data-running='true'] .preview {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted-strong) 0%,
+    var(--color-muted-strong) 30%,
+    var(--evt) 46%,
+    var(--prism-core, #ffffff) 52%,
+    var(--color-accent) 58%,
+    var(--color-muted-strong) 74%,
+    var(--color-muted-strong) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: evtShimmer 2.2s linear infinite;
 }
 
 .root[data-running='true'] .icon {
   animation: evtIconPulse 1.6s var(--ease-in-out) infinite;
 }
 
-@keyframes evtScanRail {
-  0% { transform: translateX(-120%); }
-  100% { transform: translateX(320%); }
+@keyframes evtShimmer {
+  0% { background-position: 140% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root[data-running='true']::after {
+    animation: none;
+    background: none;
+  }
+  .root[data-running='true'] .title,
+  .root[data-running='true'] .preview {
+    background: none;
+    -webkit-text-fill-color: initial;
+    color: var(--color-heading);
+    animation: none;
+  }
+  .root[data-running='true'] .icon {
+    animation: none;
+  }
 }
 
 @keyframes evtIconPulse {

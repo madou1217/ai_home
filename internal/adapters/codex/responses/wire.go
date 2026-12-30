@@ -59,6 +59,8 @@ type reasoningSummaryDTO struct {
 }
 
 // toolDTO 是 Codex function 工具定义。
+// 仅 Anthropic 入口的显式加载提示投影为 false（eager）；其它入口保留原值。
+// 原生 Responses raw relay 不使用此 DTO，合法的原生延迟工具合同保持不变。
 type toolDTO struct {
 	Type         string          `json:"type"`
 	Name         string          `json:"name"`

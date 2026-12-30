@@ -194,7 +194,11 @@ func (detector *detector) probe() (map[string]entryView, map[string]capabilityVi
 		desktopBudget := newProbeBudget(detector.now, desktopProbeBudget)
 		desktop := false
 		if definition.Clients.Desktop && platformConfig != nil {
-			desktop = detector.desktopInstalled(definition.ID, platformConfig, desktopBudget)
+			cliBinary := ""
+			if definition.Clients.CLI {
+				cliBinary = binaryName
+			}
+			desktop = detector.desktopInstalled(definition.ID, platformConfig, cliBinary, desktopBudget)
 		}
 		entries[definition.ID] = entryView{Desktop: desktop, CLI: cli}
 
@@ -346,8 +350,10 @@ func (detector *detector) unfilledFields() []string {
 func (detector *detector) desktopInstalled(
 	provider string,
 	platformConfig *providers.DesktopPlatform,
+	cliBinaryName string,
 	budget *probeBudget,
 ) bool {
+	desktopExecNames := excludeCLICollidingExecNames(platformConfig.ExecNames, cliBinaryName)
 	switch detector.platform {
 	case platformMacOS:
 		return detector.macOSBundleExists(platformConfig, budget)
@@ -364,8 +370,9 @@ func (detector *detector) desktopInstalled(
 			}
 		}
 		// MSIX 执行别名（ChatGPT.exe 等）由 PATH 解析；别名不是普通 PE，
-		// 因此这条路不再做 GUI 子系统校验。
-		if detector.findExecutable(platformConfig.ExecNames, budget) {
+		// 因此这条路不再做 GUI 子系统校验。排除与 CLI 同名的条目（如 Codex.exe、
+		// Claude.exe、CodeBuddy.exe），避免把命令行入口误判成已安装桌面端。
+		if detector.findExecutable(desktopExecNames, budget) {
 			return true
 		}
 		if budget.over() {
@@ -384,7 +391,26 @@ func (detector *detector) desktopInstalled(
 		)
 		return record != nil && windowsGUIExecutable(record.ExecutablePath)
 	}
-	return detector.findExecutable(platformConfig.ExecNames, budget)
+	return detector.findExecutable(desktopExecNames, budget)
+}
+
+func excludeCLICollidingExecNames(execNames []string, cliBinaryName string) []string {
+	cliBase := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cliBinaryName)), ".exe")
+	if cliBase == "" {
+		return execNames
+	}
+	filtered := make([]string, 0, len(execNames))
+	for _, rawName := range execNames {
+		name := strings.TrimSpace(rawName)
+		if name == "" {
+			continue
+		}
+		if strings.TrimSuffix(strings.ToLower(name), ".exe") == cliBase {
+			continue
+		}
+		filtered = append(filtered, name)
+	}
+	return filtered
 }
 
 // macOSBundleExists 展开 {hostHomeDir} 占位符后检查 bundle 是否存在。

@@ -49,7 +49,10 @@ import {
 import type { ImportMode } from '@/features/accounts/account-import-export';
 import { getAccountLaunchBlockReason } from '@/features/accounts/account-view-model';
 import { formatDetectSkipSummary } from '@/features/accounts/detect-skip-summary';
-import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
+import {
+  appInstallRequiredAction,
+  desktopLoginRequiredAction
+} from '@/features/app-install/launch-required-action';
 import type {
   UseAccountsSnapshotHandlers,
   UseAccountsSnapshotResult
@@ -1738,6 +1741,27 @@ export function useAccountActions({
     options?: { harness?: string; model?: string; transport?: 'webui' | 'native'; sessionKey?: string }
   ): Promise<boolean> => {
     const launchOptions = kind === 'cli' ? options : undefined;
+    const handleInstallRequired = (installAction: NonNullable<ReturnType<typeof appInstallRequiredAction>>) => {
+      void loadAppEntries({ refresh: true });
+      if (!installAction.installAvailable) {
+        Modal.info({
+          title: `无法自动安装${kind === 'desktop' ? ' Desktop 应用' : '原生 CLI'}`,
+          content: `${installAction.message || '当前平台没有可用的自动安装器。'} 可前往 Toolkit > 应用管理查看当前主机状态；完成手动安装后重新点击图标。`,
+          okText: '打开 Toolkit',
+          onOk: () => navigate('/toolkit')
+        });
+        return;
+      }
+      setAccountAppInstallPrompt({
+        record,
+        kind,
+        terminalId,
+        workdir,
+        harness: launchOptions?.harness,
+        model: launchOptions?.model,
+        message: installAction.message || '当前主机尚未安装目标客户端。'
+      });
+    };
     try {
       const result = await accountsAPI.openApp(
         record.provider,
@@ -1814,29 +1838,18 @@ export function useAccountActions({
           loadAppEntries({ refresh: true });
           return true;
         } catch (retryError: any) {
+          const retryInstallAction = appInstallRequiredAction(retryError, { provider: record.provider, kind });
+          if (retryInstallAction) {
+            handleInstallRequired(retryInstallAction);
+            return false;
+          }
           message.error(retryError?.response?.data?.message || '打开 Desktop 应用失败');
           return false;
         }
       }
-      if (code === 'install_required') {
-        if (error?.response?.data?.installAvailable === false) {
-          Modal.info({
-            title: `无法自动安装${kind === 'desktop' ? ' Desktop 应用' : '原生 CLI'}`,
-            content: `${error?.response?.data?.message || '当前平台没有可用的自动安装器。'} 可前往 Toolkit > 应用管理查看当前主机状态；完成手动安装后重新点击图标。`,
-            okText: '打开 Toolkit',
-            onOk: () => navigate('/toolkit')
-          });
-          return false;
-        }
-        setAccountAppInstallPrompt({
-          record,
-          kind,
-          terminalId,
-          workdir,
-          harness: launchOptions?.harness,
-          model: launchOptions?.model,
-          message: error?.response?.data?.message || '当前主机尚未安装目标客户端。'
-        });
+      const installAction = appInstallRequiredAction(error, { provider: record.provider, kind });
+      if (installAction) {
+        handleInstallRequired(installAction);
         return false;
       }
       if (code === 'account_unconfigured') {

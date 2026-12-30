@@ -20,6 +20,47 @@ function responseData(error: unknown): Record<string, unknown> | null {
   return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
 }
 
+export interface AppInstallRequiredAction {
+  installAvailable: boolean;
+  message: string;
+  appId: string;
+  provider: string;
+  kind: 'desktop' | 'cli' | '';
+}
+
+const INSTALL_REQUIRED_CODES = new Set([
+  'install_required',
+  'desktop_not_installed',
+  'cli_not_installed'
+]);
+
+export function appInstallRequiredAction(
+  error: unknown,
+  fallback?: { appId?: string; provider?: string; kind?: 'desktop' | 'cli' }
+): AppInstallRequiredAction | null {
+  const data = responseData(error);
+  if (!data) return null;
+  const code = String(data.error || '').trim();
+  const required = data.installRequired === true || INSTALL_REQUIRED_CODES.has(code);
+  if (!required) return null;
+  const target = data.installTarget && typeof data.installTarget === 'object'
+    ? (data.installTarget as { appId?: unknown; provider?: unknown; kind?: unknown })
+    : undefined;
+  const rawKind = String(target?.kind || fallback?.kind || '').trim();
+  const kind: 'desktop' | 'cli' | '' = rawKind === 'desktop' || rawKind === 'cli'
+    ? rawKind
+    : (code === 'desktop_not_installed' ? 'desktop' : (code === 'cli_not_installed' ? 'cli' : ''));
+  const provider = String(target?.provider || data.provider || fallback?.provider || '').trim();
+  const appId = String(target?.appId || data.appId || fallback?.appId || (kind === 'desktop' && provider ? `${provider}-desktop` : provider)).trim();
+  return {
+    installAvailable: data.installAvailable !== false,
+    message: typeof data.message === 'string' ? data.message : '',
+    appId,
+    provider,
+    kind
+  };
+}
+
 export function desktopLoginRequiredAction(error: unknown): DesktopLoginRequiredAction | null {
   const data = responseData(error);
   const action = data?.requiredAction as { kind?: unknown; flow?: unknown; warn?: unknown } | undefined;

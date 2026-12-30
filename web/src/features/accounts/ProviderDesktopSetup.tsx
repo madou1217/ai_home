@@ -1,6 +1,7 @@
 import React from 'react';
-import { Button, Tooltip, message } from 'antd';
+import { Button, Modal, Tooltip, message } from 'antd';
 import { DesktopOutlined, DownloadOutlined } from '@ant-design/icons';
+import { appInstallRequiredAction } from '@/features/app-install/launch-required-action';
 import { toolkitAPI, waitForAppInstallJob } from '@/services/api';
 
 interface ProviderDesktopSetupProps {
@@ -48,6 +49,30 @@ export function ProviderDesktopSetup({ provider, label, installed, onRefresh }: 
       message.success(`已打开 ${label}`);
       await onRefresh();
     } catch (error: any) {
+      const installAction = appInstallRequiredAction(error, {
+        appId,
+        provider,
+        kind: 'desktop'
+      });
+      if (installAction) {
+        await onRefresh();
+        if (!installAction.installAvailable) {
+          Modal.info({
+            title: `无法自动安装 ${label}`,
+            content: installAction.message || '当前平台没有可用的自动安装器，请手动安装官方客户端后重试。',
+            okText: '知道了'
+          });
+          return;
+        }
+        Modal.confirm({
+          title: `未检测到 ${label} 桌面端`,
+          content: installAction.message || `当前主机尚未安装 ${label} 桌面端，是否立即安装？`,
+          okText: '确认安装',
+          cancelText: '取消',
+          onOk: () => install()
+        });
+        return;
+      }
       message.error(error?.response?.data?.message || error?.message || '打开失败');
     } finally {
       setBusy('');

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { message, Progress } from 'antd';
+import { message, Modal, Progress } from 'antd';
 import {
   CheckCircleOutlined,
   CloseOutlined,
@@ -14,7 +14,10 @@ import ManagedAppAccountActions, {
   type ManagedAppLaunchTarget
 } from '@/components/toolkit/ManagedAppAccountActions';
 import { KimiDesktopLoginModal } from '@/features/accounts/KimiDesktopLoginModal';
-import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
+import {
+  appInstallRequiredAction,
+  desktopLoginRequiredAction
+} from '@/features/app-install/launch-required-action';
 import { accountsAPI, toolkitAPI } from '@/services/api';
 import { useWebUiTaskQueue, type WebUiTaskStreamStatus } from '@/services/webui-task-queue';
 import {
@@ -232,6 +235,34 @@ export default function AppInstallTaskQueue() {
       }
       await refreshLaunchContext();
     } catch (error: unknown) {
+      const installAction = appInstallRequiredAction(error, {
+        appId: app.id,
+        provider: app.provider,
+        kind
+      });
+      if (installAction) {
+        void refreshLaunchContext();
+        if (!installAction.installAvailable) {
+          Modal.info({
+            title: `无法自动安装 ${app.name}`,
+            content: installAction.message || '当前平台没有可用的自动安装器，请手动安装后重试。',
+            okText: '知道了'
+          });
+          return;
+        }
+        Modal.confirm({
+          title: `未检测到 ${app.name}`,
+          content: installAction.message || `当前主机尚未安装 ${app.name}，是否立即安装？`,
+          okText: '确认安装',
+          cancelText: '取消',
+          onOk: async () => {
+            const started = await toolkitAPI.executeAppAction(installAction.appId || app.id, 'install', kind);
+            if (!started.ok || !started.job) throw new Error(started.error || '安装任务未创建');
+            message.info(`${app.name}安装任务已提交`);
+          }
+        });
+        return;
+      }
       const responseData = typeof error === 'object' && error
         ? (error as { response?: { data?: { error?: string; message?: string } } }).response?.data
         : undefined;

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
 import type { ReactNode } from 'react';
-import { message } from 'antd';
+import { message, Modal } from 'antd';
 import {
   DeleteOutlined,
   DownloadOutlined,
@@ -27,7 +27,10 @@ import { APP_CATEGORIES, useManagedApps } from '@/components/toolkit/use-managed
 import AppInstallSourceSelector from '@/components/toolkit/AppInstallSourceSelector';
 import ToolkitWarningDot from '@/components/toolkit/ToolkitWarningDot';
 import { KimiDesktopLoginModal } from '@/features/accounts/KimiDesktopLoginModal';
-import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
+import {
+  appInstallRequiredAction,
+  desktopLoginRequiredAction
+} from '@/features/app-install/launch-required-action';
 import AppAdvancedSettingsModal from '@/features/toolkit/AppAdvancedSettingsModal';
 import { renderAccountRegionTag } from '@/features/accounts/AccountBadges';
 import MobileBoot from '@/mobile/MobileBoot';
@@ -132,6 +135,39 @@ function AppsWorkspace() {
       await refreshRunningApps();
     } catch (requestFailure: unknown) {
       if (!isPluginTargetCurrent(target)) return;
+      const installAction = appInstallRequiredAction(requestFailure, {
+        appId: app.id,
+        provider: app.provider,
+        kind
+      });
+      if (installAction) {
+        void fetchApps({ showLoading: false, refresh: true });
+        if (!installAction.installAvailable) {
+          Modal.info({
+            title: `无法自动安装 ${app.name}`,
+            content: installAction.message || '当前平台没有可用的自动安装器，请手动安装后重试。',
+            okText: '知道了'
+          });
+          return;
+        }
+        const matchedApp = data?.apps.find((item) => item.id === installAction.appId || item.id === app.id);
+        if (matchedApp) {
+          void runAppAction(matchedApp, 'install');
+          return;
+        }
+        Modal.confirm({
+          title: `未检测到 ${app.name}`,
+          content: installAction.message || `当前主机尚未安装 ${app.name}，是否立即安装？`,
+          okText: '确认安装',
+          cancelText: '取消',
+          onOk: async () => {
+            const started = await toolkitAPI.executeAppAction(installAction.appId || app.id, 'install', kind, undefined, undefined, target);
+            if (!started.ok || !started.job) throw new Error(started.error || '安装任务未创建');
+            message.info(`${app.name}安装任务已提交`);
+          }
+        });
+        return;
+      }
       const loginAction = kind === 'desktop' ? desktopLoginRequiredAction(requestFailure) : null;
       if (loginAction && accountRef) {
         setKimiDesktopLoginTarget({ app, accountRef });

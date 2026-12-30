@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
@@ -226,6 +227,61 @@ func ownsNodePackageEntry(modules, pkg, selected string) bool {
 	if pkg == "@openai/codex" {
 		native, err := codexruntime.NativeFromPackageDir(dir)
 		return err == nil && sameInstallationPath(native, selected)
+	}
+	return false
+}
+
+// rewriteStaleHomebrewCaskInstall rewrites `brew install --cask <token>` to
+// `brew reinstall --cask <token>` when the user manually deleted the .app bundle
+// but Homebrew's Caskroom receipt remains behind (otherwise auto_updates casks
+// exit 0 without restoring the app).
+func rewriteStaleHomebrewCaskInstall(plan LifecyclePlan, target *InstallTarget, beforeSources []AppInstallation, opts Options) LifecyclePlan {
+	if target == nil || target.Action != "install" || target.Kind != "desktop" {
+		return plan
+	}
+	if resolvePlatform(opts) != platformMacOS || len(beforeSources) != 0 {
+		return plan
+	}
+	switch opts.Executor.(type) {
+	case nil, hostexec.Executor, *hostexec.Executor:
+	default:
+		return plan
+	}
+	if filepath.Base(strings.TrimSpace(plan.Command)) != "brew" {
+		return plan
+	}
+	if len(plan.Args) < 3 || plan.Args[0] != "install" || plan.Args[1] != "--cask" {
+		return plan
+	}
+	token := strings.TrimSpace(plan.Args[len(plan.Args)-1])
+	if token == "" || strings.ContainsAny(token, "/\\") {
+		return plan
+	}
+	if !hasHomebrewCaskroomReceipt(plan.Command, token) {
+		return plan
+	}
+	updatedArgs := append([]string(nil), plan.Args...)
+	updatedArgs[0] = "reinstall"
+	plan.Args = updatedArgs
+	return plan
+}
+
+func hasHomebrewCaskroomReceipt(brewCommand, token string) bool {
+	var candidates []string
+	if filepath.IsAbs(brewCommand) {
+		prefix := filepath.Dir(filepath.Dir(filepath.Clean(brewCommand)))
+		if prefix != "" {
+			candidates = append(candidates, filepath.Join(prefix, "Caskroom", token))
+		}
+	}
+	candidates = append(candidates,
+		filepath.Join("/opt/homebrew/Caskroom", token),
+		filepath.Join("/usr/local/Caskroom", token),
+	)
+	for _, candidate := range uniqueStrings(candidates) {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return true
+		}
 	}
 	return false
 }

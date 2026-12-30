@@ -904,6 +904,7 @@ func (m *JobManager) executeSinglePlanAttempt(ctx context.Context, target *Insta
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
 	prepareSharedCLIBinaryInstall(ctx, target, plan, opts)
+	plan = rewriteStaleHomebrewCaskInstall(plan, target, beforeSources, opts)
 	res := runSourceManager(ctx, plan, opts, planExecOptionsForTarget(timeout, target, opts, execEnv, nil))
 	if !res.OK && verifiedWinGetCodexNoUpdate(ctx, target, plan, opts, res) {
 		res.OK = true

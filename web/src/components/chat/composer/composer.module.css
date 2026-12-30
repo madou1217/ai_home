@@ -1602,7 +1602,7 @@
 }
 
 .contextMeterPopover {
-  width: 220px;
+  width: 268px;
   padding: var(--hos-space-1);
 }
 
@@ -1619,6 +1619,18 @@
   margin-bottom: var(--hos-space-2);
 }
 
+.contextMeterHeaderMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.contextMeterRingProgress {
+  transition:
+    stroke-dasharray var(--motion-base) var(--ease-standard),
+    stroke var(--motion-base) var(--ease-standard);
+}
+
 .contextMeterPercent {
   /* 数值用等宽（Orbitron 的 0 在空值时易读成 ⊘） */
   font-family: var(--font-mono);
@@ -1632,24 +1644,43 @@
 .contextMeterPercent[data-level='warning'] { color: var(--color-warning); text-shadow: var(--hud-text-glow-warning); }
 .contextMeterPercent[data-level='danger'] { color: var(--color-danger); text-shadow: var(--hud-text-glow-danger); }
 
-/* HUD 细进度轨：方头 + 状态色辉光（填充色由组件按压力等级内联给出） */
+/* OpenBot 风格多段占比条 + 90% 高水位参考刻线 */
 .contextMeterBarBg {
-  height: 4px;
-  border-radius: var(--radius-control, 10px);
+  position: relative;
+  height: 7px;
+  border-radius: 9999px;
   background: var(--color-surface-sunken);
-  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  overflow: visible;
   margin-bottom: var(--hos-space-2);
 }
 
-.contextMeterBarFill {
+.contextMeterSegments {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
   height: 100%;
-  border-radius: var(--radius-control, 10px);
-  box-shadow: 0 0 8px currentColor;
-  /* 占用比例由 --aih-fill（0~1）驱动 scaleX，只碰 transform */
   width: 100%;
-  transform: scaleX(var(--aih-fill, 0));
-  transform-origin: left center;
-  transition: transform var(--motion-slow) var(--ease-standard);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.contextMeterSegment {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  transition: width var(--motion-base) var(--ease-standard);
+}
+
+.contextMeterThresholdTick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  background: color-mix(in srgb, var(--color-warning) 85%, var(--color-heading));
+  border-radius: 1px;
+  pointer-events: none;
+  transform: translateX(-50%);
 }
 
 .contextMeterNumbers {
@@ -1659,6 +1690,62 @@
   font-family: var(--font-mono);
   color: var(--color-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.contextMeterLegend {
+  list-style: none;
+  margin: var(--hos-space-2) 0 0;
+  padding: var(--hos-space-2) 0 0;
+  border-top: 1px solid var(--color-border-subtle);
+  display: grid;
+  gap: 5px;
+}
+
+.contextMeterLegendRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--hos-text-caption);
+  color: var(--color-text);
+}
+
+.contextMeterLegendLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted-strong);
+}
+
+.contextMeterDot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 9999px;
+}
+
+.contextMeterLegendValue {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-heading);
+}
+
+.contextMeterLegendValue small {
+  min-width: 28px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contextMeterRingProgress,
+  .contextMeterSegment {
+    transition: none;
+  }
 }
 
 .contextMeterWarning {

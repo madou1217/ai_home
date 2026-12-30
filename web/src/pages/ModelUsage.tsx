@@ -2,7 +2,6 @@ import { writeClipboardText } from '@/utils/clipboard';
 import './ModelUsage.css';
 import { useState } from 'react';
 import {
-  Segmented,
   Space,
   Tabs,
   Tooltip,
@@ -24,6 +23,7 @@ import type {
 import ProviderIcon, { providerIds, providerNames } from '@/components/chat/ProviderIcon';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
 import SettingStatusTag, { type SettingStatusState } from '@/components/ui/SettingStatusTag';
@@ -370,7 +370,7 @@ function UsageWorkspace() {
         ? '只统计网关入账，可在请求明细中核对。未返回用量的请求不计入。'
         : '合并网关与本地会话，按可匹配的记录去重。与网关入账口径不同。' : undefined}
       extra={overview ? [
-        <Segmented key="scope" aria-label="统计来源" value={source} onChange={next => selectSource(next as typeof source)}
+        <LiquidSegmented key="scope" size="md" ariaLabel="统计来源" value={source} onChange={next => selectSource(next as typeof source)}
           options={[{ label: '仅网关', value: 'gateway' }, { label: '含本地会话', value: 'combined' }]} />,
         source === 'combined' && <Tooltip key="scan" title={canScan ? '扫描本地会话，不会补造网关请求' : '该来源的用量随请求记录'}>
           <span><Button icon={<SyncOutlined />} onClick={handleScan} disabled={!canScan} loading={scanActive}>扫描本地会话</Button></span>

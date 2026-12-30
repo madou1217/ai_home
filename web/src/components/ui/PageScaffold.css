@@ -14,6 +14,8 @@
       color-mix(in srgb, var(--hud-violet, #a855f7) 40%, transparent) 44%,
       transparent 86%
     ) 0 0 / 100% 1px no-repeat,
+    radial-gradient(420px 220px at 10% 0%, color-mix(in srgb, var(--banner-accent) var(--aurora-cool-alpha, 10%), transparent), transparent 72%),
+    radial-gradient(380px 200px at 92% 16%, color-mix(in srgb, var(--hud-violet, #a855f7) var(--aurora-violet-alpha, 9%), transparent), transparent 70%),
     var(--hud-glass-gradient),
     var(--hud-panel-bg);
   -webkit-backdrop-filter: var(--hud-panel-blur);

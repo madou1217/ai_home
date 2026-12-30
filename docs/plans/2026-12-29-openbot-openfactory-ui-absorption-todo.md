@@ -124,3 +124,16 @@
     - **性能**：关键点击到下一帧绘制耗时实测 **15–47ms**（均 < 100ms 预算），改动组件源码无 `setInterval` 轮询，弹簧动画播完后无 transform 残留；`/v0/webui/global-sessions` 冷首次读偏高（约 0.5–4.8s）为既有服务端首扫，非本轮引入。
     - **视觉约束与 P1/P2 回归**：无大 Alert、无左竖条、动作按钮全语义图标；问答/审批序号键帽、EventBlock 999px↔12px 胶囊切换、HTML 卡 26px 图标按钮与放大 Modal、需求看板 FLIP 220ms 弹簧曲线全部复测通过，未捕获未处理的页面 JS 异常。
   - 截图与数据证据存档（`.test-artifacts/p3-absorb/`）：`p3-windows-default-{mac,linux22008,win22009}-{dark,light}.png`（默认未交互会话首屏深浅双色）、`p3-chat-default-dark-*.png`（默认聊天含底部节点条）、`p3-framed-memory-collapsed-dark.png` / `p3-framed-memory-expanded-dark.png`（记忆胶囊特写，取景时临时隐藏上方高交互停靠卡）、`p3-comp-taskdock-dark/light.png`（节点条双色特写）、`mac_default.png` / `mac_help.png` 等终端渲染图，以及 `p3-term-results.json`、`p3-web-{tag}-final.json`。
+
+## 五、Phase 2 全栈精修清单（2026-12-30）
+
+- [x] [P2R·终端] `aih usage` 升级为 OpenFactory 风格自适应 HUD（`cmd/aih/usage_hud.go`、`cmd/aih/usage.go`、`internal/runtime/managementops/usage_read_service.go`）
+  - 新增 `PreparedUsage.Dashboard` 读编排；TTY 下渲染圆角线框面板、KPI 胶囊坞、Token 组成堆叠条、多行日趋势堆叠柱状图（`█` 新输入/输出、`▒` 缓存）及 Top 模型比例条（`━`/`─`），覆盖 `stats`/`models`/`sessions`/`session-detail`；非 TTY / `NO_COLOR` / `--json` 输出保持兼容。
+- [x] [P2R·UI] 全局提升 Aurora 环境光令牌并扩展 `LiquidSegmented`（`md` / `sm` / `xs`）
+  - `--aurora-cool-alpha` / `--aurora-warm-alpha` / `--aurora-violet-alpha` 升入 `design-tokens.css` 深浅主题，新增 `.hud-aurora-surface`（`hud.css`），接入 `SessionWindows.css`、`PageScaffold.css`、`ChatEmptyState.tsx`。
+  - `LiquidSegmented` 新增对齐全站 `32px / 10px / 13px` 几何的 `md` 档，并升级 `Accounts`、`ModelUsage`、`AppManagerPanel`、`RequirementsBoard`、`FilePreviewPane` 五处分段控件。
+- [x] [P2R·聊天与动效] 精修 `ContextMeter`、`ComposerModelMenu` 与 `FilePreviewPane`
+  - `ContextMeter` 升级真实消息角色分段占比条 + 90% 高水位刻线 + 分项图例 + 平滑 SVG 圆环 + `useSpringPop` 反馈（无伪造数据）。
+  - `ComposerModelMenu` 增加 `ArrowUp`/`ArrowDown`/`Enter`/`Escape` 键盘导航、圆点单选指示与紧凑横向 `LiquidSegmented`（`xs`）推理强度条。
+  - `FilePreviewPane` 接入 `LiquidSegmented`（`xs`）、`useContentMorph` 预览↔源码过渡与 `useSpringPop` 复制按钮反馈。
+- [x] [P2R·规范] 同步 `web/DESIGN.md`：更新为现行圆角分层玻璃 HUD 规范，补齐全局 Aurora、`LiquidSegmented`、对话精修组件及 `aih ss`/`aih ls`/`aih usage` 自适应终端 HUD 文档。

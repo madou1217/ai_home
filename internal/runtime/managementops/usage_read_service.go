@@ -77,3 +77,8 @@ func (usage *PreparedUsage) SessionDetail(ctx context.Context, query UsageQuery)
 	}
 	return usage.store.QuerySessionDetail(ctx, query)
 }
+
+// Dashboard 返回查询范围内的总览、模型分布、会话列表与趋势分桶，供 CLI 终端看板复用。
+func (usage *PreparedUsage) Dashboard(ctx context.Context, query UsageQuery) (UsageDashboardPayload, error) {
+	return usage.store.QueryDashboard(ctx, query)
+}

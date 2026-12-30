@@ -6,13 +6,13 @@ import RoutingWeightsDrawer from '@/components/account/RoutingWeightsDrawer';
 import './Accounts.css';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Button from '@/components/ui/AppButton';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
 import ListTable from '@/components/ui/ListTable';
 import { useLocation } from 'react-router-dom';
 import {
   Space,
-  Segmented,
   Tag,
   Badge,
   Select,
@@ -1349,10 +1349,11 @@ function DeviceAccounts() {
               options={ACCOUNT_STATUS_FILTER_OPTIONS.map((option) => ({ label: option.label, value: option.value }))}
               suffixIcon={<FilterOutlined />}
             />
-            <Segmented
+            <LiquidSegmented
+              size="md"
+              ariaLabel="账号视图模式"
               value={viewMode}
-              onChange={(val) => {
-                const next = val as 'card' | 'list';
+              onChange={(next) => {
                 switchViewSurface(() => {
                   setViewMode(next);
                   persistAccountsViewMode(next);

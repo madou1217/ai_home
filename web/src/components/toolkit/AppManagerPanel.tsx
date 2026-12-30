@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useActiveDeviceScope } from '@/hooks/use-device-operation-scope';
 import { isPluginTargetCurrent } from '@/services/plugin-control-client';
-import { message, Modal, Segmented } from 'antd';
+import { message, Modal } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import { SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { toolkitAPI } from '@/services/api';
@@ -213,11 +214,11 @@ function AppManagerWorkspace({ appIds, embedded = false }: AppManagerProps) {
           >
             <div className="toolkit-panel-section-toolbar" style={{ paddingTop: 12 }}>
               <div className="toolkit-filter-scroll">
-                <Segmented
-                  aria-label="应用分类"
+                <LiquidSegmented
+                  size="md"
+                  ariaLabel="应用分类"
                   value={category}
-                  onChange={(value) => {
-                    const next = String(value);
+                  onChange={(next) => {
                     const order = APP_CATEGORIES.map((item) => item.value);
                     switchAppGrid(() => setCategory(next), {
                       current: category,

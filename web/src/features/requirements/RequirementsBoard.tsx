@@ -24,12 +24,13 @@ import {
 } from '@ant-design/icons';
 import {
   Drawer, Form, Input, Modal,
-  Pagination, Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
+  Pagination, Progress, Select, Space, Switch, Table, Tag, Tooltip, message
 } from 'antd';
 import Button from '@/components/ui/AppButton';
 import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import InlineNote from '@/components/ui/InlineNote';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SectionCard from '@/components/ui/SectionCard';
 import type { ColumnsType } from 'antd/es/table';
@@ -892,8 +893,9 @@ function DeviceRequirementsBoard() {
               placeholder="搜索需求、描述或工作区"
               className={styles.search}
             />
-            <Segmented
-              size="small"
+            <LiquidSegmented
+              size="sm"
+              ariaLabel="需求视图切换"
               value={view}
               onChange={(value) => setView(value as ViewMode)}
               options={[

@@ -8,8 +8,8 @@
 ## 0. 原则
 
 1. **功能必须真实（零虚构）。** 界面上的每个字段、数值、按钮都来自真实代码与接口；HUD 只改变外观，不引入演示数据、虚构指标或不存在的功能。没有后端支撑的动作不做。
-2. **HUD 语言：** Void Black 画布 + 赛博网格；切角面板 + 青色角标；Orbitron 展示字体 + JetBrains Mono 数据字体；关键数值发光；状态用 LED。
-3. **颜色只表达语义。** Electric Cyan = 可交互 / 选中 / 焦点；Matrix Green = 健康；Amber = 冷却 / 警告；Rose = 离线 / 错误。Provider 品牌色只用在其图标上；`--provider-accent` 仅用于会话容器与对应标签。HUD 标题与切角角标使用青色属于装饰性品牌表达，不表示可交互。
+2. **HUD 语言：** Void Black 画布 + 赛博网格；**圆角分层玻璃面板**（已淘汰四角切角与角标）；JetBrains Mono 数据字体 + Orbitron 展示字体；关键数值发光；状态用 LED 与胶囊；静态低饱和极光环境光（Aurora）。
+3. **颜色只表达语义。** Electric Cyan = 可交互 / 选中 / 焦点；Matrix Green = 健康；Amber = 冷却 / 警告；Rose = 离线 / 错误。Provider 品牌色只用在其图标上；`--provider-accent` 仅用于会话容器与对应标签。HUD 标题使用青色属于装饰性品牌表达，不表示可交互。
 4. **可读性优先于氛围。** 正文次级色、长文阅读字体、`prefers-reduced-motion`、CRT / 音效可关闭，都是硬约束。
 5. **不使用浏览器原生 `alert` / `confirm` / `prompt`。** 确认框用 `utils/confirm-action` 或 antd `Modal.confirm`（已通过 `holderRender` 注入 HUD 主题），提示用 antd `message` / `notification`。
 6. **遵守 AGENTS.md「UI Visual Constraints」**：不用大块 `Alert` 作为页面内容；不用左侧粗彩色竖条（角标与顶部短指示条不属于此类）；账号操作保持语义图标。
@@ -55,12 +55,17 @@ Primitive → Semantic → Domain → Layout → HUD
 
 ## 4. 几何与光效（`--hud-*` + `hud.css`）
 
-- **切角面板**：`clip-path` 四角切 `--hud-chamfer`（10px），左上 / 右下青色角标（`--hud-tick` 长 10px、线宽 2px）。适用：`.hud-panel`、`.unified-section-card`、`.surface-card`、`.hos-kpi-strip`、弹窗。小卡用 `.hud-panel--sm`（6px，单角标）。
-- **按钮**：5px 对角切角；主按钮 = 半透明青底 + 青框 + 青字 + 光晕，悬停实底青 + 黑字；默认按钮 = 抬升面 + 描边，悬停青框。
-- **圆角**：基础 2–4px，轮廓由切角表达；圆形只留给 LED、头像、计数。
+- **统一圆角层级**（全站已禁用 `clip-path` 切角与粗左竖条）：面板/卡片/横幅 `12px`（`--hos-radius-lg`），输入/按钮/分段控件 `10px`（`--radius-control`，统一高度 `32px` / 字号 `13px`），内项/选中滑块 `8px`（`--radius-sm`），Tag/徽章/胶囊 `9999px`（`--hos-radius-pill`）。
+- **按钮**：主按钮 = 半透明青底 + 青框 + 青字 + 光晕，悬停实底青 + 黑字；默认按钮 = 抬升面 + 描边，悬停青框；统一 `10px` 圆角、`32px` 高度。
+- **Aurora 极光环境光**：全局令牌 `--aurora-cool-alpha`、`--aurora-warm-alpha`、`--aurora-violet-alpha` 定义于 `design-tokens.css`（深色 `10% / 8% / 9%`，浅色 `7% / 6% / 6%`）；复用原语 `.hud-aurora-surface`（纯静态多层 `radial-gradient`，无 `filter: blur`、无循环动画，`prefers-reduced-motion` 下保持一致），用于 `SessionWindows`、`PageScaffold` 横幅与 `ChatEmptyState`。
 - **光效**：`--hud-glow-accent`（面板 / 按钮外发光）、`--hud-text-glow*`（数值与标题发光，仅深色主题生效）。
 - **网格**：`--hud-grid-size` 32px，线色 `--hud-grid-line`。
-- **通用类**：`.hud-display`、`.hud-glow*`、`.hud-label`、`.hud-led(--ok|--warn|--err|--info|--live)`、`.hud-track`。LED 映射：`--ok` → `--color-success`、`--warn` → `--color-warning`、`--err` → `--color-danger`、`--info` → `--color-accent`；`--live` 只叠加呼吸动画，必须搭配一个颜色变体（`--ok|--warn|--err|--info`）使用。
+- **通用类**：`.hud-display`、`.hud-glow*`、`.hud-label`、`.hud-aurora-surface`、`.hud-led(--ok|--warn|--err|--info|--live)`、`.hud-track`。LED 映射：`--ok` → `--color-success`、`--warn` → `--color-warning`、`--err` → `--color-danger`、`--info` → `--color-accent`；`--live` 只叠加呼吸动画，必须搭配一个颜色变体（`--ok|--warn|--err|--info`）使用。
+
+## 4.1 终端 CLI 自适应 HUD（`cmd/aih/`）
+
+- 共享调色板 `picker_palette.go`（`staticCommandPalette`）：TTY 下通过短超时 OSC 11 + `COLORFGBG` 自动适配深浅底色并执行 WCAG 对比度校准；非 TTY 管道、`NO_COLOR`、`--json` 自动退回纯文本 / JSON，零 ANSI 泄漏。
+- 统一视觉家族：`aih ss`（会话雷达与 `?` 速查、`1-9` 项目直达、详情行）、`aih ls`（账号 HUD 与胶囊坞）、`aih usage`（`usage_hud.go`：总览 KPI 胶囊坞 + Token 组成堆叠条 + 多行日趋势堆叠柱状图 `█`/`▒` + Top 模型比例条 `━`/`─`，覆盖 `stats`/`models`/`sessions`/`session-detail`）。
 
 ## 5. 动效与反馈
 
@@ -70,6 +75,9 @@ Primitive → Semantic → Domain → Layout → HUD
 - `prefers-reduced-motion` 下所有动效时长归零、LED 不呼吸。
 - **展开/收起必须可打断**：统一走 `Reveal`（`grid-template-rows` 0fr↔1fr + `useCollapsePresence`），不要用 `{open && node}` 硬切；重子树 `keepMounted` + `memo`，切换只改 CSS 行高、不重挂节点。
 - **可连点控件禁用防连点**：`AppButton` 默认 720ms debounce 只用于提交类操作；展开/收起/切换类必须 `disableDebounce`，第二次点击要立刻反向。
+- **液态滑块与弹簧交互原语**：`LiquidSegmented`（支持 `md` 32px/10px、`sm`、`xs` 三档）基于 `useLiquidThumb` + `spring-motion.ts` 实现头尾分离液态滑块与方向键漫游，覆盖 `Accounts`、`ModelUsage`、`AppManagerPanel`、`RequirementsBoard`、`FilePreviewPane`、`ComposerModelMenu` 推理强度条及 `MarkdownStudio`。
+- **内容形态过渡与确认回弹**：`useContentMorph`（`HtmlCodeBlock`、`SvgCodeBlock`、`MermaidBlock`、`FilePreviewPane`、`EventBlock`）与 `useSpringPop`（复制按钮、`ContextMeter` 触发器、`ComposerModelMenu` 摘要按钮）；新消息气泡采用一次性 WAAPI 弹簧入场。
+- **对话高密度信息组件**：`ContextMeter` 展示真实角色占比多段条 + 90% 高水位参考刻线 + 分项图例 + 平滑 SVG 圆环；`ComposerModelMenu` 支持 ↑/↓/Enter/Esc 键盘导航与横向 `LiquidSegmented` 推理强度条；`StepNodeStrip` 展示横向步骤节点条；`MemoryCitationBlock` 展示折叠胶囊与展开来源卡片。
 - **密集网格不要逐项挂 Tooltip**：几十/上百个单元格用容器 pointerover 委托 + 单实例 portal 提示（见 `features/account-status/useHealthHoverTip`），避免一次展开挂几百个 rc-tooltip。
 
 ## 6. 组件规则

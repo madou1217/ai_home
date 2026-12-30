@@ -1,8 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { message, Radio, Segmented, Switch, Tooltip } from 'antd';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { message, Radio, Switch, Tooltip } from 'antd';
 import HudSkeleton from '@/components/ui/HudSkeleton';
 import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useAuthorizedMediaUrl } from '@/hooks/useAuthorizedMediaUrl';
+import { useContentMorph } from '@/hooks/use-content-morph';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 import type {
   FileRequestError,
   FileTrustCandidate,
@@ -10,6 +12,7 @@ import type {
 } from '@/services/api';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
 import CodeSourceViewer from '@/components/code/CodeSourceViewer';
 import UnifiedDiffViewer from '@/components/code/UnifiedDiffViewer';
 import { writeClipboardText } from '@/utils/clipboard';
@@ -201,10 +204,11 @@ function ModeSelector({
 }) {
   if (modeOptions.length > 1) {
     return (
-      <Segmented
-        size="small"
+      <LiquidSegmented
+        size="xs"
+        ariaLabel="文件预览模式"
         value={mode}
-        onChange={(value) => onModeChange(value as FilePreviewMode)}
+        onChange={(value) => onModeChange(value)}
         options={modeOptions}
       />
     );
@@ -244,6 +248,8 @@ function PreviewToolbar({
   onSoftWrapChange: (softWrap: boolean) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const copyWrapRef = useRef<HTMLSpanElement>(null);
+  useSpringPop(copyWrapRef, copied);
   const contentMeta = getContentMeta(content, languageLabel, hideLanguage);
   const canCopy = typeof content === 'string' && content.length > 0;
 
@@ -264,13 +270,15 @@ function PreviewToolbar({
       <div className={styles.filePreviewControls}>
         {canCopy ? (
           <Tooltip title={copied ? '已复制' : '复制全文'}>
-            <Button
-              size="small"
-              type="text"
-              aria-label="复制全文"
-              icon={copied ? <CheckOutlined /> : <CopyOutlined />}
-              onClick={handleCopy}
-            />
+            <span ref={copyWrapRef} style={{ display: 'inline-flex' }}>
+              <Button
+                size="small"
+                type="text"
+                aria-label="复制全文"
+                icon={copied ? <CheckOutlined /> : <CopyOutlined />}
+                onClick={handleCopy}
+              />
+            </span>
           </Tooltip>
         ) : null}
         {onReload ? (
@@ -390,12 +398,15 @@ function FilePreviewPane({
   const defaultMode = getDefaultPreviewMode(kind);
   const [mode, setMode] = useState<FilePreviewMode>(defaultMode);
   const [softWrap, setSoftWrap] = useState(kind === 'markdown');
+  const contentBodyRef = useRef<HTMLDivElement>(null);
   const markdown = kind === 'markdown';
   const html = kind === 'html';
   const language = getPreviewLanguage(path);
   const languageLabel = getPreviewLanguageLabel(path);
   const isDiffFile = language === 'diff';
   const modeOptions = getPreviewModeOptions(kind);
+  const previewMode = markdown || html ? mode : 'source';
+  useContentMorph(contentBodyRef, `${kind}:${previewMode}`);
   const waitingForContent = loading || (kind === 'image'
     ? (!mediaUrl && !error)
     : (typeof content !== 'string' && !error));
@@ -487,7 +498,6 @@ function FilePreviewPane({
     );
   }
 
-  const previewMode = markdown || html ? mode : 'source';
   const fileContent = content || '';
 
   return (
@@ -504,28 +514,30 @@ function FilePreviewPane({
         onModeChange={setMode}
         onSoftWrapChange={setSoftWrap}
       />
-      {html && previewMode === 'rendered' ? (
-        <HtmlPreviewLauncher content={fileContent} path={path} />
-      ) : previewMode === 'rendered' ? (
-        <div key="rendered" className={`${styles.filePreviewViewport} aih-fade-in`}>
-          <RenderedMarkdownPreview
-            content={fileContent}
-            softWrap={softWrap}
-            mdPath={mdPath || path}
-            projectPath={projectPath}
-            worktreePath={worktreePath}
-            source={source}
-          />
-        </div>
-      ) : isDiffFile ? (
-        <div key="diff" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
-          <UnifiedDiffViewer diff={fileContent} filePath={path} softWrap={softWrap} skin="hud" />
-        </div>
-      ) : (
-        <div key="source" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
-          <CodeSourceViewer content={fileContent} language={language} softWrap={softWrap} skin="hud" />
-        </div>
-      )}
+      <div ref={contentBodyRef} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        {html && previewMode === 'rendered' ? (
+          <HtmlPreviewLauncher content={fileContent} path={path} />
+        ) : previewMode === 'rendered' ? (
+          <div key="rendered" className={`${styles.filePreviewViewport} aih-fade-in`}>
+            <RenderedMarkdownPreview
+              content={fileContent}
+              softWrap={softWrap}
+              mdPath={mdPath || path}
+              projectPath={projectPath}
+              worktreePath={worktreePath}
+              source={source}
+            />
+          </div>
+        ) : isDiffFile ? (
+          <div key="diff" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
+            <UnifiedDiffViewer diff={fileContent} filePath={path} softWrap={softWrap} skin="hud" />
+          </div>
+        ) : (
+          <div key="source" className={`${styles.filePreviewCodeFlush} aih-fade-in`}>
+            <CodeSourceViewer content={fileContent} language={language} softWrap={softWrap} skin="hud" />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

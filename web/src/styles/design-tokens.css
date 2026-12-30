@@ -388,6 +388,9 @@
   --hud-border-glass-hover: color-mix(in srgb, var(--color-accent) 52%, var(--color-border));
   --hud-ambient-cyan: rgba(0, 134, 160, 0.07);
   --hud-ambient-violet: rgba(124, 58, 237, 0.05);
+  --aurora-cool-alpha: 7%;
+  --aurora-warm-alpha: 6%;
+  --aurora-violet-alpha: 6%;
   --hud-grid-size: 32px;
   --hud-grid-major-size: 128px;
   --hud-grid-line: rgba(0, 134, 160, 0.065);
@@ -682,6 +685,9 @@ body.dark {
   --hud-border-glass-hover: rgba(0, 240, 255, 0.62);
   --hud-ambient-cyan: rgba(0, 240, 255, 0.125);
   --hud-ambient-violet: rgba(168, 85, 247, 0.115);
+  --aurora-cool-alpha: 10%;
+  --aurora-warm-alpha: 8%;
+  --aurora-violet-alpha: 9%;
   --hud-grid-line: rgba(0, 240, 255, 0.062);
   --hud-grid-major-line: rgba(0, 240, 255, 0.135);
   --hud-grid-dot: rgba(0, 240, 255, 0.42);

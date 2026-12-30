@@ -107,6 +107,14 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 	rng := managementops.UsageRange{From: query.From, To: query.To}
 	switch options.command {
 	case "stats", "summary":
+		if !options.json && terminalWriterIsTTY(runtime.stdout) {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+				if dash, dashErr := usage.Dashboard(ctx, query); dashErr == nil {
+					_, _ = fmt.Fprint(runtime.stdout, renderUsageDashboardHUD(p, usageTerminalWidth(runtime.stdout), rng, query, dash))
+					return true, nil
+				}
+			}
+		}
 		stats, err := usage.Stats(ctx, query)
 		if err != nil {
 			return true, err
@@ -123,6 +131,12 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		if options.json {
 			return true, writeUsageJSON(runtime, "models", rng, map[string]any{"models": models})
 		}
+		if terminalWriterIsTTY(runtime.stdout) {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+				_, _ = fmt.Fprint(runtime.stdout, renderUsageModelsHUD(p, usageTerminalWidth(runtime.stdout), rng, models))
+				return true, nil
+			}
+		}
 		printUsageModels(runtime, rng, models)
 	case "sessions":
 		sessions, err := usage.Sessions(ctx, query)
@@ -132,6 +146,12 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		if options.json {
 			return true, writeUsageJSON(runtime, "sessions", rng, map[string]any{"sessions": sessions})
 		}
+		if terminalWriterIsTTY(runtime.stdout) {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+				_, _ = fmt.Fprint(runtime.stdout, renderUsageSessionsHUD(p, usageTerminalWidth(runtime.stdout), rng, sessions))
+				return true, nil
+			}
+		}
 		printUsageSessions(runtime, rng, sessions)
 	case "session", "session-detail":
 		detail, err := usage.SessionDetail(ctx, query)
@@ -140,6 +160,12 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		}
 		if options.json {
 			return true, writeUsageJSON(runtime, "session-detail", rng, map[string]any{"session": detail})
+		}
+		if terminalWriterIsTTY(runtime.stdout) {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+				_, _ = fmt.Fprint(runtime.stdout, renderUsageSessionDetailHUD(p, usageTerminalWidth(runtime.stdout), query.SessionID, detail))
+				return true, nil
+			}
 		}
 		printUsageSessionDetail(runtime, query.SessionID, detail)
 	}

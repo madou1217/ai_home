@@ -1977,3 +1977,21 @@ textarea.ant-input {
   height: 32px !important;
   font-size: 13px !important;
 }
+
+/* 全局低饱和 Aurora 环境光原语：纯静态多层径向渐变（无 filter blur、无循环动画） */
+.hud-aurora-surface {
+  position: relative;
+  isolation: isolate;
+}
+
+.hud-aurora-surface::before {
+  content: '';
+  position: absolute;
+  inset: -24px -16px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(520px 340px at 8% 12%, color-mix(in srgb, var(--color-accent) var(--aurora-cool-alpha, 10%), transparent), transparent 72%),
+    radial-gradient(480px 320px at 92% 18%, color-mix(in srgb, var(--hud-violet, #a855f7) var(--aurora-violet-alpha, 9%), transparent), transparent 70%),
+    radial-gradient(640px 380px at 52% 88%, color-mix(in srgb, var(--color-warning) var(--aurora-warm-alpha, 8%), transparent), transparent 72%);
+}

@@ -1,8 +1,14 @@
-import { memo, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { Tooltip, Popover } from 'antd';
 import { DashboardOutlined, CompressOutlined } from '@ant-design/icons';
 import type { ChatMessage } from '@/types';
-import { computeContextStats, DEFAULT_CONTEXT_MAX_TOKENS } from './context-meter-stats';
+import { useSpringPop } from '@/hooks/use-spring-pop';
+import {
+  computeContextStats,
+  CONTEXT_CRITICAL_THRESHOLD_PERCENT,
+  DEFAULT_CONTEXT_MAX_TOKENS,
+  formatCompactTokens,
+} from './context-meter-stats';
 import styles from './composer/composer.module.css';
 
 interface Props {
@@ -30,6 +36,8 @@ export const ContextMeter = memo(function ContextMeter({
   compacting = false,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useSpringPop(triggerRef, open);
 
   const stats = useMemo(() => computeContextStats(messages, maxTokens, usedTokens), [maxTokens, messages, usedTokens]);
   const approximate = usedTokens === undefined ? '~' : '';
@@ -48,27 +56,69 @@ export const ContextMeter = memo(function ContextMeter({
         <span className={styles.contextMeterTitle}>
           <DashboardOutlined /> 上下文占用
         </span>
-        <span
-          className={styles.contextMeterPercent}
-          data-level={compacting || stale || unknown ? undefined : stats.isCritical ? 'danger' : stats.isWarning ? 'warning' : 'ok'}
-        >{compacting ? '…' : stale || unknown ? '—' : `${stats.percent}%`}</span>
+        <span className={styles.contextMeterHeaderMeta}>
+          <span
+            className={styles.contextMeterPercent}
+            data-level={compacting || stale || unknown ? undefined : stats.isCritical ? 'danger' : stats.isWarning ? 'warning' : 'ok'}
+          >
+            {compacting ? '…' : stale || unknown ? '—' : `${stats.percent}%`}
+          </span>
+        </span>
       </div>
-      {!unknown && !stale ? <div className={styles.contextMeterBarBg}>
-        <div
-          className={styles.contextMeterBarFill}
-          style={{
-            '--aih-fill': Math.min(100, Math.max(0, stats.percent)) / 100,
-            background: strokeColor,
-            color: strokeColor,
-          } as CSSProperties}
-        />
-      </div> : null}
+
+      {!unknown && !stale ? (
+        <>
+          <div className={styles.contextMeterBarBg} role="img" aria-label={`上下文分段占比 ${approximate}${stats.percent}%`}>
+            <div className={styles.contextMeterSegments}>
+              {stats.breakdownSegments.map((seg) => (
+                <span
+                  key={seg.key}
+                  className={styles.contextMeterSegment}
+                  style={{
+                    width: `${Math.max(0.6, seg.percent)}%`,
+                    background: seg.color,
+                  }}
+                />
+              ))}
+            </div>
+            <span
+              className={styles.contextMeterThresholdTick}
+              style={{ left: `${CONTEXT_CRITICAL_THRESHOLD_PERCENT}%` }}
+              title={`高水位压缩参考线 ${CONTEXT_CRITICAL_THRESHOLD_PERCENT}%`}
+              aria-hidden="true"
+            />
+          </div>
+          <div className={styles.contextMeterNumbers}>
+            <span>已用 {approximate}{formatCompactTokens(stats.usedTokens)} tok</span>
+            <span>总量 {formatCompactTokens(stats.contextWindow)} tok</span>
+          </div>
+          {stats.segments.length > 0 ? (
+            <ul className={styles.contextMeterLegend} aria-label="上下文构成明细">
+              {stats.segments.map((seg) => (
+                <li key={seg.key} className={styles.contextMeterLegendRow}>
+                  <span className={styles.contextMeterLegendLabel}>
+                    <i
+                      className={styles.contextMeterDot}
+                      style={{ background: seg.color }}
+                      aria-hidden="true"
+                    />
+                    <span>{seg.label}</span>
+                  </span>
+                  <span className={styles.contextMeterLegendValue}>
+                    {seg.key === 'free' ? '' : approximate}{formatCompactTokens(seg.tokens)}
+                    <small>{Math.round(seg.percent)}%</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+
       {compacting ? <div className={styles.contextMeterNumbers}>正在压缩当前上下文…</div>
         : stale ? <div className={styles.contextMeterNumbers}>上下文已压缩，下一轮收到用量后更新占用</div>
-        : unknown ? <div className={styles.contextMeterNumbers}>运行环境尚未返回上下文用量</div> : <div className={styles.contextMeterNumbers}>
-        <span>已用 {approximate}{stats.usedTokens > 1000 ? `${(stats.usedTokens / 1000).toFixed(1)}k` : stats.usedTokens} tok</span>
-        <span>总量 {stats.contextWindow > 1000 ? `${Math.round(stats.contextWindow / 1000)}k` : stats.contextWindow} tok</span>
-      </div>}
+        : unknown ? <div className={styles.contextMeterNumbers}>运行环境尚未返回上下文用量</div> : null}
+
       {onCompactSuggest ? (
         <div className={styles.contextMeterWarning} data-warning={stats.isWarning || undefined}>
           {stats.isWarning ? <span>占用已达 {stats.percent}% 高水位</span> : null}
@@ -101,6 +151,7 @@ export const ContextMeter = memo(function ContextMeter({
         : unknown ? '上下文用量待统计' : `上下文占用 ${approximate}${stats.percent}%`}
         placement="top" mouseEnterDelay={0.3}>
         <button
+          ref={triggerRef}
           type="button"
           className={styles.contextMeterTrigger}
           aria-label={compacting ? '正在压缩上下文' : stale ? '上下文已压缩，用量待更新'
@@ -123,10 +174,11 @@ export const ContextMeter = memo(function ContextMeter({
               cy="8"
               r={RADIUS}
               fill="none"
+              className={styles.contextMeterRingProgress}
               style={{ stroke: strokeColor }}
               strokeWidth="2"
               strokeDasharray={`${(CIRCUMFERENCE * stats.percent) / 100} ${CIRCUMFERENCE}`}
-              strokeLinecap="butt"
+              strokeLinecap="round"
               transform="rotate(-90 8 8)"
             />
           </svg>}

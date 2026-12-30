@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Input, Popover, Spin } from 'antd';
 import type { ComposerModelOption } from '@/chat-runtime';
+import LiquidSegmented from '@/components/ui/LiquidSegmented';
+import { useSpringPop } from '@/hooks/use-spring-pop';
 import BrainIcon from './BrainIcon';
 import {
   buildComposerModelGroups,
@@ -32,8 +34,8 @@ interface Props {
 
 /**
  * 模型目录可能上百条（opencode 账号 123 条），平铺菜单只能靠滚动翻。
- * 这里换成与账号菜单同构的受控面板：搜索 + 分组芯片（免费/Zen/Go）+ 分组滚动列表，
- * 打开时自动滚到当前模型，回车直接选中第一个命中项。
+ * 这里提供受控面板：搜索 + 键盘 ↑/↓/Enter/Esc 导航 + 分组芯片 + 圆点单选指示，
+ * 底部使用紧凑横向 LiquidSegmented 切换推理强度，避免拉高弹层。
  */
 export default function ComposerModelMenu(props: Props) {
   const current = props.models.find((model) => model.id === props.model);
@@ -43,26 +45,52 @@ export default function ComposerModelMenu(props: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<ComposerModelChip>('all');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const summaryRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  useSpringPop(summaryRef, `${props.model}:${props.effort}`);
+
   const groups = useMemo(
     () => buildComposerModelGroups(props.models, { query, chip, openCodeCatalog: opencodeCatalog }),
     [props.models, query, chip, opencodeCatalog],
   );
-  const matchedCount = groups.reduce((total, group) => total + group.models.length, 0);
-  const firstMatch = groups[0]?.models[0];
-  const selectedRef = useRef<HTMLButtonElement>(null);
+  const flatModels = useMemo(() => groups.flatMap((group) => group.models), [groups]);
+  const flatModelKey = useMemo(() => flatModels.map((item) => item.id).join('\0'), [flatModels]);
+  const matchedCount = flatModels.length;
+
+  useEffect(() => {
+    if (!open) return;
+    const selectedIdx = flatModels.findIndex((item) => item.id === props.model);
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
+    // 仅在弹窗打开、筛选条件、当前选中模型或实际模型 ID 集合变化时重置高亮，避免轮询新数组引用打断方向键导航
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, query, chip, props.model, flatModelKey]);
+
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => {
-      selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, props.model, matchedCount]);
+  }, [open, activeIndex]);
+
   const blocked = props.disabled || (props.loading && props.models.length === 0);
   const handleOpenChange = (next: boolean) => {
     // 每次打开都回到「全部 + 空搜索」：上一次的筛选不该污染下一次查找。
-    if (next) { setQuery(''); setChip('all'); }
+    if (next) {
+      setQuery('');
+      setChip('all');
+    }
     setOpen(next);
   };
+
+  const commitModel = (modelId: string) => {
+    setOpen(false);
+    props.onModelChange(modelId);
+  };
+
+  optionRefs.current.length = flatModels.length;
+  let runningIndex = 0;
 
   const content = (
     <section className={styles.modelMenuPanel} role="dialog" aria-label="选择模型与推理强度">
@@ -76,14 +104,34 @@ export default function ComposerModelMenu(props: Props) {
           allowClear
           autoFocus
           prefix={<SearchOutlined />}
-          placeholder="搜索模型…"
+          placeholder="搜索模型… (↑↓ 切换，回车确认)"
           aria-label="搜索模型"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          onPressEnter={() => {
-            if (!firstMatch) return;
-            setOpen(false);
-            props.onModelChange(firstMatch.id);
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown') {
+              if (flatModels.length === 0) return;
+              event.preventDefault();
+              setActiveIndex((prev) => (prev + 1) % flatModels.length);
+              return;
+            }
+            if (event.key === 'ArrowUp') {
+              if (flatModels.length === 0) return;
+              event.preventDefault();
+              setActiveIndex((prev) => (prev - 1 + flatModels.length) % flatModels.length);
+              return;
+            }
+            if (event.key === 'Enter') {
+              const target = flatModels[activeIndex] ?? flatModels[0];
+              if (!target) return;
+              event.preventDefault();
+              commitModel(target.id);
+              return;
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setOpen(false);
+            }
           }}
         />
         {opencodeCatalog ? (
@@ -113,24 +161,30 @@ export default function ComposerModelMenu(props: Props) {
                 <span>{group.models.length}</span>
               </header>
               <div className={styles.modelOptionList}>
-                {group.models.map((model) => (
-                  <button
-                    key={model.id}
-                    ref={model.id === props.model ? selectedRef : undefined}
-                    type="button"
-                    className={styles.modelOptionButton}
-                    role="option"
-                    aria-selected={model.id === props.model}
-                    title={model.id}
-                    onClick={() => {
-                      setOpen(false);
-                      props.onModelChange(model.id);
-                    }}
-                  >
-                    <span className={styles.modelOptionLabel}>{model.label}</span>
-                    <CheckOutlined className={styles.modelOptionCheck} />
-                  </button>
-                ))}
+                {group.models.map((model) => {
+                  const idx = runningIndex++;
+                  const selected = model.id === props.model;
+                  const active = idx === activeIndex;
+                  return (
+                    <button
+                      key={model.id}
+                      ref={(el) => { optionRefs.current[idx] = el; }}
+                      type="button"
+                      className={styles.modelOptionButton}
+                      role="option"
+                      aria-selected={selected}
+                      data-active={active || undefined}
+                      title={model.id}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => commitModel(model.id)}
+                    >
+                      <span className={styles.modelOptionLabel}>{model.label}</span>
+                      <span className={styles.modelOptionRadio} data-selected={selected || undefined} aria-hidden="true">
+                        {selected ? <CheckOutlined /> : null}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           );
@@ -138,24 +192,20 @@ export default function ComposerModelMenu(props: Props) {
       </div>
       {efforts.length > 0 ? (
         <section className={styles.modelEffortGroup} role="group" aria-labelledby="composer-model-effort-heading">
-          <header id="composer-model-effort-heading" className={styles.modelGroupHeading}>
-            <strong>推理强度</strong>
-            <span>{effortLabel(props.effort)}</span>
-          </header>
-          <div className={styles.modelOptionList}>
-            {efforts.map((effort) => (
-              <button
-                key={effort}
-                type="button"
-                className={styles.modelOptionButton}
-                role="option"
-                aria-selected={effort === props.effort}
-                onClick={() => props.onEffortChange(effort)}
-              >
-                <span className={styles.modelOptionLabel}>{effortLabel(effort)}</span>
-                <CheckOutlined className={styles.modelOptionCheck} />
-              </button>
-            ))}
+          <div className={styles.modelEffortHeader}>
+            <strong id="composer-model-effort-heading">推理强度</strong>
+            <div className={styles.modelEffortStripWrap}>
+              <LiquidSegmented
+                size="xs"
+                ariaLabel="推理强度"
+                value={props.effort}
+                onChange={(next) => props.onEffortChange(next)}
+                options={efforts.map((effort) => ({
+                  value: effort,
+                  label: effortLabel(effort),
+                }))}
+              />
+            </div>
           </div>
         </section>
       ) : null}
@@ -177,6 +227,7 @@ export default function ComposerModelMenu(props: Props) {
       overlayClassName={styles.modelMenuOverlay}
     >
       <button
+        ref={summaryRef}
         type="button"
         className={styles.modelSummary}
         data-grouped={props.grouped || undefined}

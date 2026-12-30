@@ -34,7 +34,7 @@ export default function ChatEmptyState({
 
   if (mode === 'chat') {
     return (
-      <div className={styles.emptyContainerHarmony}>
+      <div className={`hud-aurora-surface ${styles.emptyContainerHarmony}`}>
         <div className={`hud-panel ${styles.emptyCardHarmony}`}>
           {mobile ? (
             <div className={styles.emptyIconBadgeHarmony}>
@@ -90,7 +90,7 @@ export default function ChatEmptyState({
   };
 
   return (
-    <div className={styles.emptyContainerHarmony}>
+    <div className={`hud-aurora-surface ${styles.emptyContainerHarmony}`}>
       <div className={`hud-panel ${styles.emptyCardHarmony}`}>
         {mobile ? (
           <div className={styles.emptyIconBadgeHarmony}>

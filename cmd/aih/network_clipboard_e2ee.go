@@ -102,6 +102,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-receipt-compare <absolute-private-directory> <revision> <sender-node-id> <message-id>
   history-segment-stage <source-directory> <destination-directory> <revision>
   history-segment-verify <absolute-private-directory> <revision>
+  history-segment-index-audit <primary-segments> <replica-segments> <revision> (disposable seven-lane audit; not authority admission)
   metadata-archive-replicate <source-directory> <destination-directory> <revision>
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
@@ -185,7 +186,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		return runHistorySegmentChain(ctx, args, r)
 	case "metadata-archive-lookup", "metadata-receipt-compare", "history-segment-lookup":
 		return runClipboardMetadataLookup(ctx, args, r)
-	case "metadata-export", "metadata-archive-list", "metadata-archive-verify", "metadata-archive-replicate", "history-segment-stage", "history-segment-verify":
+	case "metadata-export", "metadata-archive-list", "metadata-archive-verify", "metadata-archive-replicate", "history-segment-stage", "history-segment-verify", "history-segment-index-audit":
 		return runClipboardExternalArchive(ctx, args, r)
 	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)

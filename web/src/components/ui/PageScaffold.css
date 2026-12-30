@@ -32,18 +32,33 @@
 .hos-page-banner[data-banner-accent='emerald'] { --banner-accent: var(--color-success); }
 .hos-page-banner[data-banner-accent='indigo'] { --banner-accent: #6366f1; }
 
+/* OpenBot 风格棱镜光束与右上光学色散（静态渐变，z-index: 0，不阻挡文本与鼠标） */
 .hos-page-banner::before {
   position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 3;
-  width: var(--hud-tick, 10px);
-  height: var(--hud-tick, 10px);
-  border-top: 0 none transparent;
-  border-left: 0 none transparent;
+  inset: 0;
+  z-index: 0;
+  width: auto;
+  height: auto;
+  border: 0;
   pointer-events: none;
-  opacity: 0.85;
+  opacity: 1;
   content: '';
+  background:
+    linear-gradient(
+      90deg,
+      transparent 52%,
+      var(--prism-cyan, transparent) 72%,
+      var(--prism-core, transparent) 83.5%,
+      var(--prism-magenta, transparent) 89%,
+      transparent 98%
+    ) 0 0 / 100% 1.5px no-repeat,
+    radial-gradient(280px 150px at 84% -6%, var(--prism-core, transparent) 0%, var(--prism-violet, transparent) 38%, transparent 74%),
+    radial-gradient(360px 210px at 90% 10%, var(--prism-magenta, transparent) 0%, var(--prism-violet, transparent) 44%, transparent 76%),
+    radial-gradient(420px 220px at 70% 18%, var(--prism-cyan, transparent) 0%, transparent 72%);
+}
+
+[data-theme='light'] .hos-page-banner::before {
+  opacity: 0.72;
 }
 
 .hos-page-banner-art {

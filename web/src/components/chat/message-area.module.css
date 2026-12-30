@@ -492,10 +492,30 @@
 }
 
 .emptyCubeStage {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 96px;
+  height: 96px;
   margin-bottom: var(--hos-space-4);
+}
+
+.emptyCubeStage::before {
+  content: '';
+  position: absolute;
+  inset: -26px;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 46% 42%, var(--prism-core, transparent) 0%, var(--prism-cyan, transparent) 24%, transparent 62%),
+    radial-gradient(circle at 60% 58%, var(--prism-violet, transparent) 0%, var(--prism-magenta, transparent) 32%, transparent 68%);
+  opacity: 0.72;
+}
+
+.emptyCubeStage > * {
+  position: relative;
+  z-index: 1;
 }
 
 .emptyPathCard {
@@ -663,10 +683,13 @@
 }
 
 .emptyPromptChip:hover {
-  background: var(--color-accent-soft);
-  border-color: var(--color-accent);
-  color: var(--color-accent);
+  background:
+    linear-gradient(120deg, var(--prism-cyan, transparent), var(--prism-violet, transparent)),
+    var(--color-surface-raised);
+  border-color: color-mix(in srgb, var(--color-accent) 62%, var(--hud-violet, #a855f7));
+  color: var(--color-heading);
   box-shadow: var(--hud-glow-accent);
+  transform: translateY(-2px);
 }
 
 .emptyPromptChip:active {

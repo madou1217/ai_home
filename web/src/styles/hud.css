@@ -96,14 +96,15 @@ body {
   background:
     linear-gradient(
       90deg,
-      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hud-violet, #a855f7) 42%, transparent) 42%,
+      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 76%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 48%, transparent) 44%,
       transparent 86%
     ) 0 0 / 100% 1px no-repeat,
     radial-gradient(
-      400px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
-      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 12%, transparent) 0%,
-      transparent 70%
+      420px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
+      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 14%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 8%, transparent) 42%,
+      transparent 72%
     ),
     var(--hud-glass-gradient),
     var(--hud-panel-bg) !important;
@@ -123,12 +124,54 @@ body {
       transparent 86%
     ) 0 0 / 100% 1px no-repeat,
     radial-gradient(
-      400px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
-      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 7.5%, transparent) 0%,
-      transparent 70%
+      420px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
+      color-mix(in srgb, var(--banner-accent, var(--color-accent)) 9%, transparent) 0%,
+      color-mix(in srgb, var(--hud-violet, #a855f7) 5%, transparent) 44%,
+      transparent 72%
     ),
     var(--hud-glass-gradient),
     var(--hud-panel-bg) !important;
+}
+
+/* 光标跟踪光纤棱镜边缘高光（mask-composite 仅保留 1.5px 边框环，零 JS 额外开销） */
+.hud-panel[data-hud-spot='on']::after,
+.hud-kpi-strip[data-hud-spot='on']::after,
+.surface-card[data-hud-spot='on']::after,
+.ant-pro-card.unified-section-card[data-hud-spot='on']::after,
+.ant-card:not(.ant-pro-card)[data-hud-spot='on']::after,
+.hos-page-banner[data-hud-spot='on']::after {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: -1px;
+  z-index: 4;
+  padding: 1.5px;
+  border-radius: inherit;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  opacity: 1;
+  background: radial-gradient(
+    260px circle at var(--hud-mx, 50%) var(--hud-my, 50%),
+    var(--prism-rim-peak, var(--color-accent)) 0%,
+    var(--prism-rim-mid, var(--hud-violet, #a855f7)) 36%,
+    transparent 72%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-panel[data-hud-spot='on']::after,
+  .hud-kpi-strip[data-hud-spot='on']::after,
+  .surface-card[data-hud-spot='on']::after,
+  .ant-pro-card.unified-section-card[data-hud-spot='on']::after,
+  .ant-card:not(.ant-pro-card)[data-hud-spot='on']::after,
+  .hos-page-banner[data-hud-spot='on']::after {
+    display: none;
+  }
 }
 
 /* 统一可交互卡片悬停动效：SSH 连接 / 工作空间 / .ssh/config / 执行目标 / 本地工作区共用同一时序。 */

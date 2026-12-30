@@ -57,7 +57,9 @@ Primitive → Semantic → Domain → Layout → HUD
 
 - **统一圆角层级**（全站已禁用 `clip-path` 切角与粗左竖条）：面板/卡片/横幅 `12px`（`--hos-radius-lg`），输入/按钮/分段控件 `10px`（`--radius-control`，统一高度 `32px` / 字号 `13px`），内项/选中滑块 `8px`（`--radius-sm`），Tag/徽章/胶囊 `9999px`（`--hos-radius-pill`）。
 - **按钮**：主按钮 = 半透明青底 + 青框 + 青字 + 光晕，悬停实底青 + 黑字；默认按钮 = 抬升面 + 描边，悬停青框；统一 `10px` 圆角、`32px` 高度。
-- **Aurora 极光环境光**：全局令牌 `--aurora-cool-alpha`、`--aurora-warm-alpha`、`--aurora-violet-alpha` 定义于 `design-tokens.css`（深色 `10% / 8% / 9%`，浅色 `7% / 6% / 6%`）；复用原语 `.hud-aurora-surface`（纯静态多层 `radial-gradient`，无 `filter: blur`、无循环动画，`prefers-reduced-motion` 下保持一致），用于 `SessionWindows`、`PageScaffold` 横幅与 `ChatEmptyState`。
+- **Aurora 与棱镜光学原语**：全局令牌 `--aurora-{cool,warm,violet}-alpha` 与 `--prism-{core,cyan,violet,magenta,rim-peak,rim-mid}` 定义于 `design-tokens.css`；静态 `.hud-aurora-surface` 用于空态与页面背景；`.hos-page-banner::before` 提供右上棱镜光束色散；`[data-hud-spot='on']::after`（`hud.css`）基于 `mask-composite: exclude` 提供光标跟踪光纤棱镜边缘环；`.aih-beam-ring`（`@property --aih-beam-angle`）为聚焦输入框与运行中 `EventBlock` 提供流动圆锥棱镜边框光束与扫光文字。
+- **行内提示（`InlineNote`）**：抬升玻璃底 + 1px 顶部语义微光 + 圆形语义徽章，主文案使用高对比正文色而非刺眼红字；可选 `detail` 将原始错误码收纳进轻量「详情」Popover。Lumen 同步异常采用原地变身按钮（`立即同步`→`重试同步`）与同高 `.syncStatusPill`（含「诊断」Popover），消除割裂报错块。
+- **终端 CLI `aih usage`**：`usage_hud.go` 在 Truecolor TTY 下渲染 OpenFactory 风格 **2×4 Unicode Braille 点阵波形（`⣿`）** 与垂直 Aurora 渐变，以及按 Provider 着色的多段 RGB 渐变比例条（`━`）。
 - **光效**：`--hud-glow-accent`（面板 / 按钮外发光）、`--hud-text-glow*`（数值与标题发光，仅深色主题生效）。
 - **网格**：`--hud-grid-size` 32px，线色 `--hud-grid-line`。
 - **通用类**：`.hud-display`、`.hud-glow*`、`.hud-label`、`.hud-aurora-surface`、`.hud-led(--ok|--warn|--err|--info|--live)`、`.hud-track`。LED 映射：`--ok` → `--color-success`、`--warn` → `--color-warning`、`--err` → `--color-danger`、`--info` → `--color-accent`；`--live` 只叠加呼吸动画，必须搭配一个颜色变体（`--ok|--warn|--err|--info`）使用。

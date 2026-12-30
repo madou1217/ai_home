@@ -137,3 +137,14 @@
   - `ComposerModelMenu` 增加 `ArrowUp`/`ArrowDown`/`Enter`/`Escape` 键盘导航、圆点单选指示与紧凑横向 `LiquidSegmented`（`xs`）推理强度条。
   - `FilePreviewPane` 接入 `LiquidSegmented`（`xs`）、`useContentMorph` 预览↔源码过渡与 `useSpringPop` 复制按钮反馈。
 - [x] [P2R·规范] 同步 `web/DESIGN.md`：更新为现行圆角分层玻璃 HUD 规范，补齐全局 Aurora、`LiquidSegmented`、对话精修组件及 `aih ss`/`aih ls`/`aih usage` 自适应终端 HUD 文档。
+
+## 六、Phase 3 灵魂特效与报错一体化精修（2026-12-30）
+
+- [x] [P3R·误差融合] 重设计全局 `InlineNote` 与 Lumen 剪贴板同步异常交互（`InlineNote.tsx`、`InlineNote.css`、`ClipboardWorkspace.tsx`、`clipboard.module.css`）
+  - 消除浅色刺眼粉底报错框与重复按钮：`InlineNote` 改抬升玻璃底 + 1px 顶部语义微光 + 圆形语义徽章 + 可选 `detail` Popover；Lumen 采用单按钮原地变身（`立即同步`→`重试同步`）与同高 `.syncStatusPill`（原始错误码 `clipboard_sync_failed` 收纳进「诊断」Popover，支持一键复制诊断）。
+- [x] [P3R·光学灵魂] 引入棱镜光束、光标跟踪光纤边缘环与空态魔方光学光晕（`design-tokens.css`、`hud.css`、`PageScaffold.css`、`message-area.module.css`）
+  - 全局新增 `--prism-*` 令牌；`[data-hud-spot='on']::after` 利用 `mask-composite: exclude` 呈现光标跟踪 1.5px 棱镜光纤边缘环；`PageScaffold` 横幅右上与 `ChatEmptyState` 魔方后方新增静态棱镜色散光晕。
+- [x] [P3R·活体外壳] 顶栏轨道遥测环与流动圆锥棱镜边框光束（`HudHeader.tsx`、`hud-header.module.css`、`motion.css`、`composer.module.css`、`EventBlock.module.css`）
+  - `HudHeader` 的 `ACCOUNTS` 与 `SUCCESS` 接入真实 SVG 轨道进度环；基于 `@property --aih-beam-angle` 实现聚焦输入框与运行中 `EventBlock` 胶囊的流动圆锥棱镜光束，以及运行态金属扫光标题/预览文字；`prefers-reduced-motion` 下全部归零。
+- [x] [P3R·终端艺术] `aih usage` 升级 Truecolor Braille 点阵波形（`⣿`）与多段 RGB 渐变比例条（`cmd/aih/usage_hud.go`）
+  - 真实 `Trend.Points` 线性采样至 2×4 子像素 Braille 网格并施以垂直电青→紫罗兰→靛蓝渐变；模型/会话/明细条采用起色→主色→亮白高光尖端 RGB 渐变；110/76 列零溢出、非 TTY/`NO_COLOR` 零 ANSI。

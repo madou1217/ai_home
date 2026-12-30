@@ -21,6 +21,34 @@ const GATEWAY_LABEL: Record<HudGatewayState, { text: string; tone: 'ok' | 'warn'
   offline: { text: 'OFFLINE', tone: 'err' },
 };
 
+const ORBITAL_RADIUS = 7;
+const ORBITAL_CIRCUMFERENCE = 2 * Math.PI * ORBITAL_RADIUS;
+
+function HudOrbitalRing({ percent, tone }: { percent: number; tone: 'info' | 'ok' | 'warn' | 'err' }) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const dashOffset = ORBITAL_CIRCUMFERENCE * (1 - clamped / 100);
+  return (
+    <svg
+      className={`${styles.orbitalRing} ${styles[`orbital_${tone}`]}`}
+      viewBox="0 0 18 18"
+      width="18"
+      height="18"
+      aria-hidden="true"
+    >
+      <circle cx="9" cy="9" r={ORBITAL_RADIUS} className={styles.orbitalTrack} />
+      <circle
+        cx="9"
+        cy="9"
+        r={ORBITAL_RADIUS}
+        className={styles.orbitalFill}
+        strokeDasharray={ORBITAL_CIRCUMFERENCE}
+        strokeDashoffset={dashOffset}
+        transform="rotate(-90 9 9)"
+      />
+    </svg>
+  );
+}
+
 /** HUD 品牌区：3D 切面果冻弹跳全息棱镜魔方 + 品牌标识（全 span 短语级 DOM，点击或按回车/空格同时触发弹跳与返回首页）。 */
 export function HudBrand({ onActivate }: { logo?: string; onActivate?: () => void }) {
   const navigate = useNavigate();
@@ -95,6 +123,9 @@ function DeviceTelemetry({ enabled }: { enabled: boolean }) {
       <div className={styles.cell}>
         <span className="hud-label">ACCOUNTS</span>
         <span className={`${styles.value} ${styles.tone_info}`}>
+          {status && status.totalAccounts > 0 ? (
+            <HudOrbitalRing percent={(status.activeAccounts / status.totalAccounts) * 100} tone="info" />
+          ) : null}
           {status ? (
             <AnimatedValue changeKey={`${status.activeAccounts}/${status.totalAccounts}`}>
               {`${formatHudCount(status.activeAccounts)} / ${formatHudCount(status.totalAccounts)}`}
@@ -113,6 +144,9 @@ function DeviceTelemetry({ enabled }: { enabled: boolean }) {
       <div className={styles.cell}>
         <span className="hud-label">SUCCESS</span>
         <span className={`${styles.value} ${hasRequests ? styles.tone_ok : styles.tone_muted}`}>
+          {hasRequests && typeof status?.successRate === 'number' ? (
+            <HudOrbitalRing percent={status.successRate} tone={status.successRate >= 90 ? 'ok' : status.successRate >= 70 ? 'warn' : 'err'} />
+          ) : null}
           {hasRequests ? <AnimatedValue changeKey={formatHudPercent(status?.successRate)}>{formatHudPercent(status?.successRate)}</AnimatedValue> : '—'}
         </span>
       </div>

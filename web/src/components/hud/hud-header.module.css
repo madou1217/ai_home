@@ -112,16 +112,53 @@
   position: absolute;
   inset-block: 0;
   left: 0;
-  width: 28%;
+  width: 24%;
   pointer-events: none;
   background: linear-gradient(
-    90deg,
+    105deg,
     transparent 0%,
-    color-mix(in srgb, var(--color-accent) 12%, transparent) 50%,
+    var(--prism-cyan, transparent) 38%,
+    color-mix(in srgb, var(--prism-core, #ffffff) 22%, transparent) 52%,
+    var(--prism-violet, transparent) 66%,
     transparent 100%
   );
-  transform: translateX(-120%);
-  animation: telemetryScan 9s ease-in-out infinite;
+  opacity: 0.72;
+  transform: translateX(-140%);
+  animation: telemetryScan 10s ease-in-out infinite;
+}
+
+.orbitalRing {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.orbitalTrack {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 2;
+  opacity: 0.45;
+}
+
+.orbitalFill {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 420ms var(--ease-emphasized, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.orbital_info .orbitalFill { stroke: var(--color-accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-accent) 65%, transparent)); }
+.orbital_ok .orbitalFill { stroke: var(--color-success); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-success) 65%, transparent)); }
+.orbital_warn .orbitalFill { stroke: var(--color-warning); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-warning) 65%, transparent)); }
+.orbital_err .orbitalFill { stroke: var(--color-danger); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-danger) 65%, transparent)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .telemetry::after {
+    animation: none;
+    opacity: 0;
+  }
+  .orbitalFill {
+    transition: none;
+  }
 }
 
 @keyframes telemetryScan {
@@ -151,7 +188,7 @@
 .value {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;

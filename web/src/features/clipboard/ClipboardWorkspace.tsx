@@ -3,6 +3,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Popover,
   Select,
   Space,
   Spin,
@@ -11,11 +12,11 @@ import {
 } from 'antd';
 import Button from '@/components/ui/AppButton';
 import AnimatedValue from '@/components/ui/AnimatedValue';
-import InlineNote from '@/components/ui/InlineNote';
 import PageScaffold from '@/components/ui/PageScaffold';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
+import { writeClipboardText } from '@/utils/clipboard';
 import {
   CopyOutlined,
   DeleteOutlined,
@@ -830,15 +831,26 @@ export default function ClipboardWorkspace() {
       : '采集已停止';
 
   const rawSyncError = String(status?.sync.lastError || '').trim();
+  const hasSyncError = Boolean(rawSyncError);
   const hasChineseSyncError = /[\u4e00-\u9fff]/.test(rawSyncError);
   const syncErrorSummary = !rawSyncError
     ? ''
     : rawSyncError === 'clipboard_sync_failed'
-      ? '与目标 Server 同步失败，请检查网络或通道状态后重试'
+      ? '与目标 Server 同步失败，请检查网络或通道状态'
       : hasChineseSyncError
         ? rawSyncError
-        : '同步未完成，请稍后重试';
-  const showSyncErrorCode = Boolean(rawSyncError) && !hasChineseSyncError;
+        : '同步未完成，请检查网络或通道状态';
+  const copySyncDiag = () => {
+    const lines = [
+      `错误码: ${rawSyncError || 'unknown'}`,
+      `目标 Server: ${settings?.syncTargetProfileId || '未选择'}`,
+      status?.sync.lastSyncAtMs ? `上次同步: ${formatRelativeTimeZh(status.sync.lastSyncAtMs, nowMs)}` : '',
+    ].filter(Boolean);
+    void writeClipboardText(lines.join('\n')).then(
+      () => setFeedback({ tone: 'secondary', text: '已复制同步诊断信息' }),
+      () => setFeedback({ tone: 'danger', text: '复制诊断信息失败' }),
+    );
+  };
 
   return (
     <PageScaffold
@@ -953,12 +965,13 @@ export default function ClipboardWorkspace() {
             />
             <Button
               size="small"
-              icon={<SyncOutlined spin={syncing} />}
+              className={hasSyncError ? styles.syncRetryBtn : undefined}
+              icon={hasSyncError ? <ReloadOutlined spin={syncing} /> : <SyncOutlined spin={syncing} />}
               loading={syncing}
               disabled={!settings?.syncEnabled || !settings?.syncTargetProfileId}
               onClick={() => void handleTriggerSync()}
             >
-              立即同步
+              {hasSyncError ? '重试同步' : '立即同步'}
             </Button>
           </span>
 
@@ -997,26 +1010,41 @@ export default function ClipboardWorkspace() {
               {feedback.text}
             </span>
           )}
-          {status?.sync.lastError && (
-            <InlineNote
-              tone="error"
-              action={
-                <Button
-                  size="small"
-                  icon={<ReloadOutlined />}
-                  loading={syncing}
-                  disabled={!settings?.syncEnabled || !settings?.syncTargetProfileId}
-                  onClick={() => void handleTriggerSync()}
-                >
-                  重试同步
-                </Button>
-              }
-            >
-              <span className={styles.syncErrorBody}>
-                <span>同步异常：{syncErrorSummary}</span>
-                {showSyncErrorCode ? <code className={styles.syncErrorCode}>{rawSyncError}</code> : null}
-              </span>
-            </InlineNote>
+          {hasSyncError && (
+            <span className={styles.syncStatusPill} role="alert">
+              <span className={styles.syncStatusDot} aria-hidden="true" />
+              <span className={styles.syncStatusTag}>同步异常</span>
+              <span className={styles.syncStatusSummary}>{syncErrorSummary}</span>
+              <Popover
+                trigger="click"
+                placement="bottomRight"
+                content={
+                  <div className={styles.syncDiagPopover}>
+                    <div className={styles.syncDiagRow}>
+                      <span className={styles.syncDiagLabel}>错误码</span>
+                      <code className={styles.syncDiagCode}>{rawSyncError}</code>
+                    </div>
+                    <div className={styles.syncDiagRow}>
+                      <span className={styles.syncDiagLabel}>目标 Server</span>
+                      <span>{settings?.syncTargetProfileId || '未选择'}</span>
+                    </div>
+                    {status?.sync.lastSyncAtMs ? (
+                      <div className={styles.syncDiagRow}>
+                        <span className={styles.syncDiagLabel}>上次同步</span>
+                        <span>{formatRelativeTimeZh(status.sync.lastSyncAtMs, nowMs)}</span>
+                      </div>
+                    ) : null}
+                    <Button size="small" icon={<CopyOutlined />} onClick={copySyncDiag}>
+                      复制诊断信息
+                    </Button>
+                  </div>
+                }
+              >
+                <button type="button" className={styles.syncDiagBtn} aria-label="查看同步诊断信息">
+                  诊断
+                </button>
+              </Popover>
+            </span>
           )}
         </div>
 

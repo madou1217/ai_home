@@ -14,6 +14,7 @@ import (
 	"time"
 
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"golang.org/x/net/http2"
 )
 
 const (
@@ -136,7 +137,9 @@ func ClassifyTransportError(err error) (Classification, error) {
 		return ClassifyTransport(TransportTimeout)
 	case isTimeoutError(err):
 		return ClassifyTransport(TransportTimeout)
-	case errors.Is(err, syscall.ECONNRESET):
+	case errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.EPIPE),
+		isHTTP2StreamError(err):
 		return ClassifyTransport(TransportConnectionReset)
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return ClassifyTransport(TransportConnectionClosed)
@@ -168,6 +171,12 @@ func ClassifyIncompleteStream(err error) (Classification, error) {
 func isTimeoutError(err error) bool {
 	var networkError net.Error
 	return errors.As(err, &networkError) && networkError.Timeout()
+}
+
+// isHTTP2StreamError 匹配标准库与 x/net 的 HTTP/2 流错误（如 PROTOCOL_ERROR）。
+func isHTTP2StreamError(err error) bool {
+	var streamErr http2.StreamError
+	return errors.As(err, &streamErr)
 }
 
 // isObservationTime 判断时间能否安全参与 Retry-After 比较。

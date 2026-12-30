@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/core/failureprovenance"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
+	"golang.org/x/net/http2"
 )
 
 // newAttemptFailure 保留 Codex 包内错误边界并复用共享失败映射。
@@ -54,6 +55,7 @@ func newTransportFailure(
 func transportSignal(err error) string {
 	var cert *tls.CertificateVerificationError
 	var dns *net.DNSError
+	var h2Stream http2.StreamError
 	var op *net.OpError
 	switch {
 	case errors.Is(err, io.EOF):
@@ -62,6 +64,10 @@ func transportSignal(err error) string {
 		return "codex.http.unexpected_eof"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "codex.http.connection_refused"
+	case errors.As(err, &h2Stream):
+		return "codex.http.http2_stream_error"
+	case errors.Is(err, syscall.EPIPE):
+		return "codex.http.broken_pipe"
 	case errors.As(err, &cert):
 		return "codex.http.tls_certificate"
 	case errors.As(err, &dns):

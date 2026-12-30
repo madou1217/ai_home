@@ -157,7 +157,9 @@ func classifyResponse(
 		return runtimecore.FailureModelOverloaded, true
 	case response.StatusCode() == 408:
 		return runtimecore.FailureUnclassified, false
-	case response.StatusCode() >= 500:
+	case response.StatusCode() >= 500 ||
+		errorCode == "server_error" ||
+		(response.StatusCode() == 200 && errorType == "server_error"):
 		return runtimecore.FailureUpstreamUnavailable, true
 	case response.StatusCode() == 400 ||
 		response.StatusCode() == 422 ||

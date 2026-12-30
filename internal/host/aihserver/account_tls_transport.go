@@ -57,7 +57,7 @@ func (transport *accountTLSRoundTripper) transportFor(index int, proxyURL string
 	}
 	if len(transport.byKey) >= maxAccountTLSTransports {
 		for existingKey, existing := range transport.byKey {
-			if pooled, ok := existing.(*http.Transport); ok {
+			if pooled, ok := existing.(interface{ CloseIdleConnections() }); ok {
 				pooled.CloseIdleConnections()
 			}
 			delete(transport.byKey, existingKey)

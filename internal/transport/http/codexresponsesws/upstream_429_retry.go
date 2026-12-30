@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/inference"
+	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
 	"github.com/madou1217/ai_home/internal/adapters/codex/relayhop"
@@ -1060,6 +1062,20 @@ func (handler *Handler) dialAndRecordHandshake(
 		selection.CredentialObservation(),
 		failure,
 	)
+	if failure.RuntimeKind() == runtimecore.FailureUnclassified {
+		upstreamStatus := 0
+		if upstreamResponse != nil {
+			upstreamStatus = upstreamResponse.StatusCode
+		}
+		log.Printf(
+			"codex responses ws dial unclassified account=%s model=%s upstream_status=%d dial_err_type=%T request_id=%s",
+			route.AccountRef(),
+			route.ModelID(),
+			upstreamStatus,
+			dialErr,
+			requestid.FromContext(parentCtx),
+		)
+	}
 
 	responseFailure := failure.ResponseFailure()
 	status := http.StatusBadGateway

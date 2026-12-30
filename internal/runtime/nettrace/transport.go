@@ -174,10 +174,15 @@ func (rt *observedRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 		meta.Transport = "sse"
 		entry.meta.Transport = "sse"
 	}
-	if resp.Body == nil || resp.Body == http.NoBody {
+	_, isUpgradedStream := resp.Body.(io.ReadWriteCloser)
+	if resp.Body == nil || resp.Body == http.NoBody || resp.StatusCode == http.StatusSwitchingProtocols || isUpgradedStream {
 		now := time.Now()
 		durMS := max(int64(1), now.Sub(started).Milliseconds())
 		tx := entry.txBytes.Load()
+		errCode := ""
+		if resp.StatusCode >= 400 {
+			errCode = http.StatusText(resp.StatusCode)
+		}
 		rt.service.finishInFlight(entry)
 		rt.service.RecordDirect(TraceRecord{
 			TimestampMS:    now.UnixMilli(),
@@ -200,6 +205,7 @@ func (rt *observedRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 			EgressRegion:   meta.EgressRegion,
 			HostRouteHint:  hostHint,
 			StatusCode:     resp.StatusCode,
+			ErrorCode:      errCode,
 			DurationMS:     durMS,
 			DNSMs:          dnsMS.Load(),
 			TLSMs:          tlsMS.Load(),
@@ -272,6 +278,16 @@ func (rt *observedRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 }
 
 type observedFlagKey struct{}
+
+// CloseIdleConnections forwards idle pool cleanup to the wrapped RoundTripper.
+func (rt *observedRoundTripper) CloseIdleConnections() {
+	if rt == nil || rt.base == nil {
+		return
+	}
+	if closer, ok := rt.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
 
 type countingReadCloser struct {
 	rc     io.ReadCloser

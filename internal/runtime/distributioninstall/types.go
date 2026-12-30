@@ -25,8 +25,12 @@ type Build struct {
 	Target    string `json:"target"`
 	SourceSHA string `json:"source_sha"`
 	GoCore    struct {
-		Binary   string `json:"binary"`
-		SHA256   string `json:"sha256"`
+		Binary string `json:"binary"`
+		SHA256 string `json:"sha256"`
+		CLI    struct {
+			Binary string `json:"binary"`
+			SHA256 string `json:"sha256"`
+		} `json:"cli"`
 		Launcher struct {
 			Binary string
 			SHA256 string

@@ -30,3 +30,13 @@
 | 各阶段的 Server | 初次把前台服务限制在测试目录内写入时，系统拒绝执行 `/bin/ps`，进程身份登记失败。随后用正常前台入口、独立数据目录和回环端口运行。旧版、升级版、回滚后旧版、再升级的新版均返回 HTTP 200。每轮核对了宿主 Codex 配置摘要。正式服务的 PID 与启动时间在演练前后相同。 |
 
 本机原始回执为 `.test-artifacts/r01-r18-resume-recovery/darwin-package-lifecycle.json` 与 `darwin-package-forward.json`。演练使用普通用户且未注册系统服务。生产停机切换、登录前启动和正式发布制品仍需分别验收。
+
+## 原生 CLI 的安装完整性准入（2026-12-30）
+
+发行打包器已有 `go_core.cli.binary` 和 `go_core.cli.sha256`，新版安装校验现在实际消费两者：路径必须对应当前目标的 `bin/native/<target>/aih-go[.exe]`，CLI 必须是常规文件，完整 SHA256 必须匹配。缺少 CLI pin、路径错误、文件缺失、非普通文件或摘要不符均拒绝，不从待安装文件反推可信 pin。缺少这些字段的历史包须取得带完整元数据的发行包，不能静默兼容。
+
+本轮只在私有 Mac ARM64 目录中，以已构建的可信候选 CLI，通过正式 `install --package-root ... --no-service --json` 入口验收：有效包安装实际 wait0；CLI 字节不符、文件缺失、声明路径错误、缺少 CLI 元数据、FIFO 五类无效输入分别实际 wait1，均未超时。每次拒绝后，已有安装的收据、启动器/包绑定、受管包原生组件、数据库及既有 sidecar、合成数据见证和安装事务 journal 的记录摘要保持不变。最后仅执行有效已装入口的 `--version`，实际 wait0，精确返回包版本 `1.0.0`。没有执行任何无效包内的 CLI，也没有用旧验证器安装坏包。
+
+实际结果位于 `.test-artifacts/closure-continuation-20261230-r15/w9/actual-install-v2/result.dirac.json`，SHA256 为 `bb03817c934ef5c9ce825e8709a51a61dce7139fa0ab665a98f46d7bb63a7dee`；原工具及七个子进程真实 wait 见 `.test-artifacts/closure-continuation-20261230-r15/w9/actual-original-tool-collection-v2.dirac.json`。capture 是已关闭的普通文件，不声称 pipe EOF。
+
+这是可信安装器对候选包的内部完整性门禁，不是在执行不可信下载程序之前认证发布者；攻击者同时替换 manifest 不在本修复保证内。现有 normalize 仍可能先创建私有 Home/run，不能宣称拒绝前文件系统零写入。未注册服务、未验证重启或生产切换，也未取得 Developer ID、公证或 Windows 签名资格；Linux/Windows 本轮只有构建，不据此签收这些平台的运行或整个 W9。历史升级/回滚、备份恢复和失败证据保持原范围。

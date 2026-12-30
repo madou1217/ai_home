@@ -44,6 +44,23 @@ func ReadBuild(root string) (Build, error) {
 	if err != nil || hash != b.GoCore.SHA256 {
 		return b, errors.New("安装包完整性校验失败，请重新下载")
 	}
+	// The native CLI is the installed command entry point. Its pin is already
+	// emitted by the release builder; existence alone is not integrity.
+	cli := filepath.Join(filepath.Dir(expected), "aih-go")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	if filepath.Clean(filepath.FromSlash(b.GoCore.CLI.Binary)) != cli {
+		return b, errors.New("安装包原生 CLI 路径无效或缺少校验信息")
+	}
+	cliPath := filepath.Join(root, cli)
+	if info, e := os.Lstat(cliPath); e != nil || !info.Mode().IsRegular() {
+		return b, errors.New("安装包原生 CLI 必须是常规文件")
+	}
+	cliHash, err := hashFile(cliPath)
+	if err != nil || cliHash != b.GoCore.CLI.SHA256 {
+		return b, errors.New("原生 CLI 完整性校验失败，请重新下载")
+	}
 	// A desktop release must contain its prebuilt native helper.
 	if runtime.GOOS == "darwin" {
 		arch := runtime.GOARCH
@@ -79,15 +96,8 @@ func ReadBuild(root string) (Build, error) {
 			return b, errors.New("WebView2 安装器完整性校验失败")
 		}
 	}
-	// 运行资源校验以 Go CLI 为准：安装包的 aih 入口不再经由 Node 旧入口。
-	cli := filepath.Join(filepath.Dir(filepath.FromSlash(b.GoCore.Binary)), "aih-go")
-	if runtime.GOOS == "windows" {
-		cli += ".exe"
-	}
-	for _, name := range []string{cli, "web/dist/index.html"} {
-		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
-			return b, errors.New("安装包缺少运行资源")
-		}
+	if _, err := os.Stat(filepath.Join(root, "web/dist/index.html")); err != nil {
+		return b, errors.New("安装包缺少运行资源")
 	}
 	return b, nil
 }

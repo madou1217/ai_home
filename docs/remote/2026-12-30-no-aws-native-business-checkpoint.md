@@ -2,6 +2,8 @@
 
 ## 结论
 
+**14:30 CST 后续：R7 Claude 仍失败；参数错误误报500的两行修复已提交主线 `4c0becf09` 并推送。原 R7 Tunnel/Connector/临时服务已实际收取，task key已撤销；Tunnel异常非零和Native consumer/lease UNKNOWN均保留。详见第15–17节；不是整体闭环或部署验收。**
+
 **原交接未全部完成。** 原件仅定义 W1–W9；W2 保持历史限定通过，其余8包未完整关闭。 **新增实证（第12节）：OpenCode 已在无 AWS 的 M4↔实体 Ubuntu Book 路线上完成跨机读写、两层委托审批、权威命令、回读、同一 SessionID 恢复及两次 clean checkpoint；独审仅签该候选业务生命周期 PASS，不签整个 W3。**此次没有因 AWS 退役减少业务门禁，也尚未取得全 W3 工作包 PASS。设备替换基线已提交推送：`c5a17a202`、`2c8020021`，见[无 AWS 设备基线](2026-12-29-device-baseline-without-aws.md)。
 
 第2–8节记录的 R2 历史阶段不是仅源码审查：在实际 M4 Mac mini 和实体 Ubuntu MacBook 上，曾运行原生 Hub/Connector/Gateway/Tunnel、完整 Stage 和 OpenCode 持久会话。**R2业务第一回合未完成：实际 read 调用后 end_turn，Mac 权威目录未产生 task-result.md，当时具体失败原因仍 UNKNOWN；后续原会话投影与固定版本源码取证已实证旧overlay的权限resource匹配缺陷，与原read拒绝一致；未证明它是该历史调用的唯一原因，原实际agent/mode与完整生效权限仍未重建（见第8节）。该R2阶段没有命令审批请求或实际权威命令效果证据。** 不把返回提示符、模型请求200、Stage成功或正常退出当作业务通过。
@@ -314,3 +316,50 @@ W3的OpenCode欠账已取得上述限定正向闭环；Claude的完整远程循�
 | `r6-runtime-collection.main.json` | `9f12aac8dece235146e314177cfdd19d876718934cb6a961eac39763ddcda118` |
 
 R5原SSH255、R6首次控制误发的inner wait UNKNOWN，以及本次Native关闭/consumer lease UNKNOWN均保持各自历史边界，互不覆盖。W3完整签收另有指定R01/R02/R06/R07原件路径MISSING、归档位置UNKNOWN；不凭历史摘要补造，也不将Claude单链未来成功自动升级为全W3。
+
+
+## 15. R7 Claude 真机失败与有界诊断（不重放、不增加超时）
+
+本轮沿用用户已确认的无AWS设备范围，使用当前本地目录实际列出的 `gpt-6.1-sol`，不是回退旧模型。Claude auth源码候选 `df780db925d47d999eac7fab6f4c9fa66bb9b83b` / 候选HEAD `e977b1974296612f4a278cafc9c30e42b9727172` 经源码独审及Linux构建通过，**尚未合入main，也没有业务PASS**；不以缺少 `Not logged in` 文案判定认证成功。
+
+| 实际观测 | 本次结论与边界 |
+|---|---|
+| R7原Native工具 `28104` 实际exit1，确已发送business prompt；record UUID `0d18b961-8b0d-4367-aef3-0ceddd914d48`，Turns0/Dirty=true，authority gate/APPROVE/成功stop均0，Mac无task-result.md | Claude业务失败；不resume、不重放、不修改record/settings；未证明全部后代停止或lease关闭 |
+| 原Native保留10条serialized HTTP500 / `api_error` / 通用拒参文案，随后stream idle timeout | 超时是客户端最终报告，不是已定位的参数拒绝根因；没有调大300000ms默认超时 |
+| 全局既有安全投影：10个exact request IDs对应HTTP400 / `invalid_request_error` / `invalid_request` | 只签该原件内的exact rows；未伪造Native UUID到每个upstream request ID的精确绑定 |
+| 私有服务的固定每日日志在13:18–13:21窗口另有10条Codex Responses拒绝观测：HTTP400 / `invalid_request_error`，code/param均空 | 日志hook不带request ID，故只能时间/模型/条数相关，不能当成十条逐请求精确关联；没有盲查更多日期或账户 |
+| 同一路线另一个一次性小型SSE实际请求：HTTP200，首字节约2.401秒、完整约3.021秒、nonce匹配、message_stop/EOF/close完整 | 小SSE通路成立；不能笼统声称网络不通或SSE完全不支持，也不外推到原生大请求/tool链成功；原SSH stderr59B保留 |
+| 对既有十条exact rows的providerMessage做限定内部解析 | 10/10只是本地固定安全文案，不是原始provider JSON；可恢复JSON.error和白名单param均0，具体拒绝参数仍UNKNOWN |
+
+诊断证据根：`.test-artifacts/w3-claude-native-business-r7-20261230/`。重点原件为 `book-native/native-first-turn-failure.main.json`、`diagnostics/stream-isolation-293c3b46-469e-4bf5-84d0-56bfd4eb607e/result.gauss.json`、`stream-timeout-readonly/isolated-log-correlation-6adeddc4-968b-45fb-a1cf-3b6305c8b1cd/safe-log-projection.gauss.json` 及 `ten-exact-provider-message-439636d5-e7e0-4673-be28-601901b097b4.gauss.json`。不导出原始prompt、响应正文、密钥或任意error.message，不从已经丢失的信息猜参数并删字段。
+
+## 16. 自动推进的源码修复与真实资源收取
+
+### 16.1 已交付的最小错误分类修复
+
+- 原因链经Main、Curie和Dirac独立源码核对：`attemptfailure.New` 产生内部 `invalid_request`，Messages `ErrorTypeForFailure` 漏掉该code，非retryable默认分支落为 `api_error`，尚未提交SSE时HTTP层因此返回500；这与客户端反复重试的观测一致，**不是具体上游拒参字段的根因证明**。
+- scoped commit **`4c0becf09758e8a083d76c2f649b977e375270ed`**：仅 `internal/adapters/clientprotocol/anthropicmessages/response_wire.go`，+2/-0，显式映射到 `invalid_request_error`；已有HTTP分支据此返回400。未扩展其他错误类别、超时或重试策略，也没有泄露上游原文。
+- `go build -mod=readonly ./internal/adapters/clientprotocol/anthropicmessages ./internal/transport/http/anthropicmessagesapi` 在固定临时worktree实际wait0；gofmt及diff-check通过；Main独审无blocking，复核同源hash `37770fcabd653ae93c82dc6854a3b47608463dd3085e9e3125864373bb3bbc39`。
+- Main只做fast-forward合入；原共享索引在前后均空。两份同伴登录文件hash及未跟踪pycache均保留，未reset/rebase/amend/夹带测试。原owner提交、Main落点及独审回执在 `invalid-request-messages-mapping.dirac/` 和 `.test-artifacts/closure-driver-20261230-r8/`。
+- 直接 `git push origin main` 实际exit0（原工具 `36625` / chunk `0aefcb`），该source commit已送达origin/main。**没有重启共享服务或部署新二进制，没有新版真实400/原生业务PASS声明。**
+- 额外执行固定提交的 `go build -mod=readonly ./...` 实际wait1、非超时：`internal/runtime/tccspawn` 报 `C source files not allowed when not using cgo or SWIG: disclaim_exec_darwin.c`。该包不在本次两行改动范围，旧源码字节未被本次修改；保留全仓构建失败，不将局部build0写成全仓绿色，也未为清空结果擅改该并行模块。原结果 `closure-driver-20261230-r8/full-go-build-result.main.json`。
+
+### 16.2 原R7依赖已收取，异常不洗白
+
+用户已委托例行审批并同意异常收尾。诊断结束后，Main使用原owner stdin各发送一次既有控制帧，未新增许可框架、重放消费票或自行kill未知进程。
+
+| 原owner/工具 | 实际收取 | 保留边界 |
+|---|---|---|
+| Tunnel `19876` / chunk `c29f9c` | 既有 `abort-transport`；原SSHwait0、typed holder EOF、stdin一次close确认、双EOF/close、journal close | **外工具exit1**，`MAIN_ABORT_TRANSPORT_CONSUMER_LEASE_UNKNOWN`；不是正常消费者退休，不证明Native close或所有后代停止 |
+| Mac Connector `77787` / chunk `6b1fa0` | 原owner `RETIRED` / faults[]；owned SIGINT后child130、双EOF、close errors空；外工具exit0 | 不把child130改写成0，也不把Connector收取等同业务PASS |
+| 私有服务 `89699` / chunk `450f73` | task key `ck_c661d5c72c4b` 真实disable及readback确认；原server wait0、captures双EOF/close/join、finalizers；外工具exit0 | 只签本临时服务及专用key撤销；不删除私有grant/root/profile或失败证据，不代表Claude正常退休 |
+
+原收取回执：R7根下 `runtime-retirement-r8/{main-exception-authority,tunnel-original-tool-collection.main,connector-original-tool-collection.main,server-original-tool-collection.main}.json`；原server最终receipt为 `/private/tmp/aih-w3-combined-server-090e1783-4c00-4a18-a9a3-3f11c08746d7/receipts/0029-public.json`。这些依赖不再为失败窗口保活；消费者/lease未知仍留账，不造全机无进程结论。
+
+## 17. 原交接计数与清理决定（本轮删除0文件）
+
+- 原件SHA仍为 `ff2235642a2803a51cf8524bef94057b55912fda38ad2cba5f793fd5b4ac408b`，**只有W1–W9，不存在W10/W11/W12**。本轮不改写原件、不豁免原业务门禁。
+- W2历史限定通过；**W1/W3/W4/W5/W6/W7/W8/W9共8包未完整closed**。OpenCode已closed、Claude仍失败；单个Harness通过不能关闭整个W3。无AWS不阻塞已有Mac/Book路径，也不自动补齐Windows/第三物理节点、公网不同NAT或24/48h。
+- 本轮起点 `du -sh .test-artifacts` 为9.0G，是占用快照，不是可回收量。复用既有清单，条件cache仅 `network-review-1217/host/.npm/_cacache` 与 `network-review-1217/__pycache__`，历史约269.289MiB；三个build候选组83条精确路径尚未证明重复/可重建或owner释放，部分同inode不能重复计算。
+- **立即删除白名单仍为空。** 用户“全部闭环后清理”的条件尚未满足，本轮只撤销任务key及收取运行进程，不删除证据、缓存、原失败、消费票、profile/runtime、worktree或同伴内容；删除0文件、未声称释放磁盘空间。旧库存的“R7未启动”状态已过期，本轮仅复用候选路径/元数据，不沿用旧live判断。
+- 下一工程入口是取得全新、明确绑定请求的低敏结构化拒绝字段，再修确证参数转换并运行新scope真实Claude业务；已有失败UUID/key/root不得重放。W1/W4/W5/W6及其余原包仍按原退出条件结清，不能用提交、构建或资源收取代替业务签收。

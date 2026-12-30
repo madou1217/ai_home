@@ -2,6 +2,8 @@
 
 ## 结论
 
+**20:32 CST 最新累计范围：W1 与原W6流式化工作包已按各自原退出条件及无AWS设备替代范围结清；W2保持历史限定通过，仍有 W3/W4/W5/W7/W8/W9 共6包未完整闭环。W10–W12原件未定义。见第24–25节；下文7包/8包均保留其历史时点含义，不倒改旧签收。**
+
 **20:00 CST 最新累计签收：W1 在用户已授权的无 AWS 设备替代范围内闭环；W2 保持历史限定通过，仍有 W3–W9 共 7 包未完整关闭。原件未定义 W10–W12。见第24节。以下“8包”均为其对应历史 checkpoint 的当时口径，不倒改历史。**
 
 **R9续行：用户已授权继续至全部需求完成，并指定 `gpt-6.1-sol / xhigh`。该路线已有全新实际HTTP200及精确用量记录；TCC全仓构建阻塞已修复、全仓构建通过并推送，见第18节。原Claude业务失败及8包未完整closed的事实不因此改写。**
@@ -466,3 +468,22 @@ R11证据根 `.test-artifacts/closure-continuation-20261230-r11/w3/`：`{candida
 - `cumulative-w1-exit-review.arendt.json` SHA256 `59050d3cc4eea7d045558ad52f2173a7a45fc572cd2faafd4bcc82832f9e27c8`：`PASS_W1_CUMULATIVELY_CLOSED_FOR_CURRENT_AUTHORIZED_DEVICE_REPLACEMENT_SCOPE`，blockers=[]，支持8→7；不是单次分支独自覆盖整个W1。
 
 **清理先决条件仍未满足：**用户要求“所有闭环后清理”，W3–W9仍开放；本次没有删除、移动、prune、清空测试产物、worktree、runtime、认证或唯一原件。W1结项不自动授权删除本轮或历史证据。
+
+
+## 25. 原W6流式化范围累计结清；全R15/生产不升级（2026-12-30）
+
+本次只结算指定原件 §5.3(1)–(3) 和 W6 行要求：三源码及必需依赖的提交/独审/负例、必要平台互补、资源与耗时工程评估、指南44/45和R15/C08台账交付。W7累计扩容及产品接入、W8长跑/p99和W9生产门禁仍属于各自未完成包，不倒灌成W6的新门槛。
+
+- 源码及负例：原三源码已以 `c2cec391d` 等提交主线；当前四条有界写/生命周期依赖 `9e3a98b15` 已经独审和真实限定业务、合入/推送 `8b679f1cd`。当前五组件按精确hash核对，不冒称原三文件或whole binary始终不变。历史ENOSPC、close EACCES、取消130、V7 Close-only已签范围保留；旧raw精确路径NOT_LOCATED不伪造本次重验，也不反向把历史通过改成产品失败。
+- 设备互补：保留历史Windows32代/repack/同pending追加签收及其当前访问限制；用户已取消AWS依赖，实体Book的32代满代拒绝保护像、32→1、同pending追加、witness clean及35轮/562原wait已有独立签收。当前恢复后**31代/179076行**是另一份实测，不拿它倒改历史32，也不声称跑过AWS。
+- 工程判断：Main已接受限定路由的资源量化和有条件预算，以及原六对 **+35ms** 的小负载成本。逻辑scratch包络 **120840000B** 不是RSS或物理分配上限；FD **51仅在F_base≤10时成立**，不认证全生命周期硬峰值，不减未知parent floor。新单对 **-0.740617915988s** 不作为统计/因果优化证明。原要求是评估，不是未承诺的加速或零回归。
+- 构建与交接：保留 `c9a7f398d` 三目标官方Server+CLI/随附构件build-only已签收，以及后续Darwin/Linux CLI的精确构建范围；不声称后续每个修订或当前整个main已全发行复验。指南44/45、streaming文档及R15/C08台账已入main；本次追加索引及当前页由显式路径提交交付。
+
+完整逐条件、源码/构建/文档提交和NOT_LOCATED清单已追加至 [原执行台账](2026-12-24-closure-execution-ledger.md) 的“2026-12-30 原W6 §5.3(1)–(3)证据索引收口”段。证据根 `.test-artifacts/closure-continuation-20261230-r9/w6/post-recovery-resource-21f78fae-85d3-4bb3-8967-394163f12691/`：
+
+- `result-review.halley.json` SHA256 `3acc38d7e43725b3111c439f316c722a8af8dd24303142f9568196c24b2f551d`：真实恢复后source完整性及观察限定签收。
+- `resource-analysis.gauss/resource-analysis.json` SHA256 `ffca229846df3277777e5d765c53a5a8d31aa9e54829c316fb06664c64f11625`：28原件、183扫描及逐inode分账。
+- `engineering-dispositions.main.json` SHA256 `bb5908660e01ad08eeeb0ac65633a043fb0b8f43ad0e67040ee74280b9000d51`：真实Main工程决策，不冒充性能或全进程峰值PASS。
+- `w6-exit-index-reconciliation.gauss.json` SHA256 `337d9b70187bd207c9b62a21ccc6d1bdbf4948b4f3a76980adacbd46d00dedb8`：原范围已完成项、历史访问限制及唯一余下文档交付动作。
+
+**计数变化仅为W6：7→6。** W1累计结项与W2历史限定通过不改分类；W3/W4/W5/W7/W8/W9保持未完整闭环。清理仍受“所有闭环后”条件约束，未据此删除任何产物、有效归档、工作树或历史唯一证据。

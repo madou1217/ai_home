@@ -1106,3 +1106,25 @@ v3于15:39:17已获一次性执行前独立批准，15:42:42固定字节上传�
 | **5.3(3)：必要同版Windows大容量、Linux/AWS完整32代互补、当前release构建与指南44/45/R15 scoped交付。** | Windows跨2048行、32代/repack/继续追加的c2历史、d7不改Node/checkpoint重开及独审`017f6a4d9cdb28a36008b0bb5e0f3cee76fed1d9326532bbdf19bde813944a52`保留；旧wrapper失败不抹除。AWS退役后本次Book实体Linux32代由Main限定签收，不冒称AWS；c2/d7原全仓跨平台构建与指南/提交记录保留，daaf本次官方Linux构建独立绑定。 | Windows旧raw固定目录当前缺失、具体归档index未定位替代位置，须诚实区分历史签收与现在原件可访问性，**不因此重造Windows32代**。新Book只补Linux互补功能；现版五文件等价不等于Windows旧binary/整个release同版。原资源/回归项结清后由Main据必要发行范围与既有构建原件作退出判断；本追加块先快审，后仅本doc显式path commit，push由Main统一。 |
 
 本块不执行新业务/模型/远端查询，不新增测试用例、不改产品或同伴文件；全W6及总体handoff保持未签收。
+
+
+## 2026-12-30 原W6 §5.3(1)–(3)证据索引收口（限定范围）
+
+本块只结算原W6流式化源码、必要互补、工程评估与交付；不是W7累计扩容、W8长期/p99、R15全部产品接入或生产放行。旧失败、缺测和历史记录不改写。
+
+| 原条件 | 已核事实与边界 |
+|---|---|
+| §5.3(1)源码/必要依赖 | c2cec391d含原三源码、新streamer及指南/台账，d7f4e5f14与c9a7f398d的原三文件同bytes；后续9e3a98b15的四路径有独立Laplace PASS及Arendt有限真实业务PASS，已合入/推送8b679f1cd。当前五组件等于8b679/daaf，不冒称原三文件全不变或whole binary同版。 |
+| §5.3(1)/(3)必要负例 | 历史ENOSPC、parser-close EACCES、spool后取消130及源保护、V7 Close-only独审按现存旧索引保留。其旧原件精确路径当前NOT_LOCATED，不把缺原件改判产品失败，也不冒称本次重验原raw。未发现必须新增的具体原W6负例。 |
+| §5.3(2)资源/耗时评估 | Main engineering-dispositions.main.json SHA bb5908660e01ad08eeeb0ac65633a043fb0b8f43ad0e67040ee74280b9000d51已接受限定路由量化及conditional预算、旧+35ms成本；120840000B是逻辑scratch，FD51条件为F_base<=10，UNKNOWN全生命峰值不认证、不减floor；新单对-0.74s不作优化证明。 |
+| §5.3(3)设备互补 | Windows历史32代/repack/同pending追加独审017f6a4d…保留；其报告及raw旧路径当前NOT_LOCATED。AWS退役后按用户设备替换，Book实体Linux新私有CLI35轮/562原wait已由Main签收32代满代拒绝保护像、32→1、同pending追加及witnessclean；不是AWS。后续同源31代/179076行是另一观察，不倒改历史32结果。 |
+| §5.3(3)必要构建 | c9a7f398d三目标官方Server+CLI/随附构件build-only独审aa442fc3…及原构建记录仍在；临时制品原路径当前NOT_LOCATED不改判旧构建失败。后续8b679有Darwin/Linux官方CLI构建，不冒称该修订另有三目标完整release或当前整个main已全发行验收。 |
+| 指南/R15与交付 | clipboard-e2ee-guide.md §44/45、2026-12-24-clipboard-streaming-generation.md及本台账已在main，c2六路径交付和764408f264更新可追溯；本台账Book32追加fbf78187a已push实证。最终本块由Main独审后显式doc pathspec提交/推送，不能用本报告冒充尚未发生的文档交付。 |
+
+历史访问限制：w6-exit-index-reconciliation.gauss.json逐项列出原精确路径/SHA/当前NOT_LOCATED；未定位替代归档index，不作全树搜索或新业务。12-28文档中“不得用Book替代AWS”属于当时设备前提，本次按用户已明确的无AWS/Book实体Linux互补授权追加限定，不改写旧AWS结果。
+
+Main可据该索引作原W6限定范围最终签收；本索引本身不自签wholeW6，也不认证最新跨平台完整发行/生产。没有据此新增SSH、票、采样、历史生成或重跑要求。
+
+Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授权和本轮条件性资源/回归评估，原W6 §5.3(1)–(3)可累计结清；本块与当前状态页经独立文档范围审查后显式提交/推送完成本次交接。此结论不延伸为W7/W8、R15全链路、最新Windows/全release或生产放行。旧raw/临时制品NOT_LOCATED的清单保留，不伪造重验。
+
+本轮索引 `w6-exit-index-reconciliation.gauss.json` SHA256 `337d9b70187bd207c9b62a21ccc6d1bdbf4948b4f3a76980adacbd46d00dedb8`；Main工程决策 `engineering-dispositions.main.json` SHA256 `bb5908660e01ad08eeeb0ac65633a043fb0b8f43ad0e67040ee74280b9000d51`；两者均位于 `.test-artifacts/closure-continuation-20261230-r9/w6/post-recovery-resource-21f78fae-85d3-4bb3-8967-394163f12691/`。

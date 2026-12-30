@@ -1190,3 +1190,10 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W9原76012/eb7299 actual0，四CLI0/0/1/0与Hub0正常收尾、13保护对象保持；Dirac签PASS_ACTUAL_H03_PRIVATE_PLUGIN_INTEGRITY_ONLY，仅c414原构建私有完整性，不签OS沙箱/激活/生产或整W9。
 - W8r6原64497/1bba8e actual1、15roles全部收、两个workspace正式撤销。新2baa Windows实际profile0/enroll0/connect READY、native130正常退休，六capture seal clean；但Book原mount失败及安全collect同名result.json冲突仍未闭合，双挂载未READY，48h信用0。W4原stdout缺失不补造，后续只补原件诊断。
 - 每小时本地自动续接已由服务确认active，首轮2026-12-31 06:15:30 Asia/Shanghai；先核owner/原scope，不重复运行，不复活旧paused任务。全部边界/证据见[12-31检查点第14节](2026-12-31-remaining-goals-runtime-checkpoint.md)，仍四包未完整闭环，未清理。
+
+
+## 2026-12-31 05:50 R7双真实挂载起48h与W7源镜像交付
+
+- W8R7原49607已实际双mount READY，Main通知epoch1798667447.362807（05:50:47CST），原Book起点单独保留；不中断最早2027-01-02 05:50:47CST才到48h。只读原slot0/1的三lane共6次wait0/EOFclose成功，不算全时长。Main唯一原句柄live，本地续接不得重复派发。
+- W7私有B/A/S1切片原89335=0/六CLI0,0,0,1,1,0及125files/184dirs保护经Dirac实际独审；9path源码0ce61d500已MainFF/push并核远端。只签该切片，不签I_PREP/完整IMPORT/全W7。
+- 原r6AppArmor mountpoint拒绝已由精确403B审计证实；R7用现有允许的HOME规则，没有改安全策略。仅维护审过512个24h双冷Go-d缓存，df净增约1.0GiB，测试产物与同伴删除0。W4新原stdout已定位VoidTaskResult污染，单行候选待审不当上传已修。四包仍开，详见[12-31检查点第15节](2026-12-31-remaining-goals-runtime-checkpoint.md)。

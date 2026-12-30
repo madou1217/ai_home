@@ -2,6 +2,8 @@
 
 ## 结论
 
+**21:15 CST 当前原包累计：W1、W3、W6 已在各自原退出条件和当前无AWS设备替代范围内闭环；W2仍为历史限定通过。尚未完整闭环的是 W4/W5/W7/W8/W9，共5包；原文未定义W10–W12。见第24–26节。下文8→7→6均保留其对应历史时点，不重写旧结论；整个handoff和生产仍未完成。**
+
 **20:32 CST 最新累计范围：W1 与原W6流式化工作包已按各自原退出条件及无AWS设备替代范围结清；W2保持历史限定通过，仍有 W3/W4/W5/W7/W8/W9 共6包未完整闭环。W10–W12原件未定义。见第24–25节；下文7包/8包均保留其历史时点含义，不倒改旧签收。**
 
 **20:00 CST 最新累计签收：W1 在用户已授权的无 AWS 设备替代范围内闭环；W2 保持历史限定通过，仍有 W3–W9 共 7 包未完整关闭。原件未定义 W10–W12。见第24节。以下“8包”均为其对应历史 checkpoint 的当时口径，不倒改历史。**
@@ -487,3 +489,59 @@ R11证据根 `.test-artifacts/closure-continuation-20261230-r11/w3/`：`{candida
 - `w6-exit-index-reconciliation.gauss.json` SHA256 `337d9b70187bd207c9b62a21ccc6d1bdbf4948b4f3a76980adacbd46d00dedb8`：原范围已完成项、历史访问限制及唯一余下文档交付动作。
 
 **计数变化仅为W6：7→6。** W1累计结项与W2历史限定通过不改分类；W3/W4/W5/W7/W8/W9保持未完整闭环。清理仍受“所有闭环后”条件约束，未据此删除任何产物、有效归档、工作树或历史唯一证据。
+
+
+## 26. W3累计结项：R14原生真业务、同SID恢复及受控退役（2026-12-30）
+
+### 26.1 不是模型目录、脚本准备或仅源码PASS
+
+本轮仍是授权的真实 Mac APFS 权威端↔实体Book原生FUSE/CLI链，隔离新项目而非生产目录，不是Mirror或伪造响应。工具壳为已资格确认的Claude CLI，推理走新私有Codex账号和 **gpt-6.1-sol / xhigh**；不依赖Claude登录账号，本轮未调用gpt-5.4。新workspace `wc-3810f79b252eff2c57`、Claude SID `bb4cbd7f-ec1a-46e8-9aad-225d024522b3`，R12/R13旧session/key/消费票均不复活。
+
+- 实际完整第一轮：原生Read取Mac-only marker → 原生Write生成结果 → 真实当前authority gate → Main按用户委托仅批准 `bash -c 'stat -f %z task-result.md'`、cwd`.`、timeout120000 → Mac job `546651ac-00b6-4f9e-98f9-d2472d5eb99b`退出0/29ms → 原生Read核对 → **MATCH**。marker65B、result72B，独立Mac盘面对账精确相符；内容不公开。
+- 真实审批先经当前pending列表确认，connector/root identity/launch/journal/命令均匹配。actor是 **Main delegated agent，不是真人审批**，没有预排APPROVE或放宽命令。
+- 第一原工具 `76576` / `255294` 实际exit0，checkpoint turns1/Dirtyfalse；同SID、同live grant/profile/config/settings/ports的第二原工具 `22181` / `b35d17`真实resume，只Read、不写入/命令/审批，回读 **MATCH**、正常/exit0。最终turns2/Dirtyfalse，同scope/config，transcript前缀严格延续，effort xhigh；Claude不存在`Closed`字段，未补造。
+- 源码及Messages实际审查先完成；Main以0600/O_EXCL复制审查**原字节**并核同hash，未改签发者/epoch/body。两次Native admission均真实签发后等待3秒再调用，解决已观测Book约1秒时钟落后，不改时钟、TTL或900秒上限。标准入口一次start、一次resume，无业务重放。
+- 原counter最终 **9/24 POST**，每条请求在所观测共享出站入口均为精确Sol/xhigh、HTTP200、upstream EOF和response/connection close；不外推成已独立抓取最终外部Provider wire或全Provider审计。
+
+### 26.2 所有原runtime已收，正常路径与原错误分别保留
+
+| 原工具/角色 | 实际终态 |
+|---|---|
+| FD3 producer / Stage `4153` / Messages `73519` | 各自原outer0；Stage原SSH/Helper wait、EOF/close有原件 |
+| Native start `76576` / resume `22181` | 原outer均0；两轮clean checkpoint、同SID延续；退出后实际mount absent |
+| Tunnel `55200` | Main原stdin retire；typed holder EOF、SSH0、双EOF/close及journal close，outer0 |
+| Connector `26707` | Main原stdin retire；自有SIGINT，**native child130**保留，outer0 |
+| Hub `86025` | Main原stdin retire；task key disable实际回读；child0、四finalization markers及capture EOF/close/join，outer0 |
+| Counter `42282` | Main最后对原owned process发SIGINT；OWNER_SIGNAL、listener closed、outer0；未等expiry |
+
+九个原runtime outer均0，最后原终态收取距硬截止仍约122.1s；这不是“本轮每条报表命令都0”。后置本地投影工具`ee06f0`因可选`deadline_observed`字段缺失产生KeyError/exit1，已保留并仅离线修报表，不把不存在字段填成false，也未改原counter/运行数据。Tunnel原`NOT_ASSESSED`及Connector outcome标签继续保留；Main消费者评估以原Native退出、checkpoint、mount另证，不补造lease ACK或全局descendants无残留。
+
+信号修复源提交 `b78382c213035cb2c81411ca6ff0d66de9e65ebe` 已入main并推送，仅 `cmd/aih-server/main.go`、`shutdown_guard.go`。单一有序信号入口保留42秒hard guard及原marker合同；新私有服务模型调用后真实正常收尾已验。早期基线也曾正常0，不声称本轮实验复现了竞态或已运行第二信号/42秒所有分支；共享服务未部署或重启。
+
+R12完整业务/恢复的限定PASS与TTL异常收取仍保留；R13时钟准入和后续可变review路径的pin拒绝均发生在Native业务前，原失败/备份/unused-once实证保留，不倒改exit或把依赖0当业务PASS。
+
+### 26.3 原包累计退出，而非扩大为全生产签收
+
+既已签收的AGY/Codex/Pi/DSH具体跨机读写、命令/审批和退出/恢复历史，加R5 OpenCode实际全循环、同SID恢复及两次clean checkpoint，再加本轮R14 Claude完整生命周期，已覆盖原W3列出的受支持Harness。沿用旧已签范围，不要求全账号/模型笛卡尔积，不以缺失旧raw制造重跑门槛；旧raw精确路径NOT_LOCATED、R5 transport255和其他失败均不归零。
+
+- 本轮独立实际结果审 `main-actual/result-review.halley.json` SHA256 `fc7c0242ca7f4cdf813f667f03580671f6bc755146ea910e1b2fe295bf2392ee`：只签本轮业务、同SID恢复及受控自有退役。
+- 原包累计退出审 `main-actual/cumulative-w3-exit-review.arendt.json` SHA256 `2ca31ab5456249257d465dcaa8c63fc8a4d647fed1d252bd8a22bba1aa98b171`：`PASS_W3_CUMULATIVELY_CLOSED_FOR_CURRENT_AUTHORIZED_DEVICE_REPLACEMENT_SCOPE`，blockers=[]，支持 **6→5**。
+- 原工具收取 `main-actual/original-runtime-terminal-collection.main.json` SHA256 `a85d2ca5e8577b7e7b674a6aee79b807679b26ac7457c25500a235012c8812b1`，链接全部原公开call/terminal记录，不含private reasoning。
+
+上述路径相对 `.test-artifacts/closure-continuation-20261230-r14/w3/`。这些运行批次R12/R13/R14不是原文的W10/W11/W12新工作包。
+
+### 26.4 当前工作包清单及清理
+
+| 包 | 当前原退出口径 |
+|---|---|
+| W1 | 当前设备替代范围累计闭环，见第24节 |
+| W2 | 保持历史限定通过，本轮未重做全平台/生产复验 |
+| W3 | 当前设备替代范围累计闭环，见本节 |
+| W4 | 未完整闭环：真公网native direct、三节点/不同NAT、fallback/resume；SSH不算P2P |
+| W5 | 未完整闭环：LAN与原撤销/断链无直出、凭据和租约回收范围；旧规则JSON身份表达不匹配已定位，未伪造probe0为通过 |
+| W6 | 原流式化§5.3(1)–(3)累计结清，见第25节；不是整个R15/生产 |
+| W7 | 未完整闭环：长期层后续接入、迁移/旧版拒绝/崩溃回退、三节点宿主及证书链 |
+| W8 | 未完整闭环：同条件对照、完整p50/p95/p99/资源/流量、真实24/48h及物理故障矩阵 |
+| W9 | 未完整闭环：完整发行/签名/安全审查、目标部署、安装/备份/迁移/回滚及开机恢复 |
+
+**共5包未完整closed，整个handoff仍未完成；W10–W12原件未定义。** 本轮没有重分类其余五包，不把限定闭环写成全R01–R18或全部98子项通过。用户要求“所有闭环后清理”的前提仍未满足；删除/移动/prune仍0。认证、有效运行数据、有效归档、同伴工作与唯一失败证据均保留，未来清理只针对已释放、确认可再生的精确产物。

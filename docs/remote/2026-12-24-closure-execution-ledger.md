@@ -1128,3 +1128,13 @@ Main可据该索引作原W6限定范围最终签收；本索引本身不自签wh
 Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授权和本轮条件性资源/回归评估，原W6 §5.3(1)–(3)可累计结清；本块与当前状态页经独立文档范围审查后显式提交/推送完成本次交接。此结论不延伸为W7/W8、R15全链路、最新Windows/全release或生产放行。旧raw/临时制品NOT_LOCATED的清单保留，不伪造重验。
 
 本轮索引 `w6-exit-index-reconciliation.gauss.json` SHA256 `337d9b70187bd207c9b62a21ccc6d1bdbf4948b4f3a76980adacbd46d00dedb8`；Main工程决策 `engineering-dispositions.main.json` SHA256 `bb5908660e01ad08eeeb0ac65633a043fb0b8f43ad0e67040ee74280b9000d51`；两者均位于 `.test-artifacts/closure-continuation-20261230-r9/w6/post-recovery-resource-21f78fae-85d3-4bb3-8967-394163f12691/`。
+
+
+## 2026-12-30 W3累计退出与当前5包未闭环
+
+- R14已真实完成Claude原生Mac marker→Write→Main委托当前真实gate审批→Mac stat退出0/29ms/72LF→Read MATCH→正常exit0；同SID再次resume只Read/MATCH、exit0，checkpoint1→2/Dirtyfalse、同scope/config且transcript前缀严格延续。工具壳Claude，模型路线gpt-6.1-sol/xhigh；原counter9/24全部所观测出站模型/强度精确且HTTP200、EOF/close。
+- 九个原runtime outer均0；Connector child130保留。Native实际mount absent后依次Main原stdin退休Tunnel/Connector/Hub，四markers、key disable及原wait/EOF/close/join可核；最后原终态收取在900s硬截止前约122.1s，counter最后owned SIGINT，不以expiry作normal。
+- 审查原字节Main封存、实际签发后wait3秒已执行；不是改时钟、延期、重放旧业务。R12/R13原失败、R5 SSH255、NOT_LOCATED旧raw、NOT_ASSESSED/无Closed字段及局部报表KeyError1均保留，不补lease ACK或全局无后代保证。
+- Halley实际结果审SHA `fc7c0242ca7f4cdf813f667f03580671f6bc755146ea910e1b2fe295bf2392ee`，Arendt原包累计审SHA `2ca31ab5456249257d465dcaa8c63fc8a4d647fed1d252bd8a22bba1aa98b171`。后者结合既已签收AGY/Codex/Pi/DSH与R5 OpenCode，支持当前无AWS设备替代范围W3累计closed，6→5；未扩大到全账号/模型笛卡尔积或生产。证据根 `.test-artifacts/closure-continuation-20261230-r14/w3/main-actual/`。
+- 当前W1/W3/W6按各自原范围累计结项、W2历史限定通过；仍未完整闭环W4/W5/W7/W8/W9共5包。原件无W10–W12；全handoff/生产仍未完成。最新逐包清单及完整边界见 [12-30状态页第26节](2026-12-30-no-aws-native-business-checkpoint.md)。
+- 此块及状态页须按独立冻结文档审查显式pathspec提交/推送完成本次交付；清理前提未满足，删除/移动/worktree prune仍0，不清认证、运行数据、有效归档或原件。

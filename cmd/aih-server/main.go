@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountdeletionmarker"
@@ -183,18 +181,10 @@ func main() {
 		_, _ = fmt.Fprint(os.Stdout, result.Stdout)
 		return
 	}
-	signalCtx, stop := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt,
-		syscall.SIGTERM,
-	)
-	defer stop()
-	ctx, cancel := context.WithCancel(signalCtx)
+	// One signal owner separates the cooperative first signal from later force
+	// signals; duplicate subscriptions would count that first signal twice.
+	ctx, cancel, stopHardGuard := newServerShutdownContext(context.Background(), shutdownHardCeiling, os.Exit)
 	defer cancel()
-	// 硬退出兜底：优雅关闭一旦开始（首次 SIGINT/SIGTERM 或管理端 requestShutdown），
-	// 超过 shutdownHardCeiling 未完成或收到第二个退出信号时立即 os.Exit(0)，由内核
-	// 释放 writer flock 并终止所有卡死 goroutine，杜绝旧实例永久占租约。
-	stopHardGuard := installHardShutdownGuard(ctx, shutdownHardCeiling, os.Exit)
 	defer stopHardGuard()
 	memtune.ApplyServerDefaults(ctx)
 

@@ -21,6 +21,52 @@ const shutdownHardCeiling = 42 * time.Second
 // 超时后由随后的进程退出释放 OS flock。
 const writerLeaseCloseWindow = 2 * time.Second
 
+// newServerShutdownContext gives the server one ordered OS-signal owner. The
+// first signal cancels a live context; only a signal observed after cancellation
+// reaches the force-exit guard. A management cancellation starts the same hard
+// ceiling, and its next signal is still a force request. Never drain-and-guess a
+// duplicated signal queue: it could discard a real second signal.
+func newServerShutdownContext(parent context.Context, ceiling time.Duration, exit func(int)) (context.Context, context.CancelFunc, func()) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	forceSignals := make(chan os.Signal, 4)
+	stopGuard := installHardShutdownGuardWithSignals(ctx, forceSignals, ceiling, exit)
+	stopSignals, signalsJoined := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(signalsJoined)
+		for {
+			select {
+			case received := <-signals:
+				if ctx.Err() == nil {
+					cancel()
+					continue
+				}
+				select {
+				case forceSignals <- received:
+				case <-stopSignals:
+					return
+				}
+			case <-stopSignals:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			signal.Stop(signals)
+			close(stopSignals)
+			<-signalsJoined
+			stopGuard()
+		})
+	}
+	return ctx, cancel, stop
+}
+
 // installHardShutdownGuard 在 ctx 取消（优雅关闭开始）后启动硬退出守卫：
 //   - ceiling 到期 run 仍未返回：调用 exit(0)，由内核终止全部残留 goroutine 并原子释放 flock；
 //   - 关闭窗口内收到第二个 SIGINT/SIGTERM：立即调用 exit(0)。

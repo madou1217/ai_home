@@ -40,3 +40,20 @@
 实际结果位于 `.test-artifacts/closure-continuation-20261230-r15/w9/actual-install-v2/result.dirac.json`，SHA256 为 `bb03817c934ef5c9ce825e8709a51a61dce7139fa0ab665a98f46d7bb63a7dee`；原工具及七个子进程真实 wait 见 `.test-artifacts/closure-continuation-20261230-r15/w9/actual-original-tool-collection-v2.dirac.json`。capture 是已关闭的普通文件，不声称 pipe EOF。
 
 这是可信安装器对候选包的内部完整性门禁，不是在执行不可信下载程序之前认证发布者；攻击者同时替换 manifest 不在本修复保证内。现有 normalize 仍可能先创建私有 Home/run，不能宣称拒绝前文件系统零写入。未注册服务、未验证重启或生产切换，也未取得 Developer ID、公证或 Windows 签名资格；Linux/Windows 本轮只有构建，不据此签收这些平台的运行或整个 W9。历史升级/回滚、备份恢复和失败证据保持原范围。
+
+
+## 回滚旧包的启动前完整性准入（2026-12-31）
+
+回滚点原先只核对启动器、包绑定、收据及服务配置的备份摘要；恢复旧收据会重新引用旧包，因此现在还通过旧收据指向的 `PackageRoot` 调用既有 `ReadBuild()`，核对包内 Server/CLI 等既有完整性条件，并将版本、平台、Server SHA256、source 字段与备份收据逐项关联。不合格的回滚点标记为未验证，显式回滚在停止服务、改数据或恢复入口之前拒绝。
+
+中断安装的恢复也使用同一校验，且校验在 `prepared` 分支清除 pending gate 之前。即使该分支尚未发布新文件，`restoreService` 仍可能 restart/bootstrap/Run 旧 payload，不能把启动后的健康检查当成启动前完整性门禁。首次安装没有旧收据的兼容路径保留。新增的旧收据读取最多 65,537B，超过 64KiB 拒绝，核对打开后常规文件身份并处理读取、关闭错误；这沿用既有私有安装 journal 的信任边界，不声称防御恶意重写 journal，也不新增发布者认证。
+
+本轮在新的私有 Mac ARM64 Home/HostHome/Bin 中，通过外部可信候选 CLI 执行正式 `--no-service` 入口：有效安装、同包重应用、列出并核验实际回滚点、指定本轮真实事务回滚、有效已装入口 `--version` 五个原进程均实际 wait0。回滚点保留了数据库快照，因此实际使用 `--restore-data`；第一轮收据、启动器、包绑定、受管包摘要以及数据库和既有 sidecar 摘要在回滚后逐项恢复。所有 capture 为已 fsync/关闭的普通文件，不称 pipe EOF；本轮观测磁盘最低约 33.796GiB，未修改 W8 的 32GiB guard。
+
+复用的是上一切片已验证、未改标的原私有 bundle：元数据版本仍为 `1.0.0`、source 为 `1e2d9c5d9e6eb729eb1de0be7895527447411941`，已装入口也实际返回 `1.0.0`。新候选只是外部安装/回滚执行器，binary SHA256 为 `e5f054c07efed8ea1d8f3d60753a59311168ccfc8506c07d1f62d1aab0239f73`；不把旧包称作新发行，也不把同包重应用称作跨版本升级。
+
+首个附加的外部候选 `--version` 预检因其无包目录祖先而实际退出 1，未派发安装；源码 `native_cli_info.go` 明确从可执行文件祖先的 `package.json` 读取版本，不能用该额外探测替代构建 pins。原失败及私有目录已保全，之后保持源和 binary 不变，在新私有目录执行上述正式链；不将旧失败改成成功。
+
+实际结果为 `.test-artifacts/closure-continuation-20261230-r15/w9/rollback-target-4bbfa649-3aba-49c4-82f9-748857d34e78/revision2/actual-private-rollback-r2/result.dirac.json`，SHA256 `a03e78c9ad87684c5eac8faa52af730bbb824cd93bcbf66bb46d4e1cab08fd7d`；原构建、失败预检、最终正向批次及五个子进程的终态见同级 `actual-original-tool-collection.dirac.json`，SHA256 `80a046812639e8b3059bfb2153db01076bebe4e5912b580d8206e17f8948d6c7`。
+
+本轮未运行真实服务恢复，`prepared` 服务激活路径只有源码审查；也未实跑“损坏 inactive 旧包、同时另一有效新版保持不变”的负向场景。跨版本升级、开机恢复、发布者签名/公证、其他平台运行与整个 W9 仍保持各自证据边界。未新增测试用例、未请求模型、未改共享服务，旧证据和私有运行目录均保留。

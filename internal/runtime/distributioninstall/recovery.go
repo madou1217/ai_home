@@ -43,6 +43,11 @@ func rollback(ctx context.Context, o Options, j *journal, jp string) error {
 	defer cancel()
 	h := platformHooks{}
 	o.Service = j.ServiceRequested
+	// Even prepared recovery may restart the old service. Verify its payload
+	// before clearing the admission gate, restoring files or activating it.
+	if err := verifyJournalBackups(j); err != nil {
+		return fmt.Errorf("恢复备份校验失败：%w", err)
+	}
 	if j.Phase == "prepared" {
 		// Nothing was published. Clear the transaction admission gate BEFORE
 		// restoring service startup; otherwise a previous gate-aware release

@@ -106,7 +106,7 @@ func verifyJournalBackups(j *journal) error {
 			return err
 		}
 	}
-	return nil
+	return verifyRollbackBundle(j)
 }
 
 func readPreviousVersion(rec fileRecord) string {

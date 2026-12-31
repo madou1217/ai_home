@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	accountapp "github.com/madou1217/ai_home/application/accountprojection"
@@ -53,11 +54,10 @@ func TestHomeDiagnosticsPathsFollowPolicy(t *testing.T) {
 		t.Fatalf("auth artifacts = %d, want 1", len(policy.AuthArtifacts))
 	}
 	authPath := artifactPath(root, policy.AuthArtifacts[0])
-	wantAuth := filepath.Join(
-		root,
-		"Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth",
+	wantAuth := filepath.Join(append(
+		append([]string{root}, codebuddyfamilystorage.AuthDirSegments(runtime.GOOS)...),
 		"Tencent-Cloud.coding-copilot.info",
-	)
+	)...)
 	if authPath != wantAuth {
 		t.Fatalf("auth path = %q, want %q", authPath, wantAuth)
 	}

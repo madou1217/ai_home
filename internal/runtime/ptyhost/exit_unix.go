@@ -3,6 +3,7 @@
 package ptyhost
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -17,4 +18,10 @@ func signaledExitCode(state *os.ProcessState) (int, bool) {
 		return 0, false
 	}
 	return 128 + int(status.Signal()), true
+}
+
+// isPTYReadClosed reports the Linux PTY master read result after the child
+// closes its slave side: the kernel returns EIO instead of EOF.
+func isPTYReadClosed(err error) bool {
+	return errors.Is(err, syscall.EIO)
 }

@@ -99,6 +99,8 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 			continue
 		}
 		switch hit.action {
+		case "back-servers":
+			m.returnRequested = true
 		case "tab":
 			m.tab = hit.tab
 			m.offset = 0

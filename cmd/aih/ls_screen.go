@@ -22,24 +22,26 @@ var (
 )
 
 type lsScreenModel struct {
-	tab           int
-	provider      string
-	hits          []lsHit
-	data          *lsData
-	activities    map[string]lsActivity
-	query         string
-	editing       bool
-	help          bool
-	offset        int
-	scrollStart   int
-	scrollEnd     int
-	scrollTotal   int
-	pageSize      int
-	animFrame     int
-	rotationStart time.Time
-	loadedAt      time.Time
-	syncing       bool
-	loadFailed    bool
+	returnToServers bool
+	returnRequested bool
+	tab             int
+	provider        string
+	hits            []lsHit
+	data            *lsData
+	activities      map[string]lsActivity
+	query           string
+	editing         bool
+	help            bool
+	offset          int
+	scrollStart     int
+	scrollEnd       int
+	scrollTotal     int
+	pageSize        int
+	animFrame       int
+	rotationStart   time.Time
+	loadedAt        time.Time
+	syncing         bool
+	loadFailed      bool
 }
 
 type lsGroup struct {

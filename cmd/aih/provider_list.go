@@ -46,7 +46,7 @@ func runProviderList(ctx context.Context, providerID string, arguments []string,
 	if len(parsed.Positional) > 0 {
 		return fmt.Errorf("%w: 账号 ID 必须是正整数", errInvalidCommand)
 	}
-	return runLSList(ctx, runtime, lsOptions{Providers: providers, FilterID: parsed.FilterID, ProviderExplicit: true, JSON: parsed.JSON, Server: parsed.Server})
+	return runLSList(ctx, runtime, lsOptions{Providers: providers, FilterID: parsed.FilterID, ProviderExplicit: true, JSON: parsed.JSON, Server: parsed.Server, SelectServer: parsed.SelectServer})
 }
 
 func writeProviderListUsage(output io.Writer, providerID string) {

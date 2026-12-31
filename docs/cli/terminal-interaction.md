@@ -55,7 +55,8 @@ local account/usage/activity files, refresh upstream quota or mutate the remote
 Server. Remote refresh runs every 10 seconds; `r` rereads the persisted data.
 The source name remains visible in the view and is included as `source` in remote
 JSON; local JSON retains its existing keys. Runtime read failures are unknown,
-not healthy. An initial connection failure exits with an error, never local data.
+not healthy. A direct command's initial connection failure exits with an error, never local data;
+the browser keeps the failure inline for retry or another selection.
 A failed later refresh retains the last snapshot with a visible failure marker.
 Remote numeric-account completion fails closed instead of suggesting local IDs.
 The current public API has no live request-activity stream: remote lists hide

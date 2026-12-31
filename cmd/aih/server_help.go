@@ -16,7 +16,8 @@ const serverUsageText = `
   aih server stop [--graceful|--force]      # 默认强制；--graceful 先请求进程优雅退出
   aih server status
   aih server add [name] --url <server-url> (--management-key <key> | --management-key-stdin) [--json]
-  aih server ls [--json]
+  aih server ls [--json]                  # 交互选择 → 查看账号；q / Esc 返回
+  aih ls --server [name|id|active]         # 与本机 ls 共用账号视图
   aih remote target ls|resolve|doctor [selectors]  # 远端执行目标与预检
   aih workspace connect|ls|enroll|revoke          # 本地工作区 Connector（只暴露显式目录，无模型）
   aih server use <id|name|url>

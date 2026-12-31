@@ -8,12 +8,13 @@ import (
 )
 
 type lsArguments struct {
-	Help       bool
-	Server     string
-	JSON       bool
-	Scope      []string
-	FilterID   int64
-	Positional []string
+	Help         bool
+	Server       string
+	SelectServer bool
+	JSON         bool
+	Scope        []string
+	FilterID     int64
+	Positional   []string
 }
 
 func parseLSArguments(arguments []string) (lsArguments, error) {
@@ -28,15 +29,16 @@ func parseLSArguments(arguments []string) (lsArguments, error) {
 			continue
 		}
 		if token == "--server" || strings.HasPrefix(token, "--server=") {
-			if parsed.Server != "" {
+			if parsed.Server != "" || parsed.SelectServer {
 				return parsed, fmt.Errorf("%w: --server 不能重复", errInvalidCommand)
+			}
+			if token == "--server" && (index+1 >= len(arguments) || strings.HasPrefix(strings.TrimSpace(arguments[index+1]), "-")) {
+				parsed.SelectServer = true
+				continue
 			}
 			value := strings.TrimPrefix(token, "--server=")
 			if token == "--server" {
 				index++
-				if index >= len(arguments) {
-					return parsed, fmt.Errorf("%w: --server 缺少 Server 名称或 ID", errInvalidCommand)
-				}
 				value = arguments[index]
 			}
 			parsed.Server = strings.TrimSpace(value)

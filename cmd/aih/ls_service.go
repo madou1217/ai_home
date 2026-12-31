@@ -21,6 +21,7 @@ import (
 // lsOptions 是 `aih ls` / `aih <provider> ls` 的查询条件。
 type lsOptions struct {
 	Server           string
+	SelectServer     bool
 	Providers        []string
 	FilterID         int64
 	ProviderExplicit bool

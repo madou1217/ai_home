@@ -30,6 +30,7 @@ func runRootLS(ctx context.Context, arguments []string, runtime commandRuntime) 
 		ProviderExplicit: explicit,
 		JSON:             parsed.JSON,
 		Server:           parsed.Server,
+		SelectServer:     parsed.SelectServer,
 	})
 }
 

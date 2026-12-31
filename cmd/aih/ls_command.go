@@ -10,6 +10,21 @@ import (
 )
 
 func runLSList(ctx context.Context, runtime commandRuntime, options lsOptions) error {
+	if options.SelectServer {
+		if options.JSON || !isInteractiveLS(runtime) {
+			return fmt.Errorf("--server 未指定名称；交互选择需要终端且不能使用 --json，请用 aih server ls --json 查看名称后指定 --server <name|id>")
+		}
+		home, err := resolveAIHomeDir(runtime)
+		if err != nil {
+			return err
+		}
+		return runServerBrowser(ctx, home, runtime, options)
+	}
+	return runLSListOnTerminal(ctx, runtime, options, nil)
+}
+
+func runLSListOnTerminal(ctx context.Context, runtime commandRuntime, options lsOptions, terminal *terminalSession) error {
+	returnToServers := terminal != nil
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	source, err := newLSListSource(ctx, runtime, options)
@@ -32,13 +47,33 @@ func runLSList(ctx context.Context, runtime commandRuntime, options lsOptions) e
 		return writeLSJSON(runtime.stdout, data)
 	}
 	if isInteractiveLS(runtime) {
-		// 首帧只读 Go 账号库；Node 凭据镜像与完整额度在后台补算后刷新。
-		basic, basicErr := source.load(ctx, false)
-		if basicErr != nil && source.origin != nil {
-			return basicErr
+		if terminal == nil {
+			terminal, err = openTerminalSession(runtime)
+			if err == nil && terminal != nil {
+				defer terminal.close()
+			}
 		}
-		if basicErr == nil && basic != nil {
-			if handled, animErr := runLSAnimated(ctx, runtime, basic, load, aiHomeDir, palette); handled {
+		if terminal != nil {
+			label := "本机 · 只读"
+			if source.origin != nil {
+				label = "Server · " + source.origin.Name + " · 只读"
+			}
+			basic, basicErr := loadLSInitial(ctx, runtime, terminal, label, returnToServers, func(ctx context.Context) (*lsData, error) {
+				basic, basicErr := source.load(ctx, false)
+				if basicErr != nil && source.origin == nil {
+					// Preserve the local detailed-read recovery path. A remote
+					// failure must never fall back to local accounts.
+					return source.load(ctx, true)
+				}
+				return basic, basicErr
+			})
+			if basicErr != nil {
+				return basicErr
+			}
+			if basic == nil {
+				return nil
+			}
+			if handled, animErr := runLSAnimated(ctx, runtime, basic, load, aiHomeDir, palette, terminal, returnToServers); handled {
 				return animErr
 			}
 		}
@@ -82,10 +117,12 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 			{Key: target + " <id>", Value: h.p.dim("查看指定账号详情")},
 			{Key: "aih ls --scope <p...>", Value: h.p.dim("按 Provider 筛选作用域")},
 			{Key: "aih ls --json", Value: h.p.dim("导出稳定 JSON 快照")},
+			{Key: target + " --server", Value: h.p.dim("交互选择本机 / Server，保留账号筛选")},
 			{Key: target + " --server <name|id>", Value: h.p.dim("只读查看远端；不切换默认 Server")},
 			{Key: "aih <name|glob> ls", Value: h.p.dim("通配符快速匹配 Provider")},
 		})
 		h.Section("交互与行为", "BEHAVIOR")
+		h.Row(h.p.dim("· aih server ls 与无值 --server 共用选择页，Enter / 点击查看，q / Esc 返回；不改默认连接。"))
 		h.Row(h.p.dim("· 默认读取本机；--server 按名称 / ID / 唯一子串选择，active 使用当前已选 Server。"))
 		h.Row(h.p.dim("· 远端直接读取公开额度快照，后台补运行态；失败不回退本机，r 只重读缓存，不打上游。"))
 		h.Row(h.p.dim("· 按 Provider 分卡片：状态点、#id、身份、套餐与 5 小时 / 周期两条细线额度条，紧张账号卡片转暖色。"))
@@ -122,6 +159,7 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 	_, _ = fmt.Fprintf(output, "  %s <id>\n", target)
 	_, _ = fmt.Fprintln(output, "  aih ls --scope <provider...>")
 	_, _ = fmt.Fprintln(output, "  aih ls --json")
+	_, _ = fmt.Fprintln(output, "  aih ls --server  # 交互选择 Server，q / Esc 返回选择页")
 	_, _ = fmt.Fprintln(output, "  aih ls --server <name|id|active> [--scope <provider...>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih <name|glob> ls [id]")
 	_, _ = fmt.Fprintln(output)

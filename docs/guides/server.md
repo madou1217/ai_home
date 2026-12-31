@@ -47,14 +47,18 @@ aih server autostart status
 3. 点击「探测并保存」，核对连接到的设备与服务身份。
 4. 选择该 Server，再打开账号、模型或开发工具，确认标题与清单已更新。
 
-CLI 可查看已有配置并切换：
+CLI 可以直接选择 Server 并查看账号池，无需先切换默认连接：
 
 ```sh
-aih server ls
-aih server use <id-or-name>
+aih server ls                            # ↑↓ / Tab 选择，Enter 或鼠标点击查看
+aih ls --server                          # 同一个选择页，也可选本机
+aih ls --server "Windows - MeaDeo"        # 直接按名称查看，不更改默认 Server
+aih codex ls --server windows             # 保留与本机一致的 Provider 筛选
+aih server ls --json                      # 脚本读取配置清单
+aih server use <id-or-name>               # 只有需要更改默认连接时才用
 ```
 
-`<id-or-name>` 替换为列表中实际存在的配置。所选 Server 的账号与文件所在设备可能不同于浏览器所在设备。添加配置不会自动安装目标设备的软件或启动其业务。
+账号视图内按 `q` / `Esc` 返回 Server 列表，也可点击左上角 `‹ Server`；选择页再次按 `q` / `Esc` 退出。`--server` 支持完整名称、ID 或唯一名称子串；`<id-or-name>` 替换为列表中实际存在的配置。所选 Server 的账号与文件所在设备可能不同于浏览器所在设备。添加配置不会自动安装目标设备的软件或启动其业务。
 
 ## 两种凭据
 

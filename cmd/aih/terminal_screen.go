@@ -46,6 +46,7 @@ func terminalInteractive(input io.Reader, output io.Writer) bool {
 }
 
 func openTerminalScreen(output io.Writer) *terminalScreen {
+	handoffTerminalActivity()
 	s := &terminalScreen{output: output, mouse: os.Getenv("AIH_MOUSE") != "0"}
 	modes := "\x1b[?1049h\x1b[0m\x1b[?25l\x1b[?2004h"
 	if s.mouse {

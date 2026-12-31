@@ -14,6 +14,20 @@ import (
 	"golang.org/x/term"
 )
 
+// Some legacy help/report adapters only receive a Writer, not the runtime.
+// Screen ownership must still stop this process's heartbeat before painting.
+var terminalActivityOwner struct {
+	sync.Mutex
+	current *commandActivity
+}
+
+func handoffTerminalActivity() {
+	terminalActivityOwner.Lock()
+	activity := terminalActivityOwner.current
+	terminalActivityOwner.Unlock()
+	activity.handoff()
+}
+
 type commandActivity struct {
 	mu       sync.Mutex
 	output   io.Writer
@@ -41,6 +55,9 @@ func startCommandActivity(arguments []string, runtime commandRuntime) *commandAc
 		started: now, changed: now, width: commandActivityWidth(runtime.stderr),
 		palette: newPickerPalette(), stop: make(chan struct{}), stopped: make(chan struct{}),
 	}
+	terminalActivityOwner.Lock()
+	terminalActivityOwner.current = activity
+	terminalActivityOwner.Unlock()
 	activity.line("…", label+" · 正在准备", ofDim)
 	go activity.watch()
 	if startupOnly {
@@ -141,6 +158,13 @@ func (activity *commandActivity) finish(code int) {
 	if activity == nil {
 		return
 	}
+	defer func() {
+		terminalActivityOwner.Lock()
+		if terminalActivityOwner.current == activity {
+			terminalActivityOwner.current = nil
+		}
+		terminalActivityOwner.Unlock()
+	}()
 	activity.stopOnce.Do(func() { close(activity.stop) })
 	<-activity.stopped
 	activity.mu.Lock()

@@ -213,3 +213,16 @@ below11MiB at32clients + four read arenas, still inside the16MiB planning arena;
 this is not a hard Go/OS RSS guarantee. Actual compilation/runtime and independent
 fixed-remediation review remain required; this section does not self-close the
 independent blocker or qualify listener/control/platform/business behavior.
+
+The first framing follow-up review (SHA256
+54c4cfea64e40699ba7183cc7b17c40d4ced4fb9c1aa26eece63b5eeb8bfebdb)
+confirmed BRIDGE-HTTP-001 CLOSED_SOURCE_ONLY, but remained BLOCKED on002/003:
+ordinary-response terminal handling did not interrupt a blocked upstream upload,
+and non101 Upgrade alternatives were over-restricted. The next source delta
+expires both original input-read and output-write deadlines before completing
+the downstream join; failure requests the same original Close receipt. Only
+actual101 keeps singleton matching, while bounded non101 protocol-list/repeated
+Upgrade fields are forwarded without enabling uplink raw relay. Negotiated
+streams keep their original lifetime semantics. Original reports are immutable;
+this delta still needs original independent fixed-source re-review, not author
+self-closure, compilation or actual scheduling/interoperability acceptance.

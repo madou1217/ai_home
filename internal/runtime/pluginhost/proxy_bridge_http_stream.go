@@ -23,7 +23,7 @@ func (a *processBridgeClient) serveOrdinaryHTTP(request processBridgeRequest) er
 			a.pump(a.output.conn, a.input.conn, a.relay[1][:], &a.bytesDown, direction)
 			// Response EOF is terminal for this one non-upgrade request; do
 			// not strand a half-upload after an early final origin response.
-			_ = a.input.conn.SetReadDeadline(time.Now())
+			a.finishOrdinaryResponse()
 			return
 		}
 		a.forwardUpgradeResponse(request.upgrade, decision, joined)
@@ -198,7 +198,7 @@ func (a *processBridgeClient) forwardUpgradeResponse(protocol string, decision c
 		done := make(chan struct{})
 		a.pump(source, a.input.conn, a.relay[1][:], &a.bytesDown, done)
 		if !upgraded {
-			_ = a.input.conn.SetReadDeadline(time.Now())
+			a.finishOrdinaryResponse()
 		}
 		return
 	}
@@ -226,10 +226,15 @@ func validateBridgeUpgradeResponse(header []byte, protocol string) (int, bool, e
 		name, value := strings.ToLower(string(line[:colon])), strings.TrimSpace(string(line[colon+1:]))
 		switch name {
 		case "upgrade":
-			if selected != "" || !bridgeUpgradeProtocol(value) {
-				return 0, false, errBridgeRequest
+			if status == 101 {
+				if selected != "" || !bridgeUpgradeProtocol(value) {
+					return 0, false, errBridgeRequest
+				}
+				selected = value
 			}
-			selected = value
+			// Non101 may legitimately advertise multiple alternatives or
+			// repeated Upgrade fields. Wire syntax is bounded/checked above;
+			// none of these responses enables unrestricted uplink forwarding.
 		case "connection":
 			for rest := value; rest != ""; {
 				token, tail, _ := strings.Cut(rest, ",")
@@ -251,4 +256,18 @@ func validateBridgeUpgradeResponse(header []byte, protocol string) (int, bool, e
 		return status, true, nil
 	}
 	return status, false, nil
+}
+
+// Only an ordinary terminal response or a non101 Upgrade fallback calls this.
+// Unblock both upload directions on the same originals. These actions finish
+// before the downstream goroutine's join receipt; negotiated tunnels do not
+// acquire a short lifetime or this terminal-response cancellation policy.
+func (a *processBridgeClient) finishOrdinaryResponse() {
+	now := time.Now()
+	if a.input.conn.SetReadDeadline(now) != nil {
+		a.input.beginClose() // Same original Close receipt, once.
+	}
+	if a.output.conn.SetWriteDeadline(now) != nil {
+		a.output.beginClose()
+	}
 }

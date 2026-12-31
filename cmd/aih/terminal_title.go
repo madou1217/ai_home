@@ -583,7 +583,7 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	if activity.Active {
 		result.Activity = activity.Text
 		if !activity.Since.IsZero() {
-			result.ActivityElapsed = formatActivityElapsed(now.Sub(activity.Since))
+			result.ActivityElapsed = terminaltitle.FormatActivityElapsed(now.Sub(activity.Since))
 		}
 	}
 	accountRefForSubagents := strings.TrimSpace(facts.opts.AccountRef)
@@ -1009,21 +1009,6 @@ func (facts *providerTitleFacts) readActivity(ctx context.Context, now time.Time
 	facts.activityAt = now
 	facts.activity = activity
 	return activity
-}
-
-func formatActivityElapsed(elapsed time.Duration) string {
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	seconds := int(elapsed.Seconds())
-	if seconds < 60 {
-		return fmt.Sprintf("%ds", seconds)
-	}
-	minutes := seconds / 60
-	if minutes < 60 {
-		return fmt.Sprintf("%dm%02ds", minutes, seconds%60)
-	}
-	return fmt.Sprintf("%dh%02dm", minutes/60, minutes%60)
 }
 
 func betterTitleState(candidate, current sessionevents.SessionState) bool {

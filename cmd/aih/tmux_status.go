@@ -158,7 +158,14 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 			left, right, nextCache := computeStatusStrings(tickCtx, home, socket, session, dbPath, cfg, time.Now(), cache)
 			cache = nextCache
 			style := tmuxstatus.StatusStyle(cfg)
-			push := make([]string, 0, 32)
+			// While the user is selecting status text the mouse helper owns
+			// status-left/right; keep the raw mirror fresh and defer the visible
+			// push until the selection is released.
+			selectionActive := false
+			if !initialized || left != lastLeft || right != lastRight {
+				selectionActive = tmuxStatusSelectionActive(socket, target)
+			}
+			push := make([]string, 0, 48)
 			add := func(key, value string) {
 				push = append(push, ";", "set-option", "-t", target, key, value)
 			}
@@ -169,10 +176,20 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 				add("status-style", style)
 			}
 			if !initialized || left != lastLeft {
-				add("status-left", left)
+				if selectionActive {
+					add("@aih_status_left_raw", left)
+				} else {
+					add("status-left", left)
+					add("@aih_status_left_raw", left)
+				}
 			}
 			if !initialized || right != lastRight {
-				add("status-right", right)
+				if selectionActive {
+					add("@aih_status_right_raw", right)
+				} else {
+					add("status-right", right)
+					add("@aih_status_right_raw", right)
+				}
 			}
 			plainLeft, plainRight := tmuxstatus.PlainText(left), tmuxstatus.PlainText(right)
 			if !initialized || plainLeft != lastPlainLeft {
@@ -185,7 +202,10 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 				return
 			}
 			if pushTmuxStatusArgs(socket, push) {
-				lastLeft, lastRight, lastStyle = left, right, style
+				if !selectionActive {
+					lastLeft, lastRight = left, right
+				}
+				lastStyle = style
 				lastPlainLeft, lastPlainRight = plainLeft, plainRight
 				lastEnabled, initialized = true, true
 				_ = tmuxstatus.WriteCache(home, socket, session, cache)
@@ -205,6 +225,24 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 		close(stop)
 		<-done
 	}
+}
+
+// tmuxStatusSelectionActive reports whether a fresh statusline selection is
+// being dragged. Stale markers (for example a missed mouse-up) are ignored so
+// the ticker never stops updating the statusline.
+func tmuxStatusSelectionActive(socket, target string) bool {
+	runCtx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, resolveStatusTmuxPath(), "-L", socket, "show-options", "-t", target, "-qv", "@aih_status_sel").Output()
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(strings.TrimSpace(string(out)), ":")
+	if len(parts) != 4 {
+		return false
+	}
+	age, ok := selectionTokenAge(strings.TrimSpace(parts[3]), time.Now())
+	return ok && age >= 0 && age < 15*time.Second
 }
 
 func pushTmuxStatusArgs(socket string, extraArgs []string) bool {
@@ -427,7 +465,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		if activity.Active {
 			data.Activity = activity.Text
 			if !activity.Since.IsZero() {
-				if elapsed := formatActivityElapsed(now.Sub(activity.Since)); elapsed != "" {
+				if elapsed := terminaltitle.FormatActivityElapsed(now.Sub(activity.Since)); elapsed != "" {
 					data.Activity += " (" + elapsed + ")"
 				}
 			}

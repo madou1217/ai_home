@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 const titleReadLimit = 2 << 20
@@ -107,8 +108,19 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 		Version int    `json:"version"`
 		Key     string `json:"key"`
 	}
+	nativeID, activityProvider := strings.TrimSpace(entry.NativeSessionID), ""
 	correlationPath := filepath.Join(home, "run", "provider-session-correlations", digest(entry.CorrelationID)+".json")
 	if json.Unmarshal(cache.correlation.read(correlationPath), &correlation) == nil && correlation.Key != "" {
+		var binding struct {
+			Provider  string `json:"provider"`
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal([]byte(correlation.Key), &binding) == nil {
+			if id := strings.TrimSpace(binding.SessionID); id != "" {
+				nativeID = id
+				activityProvider = strings.TrimSpace(binding.Provider)
+			}
+		}
 		var state sessionevents.SessionState
 		if json.Unmarshal(cache.state.read(filepath.Join(home, "run", "provider-session-state", digest(correlation.Key)+".json")), &state) == nil {
 			if state.Question != nil {
@@ -133,6 +145,22 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 					result.ContextPct = pct
 				}
 				result.Tokens = int64(numberValue(state.Statusline["tokens"]))
+			}
+		}
+	}
+	if nativeID != "" {
+		if activityProvider == "" {
+			activityProvider = entry.Provider
+		}
+		activity := sessionread.ReadActivity(ctx, sessionread.Options{
+			AIHomeDir:   home,
+			HostHomeDir: titleHostHome(home),
+			AccountRef:  entry.AccountRef,
+		}, activityProvider, nativeID, "")
+		if activity.Active {
+			result.Activity = activity.Text
+			if !activity.Since.IsZero() {
+				result.ActivityElapsed = terminaltitle.FormatActivityElapsed(time.Since(activity.Since))
 			}
 		}
 	}
@@ -178,6 +206,16 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 		result.AccountPlan = cache.usage.Plan
 	}
 	return result
+}
+
+func titleHostHome(home string) string {
+	if value := strings.TrimSpace(os.Getenv("AIH_HOST_HOME")); value != "" {
+		return value
+	}
+	if value, err := os.UserHomeDir(); err == nil && strings.TrimSpace(value) != "" {
+		return value
+	}
+	return filepath.Dir(filepath.Clean(home))
 }
 
 func identityAccountID(entry Entry) string {

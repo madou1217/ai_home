@@ -57,13 +57,15 @@ func SessionOptionArgs(cfg Config, session, windowLabel string) []string {
 // so statusline selection can copy exactly what is displayed.
 func ContentOptionArgs(session, left, right string, setLeft, setRight bool) []string {
 	target := "=" + session + ":"
-	args := make([]string, 0, 16)
+	args := make([]string, 0, 24)
 	if setLeft {
 		args = append(args, ";", "set-option", "-t", target, "status-left", left)
+		args = append(args, ";", "set-option", "-t", target, "@aih_status_left_raw", left)
 		args = append(args, ";", "set-option", "-t", target, "@aih_status_left", PlainText(left))
 	}
 	if setRight {
 		args = append(args, ";", "set-option", "-t", target, "status-right", right)
+		args = append(args, ";", "set-option", "-t", target, "@aih_status_right_raw", right)
 		args = append(args, ";", "set-option", "-t", target, "@aih_status_right", PlainText(right))
 	}
 	return args
@@ -83,28 +85,43 @@ func CopyBindingArgs(socket, exe, tmuxPath string) []string {
 	if tmuxPath == "" {
 		tmuxPath = "tmux"
 	}
-	args := make([]string, 0, 48)
-	bind := func(key, command string) {
+	args := make([]string, 0, 96)
+	bind := func(key string, background bool, command string) {
+		if background {
+			args = append(args, ";", "bind-key", "-T", "root", key, "run-shell", "-b", command)
+			return
+		}
 		args = append(args, ";", "bind-key", "-T", "root", key, "run-shell", command)
 	}
 	sockArg := shellQuote(socket)
-	tmuxArg := shellQuote(tmuxPath)
 	exeArg := shellQuote(exe)
-	selectCommand := func(side string) string {
-		return tmuxArg + " -L " + sockArg + " set-option -t '#{session_id}' @aih_status_sel '" + side + ":#{mouse_x}'"
+	selectCommand := func(action, side string) string {
+		return exeArg + " __tmux-status-select " + action + " " + sockArg +
+			" '#{session_id}' " + side + " '#{client_width}' '#{mouse_x}' '#{client_name}'"
 	}
-	dragCommand := exeArg + " __tmux-status-copy " + sockArg + " '#{session_id}' '#{client_name}' '#{mouse_x}'"
+	clearCommand := exeArg + " __tmux-status-select clear " + sockArg + " '#{session_id}'"
+	dragCommand := exeArg + " __tmux-status-copy " + sockArg +
+		" '#{session_id}' '#{client_name}' '#{client_width}' '#{mouse_x}'"
 	wholeCommand := func(side string) string {
-		return exeArg + " __tmux-status-copy " + sockArg + " '#{session_id}' '#{client_name}' 0 '" + side + "'"
+		return exeArg + " __tmux-status-copy " + sockArg +
+			" '#{session_id}' '#{client_name}' '#{client_width}' 0 '" + side + "'"
 	}
-	bind("MouseDown1StatusLeft", selectCommand("left"))
-	bind("MouseDown1StatusRight", selectCommand("right"))
-	bind("MouseDragEnd1StatusLeft", dragCommand)
-	bind("MouseDragEnd1StatusRight", dragCommand)
-	bind("MouseDragEnd1Status", dragCommand)
-	bind("MouseDragEnd1StatusDefault", dragCommand)
-	bind("DoubleClick1StatusLeft", wholeCommand("left"))
-	bind("DoubleClick1StatusRight", wholeCommand("right"))
+	// Press and drag on either status side highlights the selected columns live;
+	// releasing copies them. Double-click copies the whole side: tmux reports it
+	// through DoubleClick1Status* for fast clicks, while the helper detects
+	// slower clicks itself from the second MouseDown.
+	bind("MouseDown1StatusLeft", false, selectCommand("select", "left"))
+	bind("MouseDown1StatusRight", false, selectCommand("select", "right"))
+	bind("MouseDrag1StatusLeft", false, selectCommand("highlight", "left"))
+	bind("MouseDrag1StatusRight", false, selectCommand("highlight", "right"))
+	bind("MouseUp1StatusLeft", false, clearCommand)
+	bind("MouseUp1StatusRight", false, clearCommand)
+	bind("MouseDragEnd1StatusLeft", true, dragCommand)
+	bind("MouseDragEnd1StatusRight", true, dragCommand)
+	bind("MouseDragEnd1Status", true, dragCommand)
+	bind("MouseDragEnd1StatusDefault", true, dragCommand)
+	bind("DoubleClick1StatusLeft", true, wholeCommand("left"))
+	bind("DoubleClick1StatusRight", true, wholeCommand("right"))
 	return args
 }
 

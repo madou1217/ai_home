@@ -423,6 +423,9 @@ func runWorkspaceList(ctx context.Context, client *connectorapi.Client, options 
 	if options.jsonOutput {
 		return writeWorkspaceJSON(runtime, response)
 	}
+	if renderWorkspaceListHUD(runtime, response) {
+		return nil
+	}
 	if len(response.Workspaces) == 0 {
 		_, _ = fmt.Fprintln(runtime.stdout, "[aih] no workspace connectors enrolled")
 		return nil
@@ -470,6 +473,9 @@ func runWorkspaceApprovals(ctx context.Context, client *connectorapi.Client, pos
 		}
 		if options.jsonOutput {
 			return writeWorkspaceJSON(runtime, response)
+		}
+		if renderWorkspaceApprovalsHUD(runtime, response) {
+			return nil
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "mode: %s\n", response.Mode)
 		if len(response.Approvals) == 0 {

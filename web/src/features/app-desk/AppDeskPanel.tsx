@@ -18,7 +18,6 @@ import {
   SyncOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons';
-import { history } from '@umijs/max';
 import Button from '@/components/ui/AppButton';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import InlineNote from '@/components/ui/InlineNote';

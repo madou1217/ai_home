@@ -184,6 +184,9 @@ func writeEdgePlan(output io.Writer, plan *edgeproxy.Plan) {
 	if plan == nil {
 		return
 	}
+	if renderEdgePlanHUD(output, plan) {
+		return
+	}
 	_, _ = fmt.Fprintln(output, plan.Summary)
 	for _, note := range plan.Notes {
 		_, _ = fmt.Fprintln(output, "  · "+note)

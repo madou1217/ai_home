@@ -360,6 +360,9 @@ func limitsPreview(ctx context.Context, home string, runtime commandRuntime, arg
 	if *asJSON {
 		return json.NewEncoder(runtime.stdout).Encode(result)
 	}
+	if renderLimitsPreviewHUD(runtime, result) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "PROVIDER=%s ACCOUNT=%s MODEL=%s KEY=%s\n",
 		displayOrAll(result["provider"].(string)), displayOrAll(result["account"].(string)),
 		displayOrAll(result["model"].(string)), displayOrAll(key))

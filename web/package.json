@@ -8,6 +8,7 @@
     "build": "node scripts/build-locked.cjs",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "typecheck": "tsc --noEmit --project tsconfig.json",
     "postinstall": "max setup",
     "test:unit": "node --experimental-strip-types --test src/features/chat-runtime/*.test.ts src/components/ui/*.test.ts"
   },

@@ -182,6 +182,9 @@ func writeProxyServiceStatus(runtime commandRuntime, status autostart.Status, lo
 		})
 		return
 	}
+	if renderProxyServiceStatusHUD(runtime, status, logFile) {
+		return
+	}
 	_, _ = fmt.Fprintln(runtime.stdout, "[aih] proxy service")
 	_, _ = fmt.Fprintf(runtime.stdout, "  label: %s\n", status.Label)
 	_, _ = fmt.Fprintf(runtime.stdout, "  installed: %t\n", status.Installed)
@@ -207,6 +210,9 @@ func writeProxyServiceControlStatus(runtime commandRuntime, info autostart.Servi
 			"running":          info.Running,
 			"autoStartEnabled": info.AutoStartEnabled,
 		})
+		return
+	}
+	if renderProxyServiceControlHUD(runtime, info, logFile) {
 		return
 	}
 	state := "已停止"

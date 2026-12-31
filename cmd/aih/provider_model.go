@@ -34,6 +34,9 @@ func codexPreferencesHome(runtime commandRuntime) (string, error) {
 
 // printCodexPreferences 是 model/effort 两个入口共享的只读视图。
 func printCodexPreferences(runtime commandRuntime, prefs codexpreferences.Snapshot) {
+	if renderCodexPrefsHUD(runtime, prefs) {
+		return
+	}
 	fmt.Fprintf(
 		runtime.stdout,
 		"model: %s\nmodel_reasoning_effort: %s\nservice_tier: %s\nconfig: %s\n",
@@ -47,7 +50,9 @@ func printCodexPreferences(runtime commandRuntime, prefs codexpreferences.Snapsh
 // runCodexModel 读取或写入 Codex 的默认模型；写入位置与 CLI 启动实际读取的配置一致。
 func runCodexModel(arguments []string, runtime commandRuntime) error {
 	if len(arguments) == 1 && isRootHelp(arguments[0]) {
-		fmt.Fprintln(runtime.stdout, codexModelUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		fmt.Fprintln(helpOut, codexModelUsage)
 		return nil
 	}
 	if len(arguments) > 1 {

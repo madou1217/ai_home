@@ -63,7 +63,6 @@ export default function ComposerModelMenu(props: Props) {
     const selectedIdx = flatModels.findIndex((item) => item.id === props.model);
     setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
     // 仅在弹窗打开、筛选条件、当前选中模型或实际模型 ID 集合变化时重置高亮，避免轮询新数组引用打断方向键导航
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, query, chip, props.model, flatModelKey]);
 
   useEffect(() => {

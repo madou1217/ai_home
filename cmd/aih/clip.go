@@ -327,6 +327,9 @@ func runClipShow(ctx context.Context, service *clipboard.Service, args []string,
 		return writeClipJSON(runtime.stdout, payload)
 	}
 
+	if renderClipShowHUD(runtime, item, content) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "ID:        %s\n", item.ID)
 	_, _ = fmt.Fprintf(runtime.stdout, "Kind:      %s (%s)\n", item.Kind, item.MIME)
 	_, _ = fmt.Fprintf(runtime.stdout, "Size:      %d bytes (%s)\n", item.ByteSize, formatClipBytes(item.ByteSize))

@@ -39,11 +39,15 @@ func runProviderCommand(ctx context.Context, arguments []string, runtime command
 	switch command {
 	case "capabilities", "doctor", "ls":
 	default:
-		_, _ = fmt.Fprint(runtime.stdout, providerCommandUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		_, _ = fmt.Fprint(helpOut, providerCommandUsage)
 		return nil
 	}
 	if containsArgument(rest[1:], "--help") || containsArgument(rest[1:], "-h") {
-		_, _ = fmt.Fprint(runtime.stdout, providerCommandUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		_, _ = fmt.Fprint(helpOut, providerCommandUsage)
 		return nil
 	}
 	if command == "ls" {
@@ -90,6 +94,9 @@ func runProviderCommand(ctx context.Context, arguments []string, runtime command
 }
 
 func writeProviderDoctorText(output io.Writer, command string, report nativeresources.ReportResponse) {
+	if renderProviderDoctorHUD(output, command, report) {
+		return
+	}
 	title := "capabilities"
 	if command == "doctor" {
 		title = "doctor"

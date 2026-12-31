@@ -327,6 +327,9 @@ func writeSkillRepo(runtime commandRuntime, entries []nativeresources.SkillRepoE
 	if jsonOutput {
 		return writeJSONDocument(runtime.stdout, map[string]any{"ok": true, "skills": entries})
 	}
+	if renderSkillRepoHUD(runtime, entries) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "Skill repository · %d available\n", len(entries))
 	for _, entry := range entries {
 		origin := entry.Origin

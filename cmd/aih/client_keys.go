@@ -173,6 +173,9 @@ func clientKeysShow(ctx context.Context, service *clientkeysapp.Service, runtime
 	if *asJSON {
 		return json.NewEncoder(runtime.stdout).Encode(key)
 	}
+	if renderClientKeyDetailHUD(runtime, key) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "ID: %s\n名称: %s\n前缀: %s\n启用: %v\n创建: %s\n最后使用: %s\n",
 		key.ID, key.Name, key.Prefix, key.Active(),
 		time.UnixMilli(key.CreatedAtMS).Format(time.RFC3339),
@@ -317,6 +320,9 @@ func clientKeysStats(
 		return json.NewEncoder(runtime.stdout).Encode(map[string]any{
 			"ok": true, "attempts": attempts, "requests": requests, "live": tracker.Live(),
 		})
+	}
+	if renderClientKeysStatsHUD(runtime, requests, attempts) {
+		return nil
 	}
 	_, _ = fmt.Fprintln(runtime.stdout, "REQUESTS")
 	_, _ = fmt.Fprintln(runtime.stdout, "KEY_ID                    SURFACE              REQUESTS  ABORTED")

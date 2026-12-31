@@ -361,6 +361,9 @@ func summarizeClaimResults(results []map[string]any) map[string]any {
 }
 
 func writeClaimResults(output io.Writer, results []map[string]any, summary map[string]any, options claimOptions) {
+	if renderClaimResultsHUD(output, results, summary, options) {
+		return
+	}
 	_, _ = fmt.Fprintf(output, "aih claim %s%s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), map[bool]string{true: " (dry run)", false: ""}[options.dryRun])
 	for _, result := range results {
 		provider := stringValue(result["provider"])

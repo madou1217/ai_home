@@ -562,6 +562,9 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 }
 
 func writeBenchFSTable(out io.Writer, r benchFSReport) {
+	if renderBenchFSHUD(out, r) {
+		return
+	}
 	_, _ = fmt.Fprintf(out, "AIH Filesystem Benchmark (%s/%s, %d CPUs, %s)\n", r.Host.GOOS, r.Host.GOARCH, r.Host.NumCPU, r.Host.GoVersion)
 	_, _ = fmt.Fprintf(out, "Target: %s\n\n", r.Dir)
 	_, _ = fmt.Fprintf(out, "%-24s %8s %10s %10s %10s %10s\n", "Operation", "Count", "p50 (ms)", "p95 (ms)", "p99 (ms)", "max (ms)")
@@ -1182,6 +1185,9 @@ func measureBenchTCP(ctx context.Context, target string, duration time.Duration)
 }
 
 func writeBenchNetTable(out io.Writer, r benchNetReport) {
+	if renderBenchNetHUD(out, r) {
+		return
+	}
 	_, _ = fmt.Fprintf(out, "AIH Network Benchmark (%s/%s, target=%s, proto=%s, duration=%s)\n\n",
 		r.Host.GOOS, r.Host.GOARCH, r.Target, r.Proto, r.Duration)
 	if r.UDP != nil {

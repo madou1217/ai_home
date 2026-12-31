@@ -68,13 +68,7 @@ func runProviderSessionsHistory(
 			return err
 		}
 	}
-	type row struct {
-		id        string
-		title     string
-		path      string
-		updatedAt int64
-	}
-	rows := make([]row, 0)
+	rows := make([]providerHistoryRow, 0)
 	if providerID == "codex" {
 		// Codex 没有项目库：从 rollout 索引直接列会话（id/cwd/标题/更新时间）。
 		for _, session := range codexindex.List(hostHome) {
@@ -82,7 +76,7 @@ func runProviderSessionsHistory(
 			if title == "" {
 				title = "-"
 			}
-			rows = append(rows, row{
+			rows = append(rows, providerHistoryRow{
 				id:        session.ID,
 				title:     title,
 				path:      session.CWD,
@@ -109,7 +103,7 @@ func runProviderSessionsHistory(
 				if title == "" {
 					title = strings.TrimSpace(project.Name)
 				}
-				rows = append(rows, row{
+				rows = append(rows, providerHistoryRow{
 					id:        session.ID,
 					title:     title,
 					path:      projectPath,
@@ -127,7 +121,7 @@ func runProviderSessionsHistory(
 				if title == "" {
 					title = fallback
 				}
-				rows = append(rows, row{
+				rows = append(rows, providerHistoryRow{
 					id:        session.ID,
 					title:     title,
 					path:      projectPath,
@@ -157,6 +151,9 @@ func runProviderSessionsHistory(
 	total := len(rows)
 	if limit > total {
 		limit = total
+	}
+	if renderProviderHistoryHUD(runtime, providerID, scope, rows[:limit], total) {
+		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "%s 会话历史（%s，最近 %d/%d）：\n", providerID, scope, limit, total)
 	for _, item := range rows[:limit] {

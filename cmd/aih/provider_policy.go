@@ -147,6 +147,9 @@ func effectiveExecSandbox(policy execPolicy) string {
 }
 
 func writeExecPolicy(runtime commandRuntime, policy execPolicy) {
+	if renderExecPolicyHUD(runtime, policy) {
+		return
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "default_sandbox: %s\n", policy.Exec.DefaultSandbox)
 	_, _ = fmt.Fprintf(runtime.stdout, "allow_danger_full_access: %t\n", policy.Exec.AllowDangerFullAccess)
 	_, _ = fmt.Fprintf(runtime.stdout, "effective_exec_sandbox: %s\n", effectiveExecSandbox(policy))

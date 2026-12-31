@@ -232,7 +232,7 @@ func runShell(arguments []string, runtime commandRuntime) error {
 	}
 	validActions := map[string]bool{"status": true, "plan": true, "apply": true, "remove": true, "snippet": true, "doctor": true}
 	if !validActions[action] {
-		_, _ = fmt.Fprintf(runtime.stdout, "\x1b[33m[aih] 未识别的动作 '%s'，以下是可用用法：\x1b[0m\n", action)
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 未识别的动作 '%s'，以下是可用用法：\n", action)
 		helpOut, helpDone := ofHelpOutput(runtime.stdout)
 		_, _ = fmt.Fprintln(helpOut, shellHelp)
 		helpDone()
@@ -279,23 +279,23 @@ func runShell(arguments []string, runtime commandRuntime) error {
 		report := service.Doctor(shellOption, rcOverride, overrides)
 		if options.json {
 			_ = writeShellJSON(runtime, report)
-		} else {
-			_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36mAIH Shell Doctor\x1b[0m")
+		} else if !renderShellDoctorHUD(runtime, report) {
+			_, _ = fmt.Fprintln(runtime.stdout, "AIH Shell Doctor")
 			for _, check := range report.Checks {
-				mark := "\x1b[32m✔\x1b[0m"
+				mark := "✔"
 				if !check.OK {
-					mark = "\x1b[31m✘\x1b[0m"
+					mark = "✘"
 				}
 				detail := ""
 				if check.Detail != "" {
-					detail = "  \x1b[90m" + check.Detail + "\x1b[0m"
+					detail = "  " + check.Detail
 				}
 				_, _ = fmt.Fprintf(runtime.stdout, "  %s %s%s\n", mark, check.Name, detail)
 			}
 			if report.OK {
-				_, _ = fmt.Fprintln(runtime.stdout, "\x1b[32m全部通过。\x1b[0m")
+				_, _ = fmt.Fprintln(runtime.stdout, "全部通过。")
 			} else {
-				_, _ = fmt.Fprintln(runtime.stdout, "\x1b[33m有未通过的检查项，见上。\x1b[0m")
+				_, _ = fmt.Fprintln(runtime.stdout, "有未通过的检查项，见上。")
 			}
 		}
 		if !report.OK {
@@ -306,7 +306,7 @@ func runShell(arguments []string, runtime commandRuntime) error {
 	case "snippet":
 		result := service.Snippet(shellOption, rcOverride, overrides)
 		if !result.OK {
-			_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] 未识别的 shell（支持：%s）\x1b[0m\n", strings.Join(shellsetup.SupportedShells(), " / "))
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未识别的 shell（支持：%s）\n", strings.Join(shellsetup.SupportedShells(), " / "))
 			return cliExitCode{code: 1}
 		}
 		_, _ = fmt.Fprintln(runtime.stdout, strings.TrimRight(result.Content, "\n"))
@@ -320,7 +320,7 @@ func runShell(arguments []string, runtime commandRuntime) error {
 			} else {
 				printShellPlan(runtime, plan)
 				if action == "apply" {
-					_, _ = fmt.Fprintln(runtime.stdout, "\n\x1b[90m（dry-run：没有写入任何文件）\x1b[0m")
+					_, _ = fmt.Fprintln(runtime.stdout, "\n（dry-run：没有写入任何文件）")
 				}
 			}
 			if !plan.OK {
@@ -353,7 +353,7 @@ func runShell(arguments []string, runtime commandRuntime) error {
 						_, _ = fmt.Fprintf(runtime.stderr, "[aih] %s 移除失败：%s\n", result.Shell, detail)
 					}
 					if result.Removed {
-						_, _ = fmt.Fprintf(runtime.stdout, "\x1b[32m[aih] %s 已移除\x1b[0m %s\n", result.Shell, result.RcFile)
+						_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s 已移除 %s\n", result.Shell, result.RcFile)
 					}
 				}
 			}
@@ -370,14 +370,14 @@ func runShell(arguments []string, runtime commandRuntime) error {
 			if detail == "" {
 				detail = result.Error
 			}
-			_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] 移除失败：%s\x1b[0m\n", detail)
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 移除失败：%s\n", detail)
 		} else if result.Removed {
-			_, _ = fmt.Fprintf(runtime.stdout, "\x1b[32m[aih] 已移除\x1b[0m %s\n", result.RcFile)
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已移除 %s\n", result.RcFile)
 			if result.SnippetFileRemoved {
-				_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m片段文件已删除：%s\x1b[0m\n", result.SnippetFile)
+				_, _ = fmt.Fprintf(runtime.stdout, "片段文件已删除：%s\n", result.SnippetFile)
 			}
 		} else {
-			_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m没有找到 aih 写入的片段，无需移除。\x1b[0m")
+			_, _ = fmt.Fprintln(runtime.stdout, "没有找到 aih 写入的片段，无需移除。")
 		}
 		if !result.OK {
 			return cliExitCode{code: 1}
@@ -402,7 +402,7 @@ func runShellApply(service *shellsetup.Service, options shellOptions, shellOptio
 		}
 	}
 	if len(targets) == 0 {
-		_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] 未识别的 shell（支持：%s）。用 --shell 显式指定。\x1b[0m\n", strings.Join(shellsetup.SupportedShells(), " / "))
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未识别的 shell（支持：%s）。用 --shell 显式指定。\n", strings.Join(shellsetup.SupportedShells(), " / "))
 		return cliExitCode{code: 1}
 	}
 	failed := false
@@ -462,34 +462,34 @@ func runShellApply(service *shellsetup.Service, options shellOptions, shellOptio
 		for index, shell := range targets {
 			result := results[index]
 			if skipped[index] {
-				_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m[aih] %s：跳过（本机没装这个 shell）\x1b[0m\n", shell)
+				_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s：跳过（本机没装这个 shell）\n", shell)
 				continue
 			}
 			if !result.OK {
 				detail := result.Detail
-				_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] %s 写入失败：%s", shell, result.Error)
+				_, _ = fmt.Fprintf(runtime.stderr, "[aih] %s 写入失败：%s", shell, result.Error)
 				if detail != "" {
 					_, _ = fmt.Fprintf(runtime.stderr, "\n%s", detail)
 				}
-				_, _ = fmt.Fprintln(runtime.stderr, "\x1b[0m")
+				_, _ = fmt.Fprintln(runtime.stderr, "")
 				continue
 			}
 			if !result.Changed {
-				_, _ = fmt.Fprintf(runtime.stdout, "\x1b[32m[aih] %s\x1b[0m 已是最新，无需改动。\n", shell)
+				_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s 已是最新，无需改动。\n", shell)
 				continue
 			}
 			created := ""
 			if result.RcCreated {
-				created = " \x1b[90m(新建)\x1b[0m"
+				created = " (新建)"
 			}
-			_, _ = fmt.Fprintf(runtime.stdout, "\x1b[32m[aih] %s 已写入\x1b[0m %s%s\n", shell, result.RcFile, created)
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s 已写入 %s%s\n", shell, result.RcFile, created)
 			if result.SnippetFile != "" {
-				_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m片段：%s\x1b[0m\n", result.SnippetFile)
+				_, _ = fmt.Fprintf(runtime.stdout, "片段：%s\n", result.SnippetFile)
 			}
 			if result.BackupPath != "" {
-				_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m备份：%s\x1b[0m\n", result.BackupPath)
+				_, _ = fmt.Fprintf(runtime.stdout, "备份：%s\n", result.BackupPath)
 			}
-			_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m生效：新开终端，或执行 %s\x1b[0m\n", result.ReloadHint)
+			_, _ = fmt.Fprintf(runtime.stdout, "生效：新开终端，或执行 %s\n", result.ReloadHint)
 		}
 	}
 	if failed {
@@ -521,22 +521,35 @@ func runShellTypo(options shellOptions, runtime commandRuntime) error {
 		return nil
 	}
 	if len(entries) == 0 {
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m还没有学习到任何纠正。命令打错时选择候选运行，就会记下来。\x1b[0m")
+		if renderShellTypoHUD(runtime, store.FilePath, nil) {
+			return nil
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "还没有学习到任何纠正。命令打错时选择候选运行，就会记下来。")
 		return nil
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "\x1b[36m已学习的纠正\x1b[0m \x1b[90m(%s)\x1b[0m\n", store.FilePath)
+	pairs := make([]cliKV, 0, len(entries))
+	for _, entry := range entries {
+		pairs = append(pairs, cliKV{Key: entry.Typo, Value: entry.Command})
+	}
+	if renderShellTypoHUD(runtime, store.FilePath, pairs) {
+		return nil
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "已学习的纠正 (%s)\n", store.FilePath)
 	for _, entry := range entries {
 		_, _ = fmt.Fprintf(runtime.stdout, "  %s  →  %s\n", entry.Typo, entry.Command)
 	}
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m遗忘一条：aih shell typo --forget <打错的命令>\x1b[0m")
+	_, _ = fmt.Fprintln(runtime.stdout, "遗忘一条：aih shell typo --forget <打错的命令>")
 	return nil
 }
 
 func printShellStatus(runtime commandRuntime, status shellsetup.Status, all []shellsetup.Describe) {
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36mAIH Shell\x1b[0m - 终端集成")
+	if renderShellStatusHUD(runtime, status, all) {
+		return
+	}
+	_, _ = fmt.Fprintln(runtime.stdout, "AIH Shell - 终端集成")
 	if !status.OK {
-		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     \x1b[33m未识别（支持：%s）\x1b[0m\n", strings.Join(shellsetup.SupportedShells(), " / "))
-		_, _ = fmt.Fprintln(runtime.stdout, "  \x1b[90m显式指定：aih shell apply --shell zsh\x1b[0m")
+		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     未识别（支持：%s）\n", strings.Join(shellsetup.SupportedShells(), " / "))
+		_, _ = fmt.Fprintln(runtime.stdout, "  显式指定：aih shell apply --shell zsh")
 	} else {
 		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     %s\n", status.Shell)
 		_, _ = fmt.Fprintf(runtime.stdout, "  aih 路径       %s\n", status.AihBinPath)
@@ -545,21 +558,21 @@ func printShellStatus(runtime commandRuntime, status shellsetup.Status, all []sh
 	}
 	if len(all) > 0 {
 		_, _ = fmt.Fprintln(runtime.stdout)
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m各 shell 状态：\x1b[0m")
+		_, _ = fmt.Fprintln(runtime.stdout, "各 shell 状态：")
 		for _, entry := range all {
 			current := ""
 			if entry.Shell == status.Shell {
-				current = "\x1b[36m← 当前\x1b[0m"
+				current = "← 当前"
 			}
-			state := "\x1b[90m未装（rc 不存在）\x1b[0m"
+			state := "未装（rc 不存在）"
 			if entry.Installed {
 				if entry.UpToDate {
-					state = "\x1b[32m已装\x1b[0m"
+					state = "已装"
 				} else {
-					state = "\x1b[33m已装（内容与当前参数不一致，可重新 apply）\x1b[0m"
+					state = "已装（内容与当前参数不一致，可重新 apply）"
 				}
 			} else if entry.RcExists {
-				state = "\x1b[90m未装\x1b[0m"
+				state = "未装"
 			}
 			_, _ = fmt.Fprintf(runtime.stdout, "  %-11s %s %s %s\n", entry.Shell, state, entry.RcFile, current)
 		}
@@ -574,6 +587,9 @@ func onOff(value bool) string {
 }
 
 func printShellPlan(runtime commandRuntime, plan shellsetup.Plan) {
+	if renderShellPlanHUD(runtime, plan) {
+		return
+	}
 	if !plan.OK {
 		reason := plan.Reason
 		if reason == "" {
@@ -582,12 +598,12 @@ func printShellPlan(runtime commandRuntime, plan shellsetup.Plan) {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 无法生成方案：%s\n", reason)
 		return
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "\x1b[36m[aih] 将要写入\x1b[0m %s（只替换 `# >>> aih:shell >>>` 标记之间的内容）\n", plan.RcFile)
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] 将要写入 %s（只替换 `# >>> aih:shell >>>` 标记之间的内容）\n", plan.RcFile)
 	if plan.Installed {
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m（该文件里已有一个 aih:shell 块，会被整体替换）\x1b[0m")
+		_, _ = fmt.Fprintln(runtime.stdout, "（该文件里已有一个 aih:shell 块，会被整体替换）")
 	}
 	if plan.SnippetFile != "" {
-		_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m片段文件：%s（TAB 补全与拼写纠正都在这里，rc 里只留一行 source）\x1b[0m\n", plan.SnippetFile)
+		_, _ = fmt.Fprintf(runtime.stdout, "片段文件：%s（TAB 补全与拼写纠正都在这里，rc 里只留一行 source）\n", plan.SnippetFile)
 	}
 	_, _ = fmt.Fprintln(runtime.stdout)
 	_, _ = fmt.Fprintln(runtime.stdout, strings.TrimRight(plan.Content, "\n"))

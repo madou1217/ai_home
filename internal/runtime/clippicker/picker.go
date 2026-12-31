@@ -61,6 +61,8 @@ type pickerState struct {
 	confirmDelete bool
 	toast         string
 	noColor       bool
+	lightBG       bool
+	bgRGB         [3]int
 	kindFilter    clipboard.Kind
 }
 
@@ -232,24 +234,45 @@ func Run(ctx context.Context, opts Options) error {
 	}()
 
 	_, _ = io.WriteString(tuiOut, "\x1b[?1049h\x1b[?25l")
+	var pending []byte
+	if !opts.NoColor {
+		bg, ok, rest := probeBackground(stdinFile, tuiOut)
+		pending = rest
+		if ok {
+			state.bgRGB = bg
+			state.lightBG = clipRelLuminance(bg) > 0.42
+		} else if fb, fbOK := clipColorFGBG(os.Getenv("COLORFGBG")); fbOK {
+			state.bgRGB = fb
+			state.lightBG = clipRelLuminance(fb) > 0.42
+		} else {
+			state.bgRGB = [3]int{23, 23, 28}
+		}
+	}
 
 	buf := make([]byte, 32)
 	for {
 		width, height := terminalSize(tuiOut, fd)
 		renderFrame(tuiOut, state, width, height, time.Now())
 
-		n, readErr := stdinFile.Read(buf)
-		if readErr != nil {
-			if readErr == io.EOF {
+		var chunk []byte
+		if len(pending) > 0 {
+			chunk = pending
+			pending = nil
+		} else {
+			n, readErr := stdinFile.Read(buf)
+			if readErr != nil {
+				if readErr == io.EOF {
+					return nil
+				}
+				return readErr
+			}
+			if n == 0 {
 				return nil
 			}
-			return readErr
-		}
-		if n == 0 {
-			return nil
+			chunk = buf[:n]
 		}
 
-		action := handleInput(state, buf[:n])
+		action := handleInput(state, chunk)
 		switch action {
 		case actionQuit:
 			return nil

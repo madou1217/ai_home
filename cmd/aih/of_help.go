@@ -47,6 +47,7 @@ type ofHelpSection struct {
 
 // renderOFHelp 把纯文本帮助解析为分节并排版。
 func renderOFHelp(p pickerPalette, width int, text string) string {
+	text = stripANSI(text)
 	text = strings.ReplaceAll(text, "\t", "    ")
 	text = strings.ReplaceAll(text, "\r", "")
 	var lead []string

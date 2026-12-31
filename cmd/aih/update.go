@@ -42,13 +42,15 @@ func runUpdate(ctx context.Context, arguments []string, runtime commandRuntime) 
 	source := detectUpdateSource(root)
 	if source == "source-link" {
 		commit := readGitCommit(root)
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] source: source-link")
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] source path: %s\n", root)
-		if commit != "" {
-			_, _ = fmt.Fprintf(runtime.stdout, "[aih] commit: %s\n", commit)
+		if !renderUpdateStatusHUD(runtime, currentVersion, source, "", root, commit, "源码链接安装已跳过 npm 检查", false) {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] source: source-link")
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] source path: %s\n", root)
+			if commit != "" {
+				_, _ = fmt.Fprintf(runtime.stdout, "[aih] commit: %s\n", commit)
+			}
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] npm registry check skipped for source-linked install")
 		}
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] npm registry check skipped for source-linked install")
 		if options.checkOnly {
 			return nil
 		}
@@ -56,9 +58,11 @@ func runUpdate(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return &cliExitCode{code: 1}
 	}
 	if source == "package" {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] source: package")
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] 分发包通过下载新版本安装包更新（数据目录不变）")
+		if !renderUpdateStatusHUD(runtime, currentVersion, source, "", "", "", "分发包通过下载新版本安装包更新（数据目录不变）", false) {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] source: package")
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] 分发包通过下载新版本安装包更新（数据目录不变）")
+		}
 		if options.checkOnly {
 			return nil
 		}
@@ -71,13 +75,19 @@ func runUpdate(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return &cliExitCode{code: 1}
 	}
 	hasUpdate := latest != currentVersion
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] source: %s\n", source)
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] latest: %s\n", latest)
+	note := "已经是最新版本"
 	if hasUpdate {
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] update available")
-	} else {
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] already up to date")
+		note = "有新版本可用，运行 aih update 执行更新"
+	}
+	if !renderUpdateStatusHUD(runtime, currentVersion, source, latest, "", "", note, hasUpdate) {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] current: %s\n", currentVersion)
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] source: %s\n", source)
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] latest: %s\n", latest)
+		if hasUpdate {
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] update available")
+		} else {
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] already up to date")
+		}
 	}
 	if options.checkOnly || (!hasUpdate && !options.force) {
 		return nil

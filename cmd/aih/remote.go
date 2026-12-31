@@ -197,6 +197,9 @@ func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client,
 	if options.jsonOutput {
 		return writeRemoteJSON(runtime, remoteexecutionapi.ListResponse{OK: response.OK, ServerID: response.ServerID, Inventory: inventory})
 	}
+	if renderRemoteTargetListHUD(runtime, response.ServerID, inventory) {
+		return nil
+	}
 	effectiveModels := 0
 	for _, model := range inventory.Models {
 		if model.Effective {
@@ -295,6 +298,9 @@ func runRemoteTargetResolve(ctx context.Context, client *remoteexecutionapi.Clie
 	}
 	if options.jsonOutput {
 		return writeRemoteJSON(runtime, response)
+	}
+	if renderRemoteTargetResolveHUD(runtime, response) {
+		return nil
 	}
 	target := response.Resolution.Target
 	_, _ = fmt.Fprintf(runtime.stdout, "target=%s server=%s workspace=%s harness=%s provider=%s account=%s model=%s\n",

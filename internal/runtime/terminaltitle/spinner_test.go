@@ -79,7 +79,7 @@ func TestSpinnerPrefixesPinnedActivityAndYieldsToNoticeAndComplete(t *testing.T)
 	rotator := NewRotator()
 	rotator.SetWorking(true)
 	now := time.Unix(1700000000, 0)
-	if got, want := rotator.Peek(frames, now), SpinnerFrame(0)+" ▶ Bash · ls (2s)"; got != want {
+	if got, want := rotator.Peek(frames, now), ">_ ls (2s)"; got != want {
 		t.Fatalf("activity title = %q, want %q", got, want)
 	}
 	// Transient notices replace the frame without a spinner prefix.

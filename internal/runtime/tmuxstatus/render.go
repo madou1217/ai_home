@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 )
 
 // Data carries the read-only facts available to one statusline tick.
@@ -25,6 +27,7 @@ type Data struct {
 	Model           string
 	TurnState       string
 	Activity        string
+	ActivityKind    string
 	Question        string
 	ErrorMessage    string
 	RetryAttempt    int
@@ -268,7 +271,8 @@ func renderDefaultLeft(cfg Config, d Data) string {
 	parts = append(parts, providerSeg)
 	parts = append(parts, paint(cfg, "#7f849c", false, "sid ")+paint(cfg, "#cdd6f4", false, d.ShortSessionID()))
 	if activity := strings.TrimSpace(d.Activity); activity != "" {
-		parts = append(parts, paint(cfg, "#fab387", false, "▶ "+truncateStatusActivity(activity, 48)))
+		display := terminaltitle.ActivityStatic(d.ActivityKind, activity)
+		parts = append(parts, paint(cfg, "#fab387", false, truncateStatusActivity(display, 50)))
 	}
 	parts = append(parts, paint(cfg, "#a6e3a1", false, d.DisplayTitle()))
 

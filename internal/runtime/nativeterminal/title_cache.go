@@ -162,6 +162,7 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 		}
 		if activity.Active {
 			result.Activity = activity.Text
+			result.ActivityKind = activity.Kind
 			if !activity.Since.IsZero() {
 				result.ActivityElapsed = terminaltitle.FormatActivityElapsed(time.Since(activity.Since))
 			}

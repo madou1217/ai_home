@@ -59,6 +59,7 @@ type Context struct {
 	// transcript tail (for example a Codex reasoning summary or the Claude
 	// tool call in flight). ActivityElapsed is its optional duration label.
 	Activity        string
+	ActivityKind    string
 	ActivityElapsed string
 }
 
@@ -66,8 +67,9 @@ type Context struct {
 // waiting for a rotation slot (a pending question or a failure must stay
 // visible).
 type Frame struct {
-	Text      string
-	Attention bool
+	Text         string
+	Attention    bool
+	ActivityKind string
 }
 
 // Build returns frames in rotation order. The order mirrors the historical
@@ -83,7 +85,7 @@ func Build(ctx Context) []Frame {
 	if turnState == "completed" && question == "" && activity == "" && ctx.SubagentsRunning == 0 && ctx.RetryAttempt == 0 {
 		donePrefix = "✓ "
 	}
-	add := func(text string, attention bool) {
+	addWithKind := func(text string, attention bool, activityKind string) {
 		text = Clean(text, MaxFrameRunes)
 		if text == "" {
 			return
@@ -91,7 +93,10 @@ func Build(ctx Context) []Frame {
 		if donePrefix != "" {
 			text = Clean(donePrefix+text, MaxFrameRunes)
 		}
-		frames = append(frames, Frame{Text: text, Attention: attention})
+		frames = append(frames, Frame{Text: text, Attention: attention, ActivityKind: activityKind})
+	}
+	add := func(text string, attention bool) {
+		addWithKind(text, attention, "")
 	}
 
 	add(Clean(ctx.SessionLabel, SessionLabelRunes), false)
@@ -102,11 +107,12 @@ func Build(ctx Context) []Frame {
 	// it stays visible instead of waiting for a rotation slot. Pending
 	// questions and failures keep priority and suppress it.
 	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
-		text := "▶ " + activity
+		visualKind := ActivityVisualKind(ctx.ActivityKind, activity)
+		text := ActivityText(visualKind, activity)
 		if elapsed := strings.TrimSpace(ctx.ActivityElapsed); elapsed != "" {
 			text += " (" + elapsed + ")"
 		}
-		add(text, true)
+		addWithKind(text, true, visualKind)
 	}
 
 	provider := strings.TrimSpace(ctx.ProviderLabel)
@@ -219,19 +225,28 @@ func formatUsageFrame(entry UsageFrame) string {
 // Select applies the attention contract: when any attention frame exists, only
 // those frames are eligible for display.
 func Select(frames []Frame) []string {
+	selected := selectFrames(frames)
+	out := make([]string, 0, len(selected))
+	for _, frame := range selected {
+		out = append(out, frame.Text)
+	}
+	return out
+}
+
+func selectFrames(frames []Frame) []Frame {
 	if len(frames) == 0 {
 		return nil
 	}
-	attention := make([]string, 0, len(frames))
-	all := make([]string, 0, len(frames))
+	attention := make([]Frame, 0, len(frames))
+	all := make([]Frame, 0, len(frames))
 	for _, frame := range frames {
-		text := strings.TrimSpace(frame.Text)
-		if text == "" {
+		frame.Text = strings.TrimSpace(frame.Text)
+		if frame.Text == "" {
 			continue
 		}
-		all = append(all, text)
+		all = append(all, frame)
 		if frame.Attention {
-			attention = append(attention, text)
+			attention = append(attention, frame)
 		}
 	}
 	if len(attention) > 0 {

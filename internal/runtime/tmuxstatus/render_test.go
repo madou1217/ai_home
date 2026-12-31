@@ -21,14 +21,23 @@ func TestRenderDefaultLeftShowsActivityBetweenSIDAndTitle(t *testing.T) {
 
 	base.Activity = "Bash · 检查文件 (11s)"
 	with := renderDefaultLeft(cfg, base)
-	if want := "codebuddy##6 │ sid 11112222 │ ▶ Bash · 检查文件 (11s) │ Simple greeting"; with != want {
+	if want := "codebuddy##6 │ sid 11112222 │ >_ 检查文件 (11s) │ Simple greeting"; with != want {
 		t.Fatalf("with activity = %q, want %q", with, want)
+	}
+	if strings.Contains(with, "▶") {
+		t.Fatalf("statusline still has ▶: %q", with)
 	}
 
 	// The default template path must surface the same activity segment.
 	left, _ := Render(cfg, base, "", "", false)
 	if left != with {
 		t.Fatalf("Render left = %q, want %q", left, with)
+	}
+
+	base.Activity = "思考中 (5s)"
+	thinking := renderDefaultLeft(cfg, base)
+	if want := "codebuddy##6 │ sid 11112222 │ ◐ 思考中 (5s) │ Simple greeting"; thinking != want {
+		t.Fatalf("thinking statusline = %q, want %q", thinking, want)
 	}
 }
 
@@ -39,15 +48,15 @@ func TestRenderDefaultLeftTruncatesLongActivity(t *testing.T) {
 		CLIID:        "1",
 		NativeID:     "55555555-aaaa-bbbb",
 		SessionTitle: "hi",
-		Activity:     strings.Repeat("a", 60),
+		Activity:     "Foo · " + strings.Repeat("a", 60),
 	}
 	got := renderDefaultLeft(cfg, d)
-	wantActivity := "▶ " + strings.Repeat("a", 48) + "…"
+	wantActivity := "◇ Foo · " + strings.Repeat("a", 42) + "…"
 	if !strings.Contains(got, wantActivity) {
-		t.Fatalf("long activity not truncated to 48 cells: %q", got)
+		t.Fatalf("long activity not truncated to 50 cells: %q", got)
 	}
-	if strings.Contains(got, strings.Repeat("a", 49)) {
-		t.Fatalf("activity should be capped at 48 cells: %q", got)
+	if strings.Contains(got, strings.Repeat("a", 43)) {
+		t.Fatalf("activity should be capped at 50 cells: %q", got)
 	}
 }
 
@@ -71,7 +80,7 @@ func TestRenderDefaultLeftKeepsActivityElapsedWhenTruncating(t *testing.T) {
 		SessionTitle: "hi",
 		Activity:     "Bash · 检查文件 (11s)",
 	})
-	if !strings.Contains(short, "▶ Bash · 检查文件 (11s) │ hi") {
+	if !strings.Contains(short, ">_ 检查文件 (11s) │ hi") {
 		t.Fatalf("short activity with elapsed changed: %q", short)
 	}
 }

@@ -309,12 +309,40 @@ func agyRunningTaskText(content string) string {
 }
 
 type codebuddyActivityRecord struct {
-	Type      string          `json:"type"`
-	Role      string          `json:"role"`
-	Timestamp json.RawMessage `json:"timestamp"`
-	CallID    string          `json:"callId"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
+	Type       string          `json:"type"`
+	Role       string          `json:"role"`
+	Timestamp  json.RawMessage `json:"timestamp"`
+	CallID     string          `json:"callId"`
+	Name       string          `json:"name"`
+	Arguments  json.RawMessage `json:"arguments"`
+	RawContent json.RawMessage `json:"rawContent"`
+}
+
+type codebuddyReasoningBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// codebuddyReasoningText extracts the model's thinking summary. CodeBuddy
+// writes the reasoning text under rawContent[].type="reasoning_text" and
+// leaves content empty, so the generic placeholder hides the real summary.
+func codebuddyReasoningText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var blocks []codebuddyReasoningBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	for _, block := range blocks {
+		if strings.TrimSpace(block.Type) != "reasoning_text" {
+			continue
+		}
+		if text := collapseActivityText(block.Text); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 // scanCodebuddyActivity derives the in-turn activity from the CodeBuddy family
@@ -362,6 +390,12 @@ func scanCodebuddyActivity(lines [][]byte) (Activity, bool) {
 				completedCalls[callID] = true
 			}
 		case "reasoning":
+			if text := codebuddyReasoningText(record.RawContent); text != "" {
+				activity := codebuddyThinkingActivity(latestAt, at)
+				activity.Kind = "reasoning"
+				activity.Text = text
+				return activity, true
+			}
 			return codebuddyThinkingActivity(latestAt, at), true
 		}
 	}

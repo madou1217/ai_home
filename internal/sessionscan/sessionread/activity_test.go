@@ -189,6 +189,44 @@ func TestScanCodebuddyActivityMatrix(t *testing.T) {
 			wantOK:     true,
 		},
 		{
+			name: "reasoning record shows rawContent reasoning_text",
+			lines: activityTestLines(
+				userRecord,
+				`{"type":"reasoning","timestamp":1700000001000,"content":[],"rawContent":[{"type":"reasoning_text","text":"  Checking the parser\n for the reasoning summary  "}]}`,
+			),
+			wantActive: true,
+			wantKind:   "reasoning",
+			wantText:   "Checking the parser for the reasoning summary",
+			wantSince:  time.UnixMilli(1700000001000),
+			wantOK:     true,
+		},
+		{
+			name: "completed tool followed by reasoning shows reasoning summary since latest event",
+			lines: activityTestLines(
+				userRecord,
+				`{"type":"reasoning","timestamp":1700000001000,"content":[],"rawContent":[{"type":"reasoning_text","text":"List the directory before editing"}]}`,
+				`{"type":"function_call","timestamp":1700000002000,"callId":"c1","name":"Bash","arguments":"{\"command\":\"ls\"}"}`,
+				`{"type":"function_call_result","timestamp":1700000002500,"callId":"c1","status":"success"}`,
+			),
+			wantActive: true,
+			wantKind:   "reasoning",
+			wantText:   "List the directory before editing",
+			wantSince:  time.UnixMilli(1700000002500),
+			wantOK:     true,
+		},
+		{
+			name: "reasoning record without text falls back to thinking",
+			lines: activityTestLines(
+				userRecord,
+				`{"type":"reasoning","timestamp":1700000001000,"content":[],"rawContent":[{"type":"reasoning_text","text":"   "}]}`,
+			),
+			wantActive: true,
+			wantKind:   "thinking",
+			wantText:   "思考中",
+			wantSince:  time.UnixMilli(1700000001000),
+			wantOK:     true,
+		},
+		{
 			name: "arguments object is also accepted",
 			lines: activityTestLines(
 				userRecord,

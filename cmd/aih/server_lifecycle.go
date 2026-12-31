@@ -77,7 +77,7 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 			default:
 				message = "server status does not accept serve options"
 			}
-			_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] %s\x1b[0m\n", message)
+			_, _ = fmt.Fprintln(runtime.stderr, paletteFor(runtime.stderr).paint(ansiRed, "[aih] "+message))
 			return true, cliExitCode{code: 1}
 		}
 	}

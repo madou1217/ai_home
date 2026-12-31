@@ -270,6 +270,11 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 		line += "  " + ofLeft(ofDimText(p, ofCut(info, resetW)), resetW)
 	}
 	rows := []string{line}
+	reset := "重置：上游未提供"
+	if !g.reset.IsZero() {
+		reset = "↻ 重置 " + g.reset.In(now.Location()).Format("01-02 15:04 MST") + " · " + usageUntil(g.reset, now)
+	}
+	rows = append(rows, usageWrapNames(p, []string{reset}, width, "  ")...)
 	if len(g.models) > 1 {
 		names := strings.Join(g.models, " · ")
 		indent := "  "
@@ -284,27 +289,13 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 
 // usageWrapNames 把模型名按宽度折成多行暗色小字（单账号详情用，不截断）。
 func usageWrapNames(p pickerPalette, names []string, width int, indent string) []string {
-	var out []string
-	cur := ""
-	for _, n := range names {
-		next := n
-		if cur != "" {
-			next = cur + " · " + n
-		}
-		if cur != "" && displayWidth(next) > width {
-			out = append(out, indent+ofDimText(p, cur))
-			cur = n
-			continue
-		}
-		cur = next
+	lines := terminalWrap(strings.Join(names, " · "), maxInt(1, width-ofSize(indent)))
+	for i, line := range lines {
+		lines[i] = indent + ofDimText(p, line)
 	}
-	if cur != "" {
-		out = append(out, indent+ofDimText(p, ofCut(cur, width)))
-	}
-	return out
+	return lines
 }
 
-// usageAccountTitle：卡片标题「#id  身份  套餐」与右侧元信息「剩余 x%」。
 func usageAccountTitle(p pickerPalette, item providerUsageItem) (string, string, ofTone) {
 	snapshot := item.result.Snapshot()
 	title := fmt.Sprintf("#%d  %s", item.account.CLIAccountID.Int64(), item.identity())

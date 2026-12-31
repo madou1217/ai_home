@@ -137,7 +137,7 @@ func ofLayout(p pickerPalette, width int, lines []string) string {
 		case strings.HasPrefix(line, ofMarkTop):
 			flush()
 			title, meta := ofSplitMark(strings.TrimPrefix(line, ofMarkTop))
-			left := ofInk(p, "■", ofPink) + " " + ofBold(p, "AI Home")
+			left := cliGradientText(p, "◆ AI HOME", ofPink, ofDeep, true)
 			if page := ofPageName(title); page != "" {
 				left += " " + ofDimText(p, page)
 			}

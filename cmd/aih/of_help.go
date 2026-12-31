@@ -26,7 +26,7 @@ func ofHelpOutput(output io.Writer) (io.Writer, func()) {
 	}
 	buf := &bytes.Buffer{}
 	return buf, func() {
-		_, _ = fmt.Fprint(output, renderOFHelp(p, usageTerminalWidth(output), buf.String()))
+		_, _ = writeTerminalReport(commandRuntime{stdin: os.Stdin, stdout: output}, func(width int) string { return renderOFHelp(p, width, buf.String()) })
 	}
 }
 

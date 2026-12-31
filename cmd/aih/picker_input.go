@@ -13,6 +13,17 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
+var pickerPendingInput struct {
+	sync.Mutex
+	bytes []byte
+}
+
+func stashPickerInput(bytes []byte) {
+	pickerPendingInput.Lock()
+	defer pickerPendingInput.Unlock()
+	pickerPendingInput.bytes = appendPickerPaste(pickerPendingInput.bytes, bytes)
+}
+
 const (
 	// pickerEscTimeout 是孤立 ESC 与后续 CSI/SS3 字节之间的拆包等待上限。
 	// SSH/tmux 跨包到达时不会把首包 \x1b 误判成退出，同时单按 Esc 依然足够跟手。
@@ -38,6 +49,7 @@ const (
 // pickerInputEvent 是流式解码后交给主循环的事件。
 // 普通按键放 key；括号粘贴整块完成后只发一个 pasted=true，内容绝不作为快捷键派发。
 type pickerInputEvent struct {
+	mouse  *terminalMouseEvent
 	key    string
 	pasted bool
 	err    error
@@ -248,6 +260,57 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 			out = append(out, pickerInputEvent{key: "esc"})
 			continue
 		}
+		// OSC / DCS terminal replies can arrive after the startup probe. Never
+		// leak their body into shortcuts (including q/x) or search input.
+		if d.buf[1] == ']' || d.buf[1] == 'P' || d.buf[1] == '_' || d.buf[1] == '^' {
+			end := -1
+			for i := 2; i < len(d.buf); i++ {
+				if d.buf[i] == 7 {
+					end = i + 1
+					break
+				}
+				if d.buf[i] == 0x1b && i+1 < len(d.buf) && d.buf[i+1] == '\\' {
+					end = i + 2
+					break
+				}
+			}
+			if end >= 0 {
+				d.consume(end)
+				continue
+			}
+			if len(d.buf) > 2048 || d.staleExpired(now) {
+				d.consume(len(d.buf))
+				out = append(out, pickerInputEvent{key: "other"})
+				continue
+			}
+			if d.staleSince.IsZero() {
+				d.staleSince = now
+			}
+			return out
+		}
+		// Older terminals can ignore SGR mouse negotiation and still emit X10.
+		// Its three binary bytes must never become printable x/q shortcuts.
+		if bytes.HasPrefix(d.buf, []byte("\x1b[M")) {
+			if len(d.buf) < 6 {
+				if d.staleExpired(now) {
+					d.consume(len(d.buf))
+					out = append(out, pickerInputEvent{key: "other"})
+					continue
+				}
+				if d.staleSince.IsZero() {
+					d.staleSince = now
+				}
+				return out
+			}
+			mouse, valid := decodeLegacyTerminalMouse(d.buf[:6])
+			d.consume(6)
+			if valid {
+				out = append(out, pickerInputEvent{mouse: &mouse})
+			} else {
+				out = append(out, pickerInputEvent{key: "other"})
+			}
+			continue
+		}
 		if d.buf[1] == '[' {
 			seqEnd := -1
 			malformed := false
@@ -276,6 +339,10 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 			}
 			seq := string(d.buf[:seqEnd])
 			d.consume(seqEnd)
+			if mouse, ok := decodeTerminalMouse(seq); ok {
+				out = append(out, pickerInputEvent{mouse: &mouse})
+				continue
+			}
 			switch seq {
 			case pasteStartSeq:
 				d.inPaste = true
@@ -459,6 +526,10 @@ func appendPickerPaste(dst, chunk []byte) []byte {
 // startPickerInputMode 与 startPickerInputInitial 共用同一输入泵；includePaste=true 时
 // 括号粘贴正文随 pasted 事件返回，供 aih ls 筛选输入使用（绝不作为快捷键逐个触发）。
 func startPickerInputMode(file *os.File, initial []byte, includePaste bool) (<-chan pickerInputEvent, func()) {
+	pickerPendingInput.Lock()
+	initial = append(append([]byte(nil), pickerPendingInput.bytes...), initial...)
+	pickerPendingInput.bytes = nil
+	pickerPendingInput.Unlock()
 	out := make(chan pickerInputEvent, 64)
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})

@@ -120,7 +120,8 @@ func staticCommandPalette(stdin io.Reader, stdout io.Writer) pickerPalette {
 	}
 	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
 		if prev, err := term.MakeRaw(int(file.Fd())); err == nil {
-			bg, ok, _ := queryTerminalBackground(file, stdout)
+			bg, ok, earlyKeys := queryTerminalBackground(file, stdout)
+			stashPickerInput(earlyKeys)
 			_ = term.Restore(int(file.Fd()), prev)
 			setPickerTerminalBackground(bg, ok)
 			return newPickerPalette()

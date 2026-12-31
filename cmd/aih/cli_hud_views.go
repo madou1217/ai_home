@@ -46,12 +46,17 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 			ofInk(p, "●", ofGood) + " " + ofDimText(p, "就绪 · aih <命令> --help 查看子命令"),
 		}
 		for i, line := range cliHeroWordmark {
-			h.Lead(cliGradientText(p, line, ofPink, cliPrismCyan, true) + "    " + meta[i])
+			h.Lead(cliGradientText(p, line, cliPrismCyan, cliPrismViolet, true) + "    " + meta[i])
 		}
 	} else {
 		h.Lead(ofInk(p, "■", ofPink) + " " + ofBold(p, "AI Home") + "  " + ofDimText(p, "统一的 AI 控制面"))
 	}
 
+	h.MetricDeck([]cliMetricCard{
+		{Label: "COMMANDS", Value: fmt.Sprint(len(cmds)), Unit: "一级入口", Tone: cliToneSky},
+		{Label: "PROVIDERS", Value: fmt.Sprint(len(provs)), Unit: "统一管理", Tone: cliToneViolet},
+		{Label: "REFERENCE", Value: fmt.Sprint(len(completion.DocumentationEntries())), Unit: "手册条目", Tone: cliToneOK},
+	})
 	h.Section(fmt.Sprintf("一级命令, %d", len(cmds)), "")
 	formatCmd := func(e completion.RootHelpEntry, nameW, descW int) string {
 		label := ofBold(p, e.Name)

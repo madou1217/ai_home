@@ -1,0 +1,62 @@
+# AIH terminal interaction contract
+
+AIH-owned views share the alternate-screen lifecycle, grapheme-aware cell layout,
+button-only SGR mouse input and bounded diff painting. Native provider CLIs still
+own their own terminal: AIH does not intercept their keys, redraw over their UI or
+invent provider-specific interactions.
+
+## Views
+
+| Entry | Interaction |
+| --- | --- |
+| `aih ls`, `aih <provider> ls` | Tab / Shift-Tab switches status; arrows scroll; Left / Right or PageUp / PageDown pages; `/` filters; mouse clicks status/Provider navigation and page chevrons; wheel scrolls. Click a selected Provider again to clear that scope. |
+| `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
+| `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
+| Command overview, help, shared HUD reports, usage reports | Reports taller than the terminal open a read-only viewport. Tab / Shift-Tab jumps sections; arrows/wheel scroll; Left / Right pages; Home / End jumps. `q` closes the viewport and writes the result snapshot into normal scrollback. Short reports remain non-blocking. |
+| `aih doctor` and other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. The report viewport starts only after work is finished. |
+| Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
+
+Account quota views show persisted reset timestamps, local timezone and relative
+reset time. Missing timestamps are explicitly marked as unavailable. A snapshot
+whose reset time has elapsed is not treated as proof that fresh quota arrived.
+Narrow views wrap reset details instead of silently dropping the timestamp.
+
+## Compatibility and escape hatches
+
+- `AIH_TUI=0`: use ordinary snapshots rather than full-screen views.
+- `AIH_PAGER=0`: do not open the long-report viewport.
+- `AIH_MOUSE=0`: retain keyboard interaction without taking over mouse input.
+- `AIH_MOTION=0` or `AIH_REDUCED_MOTION=1`: stop decorative frame advancement.
+- `NO_COLOR`: remove color; account/session/application views retain keyboard input.
+- `TERM=dumb`, legacy VT100/VT220 and unrecognized capabilities use stable
+  snapshots instead of unsupported screen/mouse operations. ASCII/font fallback
+  remains owned by the existing terminal-text layer.
+- Truecolor, 256-color and basic palettes progressively degrade. Browser SVG
+  blur/glow and fractional typography are not promised on character terminals.
+- Screen exit stops and joins input before restoring modes. On Windows the
+  console reader and background probe share a cancellable dedicated reader
+  thread, so neither leaves a blocked read behind to steal child input.
+
+The terminal renderer reserves the final physical column to prevent delayed
+wrapping/bottom-right scrolling. Resize invalidates the full frame cache; steady
+frames write only changed lines. Normal exit restores the original screen,
+cursor, paste mode and mouse mode. SIGKILL, terminal emulator bugs and physical
+font support are outside a process's restoration guarantees.
+
+## Command inventory and evidence boundary
+
+`aih --help` lists the 48 root entries and 16 Providers. `aih man` expands the
+command tree into 672 reference entries (including Provider actions and launch
+syntax, not 672 different executables). The overview counts come directly from
+that same command tree.
+
+The public `site/assets/cli-showcase.svg` is now a cell rendering of actual
+`aih --help` output captured in a 120x34 PTY, not an invented browser mockup.
+
+Real-run evidence for the December 31, 2026 remediation is under
+`.test-artifacts/terminal-ux-20261231/`. That ignored directory includes a complete
+command-path/status inventory, raw ANSI captures, viewport/resize interactions,
+Windows ConPTY observations, source and artifact hashes, and the final report.
+Source coverage is not the same as executing every business action. Destructive
+commands, real account/model launches and production deployment require their
+own business acceptance and are not inferred from rendering checks.

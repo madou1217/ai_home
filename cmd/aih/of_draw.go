@@ -15,8 +15,8 @@ import (
 var (
 	ofText  = [3]int{236, 236, 241}
 	ofDim   = [3]int{146, 146, 160}
-	ofPink  = [3]int{240, 120, 190}
-	ofDeep  = [3]int{160, 74, 128}
+	ofPink  = [3]int{34, 211, 238}
+	ofDeep  = [3]int{168, 85, 247}
 	ofGood  = [3]int{127, 209, 160}
 	ofWarn  = [3]int{242, 192, 99}
 	ofBad   = [3]int{242, 116, 96}
@@ -103,7 +103,7 @@ func ofDimText(p pickerPalette, s string) string { return ofInk(p, s, ofDim) }
 // ofLineRGB 是细线 / 空轨道色：底色向暗字方向推 28%（参考 line = [58,58,70] on [23,23,28]）。
 func ofLineRGB(p pickerPalette) [3]int {
 	if p.lightBG {
-		return mixRGB(p.bgBase(), [3]int{96, 100, 116}, 0.32)
+		return mixRGB(p.bgBase(), [3]int{96, 100, 116}, 0.42)
 	}
 	return mixRGB(p.bgBase(), ofDim, 0.28)
 }
@@ -393,7 +393,7 @@ type ofStat struct {
 
 // ofTopBar：左上 ■ 品牌 + 暗色页名，右上 ● 状态点计数（参考首屏顶栏）。
 func ofTopBar(p pickerPalette, width int, page string, stats []ofStat) string {
-	left := ofInk(p, "■", ofPink) + " " + ofBold(p, "AI Home")
+	left := cliGradientText(p, "◆ AI HOME", ofPink, ofDeep, true)
 	if page != "" {
 		left += " " + ofDimText(p, page)
 	}
@@ -440,8 +440,8 @@ type ofScreen struct {
 const ofSideWidth = 30
 
 func newOFScreen(p pickerPalette, width int) ofScreen {
-	if width < 40 {
-		width = 40
+	if width < 5 {
+		width = 5
 	}
 	avail := width - 4
 	side := 0
@@ -456,16 +456,13 @@ func newOFScreen(p pickerPalette, width int) ofScreen {
 }
 
 func (s ofScreen) row(text string) string {
-	return "  " + ofPad(ofCut(text, s.avail), s.avail) + "  "
+	return "  " + ofPad(ofCut(terminalCellText(text), s.avail), s.avail)
 }
 
 // compose 把主列行与侧栏逐行并排；侧栏的最后两行固定贴在底部（品牌签名）。
 func (s ofScreen) compose(mainLines []string, rows int, brand []string) []string {
-	if rows < len(mainLines) {
-		rows = len(mainLines)
-	}
-	if s.side > 0 && rows < len(s.sideLines)+len(brand)+1 {
-		rows = len(s.sideLines) + len(brand) + 1
+	if rows < 0 {
+		rows = 0
 	}
 	out := make([]string, 0, rows)
 	for i := 0; i < rows; i++ {

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -50,7 +48,7 @@ func runLSAnimated(
 	palette terminalPalette,
 ) (bool, error) {
 	stdin, ok := runtime.stdin.(*os.File)
-	if !ok || !term.IsTerminal(int(stdin.Fd())) || !terminalWriterIsTTY(runtime.stdout) {
+	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return false, nil
 	}
 	runtime.activity.handoff()
@@ -63,17 +61,17 @@ func runLSAnimated(
 	bgRGB, bgOK, earlyKeys := queryTerminalBackground(stdin, runtime.stdout)
 	setPickerTerminalBackground(bgRGB, bgOK)
 
+	screen := openTerminalScreen(runtime.stdout)
 	inputCh, stopInput := startPickerInputMode(stdin, earlyKeys, true)
 	var cleanupOnce sync.Once
 	cleanup := func() {
 		cleanupOnce.Do(func() {
 			stopInput()
+			screen.Close()
 			_ = term.Restore(int(stdin.Fd()), previous)
-			_, _ = io.WriteString(runtime.stdout, "\x1b[0m\x1b[?2004l\x1b[?25h\r\n")
 		})
 	}
 	defer cleanup()
-	_, _ = io.WriteString(runtime.stdout, "\x1b[?2004h\x1b[?25l")
 
 	width, height := terminalSize(runtime.stdout)
 	model := &lsScreenModel{
@@ -85,31 +83,12 @@ func runLSAnimated(
 	}
 
 	var paintErr error
-	var previousLines []string
 	draw := func() {
 		lines, off, page := buildLSFrame(model, width, height, time.Now())
-		model.offset = off
-		model.pageSize = page
-		var body strings.Builder
-		if previousLines == nil {
-			// 首帧与尺寸变化只清一次屏；只写屏幕行，不逐行写 \r\n，杜绝整屏向上滚一行。
-			body.WriteString("\x1b[2J\x1b[H")
+		model.offset, model.pageSize = off, page
+		if err := screen.Draw(lines, width, height); err != nil {
+			paintErr = err
 		}
-		for index, line := range lines {
-			if index < len(previousLines) && previousLines[index] == line {
-				continue
-			}
-			fmt.Fprintf(&body, "\x1b[%d;1H%s\x1b[K", index+1, line)
-		}
-		if len(lines) < len(previousLines) {
-			fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(lines)+1)
-		}
-		if body.Len() > 0 {
-			if _, err := io.WriteString(runtime.stdout, "\x1b[?2026h"+body.String()+"\x1b[?2026l"); err != nil {
-				paintErr = err
-			}
-		}
-		previousLines = append(previousLines[:0], lines...)
 	}
 
 	refreshCh := make(chan lsLoadResult, 1)
@@ -221,6 +200,11 @@ func runLSAnimated(
 				}
 				continue
 			}
+			if ev.mouse != nil {
+				model.handleMouse(*ev.mouse, width, height)
+				draw()
+				continue
+			}
 			if ev.key == "" {
 				continue
 			}
@@ -295,8 +279,23 @@ func runLSAnimated(
 					model.syncing = true
 					requestRefresh()
 				}
-			case "tab", "shift-tab", "left", "right", "other":
-				// 非筛选输入态忽略其它按键；筛选态也忽略 Tab/方向无关键，避免污染搜索词。
+			case "tab", "shift-tab":
+				if !model.editing {
+					delta := 1
+					if ev.key == "shift-tab" {
+						delta = -1
+					}
+					model.changeTab(delta)
+				}
+			case "left", "right":
+				if !model.editing {
+					delta := 1
+					if ev.key == "left" {
+						delta = -1
+					}
+					model.offset += delta * maxInt(1, model.pageSize)
+				}
+			case "other":
 			default:
 				if model.editing && len([]rune(ev.key)) == 1 {
 					appendQuery(ev.key)
@@ -307,12 +306,11 @@ func runLSAnimated(
 			newWidth, newHeight := terminalSize(runtime.stdout)
 			if newWidth != width || newHeight != height {
 				width, height = newWidth, newHeight
-				previousLines = nil
 				draw()
 				continue
 			}
 			needDraw := false
-			if hasActiveAccount() {
+			if terminalMotionEnabled() && (hasActiveAccount() || model.syncing) {
 				model.animFrame++
 				needDraw = true
 			}

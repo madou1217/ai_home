@@ -27,6 +27,36 @@ func lsWindowsOf(a *lsAccount) lsWindowPair {
 		text = strings.Join(a.UsageVariants, " · ")
 	}
 	var pair lsWindowPair
+	// Prefer structured windows. Parsing a rotated human summary can conflate
+	// model pools or silently put a short window under the long-window heading.
+	takeWindow := func(label string, seconds int64, pct *float64) {
+		if pct == nil {
+			return
+		}
+		slot := &pair.long
+		if seconds > 0 && seconds <= 24*3600 || strings.HasSuffix(strings.ToLower(label), "h") {
+			slot = &pair.short
+		}
+		if *slot == nil || *pct < **slot {
+			value := *pct
+			*slot = &value
+		}
+	}
+	doc := parseLSUsageDocument(a.Account.Snapshot)
+	for _, group := range doc.QuotaGroups {
+		for _, bucket := range group.Buckets {
+			takeWindow(bucket.Window, 0, bucket.RemainingPct)
+		}
+	}
+	for _, entry := range a.Account.Usage {
+		if entry.RemainingBPS != nil && entry.WindowSeconds > 0 {
+			value := float64(*entry.RemainingBPS) / 100
+			takeWindow(entry.Bucket, entry.WindowSeconds, &value)
+		}
+	}
+	if pair.short != nil || pair.long != nil {
+		return pair
+	}
 	take := func(slot **float64, v float64) {
 		if *slot == nil || v < **slot {
 			value := v
@@ -207,13 +237,13 @@ func lsViewRow(p pickerPalette, l lsViewLayout, a *lsAccount, activity lsActivit
 
 func lsViewHelp(p pickerPalette, width int) []string {
 	keys := []pickerKeyLabel{
-		{"↑ ↓", "逐行滚动"}, {"pgup pgdn", "翻页"}, {"home end", "到顶 / 到底"}, {"/", "筛选账号、套餐、状态"},
+		{"Tab / Shift Tab", "切换状态页"}, {"鼠标", "点击状态、Provider，滚轮滚动"}, {"← →", "翻页"}, {"↑ ↓", "逐行滚动"}, {"pgup pgdn", "翻页"}, {"home end", "到顶 / 到底"}, {"/", "筛选账号、套餐、状态"},
 		{"enter", "保留筛选并退出输入"}, {"esc", "清空筛选，或退出"}, {"ctrl u", "清空筛选词"}, {"r", "立即刷新"},
 		{"?", "打开 / 关闭本页"}, {"q", "退出"},
 	}
 	lines := make([]string, 0, len(keys)+3)
 	for _, k := range keys {
-		lines = append(lines, ofPad(ofInk(p, k.key, ofText), 14)+ofDimText(p, k.label))
+		lines = append(lines, ofPad(ofInk(p, k.key, ofText), 18)+ofDimText(p, k.label))
 	}
 	lines = append(lines, "", ofDimText(p, "首帧只读本地账号索引，凭据与额度在后台补算，不阻塞首屏。"))
 	return ofCard(p, "键位", lines, width, ofTonePink)
@@ -232,7 +262,8 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	}
 	p := newPickerPalette()
 	s := newOFScreen(p, width)
-	groups := collectLSGroups(m.data, m.query)
+	m.hits = nil
+	groups := m.filteredGroups()
 	ok, active, throttled, errs, disabled, total := lsCountSummary(m)
 
 	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 可用", ok)}}
@@ -278,11 +309,16 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		sub += fmt.Sprintf(" · %d 停用", disabled)
 	}
 	if m.syncing {
-		sub += " · 额度同步中 …"
+		sub += " · " + ofSpinner(p, m.animFrame) + " 同步中"
 	} else if !m.loadedAt.IsZero() {
 		sub += " · 同步 " + m.loadedAt.Format("15:04:05")
 	}
-	third := ""
+	third := m.tabsLine(p, s.main, 3+s.side+func() int {
+		if s.side > 0 {
+			return 2
+		}
+		return 0
+	}(), 5)
 	switch {
 	case m.editing:
 		query := truncateInputTail(m.query, maxInt(4, s.main-30))
@@ -331,6 +367,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 				tone = ofToneWarn
 			}
 			lines = append(lines, lsViewRow(p, layout, a, activity, lsRotationFor(a, m.rotationStart, now), m.animFrame, inner))
+			lines = append(lines, lsResetRows(p, a, inner, now)...)
 		}
 		if len(lines) == 0 {
 			lines = append(lines, ofDimText(p, "该分组暂无可见账号"))
@@ -343,7 +380,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		body = append(body, ofCard(p, title, lines, s.main, tone)...)
 	}
 
-	keys := []ofKey{{"↑↓", "滚动"}, {"pgup pgdn", "翻页"}, {"/", "筛选"}, {"r", "刷新"}, {"?", "键位"}, {"q", "退出"}}
+	keys := []ofKey{{"Tab", "状态"}, {"↑↓", "滚动"}, {"←→", "翻页"}, {"/", "筛选"}, {"r", "刷新"}, {"?", "键位"}, {"q", "退出"}}
 	switch {
 	case m.help:
 		keys = []ofKey{{"esc", "返回"}, {"?", "关闭"}, {"q", "退出"}}
@@ -356,11 +393,13 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
 	right := now.Format("15:04")
 	if len(body) > room {
-		right = fmt.Sprintf("行 %d-%d / %d", offset+1, offset+len(window), len(body))
+		right = lsPageLabel(offset, room, len(body))
+		x := 3 + s.avail - ofSize(right)
+		m.hits = append(m.hits, lsHit{x: x, y: height, width: 2, action: "prev-page"}, lsHit{x: x + ofSize(right) - 2, y: height, width: 2, action: "next-page"})
 	}
 	foot := []string{s.row(""), s.row(ofFoot(p, keys, right, s.avail))}
 
-	s.sideLines = lsSideLines(p, m, groups, s.side, ok, active, throttled, errs, disabled)
+	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, ok, active, throttled, errs, disabled)
 	mainLines := append(append([]string(nil), head...), window...)
 	out := append(append([]string(nil), top...), s.compose(mainLines, mid, ofBrandSignature(p, ""))...)
 	out = append(out, foot...)
@@ -394,14 +433,19 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int,
 		case avail < len(g.accounts):
 			styled = ofInk(p, count, ofWarn)
 		}
-		lines = append(lines, ofEnds(" "+ofNamed(p, g.provider, "", false), styled, width))
+		name := " " + ofNamed(p, g.provider, "", false)
+		if m.provider == g.provider {
+			name = ofPill(p, ofBrandOf(g.provider).name, ofPink)
+		}
+		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, provider: g.provider, action: "provider"})
+		lines = append(lines, ofEnds(name, styled, width))
 	}
 	lines = append(lines, "", ofHeading(p, "状态", "", width, false))
 	activeSign := ofInk(p, "◈", ofPink)
 	if active > 0 {
 		activeSign = ofSpinner(p, m.animFrame)
 	}
-	for _, it := range []struct {
+	for index, it := range []struct {
 		sign, label string
 		n           int
 	}{
@@ -415,7 +459,12 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int,
 		if it.n > 0 {
 			n = ofBold(p, fmt.Sprint(it.n))
 		}
-		lines = append(lines, ofEnds(" "+it.sign+" "+it.label, n, width))
+		label := " " + it.sign + " " + it.label
+		if m.tab == index+1 {
+			label = ofPill(p, it.label, ofPink)
+		}
+		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, tab: index + 1, action: "tab"})
+		lines = append(lines, ofEnds(label, n, width))
 	}
 	return lines
 }

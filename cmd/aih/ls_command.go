@@ -7,8 +7,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"golang.org/x/term"
 )
 
 func runLSList(ctx context.Context, runtime commandRuntime, options lsOptions) error {
@@ -46,11 +44,7 @@ func runLSList(ctx context.Context, runtime commandRuntime, options lsOptions) e
 }
 
 func isInteractiveLS(runtime commandRuntime) bool {
-	stdin, ok := runtime.stdin.(*os.File)
-	if !ok {
-		return false
-	}
-	return term.IsTerminal(int(stdin.Fd())) && terminalWriterIsTTY(runtime.stdout)
+	return terminalInteractive(runtime.stdin, runtime.stdout)
 }
 
 func writeLSStatic(output io.Writer, data *lsData, palette terminalPalette) {
@@ -78,7 +72,7 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 		h.Section("交互与行为", "BEHAVIOR")
 		h.Row(h.p.dim("· 首帧只读本地账号索引；凭据镜像、额度与运行态在后台异步补算，不阻塞首屏。"))
 		h.Row(h.p.dim("· 按 Provider 分卡片：状态点、#id、身份、套餐与 5 小时 / 周期两条细线额度条，紧张账号卡片转暖色。"))
-		h.Row(h.p.dim("· 非 TTY 管道 / NO_COLOR=1 自动回退纯文本快照；Ctrl+C 退出返回 130。"))
+		h.Row(h.p.dim("· 管道 / TERM=dumb 输出纯文本；NO_COLOR 保留无色交互；Ctrl+C 返回 130。"))
 		h.Section("示例", "EXAMPLES")
 		h.KVGrid([]cliKV{
 			{Key: "aih ls", Value: h.p.dim("全部账号总览")},
@@ -87,7 +81,7 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 			{Key: "aih '*buddy*' ls", Value: h.p.dim("通配符分组筛选")},
 		})
 		h.KeycapFooter([][2]string{
-			{"/", "实时筛选"},
+			{"Tab", "切换状态"}, {"鼠标", "点击导航 / 滚轮"}, {"←→", "翻页"}, {"/", "实时筛选"},
 			{"↑↓", "滚动"},
 			{"r", "刷新"},
 			{"?", "快捷键速查"},

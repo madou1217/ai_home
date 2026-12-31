@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // ls_screen.go：aih ls / aih <provider> ls 的 TTY 面板视图。
@@ -23,6 +22,9 @@ var (
 )
 
 type lsScreenModel struct {
+	tab           int
+	provider      string
+	hits          []lsHit
 	data          *lsData
 	activities    map[string]lsActivity
 	query         string
@@ -46,41 +48,7 @@ type lsGroup struct {
 
 // lsTruncate 截断带 SGR 字符串到 width 列，末尾省略号不重置行底色。
 func lsTruncate(text string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if displayWidth(stripANSI(text)) <= width {
-		return text
-	}
-	var b strings.Builder
-	used := 0
-	for index := 0; index < len(text); {
-		if text[index] == 0x1b && index+1 < len(text) && text[index+1] == '[' {
-			end := index + 2
-			for end < len(text) && !(text[end] >= 'A' && text[end] <= 'Z') && !(text[end] >= 'a' && text[end] <= 'z') {
-				end++
-			}
-			if end < len(text) {
-				end++
-			}
-			b.WriteString(text[index:end])
-			index = end
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(text[index:])
-		if size <= 0 {
-			size = 1
-		}
-		next := displayRuneWidth(r)
-		if used+next > width-1 {
-			break
-		}
-		b.WriteString(text[index : index+size])
-		used += next
-		index += size
-	}
-	b.WriteString("…\x1b[22;39m")
-	return b.String()
+	return terminalClip(text, width, "\x1b[22;39m")
 }
 
 func lsCleanLine(text string) string {

@@ -62,8 +62,8 @@ func runServerEnv(ctx context.Context, arguments []string, runtime commandRuntim
 }
 
 func serverEnvUsageError(runtime commandRuntime, message string) (bool, error) {
-	_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] %s\x1b[0m\n", message)
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90mUsage:\x1b[0m aih server env [--base-url <url>] [--api-key <key>]")
+	_, _ = fmt.Fprintln(runtime.stderr, paletteFor(runtime.stderr).paint(ansiRed, "[aih] "+message))
+	_, _ = fmt.Fprintln(runtime.stdout, paletteFor(runtime.stdout).gray("Usage:")+" aih server env [--base-url <url>] [--api-key <key>]")
 	return true, cliExitCode{code: 1}
 }
 

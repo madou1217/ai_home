@@ -110,7 +110,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		if !options.json && terminalWriterIsTTY(runtime.stdout) {
 			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
 				if dash, dashErr := usage.Dashboard(ctx, query); dashErr == nil {
-					_, _ = fmt.Fprint(runtime.stdout, renderUsageDashboardHUD(p, usageTerminalWidth(runtime.stdout), rng, query, dash))
+					_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageDashboardHUD(p, width, rng, query, dash) })
 					return true, nil
 				}
 			}
@@ -133,7 +133,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
 			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
-				_, _ = fmt.Fprint(runtime.stdout, renderUsageModelsHUD(p, usageTerminalWidth(runtime.stdout), rng, models))
+				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageModelsHUD(p, width, rng, models) })
 				return true, nil
 			}
 		}
@@ -148,7 +148,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
 			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
-				_, _ = fmt.Fprint(runtime.stdout, renderUsageSessionsHUD(p, usageTerminalWidth(runtime.stdout), rng, sessions))
+				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageSessionsHUD(p, width, rng, sessions) })
 				return true, nil
 			}
 		}
@@ -163,7 +163,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
 			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
-				_, _ = fmt.Fprint(runtime.stdout, renderUsageSessionDetailHUD(p, usageTerminalWidth(runtime.stdout), query.SessionID, detail))
+				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageSessionDetailHUD(p, width, query.SessionID, detail) })
 				return true, nil
 			}
 		}

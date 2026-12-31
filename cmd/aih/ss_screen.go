@@ -53,6 +53,11 @@ func ssProjectName(path string) string {
 
 // buildSessionScreen 返回整屏行；height <= 0 时不裁剪（供非交互渲染与测试复用）。
 func buildSessionScreen(state *pickerState, labels map[string]string, width, height int) []string {
+	state.hits = nil
+	state.bodyRows = make(map[int]int)
+	if width < 24 || height > 0 && height < 8 {
+		return []string{ofCut("终端窗口过小，请放大 · q 退出", maxInt(1, width-1))}
+	}
 	p := newPickerPalette()
 	s := newOFScreen(p, width)
 	base := state.baseVisibleRows()
@@ -86,7 +91,24 @@ func buildSessionScreen(state *pickerState, labels map[string]string, width, hei
 	if mid < len(head)+1 {
 		mid = len(head) + 1
 	}
-	window, _ := ofWindow(body, mid-len(head), 0, keepFrom, keepTo)
+	if state.manualScroll {
+		keepFrom, keepTo = -1, -1
+	}
+	window, offset := ofWindow(body, mid-len(head), state.scrollOffset, keepFrom, keepTo)
+	state.scrollOffset = offset
+	if len(body) > mid-len(head) {
+		foot[len(foot)-1] = s.row(ofFoot(p, ssFootKeys(state), lsPageLabel(offset, maxInt(1, mid-len(head)), len(body)), s.avail))
+	}
+	state.pageSize = maxInt(1, (mid-len(head))/2)
+	x := 3
+	if s.side > 0 {
+		x += s.side + 2
+	}
+	for bodyLine, index := range state.bodyRows {
+		if bodyLine >= offset && bodyLine < offset+len(window) {
+			state.hits = append(state.hits, ssHit{x: x, y: len(top) + len(head) + bodyLine - offset + 1, width: s.main, index: index})
+		}
+	}
 	mainLines := append(append([]string(nil), head...), window...)
 	out := append(append([]string(nil), top...), s.compose(mainLines, mid, brand)...)
 	out = append(out, foot...)
@@ -213,6 +235,11 @@ func ssMainBody(p pickerPalette, state *pickerState, labels map[string]string, v
 				keepFrom = cardStart
 			}
 			keepTo = cardStart + 1 + selectedAt + 1
+		}
+		for i := range rows {
+			line := cardStart + 1 + i*2
+			state.bodyRows[line] = run.start + i
+			state.bodyRows[line+1] = run.start + i
 		}
 		body = append(body, ofCard(p, title, lines, width, tone)...)
 	}
@@ -396,6 +423,7 @@ func ssSideLines(p pickerPalette, state *pickerState, base []persistent.SessionR
 			name = ofBold(p, name)
 		}
 		left := ofDimText(p, fmt.Sprint(i+1)) + " " + sign + " " + name
+		state.hits = append(state.hits, ssHit{x: 3, y: 3 + len(lines), width: width, project: i + 1})
 		lines = append(lines, ofEnds(" "+left, ofDimText(p, fmt.Sprint(item.count)), width))
 	}
 	if len(order) == 0 {
@@ -461,14 +489,14 @@ func ssFootKeys(state *pickerState) []ofKey {
 	case state.filtering:
 		return []ofKey{{"enter", "进入"}, {"tab", "补全"}, {"↑↓", "选择"}, {"ctrl u", "清空"}, {"esc", "清除过滤"}}
 	default:
-		return []ofKey{{"↑↓", "选择"}, {"enter", "进入"}, {"space", "展开"}, {"d", "详情"}, {"/", "过滤"}, {"1-9", "项目"}, {"c", "复制 ID"}, {"y", "复制命令"}, {"x", "关闭"}, {"?", "键位"}, {"q", "退出"}}
+		return []ofKey{{"Tab", "项目"}, {"↑↓", "选择"}, {"enter", "进入"}, {"space", "展开"}, {"d", "详情"}, {"/", "过滤"}, {"1-9", "项目"}, {"c", "复制 ID"}, {"y", "复制命令"}, {"x", "关闭"}, {"?", "键位"}, {"q", "退出"}}
 	}
 }
 
 func ssHelpCard(p pickerPalette, width int) []string {
 	groups := []pickerHelpGroup{
 		{title: "移动与查看", items: []pickerKeyLabel{
-			{"↑ / k", "上移"}, {"↓ / j", "下移"}, {"enter", "进入并附着到该会话"},
+			{"Tab / Shift Tab", "切换项目"}, {"鼠标", "点击选择会话、项目；滚轮滚动"}, {"← →", "翻页"}, {"↑ / k", "上移"}, {"↓ / j", "下移"}, {"enter", "进入并附着到该会话"},
 			{"space", "展开 / 收起子代理"}, {"d", "展开 / 收起详情"}, {"1-9", "跳到第 N 个项目"},
 		}},
 		{title: "过滤", items: []pickerKeyLabel{

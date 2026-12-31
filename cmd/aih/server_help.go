@@ -82,7 +82,7 @@ func runServerFallback(arguments []string, runtime commandRuntime) (bool, error)
 	if len(arguments) > 1 {
 		action = strings.TrimSpace(arguments[1])
 	}
-	_, _ = fmt.Fprintf(runtime.stderr, "\x1b[31m[aih] Unknown server action '%s'.\x1b[0m\n", action)
+	_, _ = fmt.Fprintln(runtime.stderr, paletteFor(runtime.stderr).paint(ansiRed, fmt.Sprintf("[aih] Unknown server action '%s'.", action)))
 	showServerUsage(runtime)
 	return true, cliExitCode{code: 1}
 }

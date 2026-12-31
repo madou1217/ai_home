@@ -47,20 +47,21 @@ type cliMetricCard struct {
 	Tone  cliTone
 }
 
-// 参考 OpenFactory 品牌光谱：紫罗兰 -> 粉 -> 深莓，翠绿作语义正色（旧名保留以兼容调用方）。
+// Prism 品牌光谱：青 -> 紫罗兰 -> 靛蓝，翠绿只表达真实健康状态。
 var (
-	cliPrismCyan    = [3]int{176, 130, 255}
-	cliPrismViolet  = [3]int{240, 120, 190}
-	cliPrismMagenta = [3]int{160, 74, 128}
+	cliPrismCyan    = [3]int{34, 211, 238}
+	cliPrismViolet  = [3]int{168, 85, 247}
+	cliPrismMagenta = [3]int{99, 102, 241}
 	cliPrismEmerald = [3]int{127, 209, 160}
 	cliPrismSlate   = [3]int{88, 88, 104}
 )
 
 type cliHUD struct {
-	p     pickerPalette
-	width int
-	inner int
-	lines []string
+	runtime commandRuntime
+	p       pickerPalette
+	width   int
+	inner   int
+	lines   []string
 }
 
 func newCLIHUD(runtime commandRuntime, title, meta string) (*cliHUD, bool) {
@@ -73,9 +74,10 @@ func newCLIHUD(runtime commandRuntime, title, meta string) (*cliHUD, bool) {
 	}
 	w := usageTerminalWidth(runtime.stdout)
 	h := &cliHUD{
-		p:     p,
-		width: w,
-		inner: usageInnerWidth(w),
+		runtime: runtime,
+		p:       p,
+		width:   w,
+		inner:   usageInnerWidth(w),
 	}
 	titlePlain := strings.TrimSpace(stripANSI(title))
 	metaPlain := strings.TrimSpace(stripANSI(meta))
@@ -682,7 +684,15 @@ func (h *cliHUD) Render() string {
 }
 
 func (h *cliHUD) WriteTo(w io.Writer) (int64, error) {
-	n, err := io.WriteString(w, h.Render())
+	runtime := h.runtime
+	runtime.stdout = w
+	n, err := writeTerminalReport(runtime, func(width int) string {
+		old := h.width
+		h.width = width
+		text := h.Render()
+		h.width = old
+		return text
+	})
 	return int64(n), err
 }
 

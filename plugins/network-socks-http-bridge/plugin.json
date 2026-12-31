@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "protocolVersion": 1,
   "pluginId": "network.socks-http-bridge",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "engines": {
     "aih": ">=1.0.0"
   },
@@ -20,20 +20,33 @@
     "required": [],
     "properties": {
       "socksUrl": {
-        "type": "string"
-      },
-      "socksUrlFile": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 2048
       },
       "listenPort": {
         "type": "integer",
-        "minimum": 1,
+        "minimum": 0,
         "maximum": 65535,
         "default": 3128
       },
       "autoStart": {
         "type": "boolean",
         "default": true
+      },
+      "upstreamRef": {
+        "type": "string",
+        "enum": [
+          "",
+          "proxy.serve.current"
+        ]
+      },
+      "listenHost": {
+        "type": "string",
+        "enum": [
+          "127.0.0.1",
+          "::1"
+        ],
+        "default": "127.0.0.1"
       }
     }
   },
@@ -49,17 +62,39 @@
   "permissions": {
     "network": [],
     "filesystem": {
-      "read": [
-        "state"
-      ],
-      "write": [
-        "state"
-      ]
+      "read": [],
+      "write": []
     },
-    "secrets": [
-      "socksUrl"
-    ],
-    "environment": []
+    "secrets": [],
+    "environment": [],
+    "proxyBridge": {
+      "listen": {
+        "hosts": [
+          "127.0.0.1",
+          "::1"
+        ],
+        "ports": [
+          3128,
+          0
+        ]
+      },
+      "upstream": {
+        "endpoints": [
+          {
+            "scheme": "socks5h",
+            "host": "127.0.0.1",
+            "port": 1080
+          }
+        ],
+        "managedRefs": [
+          "proxy.serve.current"
+        ]
+      },
+      "targets": {
+        "allTCP": true,
+        "authorities": []
+      }
+    }
   },
   "contributes": [
     {

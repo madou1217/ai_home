@@ -288,6 +288,10 @@ func (s *Service) operateNetworkConnector(ctx context.Context, connectorID, acti
 	if err != nil || len(encodedInput) > maxNetworkConnectorPayload {
 		return NetworkConnectorOperationResult{}, pluginerr.New("network_connector_payload_too_large", "连接器输入超过大小限制")
 	}
+	if handled, result, err := s.configureProcessBridge(ctx, lease, owner.ID, operation, input); handled {
+		result.ConnectorID, result.Action = descriptor.ID, operation
+		return result, err
+	}
 	payload := map[string]any{
 		"schemaVersion": 1,
 		"kind":          "operate",

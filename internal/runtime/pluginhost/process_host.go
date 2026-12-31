@@ -69,6 +69,7 @@ type processPlugin struct {
 	closed                             bool
 	retirementRequired, sandboxCleaned bool
 	brokerAdmission                    *processBrokerAdmission
+	bridge                             *processBridgeController
 	brokerGeneration                   int64
 	brokerEpoch                        uint64
 	brokerPublished, brokerClosed      bool
@@ -213,6 +214,9 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 		cmd: cmd, sandboxCleanup: cleanup, onRetirement: host.trackRetirement, instanceID: spec.InstanceID,
 		stderr: &tailBuffer{limit: 8192}, pending: map[string]*processPending{}, writeSlot: make(chan struct{}, 1),
 	}
+	if err == nil && spec.bridgeAdmission != nil {
+		proc.bridge, err = newProcessBridgeController(proc, spec)
+	}
 	if err != nil {
 		// Allocation may have failed after acquiring a policy but before Cmd.
 		proc.stop()
@@ -271,9 +275,13 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	}()
 	prepareCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	childSpec := spec
+	if proc.bridge != nil {
+		childSpec.Configuration = map[string]any{} // Upstream credentials remain host-private.
+	}
 	response, err := proc.call(prepareCtx, "prepare", map[string]any{
 		"generation": generation,
-		"plugins":    []PluginSpec{spec},
+		"plugins":    []PluginSpec{childSpec},
 	})
 	if err != nil {
 		proc.stop()
@@ -288,6 +296,10 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	}
 	if json.Unmarshal(response, &caps) == nil {
 		proc.lifecycle = caps.Lifecycle == 1
+	}
+	if proc.bridge != nil && !proc.lifecycle {
+		proc.stop()
+		return nil, errors.Join(pluginerr.New(CodeCandidateRejected, "proxyBridge 必须声明 lifecycleVersion:1，不能在 prepare/activate 提前监听"), proc.retirementError())
 	}
 	host.log("process plugin ready: " + spec.InstanceID)
 	return proc, nil
@@ -397,6 +409,9 @@ func (host *ProcessHost) InvokeReverse(ctx context.Context, generation int64, co
 	proc := host.route(generation, contributionID)
 	if proc == nil {
 		return nil, pluginerr.New("plugin_process_route_missing", "没有 process 插件承载该能力："+contributionID)
+	}
+	if proc.bridge != nil {
+		return proc.bridge.invoke(ctx, contributionID, value, timeout)
 	}
 	return proc.InvokeReverse(ctx, generation, contributionID, value, timeout, onCall)
 }
@@ -730,6 +745,9 @@ func (proc *processPlugin) stopOriginal(recollect bool) {
 	proc.stateMu.Unlock()
 	proc.publishRetirement()
 	proc.closeBrokers()
+	bridgeCtx, bridgeCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	proc.stopBridge(bridgeCtx) // Native IO outside host/state/stop mutexes.
+	bridgeCancel()
 	proc.stopMu.Lock()
 	defer proc.stopMu.Unlock()
 	proc.stopOnce.Do(func() {
@@ -772,7 +790,7 @@ func (proc *processPlugin) stopOriginal(recollect bool) {
 	}
 	proc.stateMu.Lock()
 	waitKnown, pipeErr := proc.waitKnown, proc.pipeErr
-	brokerPending := proc.brokerPendingLocked(false)
+	brokerPending := proc.brokerPendingLocked(false) || (proc.bridge != nil && proc.bridge.pendingLocked(true))
 	policyPending := !proc.sandboxCleaned
 	proc.stateMu.Unlock()
 	if waitKnown && pipeErr == nil && !brokerPending && policyPending && proc.sandboxCleanup != nil {
@@ -788,11 +806,13 @@ func (proc *processPlugin) stopOriginal(recollect bool) {
 // Caller holds stateMu. A serving generation owns a known-live plugin; a
 // retired/closed plugin must prove its original Wait/IO/policy AND all brokers.
 func (proc *processPlugin) currentRetirementPendingLocked() bool {
-	if proc.retirementRequired || proc.closed {
+	retiring := proc.retirementRequired || proc.closed
+	bridgePending := proc.bridge != nil && proc.bridge.pendingLocked(retiring)
+	if retiring {
 		return !proc.waitKnown || proc.pipeErr != nil || proc.cleanupErr != nil ||
-			(proc.sandboxCleanup != nil && !proc.sandboxCleaned) || proc.brokerPendingLocked(false)
+			(proc.sandboxCleanup != nil && !proc.sandboxCleaned) || proc.brokerPendingLocked(false) || bridgePending
 	}
-	return proc.pipeErr != nil || proc.cleanupErr != nil || proc.brokerPendingLocked(true)
+	return proc.pipeErr != nil || proc.cleanupErr != nil || proc.brokerPendingLocked(true) || bridgePending
 }
 func (proc *processPlugin) retirementPendingError() error {
 	proc.stateMu.Lock()

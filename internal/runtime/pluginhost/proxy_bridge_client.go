@@ -17,32 +17,37 @@ var processBridgeClients = struct {
 }{}
 
 type processBridgeClient struct {
-	mu         sync.Mutex
-	ctx        context.Context
-	cancel     context.CancelFunc
-	done       chan struct{}
-	cancelDone chan struct{}
-	slot       int
-	admission  *processBridgeAdmission
-	admitted   func() bool // Actual serving generation, NOT the ended start RPC.
-	onDone     func(*processBridgeClient)
-	input      *processBridgeSocket
-	output     *processBridgeSocket
-	entry      *processBridgeEntryRead
-	err        error
-	phase      string
-	raw        [processBridgeHeaderLimit]byte
-	header     [processBridgeHeaderLimit]byte
-	control    [768]byte
-	relay      [2][32768]byte
-	bytesUp    atomic.Uint64
-	bytesDown  atomic.Uint64
+	mu          sync.Mutex
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	cancelDone  chan struct{}
+	slot        int
+	admission   *processBridgeAdmission
+	admitted    func() bool // Actual serving generation, NOT the ended start RPC.
+	onDone      func(*processBridgeClient)
+	input       *processBridgeSocket
+	output      *processBridgeSocket
+	entry       *processBridgeEntryRead
+	probeTarget *processBridgeTarget
+	err         error
+	phase       string
+	raw         [processBridgeHeaderLimit]byte
+	header      [processBridgeHeaderLimit]byte
+	control     [768]byte
+	relay       [2][32768]byte
+	bytesUp     atomic.Uint64
+	bytesDown   atomic.Uint64
 }
 
 // On error the accept owner still owns conn, including its original Close.
 // Success transfers conn into this finite original client owner exactly once.
-func beginProcessBridgeClient(ctx context.Context, conn net.Conn, admission *processBridgeAdmission, admitted func() bool, onDone func(*processBridgeClient)) (*processBridgeClient, error) {
-	if ctx == nil || ctx.Err() != nil || conn == nil || admission == nil || admitted == nil || !admitted() {
+func beginProcessBridgeClient(ctx context.Context, input *processBridgeSocket, admission *processBridgeAdmission, admitted func() bool, onDone func(*processBridgeClient)) (*processBridgeClient, error) {
+	return reserveProcessBridgeClient(ctx, input, nil, admission, admitted, onDone)
+}
+
+func reserveProcessBridgeClient(ctx context.Context, input *processBridgeSocket, probe *processBridgeTarget, admission *processBridgeAdmission, admitted func() bool, onDone func(*processBridgeClient)) (*processBridgeClient, error) {
+	if ctx == nil || ctx.Err() != nil || (probe == nil && (input == nil || input.conn == nil)) || admission == nil || admitted == nil || !admitted() {
 		return nil, brokerError("plugin_host_parent_expired")
 	}
 	processBridgeClients.Lock()
@@ -59,14 +64,14 @@ func beginProcessBridgeClient(ctx context.Context, conn net.Conn, admission *pro
 	}
 	clientCtx, cancel := context.WithCancel(ctx)
 	a := &processBridgeClient{ctx: clientCtx, cancel: cancel, done: make(chan struct{}), cancelDone: make(chan struct{}), slot: slot,
-		admission: admission, admitted: admitted, onDone: onDone, input: ownProcessBridgeSocket(conn), phase: "header"}
+		admission: admission, admitted: admitted, onDone: onDone, input: input, probeTarget: probe, phase: "header"}
 	processBridgeClients.owners[slot] = a
 	processBridgeClients.Unlock()
 	context.AfterFunc(clientCtx, func() {
 		a.stop()
 		close(a.cancelDone)
 	})
-	go a.run()
+	// Caller registers this exact owner before starting a.run().
 	return a, nil
 }
 
@@ -99,14 +104,26 @@ func (a *processBridgeClient) recordError(err error) {
 }
 
 func (a *processBridgeClient) run() {
-	a.recordError(a.serve())
+	if a.probeTarget != nil {
+		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+		upstream, err := a.resolveUpstream(ctx, *a.probeTarget)
+		if err == nil {
+			err = a.dialSOCKS(ctx, upstream, *a.probeTarget)
+		}
+		cancel()
+		a.recordError(err)
+	} else {
+		a.recordError(a.serve())
+	}
 	a.stop()
 	// Bounded callers may already have returned UNKNOWN; the same worker still
 	// waits for the original file read, socket closes and original relay joins.
 	if a.entry != nil {
 		<-a.entry.done
 	}
-	<-a.input.done
+	if a.input != nil {
+		<-a.input.done
+	}
 	if a.output != nil {
 		<-a.output.done
 	}
@@ -120,16 +137,16 @@ func (a *processBridgeClient) run() {
 		a.err = brokerError("plugin_host_broker_retirement_unknown")
 	}
 	a.mu.Unlock()
+	close(a.done)
+	if a.onDone != nil {
+		a.onDone(a) // No client/registry/runtime/host mutex is held.
+	}
 	if confirmed {
 		processBridgeClients.Lock()
 		if processBridgeClients.owners[a.slot] == a {
 			processBridgeClients.owners[a.slot] = nil
 		}
 		processBridgeClients.Unlock()
-	}
-	close(a.done)
-	if a.onDone != nil {
-		a.onDone(a) // No client/registry/runtime/host mutex is held.
 	}
 }
 
@@ -159,19 +176,7 @@ func (a *processBridgeClient) serve() error {
 	}
 	dialCtx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
-	var upstream processBridgeUpstream
-	config := a.admission.config
-	switch {
-	case config.upstreamRef == "proxy.serve.current":
-		a.entry, err = beginProcessBridgeEntryRead(dialCtx, a.admission, func() bool { return a.allowed(request.target) })
-		if err == nil {
-			upstream, err = a.entry.wait(dialCtx)
-		}
-	case config.static != nil && config.upstreamRef == "":
-		upstream = *config.static
-	default:
-		err = bridgePolicyError()
-	}
+	upstream, err := a.resolveUpstream(dialCtx, request.target)
 	if err != nil {
 		a.failureResponse(502)
 		return err
@@ -258,5 +263,25 @@ func (a *processBridgeClient) pump(source, destination net.Conn, buffer []byte, 
 			a.stop()
 			return
 		}
+	}
+}
+
+func (a *processBridgeClient) resolveUpstream(ctx context.Context, target processBridgeTarget) (processBridgeUpstream, error) {
+	if !a.allowed(target) {
+		return processBridgeUpstream{}, brokerError("plugin_host_permission_denied")
+	}
+	config := a.admission.config
+	switch {
+	case config.upstreamRef == "proxy.serve.current":
+		var err error
+		a.entry, err = beginProcessBridgeEntryRead(ctx, a.admission, func() bool { return a.allowed(target) })
+		if err != nil {
+			return processBridgeUpstream{}, err
+		}
+		return a.entry.wait(ctx)
+	case config.static != nil && config.upstreamRef == "":
+		return *config.static, nil
+	default:
+		return processBridgeUpstream{}, bridgePolicyError()
 	}
 }

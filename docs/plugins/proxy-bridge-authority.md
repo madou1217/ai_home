@@ -1,10 +1,12 @@
 # Proxy bridge authority contract
 
-Status: source-only contract checkpoint. `proxyBridge` does not yet have a
-serving backend. A process declaring it is explicitly rejected with
-`plugin_proxy_bridge_unavailable`. This is not working bridge migration,
-platform qualification, permission acceptance, or independent review.
-The existing bridge artifact and Python implementation are unchanged.
+Status: unqualified source candidates. The original contract-only checkpoint
+explicitly rejected `proxyBridge`. A following candidate now wires a private
+host-owned serving backend, original-resource retirement, canonical config CAS
+and a lifecycle-only Python adapter. The child still receives no native network
+rights. None of this is compiled/runtime/OS/business acceptance, permission
+consent or independent approval. Historical source checkpoints remain distinct;
+the following source integration does not retroactively qualify them.
 
 `permissions.proxyBridge` is a process-only object with three required fields:
 
@@ -42,9 +44,10 @@ platform builds, real informed consent and business acceptance remain open.
 
 ## Configuration/private preparation follow-on
 
-The control preparer now projects the existing verified signed artifact and
+At the configuration checkpoint, the control preparer projects the existing verified signed artifact and
 actual accepted fingerprint into a private preparation object. It is not a
-serving-generation owner and the sandbox still refuses bridge startup.
+serving-generation owner. The later integration permits only the private host
+service, while keeping the child sandbox network-denied.
 Configuration is intersected with the ceiling: exact loopback host/port, one
 static SOCKS URL or one declared managed ref, no ambiguous dual source, no
 unknown fields, no external-file aliasing and no silently truncated credentials.
@@ -131,3 +134,45 @@ This remains source-only self-review, not an independent approval, compiled
 candidate, real permission grant, actual CONNECT transfer, DNS proof, long-run
 acceptance, Windows readiness or H03/W9 closure. Listener/control/publication
 and parent Runtime retirement integration remain mandatory next work.
+
+## Listener/lifecycle/control integration source candidate
+
+A following source candidate now routes the one declared network.connector of
+a privately admitted bridge process into a focused Go controller. Other plugins
+and protocols keep their routes. The child receives no upstream configuration
+or credentials and must opt into lifecycle-v1. Its ACK alone is not service
+readiness: native bind follows old-generation retirement and child published
+ACK; failure cannot yield READY. No Listen/Dial/Close/Wait/trust-store read runs
+under host/state locks. Existing Runtime lifecycle serialization remains intact.
+
+Four original service owners include late Listen, Accept, overload-close,
+clients, revocation monitor, native listener Close and UNKNOWN state. Accept
+stores each original socket before admission; late/rejected accepts retain a
+single original-close owner per service rather than an unbounded queue. Child
+exit/retirement closes service admission, and a joined one-second trust monitor
+also stops existing original tunnels on revocation. Fixed-port replacement waits
+for the original listener, clients, relays, file reads and native closes to be
+collected. Parent Runtime pending state now includes the controller/probe/service
+receipts; failed/late Close cannot be hidden by nil process Stop/Dispose.
+
+The network.connector adapter implements start/stop/restart/status and a bounded
+actual SOCKS-CONNECT probe. Probe uses the same finite target-aware client owner,
+records exact selected target scope, and waits for original close receipts;
+it explicitly does not claim application/TLS/data acceptance. Status separates
+listener existence from upstream connectivity, UNKNOWN and unconfigured state.
+
+Authenticated configure/autostart changes are intercepted before native invoke
+and applied through the existing InstanceOperator + pluginstatestore revision
+CAS + ControlPreparer. Revalidate actual original digest/version/instance/accepted
+fingerprint; never set acceptPermissions:true. Release the original generation
+lease before replacing it to avoid self-blocked retirement. Errors preserve the
+state-committed/activation-failed boundary without rolling back peer config.
+There is no extra config store or in-memory-only persistence substitute.
+
+The Python1.2.0 source is lifecycle-only. Static endpoints must fit the declared
+signed artifact; the shipped example is limited to127.0.0.1:1080 socks5h plus the
+explicit logical managed source. Its full TCP target grant is displayed, not
+inferred from a probe URL. Generic external-file import is still OPEN, as are
+Windows private-ACL/reparse handling, cross-platform sandbox qualification,
+actual new-artifact consent, independent final review, compilation, actual byte
+transfer/rotation/revocation/recovery, full H03/R18 and production acceptance.

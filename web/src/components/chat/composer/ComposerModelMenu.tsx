@@ -3,7 +3,6 @@ import { CheckOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Input, Popover, Spin } from 'antd';
 import type { ComposerModelOption } from '@/chat-runtime';
 import LiquidSegmented from '@/components/ui/LiquidSegmented';
-import { useSpringPop } from '@/hooks/use-spring-pop';
 import BrainIcon from './BrainIcon';
 import {
   buildComposerModelGroups,
@@ -46,9 +45,7 @@ export default function ComposerModelMenu(props: Props) {
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState<ComposerModelChip>('all');
   const [activeIndex, setActiveIndex] = useState(0);
-  const summaryRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  useSpringPop(summaryRef, `${props.model}:${props.effort}`);
 
   const groups = useMemo(
     () => buildComposerModelGroups(props.models, { query, chip, openCodeCatalog: opencodeCatalog }),
@@ -226,7 +223,6 @@ export default function ComposerModelMenu(props: Props) {
       overlayClassName={styles.modelMenuOverlay}
     >
       <button
-        ref={summaryRef}
         type="button"
         className={styles.modelSummary}
         data-grouped={props.grouped || undefined}

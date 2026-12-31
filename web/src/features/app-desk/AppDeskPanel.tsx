@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AutoComplete, Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
 import {
   CheckOutlined,
@@ -237,6 +238,7 @@ export default function AppDeskPanel() {
 }
 
 function AppDeskWorkspace() {
+  const navigate = useNavigate();
   const { confirm, isCurrent } = useDeviceOperationScope();
   const [desk, setDesk] = useState<AppDeskView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -793,6 +795,11 @@ function AppDeskWorkspace() {
       ? '已选实例均已退出'
       : '';
 
+  const openNetworkTraffic = (instance: AppDeskInstance) => {
+    const qs = instance.accountRef ? `&accountRef=${encodeURIComponent(instance.accountRef)}` : '';
+    navigate(`/toolkit?panel=network-traffic${qs}`);
+  };
+
   const renderInstanceRow = (instance: AppDeskInstance, historyMode: boolean) => {
     const checked = !historyMode && selectedSet.has(instance.id);
     const terminal = !historyMode && !loadError && instance.live ? cliTerminalLabel(instance) : '';
@@ -921,8 +928,7 @@ function AppDeskWorkspace() {
                   icon={<ThunderboltOutlined />}
                   onClick={(event) => {
                     event.stopPropagation();
-                    const qs = instance.accountRef ? `&accountRef=${encodeURIComponent(instance.accountRef)}` : '';
-                    history.push(`/toolkit?panel=network-traffic${qs}`);
+                    openNetworkTraffic(instance);
                   }}
                 />
               </Tooltip>

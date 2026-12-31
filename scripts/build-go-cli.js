@@ -64,8 +64,8 @@ function buildGoCLI(options = {}) {
   return { output: plan.output, target: plan.target, wslHelpers: plan.wslHelpers.map((item) => ({ arch: item.arch, output: item.output })) };
 }
 
-// buildManPage 把命令手册生成为发布产物 dist/man/index.html。
-// 页面是编译结果，不是手写 HTML：数据来自 cmd/aih-manpage 读取的补全命令树。
+// buildManPage 把命令手册生成为发布产物 dist/man/index.html 与 dist/man/aih.1。
+// 页面和 roff man 页是编译结果，不是手写资产：数据来自 cmd/aih-manpage 读取的补全命令树。
 function buildManPage(repositoryRoot) {
   if (process.env.AIH_SKIP_MANPAGE === '1') return;
   const packageJSON = path.join(repositoryRoot, 'package.json');
@@ -74,7 +74,8 @@ function buildManPage(repositoryRoot) {
     version = JSON.parse(fs.readFileSync(packageJSON, 'utf8')).version || '';
   } catch (_) {}
   const output = path.join(repositoryRoot, 'dist', 'man', 'index.html');
-  const args = ['run', './cmd/aih-manpage', '--', '--out', output];
+  const manOutput = path.join(repositoryRoot, 'dist', 'man', 'aih.1');
+  const args = ['run', './cmd/aih-manpage', '--', '--out', output, '--man-out', manOutput];
   if (version) args.push('--version', version);
   const result = spawnSync('go', args, { cwd: repositoryRoot, stdio: 'inherit' });
   if (result.error || result.status !== 0) {

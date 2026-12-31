@@ -27,9 +27,24 @@ not proof that fresh quota arrived. Narrow views wrap instead of dropping data.
 ## Local and remote account lists
 
 `aih ls` retains the local, read-only SQL fast path. Use
+`aih server ls` is an interactive browser on capable terminals. It includes the
+local account pool and saved Servers. Use Up/Down, Tab/Shift-Tab, paging keys or
+mouse-wheel to choose; Enter or a click opens the same account view used by
+`aih ls`. In that view, q/Esc returns to the selector (Esc first clears a filter
+or closes help), and the `‹ Server` breadcrumb is clickable. q/Esc in the
+selector exits. `/` filters names, IDs and endpoints; `r` reloads saved profiles.
+Selection is navigation only: it never activates a profile. The default marker
+is not a live connectivity check. Failed reads return to the selector with an
+inline retry action; slow reads show a cancellable loading indicator.
+
+`aih ls --server` opens that same selector. Provider and account filters carry
+through, so `aih codex ls --server` and `aih ls --scope 'code*' --server` do not
+require a separate remote workflow. A value is required in non-interactive or
+JSON mode; `aih server ls --json` remains a non-interactive profile inventory.
+
 `aih ls --server "Windows - MeaDeo"` (or its stable profile ID / unique name
 substring) to render the same account-pool view from that saved Server.
-`aih codex ls --server windows`, `aih ls codex 1 --server windows`, `--scope`,
+`aih codex ls --server windows`, `aih ls codex 4 --server windows`, `--scope`,
 `--json`, filters, status tabs, mouse navigation and pagination work together.
 `--server active` explicitly reads the active profile; omitting `--server` still
 means local. This flag never changes the active profile or default account.
@@ -73,8 +88,9 @@ font support are outside a process's restoration guarantees.
 
 `aih --help` lists the 48 root entries and 16 Providers. `aih man` expands the
 command tree into 672 reference entries (including Provider actions and launch
-syntax, not 672 different executables). The overview counts come directly from
-that same command tree.
+syntax, not 672 different executables). `man aih` renders the same command tree
+as a standard roff manual page installed next to the launcher (`<prefix>/share/man/man1/aih.1`).
+The overview counts come directly from that same command tree.
 
 The public `site/assets/cli-showcase.svg` is now a cell rendering of actual
 `aih --help` output captured in a 120x34 PTY, not an invented browser mockup.

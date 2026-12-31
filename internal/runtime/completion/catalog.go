@@ -143,7 +143,7 @@ func buildCommandCatalog() []commandNode {
 	}
 	return append([]commandNode{
 		n("ls", "列出所有工具、账号与状态（provider 位支持通配，也可 --scope）").withAliases("list").
-			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), vf("--server", "只读查看已保存 Server；默认本机", kindRemoteServer), jsonFlag).
+			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlag).
 			withPositionals(p(kindProvider), p(kindAccount)),
 		n("resume", "跨 provider 选择一段会话并续聊（不记得 id 时用这个）").
 			withOptions(vf("--provider", "只看某个 Provider", kindProvider), vf("--account", "指定账号", kindAccount), f("--limit", "最多返回多少条"), jsonFlag).
@@ -160,7 +160,7 @@ func buildCommandCatalog() []commandNode {
 			n("recalculate-costs", "用当前定价重算历史成本").plusOptions(usageOptions...),
 		).withOptions(usageOptions...),
 		n("summary", "模型用量总览（等价 aih usage stats）").plusOptions(usageOptions...),
-		n("man", "在浏览器打开离线命令手册（命令 + 说明，可搜索）").withOptions(
+		n("man", "在浏览器打开离线命令手册（命令 + 说明 + 搜索），并更新 man aih 手册页").withOptions(
 			vf("--out", "输出文件路径", kindFile),
 			f("--no-open", "只生成文件，不打开浏览器"),
 			jsonFlag,
@@ -321,7 +321,7 @@ func buildCommandCatalog() []commandNode {
 			n("status", "查看状态").withOptions(jsonFlag),
 			n("serve", "前台运行"),
 			n("add", "保存并选中一个远程 Server").withOptions(f("--name", ""), f("--url", ""), f("--api-key", ""), f("--management-key", ""), jsonFlag),
-			n("ls", "列出已保存的 Server").withAliases("list").withOptions(jsonFlag),
+			n("ls", "选择并查看已保存的 Server").withAliases("list").withOptions(jsonFlag),
 			n("use", "切换当前 Server").withPositionals(p(kindRemoteServer)),
 			n("remove", "移除已保存的 Server").withAliases("rm").withPositionals(p(kindRemoteServer)),
 			n("config", "查看/设置服务端配置").withOptions(serverConfigOptionSpecs()...).withAlwaysOptions().withChildren(

@@ -17,27 +17,30 @@ var processBridgeClients = struct {
 }{}
 
 type processBridgeClient struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	cancel      context.CancelFunc
-	done        chan struct{}
-	cancelDone  chan struct{}
-	slot        int
-	admission   *processBridgeAdmission
-	admitted    func() bool // Actual serving generation, NOT the ended start RPC.
-	onDone      func(*processBridgeClient)
-	input       *processBridgeSocket
-	output      *processBridgeSocket
-	entry       *processBridgeEntryRead
-	probeTarget *processBridgeTarget
-	err         error
-	phase       string
-	raw         [processBridgeHeaderLimit]byte
-	header      [processBridgeHeaderLimit]byte
-	control     [768]byte
-	relay       [2][32768]byte
-	bytesUp     atomic.Uint64
-	bytesDown   atomic.Uint64
+	mu              sync.Mutex
+	ctx             context.Context
+	cancel          context.CancelFunc
+	done            chan struct{}
+	cancelDone      chan struct{}
+	slot            int
+	admission       *processBridgeAdmission
+	admitted        func() bool // Actual serving generation, NOT the ended start RPC.
+	onDone          func(*processBridgeClient)
+	input           *processBridgeSocket
+	output          *processBridgeSocket
+	priorOutput     *processBridgeSocket
+	entry           *processBridgeEntryRead
+	priorEntry      *processBridgeEntryRead
+	probeTarget     *processBridgeTarget
+	err             error
+	firstAttemptErr error // Preserved even when one real managed rotation succeeds.
+	phase           string
+	raw             [processBridgeHeaderLimit]byte
+	header          [processBridgeHeaderLimit]byte
+	control         [768]byte
+	relay           [2][32768]byte
+	bytesUp         atomic.Uint64
+	bytesDown       atomic.Uint64
 }
 
 // On error the accept owner still owns conn, including its original Close.
@@ -83,13 +86,14 @@ func (a *processBridgeClient) stop() {
 	a.cancel()
 	a.input.beginClose()
 	a.mu.Lock()
-	output := a.output
+	output, prior := a.output, a.priorOutput
 	a.mu.Unlock()
+	prior.beginClose()
 	output.beginClose() // Late original dial result is separately retained by run.
 }
 
 func (a *processBridgeClient) collected() bool {
-	return channelDone(a.done) && a.input.collected() && a.output.collected() && (a.entry == nil || a.entry.collected())
+	return channelDone(a.done) && a.input.collected() && a.output.collected() && a.priorOutput.collected() && (a.entry == nil || a.entry.collected()) && (a.priorEntry == nil || a.priorEntry.collected())
 }
 
 func (a *processBridgeClient) recordError(err error) {
@@ -106,10 +110,7 @@ func (a *processBridgeClient) recordError(err error) {
 func (a *processBridgeClient) run() {
 	if a.probeTarget != nil {
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
-		upstream, err := a.resolveUpstream(ctx, *a.probeTarget)
-		if err == nil {
-			err = a.dialSOCKS(ctx, upstream, *a.probeTarget)
-		}
+		err := a.connectUpstream(ctx, *a.probeTarget)
 		cancel()
 		a.recordError(err)
 	} else {
@@ -121,15 +122,21 @@ func (a *processBridgeClient) run() {
 	if a.entry != nil {
 		<-a.entry.done
 	}
+	if a.priorEntry != nil {
+		<-a.priorEntry.done
+	}
 	if a.input != nil {
 		<-a.input.done
 	}
 	if a.output != nil {
 		<-a.output.done
 	}
+	if a.priorOutput != nil {
+		<-a.priorOutput.done
+	}
 	<-a.cancelDone // Join the same context-cancellation callback too.
 	clear(a.control[:])
-	confirmed := a.input.collected() && a.output.collected() && (a.entry == nil || a.entry.collected())
+	confirmed := a.input.collected() && a.output.collected() && a.priorOutput.collected() && (a.entry == nil || a.entry.collected()) && (a.priorEntry == nil || a.priorEntry.collected())
 	a.mu.Lock()
 	a.phase = "closed"
 	if !confirmed {
@@ -176,12 +183,7 @@ func (a *processBridgeClient) serve() error {
 	}
 	dialCtx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
-	upstream, err := a.resolveUpstream(dialCtx, request.target)
-	if err != nil {
-		a.failureResponse(502)
-		return err
-	}
-	if err := a.dialSOCKS(dialCtx, upstream, request.target); err != nil {
+	if err := a.connectUpstream(dialCtx, request.target); err != nil {
 		a.failureResponse(502)
 		return err
 	}
@@ -284,4 +286,49 @@ func (a *processBridgeClient) resolveUpstream(ctx context.Context, target proces
 	default:
 		return processBridgeUpstream{}, bridgePolicyError()
 	}
+}
+
+// Exactly one bounded managed-rotation retry, and only after the first original
+// read/socket Close is confirmed. No retry for a target rejection, static URL,
+// unchanged entry, failed/UNKNOWN Close, expired owner or a third attempt.
+func (a *processBridgeClient) connectUpstream(ctx context.Context, target processBridgeTarget) error {
+	first, err := a.resolveUpstream(ctx, target)
+	if err != nil {
+		return err
+	}
+	err = a.dialSOCKS(ctx, first, target)
+	a.firstAttemptErr = err
+	if err == nil || a.admission.config.upstreamRef != "proxy.serve.current" ||
+		bridgeErrorCode(err) != "plugin_proxy_bridge_upstream_failed" || !a.allowed(target) || ctx.Err() != nil {
+		return err
+	}
+	a.mu.Lock()
+	original := a.output
+	a.mu.Unlock()
+	if original != nil {
+		original.beginClose()
+		select {
+		case <-original.done:
+			if !original.collected() {
+				return brokerError("plugin_host_broker_retirement_unknown")
+			}
+		case <-ctx.Done():
+			return brokerError("plugin_host_broker_retirement_unknown")
+		}
+	}
+	if a.entry == nil || !a.entry.collected() || !a.allowed(target) {
+		return brokerError("plugin_host_broker_retirement_unknown")
+	}
+	a.mu.Lock()
+	a.priorOutput, a.output = original, nil
+	a.mu.Unlock()
+	a.priorEntry, a.entry = a.entry, nil
+	fresh, readErr := a.resolveUpstream(ctx, target)
+	if readErr != nil {
+		return readErr
+	}
+	if fresh == first {
+		return err
+	}
+	return a.dialSOCKS(ctx, fresh, target)
 }

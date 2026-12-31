@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/pluginerr"
 )
 
 // This is target-aware SOCKS egress, not proxyingress's targetless HTTP stream.
@@ -103,8 +105,11 @@ func (a *processBridgeClient) dialSOCKS(ctx context.Context, upstream processBri
 	}
 	binary.BigEndian.PutUint16(control[n:n+2], uint16(target.port))
 	n += 2
-	if writeBridgeBytes(connection, control[:n]) != nil || readBridgeBytes(connection, control[:4]) != nil || control[0] != 5 || control[1] != 0 || control[2] != 0 {
+	if writeBridgeBytes(connection, control[:n]) != nil || readBridgeBytes(connection, control[:4]) != nil || control[0] != 5 || control[2] != 0 {
 		return brokerError("plugin_proxy_bridge_upstream_failed")
+	}
+	if control[1] != 0 {
+		return brokerError("plugin_proxy_bridge_target_unreachable")
 	}
 	switch control[3] {
 	case 1:
@@ -142,4 +147,11 @@ func writeBridgeBytes(conn net.Conn, body []byte) error {
 		body = body[n:]
 	}
 	return nil
+}
+
+func bridgeErrorCode(err error) string {
+	if actual, ok := pluginerr.From(err); ok {
+		return actual.Code
+	}
+	return "plugin_proxy_bridge_upstream_failed"
 }

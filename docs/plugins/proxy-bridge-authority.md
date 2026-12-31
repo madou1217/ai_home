@@ -176,3 +176,12 @@ inferred from a probe URL. Generic external-file import is still OPEN, as are
 Windows private-ACL/reparse handling, cross-platform sandbox qualification,
 actual new-artifact consent, independent final review, compilation, actual byte
 transfer/rotation/revocation/recovery, full H03/R18 and production acceptance.
+
+A finite follow-on preserves the old upstream-rotation retry behavior: after a
+managed upstream/handshake failure, close and collect the exact first original
+socket/read, reread the actual fixed managed entry once, and dial again only
+when endpoint/credentials genuinely changed. Preserve first-attempt error and
+original receipt references. A target rejection/static upstream/unchanged entry,
+expired scope, failed/UNKNOWN Close or exhausted15s shared deadline never
+retries. There is no third attempt and no simultaneous second upstream socket.
+This is still unexecuted source, not rotation or business acceptance evidence.

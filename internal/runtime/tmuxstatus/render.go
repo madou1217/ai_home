@@ -250,6 +250,9 @@ func renderDefaultLeft(cfg Config, d Data) string {
 	providerSeg := paint(cfg, "#89b4fa", true, provider) + paint(cfg, "#f9e2af", true, "#"+d.EffectiveCLIID())
 	parts = append(parts, providerSeg)
 	parts = append(parts, paint(cfg, "#7f849c", false, "sid ")+paint(cfg, "#cdd6f4", false, d.ShortSessionID()))
+	if activity := strings.TrimSpace(d.Activity); activity != "" {
+		parts = append(parts, paint(cfg, "#fab387", false, "▶ "+TruncateWidth(activity, 48)))
+	}
 	parts = append(parts, paint(cfg, "#a6e3a1", false, d.DisplayTitle()))
 
 	out := joinSegments(cfg, parts)

@@ -87,7 +87,7 @@ func TestStateStoreTransitionsAndPersistenceParity(t *testing.T) {
 
 	// correlation 冲突拦截
 	conflict := store.Apply(StateEvent{
-		Session: StateSession{Provider: "claude", SessionID: "sess-other"},
+		Session:       StateSession{Provider: "claude", SessionID: "sess-other"},
 		CorrelationID: "corr-1",
 		EventID:       "ev-conflict",
 		Type:          "session:opened",
@@ -129,5 +129,60 @@ func TestNormalizeRetryStatus(t *testing.T) {
 	}
 	if got.RetryAfterMs == nil || *got.RetryAfterMs != 1500 || got.Status == nil || *got.Status != 429 {
 		t.Fatalf("数值字段缺失: %+v", got)
+	}
+}
+
+func TestWorkingSincePrefersLatestPreInvocation(t *testing.T) {
+	cases := []struct {
+		name  string
+		state SessionState
+		want  int64
+	}{
+		{
+			name: "latest pre-invocation wins over stop and last event",
+			state: SessionState{
+				TurnState:      "working",
+				LastEventAt:    1700000020000,
+				RecentEventIds: []string{"agy:s1:PreInvocation:1700000000000", "agy:s1:Stop:1700000005000", "agy:s1:PreInvocation:1700000010000"},
+			},
+			want: 1700000010000,
+		},
+		{
+			name: "no pre-invocation falls back to last event time",
+			state: SessionState{
+				TurnState:      "working",
+				LastEventAt:    1700000020000,
+				RecentEventIds: []string{"codebuddy:s1:Stop:1700000015000"},
+			},
+			want: 1700000020000,
+		},
+		{
+			name: "malformed pre-invocation timestamp falls back to earlier valid one",
+			state: SessionState{
+				TurnState:      "working",
+				LastEventAt:    1700000020000,
+				RecentEventIds: []string{"agy:s1:PreInvocation:1700000010000", "agy:s1:PreInvocation:not-a-number"},
+			},
+			want: 1700000010000,
+		},
+		{
+			name:  "empty state returns zero time",
+			state: SessionState{TurnState: "working"},
+			want:  0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := WorkingSince(tc.state)
+			if tc.want == 0 {
+				if !got.IsZero() {
+					t.Fatalf("WorkingSince = %v, want zero", got)
+				}
+				return
+			}
+			if got.UnixMilli() != tc.want {
+				t.Fatalf("WorkingSince = %d, want %d", got.UnixMilli(), tc.want)
+			}
+		})
 	}
 }

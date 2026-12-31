@@ -533,6 +533,9 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	paneTitle := facts.readPaneTitle(ctx, now)
 	state := facts.readState(ctx, now, provider, nativeID, forceState)
 	activity := facts.readActivity(ctx, now, provider, nativeID)
+	if !activity.Active {
+		activity = sessionread.WorkingFallbackActivity(provider, state.TurnState, sessionevents.WorkingSince(state))
+	}
 
 	project := ""
 	if strings.TrimSpace(facts.opts.ProjectPath) != "" {

@@ -110,6 +110,7 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 	}
 	nativeID, activityProvider := strings.TrimSpace(entry.NativeSessionID), ""
 	correlationPath := filepath.Join(home, "run", "provider-session-correlations", digest(entry.CorrelationID)+".json")
+	var state sessionevents.SessionState
 	if json.Unmarshal(cache.correlation.read(correlationPath), &correlation) == nil && correlation.Key != "" {
 		var binding struct {
 			Provider  string `json:"provider"`
@@ -121,7 +122,6 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 				activityProvider = strings.TrimSpace(binding.Provider)
 			}
 		}
-		var state sessionevents.SessionState
 		if json.Unmarshal(cache.state.read(filepath.Join(home, "run", "provider-session-state", digest(correlation.Key)+".json")), &state) == nil {
 			if state.Question != nil {
 				result.Question = state.Question.Question
@@ -157,6 +157,9 @@ func (cache *titleCache) context(ctx context.Context, home string, entry Entry) 
 			HostHomeDir: titleHostHome(home),
 			AccountRef:  entry.AccountRef,
 		}, activityProvider, nativeID, "")
+		if !activity.Active {
+			activity = sessionread.WorkingFallbackActivity(activityProvider, state.TurnState, sessionevents.WorkingSince(state))
+		}
 		if activity.Active {
 			result.Activity = activity.Text
 			if !activity.Since.IsZero() {

@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/sessioninventory"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/platform"
+	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
@@ -462,6 +463,9 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 			AccountRef:  data.AccountRef,
 		}, data.Provider, data.NativeID, "")
 		aCancel()
+		if !activity.Active {
+			activity = sessionread.WorkingFallbackActivity(data.Provider, data.TurnState, sessionevents.WorkingSince(state))
+		}
 		if activity.Active {
 			data.Activity = activity.Text
 			if !activity.Since.IsZero() {

@@ -28,10 +28,11 @@ const (
 )
 
 // ReadActivity reads the current in-turn activity for one native session.
-// Only providers with a known transcript tail format return a value.
+// Providers with a known transcript tail format (Claude, Codex, AGY and the
+// CodeBuddy family) return a value; everything else stays empty.
 func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projectDirName string) Activity {
 	norm := NormalizeProvider(provider)
-	if norm != "claude" && norm != "codex" {
+	if norm != "claude" && norm != "codex" && norm != "agy" && !IsCodebuddyFamilyProvider(norm) {
 		return Activity{}
 	}
 	sid := strings.TrimSpace(sessionID)
@@ -43,6 +44,21 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 		return Activity{}
 	}
 	return readActivityFile(norm, path)
+}
+
+// WorkingFallbackActivity fills the gap for transcripts that only record
+// completed steps (AGY, and CodeBuddy before its first record lands): while the
+// provider hook state reports a working turn there is no transcript activity
+// to show yet, so surface a generic thinking frame anchored at since.
+func WorkingFallbackActivity(provider, turnState string, since time.Time) Activity {
+	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
+		return Activity{}
+	}
+	norm := NormalizeProvider(provider)
+	if norm != "agy" && !IsCodebuddyFamilyProvider(norm) {
+		return Activity{}
+	}
+	return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}
 }
 
 func readActivityFile(provider, path string) Activity {
@@ -104,10 +120,16 @@ type activityClaudeBlock struct {
 }
 
 func scanActivityLines(provider string, lines [][]byte) (Activity, bool) {
-	if provider == "claude" {
+	switch {
+	case provider == "claude":
 		return scanClaudeActivity(lines)
+	case provider == "agy":
+		return scanAgyActivity(lines)
+	case IsCodebuddyFamilyProvider(provider):
+		return scanCodebuddyActivity(lines)
+	default:
+		return scanCodexActivity(lines)
 	}
-	return scanCodexActivity(lines)
 }
 
 func scanClaudeActivity(lines [][]byte) (Activity, bool) {
@@ -232,6 +254,120 @@ func claudeToolActivity(name string, input json.RawMessage, since time.Time) Act
 		Text:   formatActivityTool(name, input, true),
 		Since:  since,
 	}
+}
+
+type agyActivityRecord struct {
+	Type      string `json:"type"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+	Content   string `json:"content"`
+}
+
+// scanAgyActivity inspects only the newest transcript record: AGY writes a
+// record when a step finishes, so an earlier RUNNING entry (a background task
+// that was later awaited) stays in the file forever and must not be mistaken
+// for current work. While a model step is streaming there is no new record at
+// all; callers cover that case with the hook-state fallback.
+func scanAgyActivity(lines [][]byte) (Activity, bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record agyActivityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(record.Status), "RUNNING") {
+			return Activity{}, true
+		}
+		return Activity{
+			Active: true,
+			Kind:   "tool",
+			Text:   agyRunningTaskText(record.Content),
+			Since:  activityTimestamp(record.CreatedAt),
+		}, true
+	}
+	return Activity{}, false
+}
+
+func agyRunningTaskText(content string) string {
+	text := "后台任务"
+	for _, line := range strings.Split(content, "\n") {
+		desc, ok := strings.CutPrefix(strings.TrimSpace(line), "Task Description:")
+		if !ok {
+			continue
+		}
+		if desc = strings.Join(strings.Fields(desc), " "); desc != "" {
+			text = "后台任务 · " + desc
+		}
+		break
+	}
+	return truncateActivityText(text)
+}
+
+type codebuddyActivityRecord struct {
+	Type      string          `json:"type"`
+	Role      string          `json:"role"`
+	Timestamp json.RawMessage `json:"timestamp"`
+	CallID    string          `json:"callId"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// scanCodebuddyActivity derives the in-turn activity from the CodeBuddy family
+// JSONL: an unmatched function_call is a running tool, otherwise a turn that
+// has not reached its turn-metrics/assistant message is waiting on the model.
+func scanCodebuddyActivity(lines [][]byte) (Activity, bool) {
+	completedCalls := map[string]bool{}
+	latestAt := time.Time{}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record codebuddyActivityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		at := activityEpoch(record.Timestamp)
+		if latestAt.IsZero() && !at.IsZero() {
+			latestAt = at
+		}
+		switch record.Type {
+		case "turn-metrics":
+			return Activity{}, true
+		case "message":
+			switch strings.ToLower(strings.TrimSpace(record.Role)) {
+			case "assistant":
+				return Activity{}, true
+			case "user":
+				return codebuddyThinkingActivity(latestAt, at), true
+			}
+		case "function_call":
+			callID := strings.TrimSpace(record.CallID)
+			if callID == "" || completedCalls[callID] {
+				continue
+			}
+			name := strings.TrimSpace(record.Name)
+			if name == "" {
+				continue
+			}
+			return Activity{
+				Active: true,
+				Kind:   "tool",
+				Text:   formatActivityTool(name, record.Arguments, true),
+				Since:  at,
+			}, true
+		case "function_call_result":
+			if callID := strings.TrimSpace(record.CallID); callID != "" {
+				completedCalls[callID] = true
+			}
+		case "reasoning":
+			return codebuddyThinkingActivity(latestAt, at), true
+		}
+	}
+	return Activity{}, false
+}
+
+func codebuddyThinkingActivity(latestAt, fallback time.Time) Activity {
+	since := latestAt
+	if since.IsZero() {
+		since = fallback
+	}
+	return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}
 }
 
 type codexActivityPayload struct {

@@ -75,7 +75,7 @@ function buildManPage(repositoryRoot) {
   } catch (_) {}
   const output = path.join(repositoryRoot, 'dist', 'man', 'index.html');
   const manOutput = path.join(repositoryRoot, 'dist', 'man', 'aih.1');
-  const args = ['run', './cmd/aih-manpage', '--', '--out', output, '--man-out', manOutput];
+  const args = ['run', './cmd/aih-manpage', '--out', output, '--man-out', manOutput];
   if (version) args.push('--version', version);
   const result = spawnSync('go', args, { cwd: repositoryRoot, stdio: 'inherit' });
   if (result.error || result.status !== 0) {

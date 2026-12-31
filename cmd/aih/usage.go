@@ -108,7 +108,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 	switch options.command {
 	case "stats", "summary":
 		if !options.json && terminalWriterIsTTY(runtime.stdout) {
-			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone || terminalInteractive(runtime.stdin, runtime.stdout) {
 				if dash, dashErr := usage.Dashboard(ctx, query); dashErr == nil {
 					_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageDashboardHUD(p, width, rng, query, dash) })
 					return true, nil
@@ -132,7 +132,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 			return true, writeUsageJSON(runtime, "models", rng, map[string]any{"models": models})
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
-			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone || terminalInteractive(runtime.stdin, runtime.stdout) {
 				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageModelsHUD(p, width, rng, models) })
 				return true, nil
 			}
@@ -147,7 +147,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 			return true, writeUsageJSON(runtime, "sessions", rng, map[string]any{"sessions": sessions})
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
-			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone || terminalInteractive(runtime.stdin, runtime.stdout) {
 				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageSessionsHUD(p, width, rng, sessions) })
 				return true, nil
 			}
@@ -162,7 +162,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 			return true, writeUsageJSON(runtime, "session-detail", rng, map[string]any{"session": detail})
 		}
 		if terminalWriterIsTTY(runtime.stdout) {
-			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone {
+			if p := staticCommandPalette(runtime.stdin, runtime.stdout); p.depth != depthNone || terminalInteractive(runtime.stdin, runtime.stdout) {
 				_, _ = writeTerminalReport(runtime, func(width int) string { return renderUsageSessionDetailHUD(p, width, query.SessionID, detail) })
 				return true, nil
 			}

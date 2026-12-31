@@ -7,152 +7,162 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/term"
+	"unicode/utf8"
 )
 
-// Long human reports share one read-only viewport. This is not used by machine
-// output or provider-owned terminals. The complete snapshot is printed after
-// leaving the alternate screen so the result remains available in scrollback.
-// AIH_PAGER=0 retains traditional non-blocking output for terminal workflows.
+// Shared read-only reports: search, section navigation, exact mouse actions and
+// bounded motion. A normal exit preserves the full snapshot in scrollback.
+// Pipe/JSON/native I/O do not enter this owner; AIH_PAGER=0 opts out entirely.
 func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, error) {
 	width, height := terminalSize(runtime.stdout)
 	snapshot := render(width)
-	if !terminalInteractive(runtime.stdin, runtime.stdout) || os.Getenv("AIH_PAGER") == "0" || len(reportLines(snapshot)) <= height {
+	if !terminalInteractive(runtime.stdin, runtime.stdout) || os.Getenv("AIH_PAGER") == "0" ||
+		(os.Getenv("AIH_PAGER") != "1" && len(reportLines(snapshot)) <= height) {
 		return io.WriteString(runtime.stdout, snapshot)
 	}
-	runtime.activity.handoff()
-	file := runtime.stdin.(*os.File)
-	previous, err := term.MakeRaw(int(file.Fd()))
-	if err != nil {
+	terminal, err := openTerminalSession(runtime)
+	if err != nil || terminal == nil {
 		return io.WriteString(runtime.stdout, snapshot)
 	}
-	screen := openTerminalScreen(runtime.stdout)
-	input, stop := startPickerInput(file)
-	defer func() { stop(); screen.Close(); _ = term.Restore(int(file.Fd()), previous) }()
-	offset := 0
+	defer terminal.close()
+	model := &terminalReportModel{render: render}
+	model.rebuild(width, height)
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
-	ticker := time.NewTicker(120 * time.Millisecond)
+	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
-	var paintErr error
-	sections := []int{}
-	draw := func() {
-		body := reportLines(render(width))
-		sections = sections[:0]
-		for i, line := range body {
-			if containsReportSection(line) {
-				sections = append(sections, i)
-			}
-		}
-		p := newPickerPalette()
-		room := maxInt(1, height-2)
-		window, next := ofWindow(body, room, offset, -1, -1)
-		offset = next
-		frame := append([]string(nil), window...)
-		for len(frame) < room {
-			frame = append(frame, "")
-		}
-		frame = append(frame, "", "  "+ofFoot(p, []ofKey{{"Tab", "分节"}, {"↑↓", "滚动"}, {"←→", "翻页"}, {"q", "退出"}}, lsPageLabel(offset, room, len(body)), maxInt(1, width-4)))
-		paintErr = screen.Draw(frame, width, height)
-	}
-	draw()
-	jump := func(back bool) {
-		if len(sections) == 0 {
-			return
-		}
-		if back {
-			for i := len(sections) - 1; i >= 0; i-- {
-				if sections[i] < offset {
-					offset = sections[i]
-					return
-				}
-			}
-			offset = sections[len(sections)-1]
-		} else {
-			for _, at := range sections {
-				if at > offset {
-					offset = at
-					return
-				}
-			}
-			offset = 0
-		}
-	}
 	finish := func() (int, error) {
-		stop()
-		screen.Close()
-		_ = term.Restore(int(file.Fd()), previous)
-		if paintErr != nil {
-			return 0, paintErr
-		}
+		terminal.close()
+		// Re-read the physical size at exit: resize and q can arrive in the same
+		// input batch, before the next animation/resize tick.
+		width, _ := terminalSize(runtime.stdout)
 		return io.WriteString(runtime.stdout, render(width))
 	}
+	draw := func() error { return terminal.screen.Draw(model.frame(time.Now()), model.width, model.height) }
+	if err := draw(); err != nil {
+		return 0, err
+	}
 	for {
-		if paintErr != nil {
-			return finish()
-		}
+		key := ""
 		select {
 		case <-signals:
 			return finish()
-		case ev, ok := <-input:
-			if !ok || ev.err != nil {
+		case <-terminal.signals:
+			return finish()
+		case ev, open := <-terminal.input:
+			if !open || ev.err != nil {
 				return finish()
 			}
 			if ev.pasted {
-				continue
-			}
-			if ev.mouse != nil {
-				mouse := ev.mouse
+				if !model.editing {
+					continue
+				}
+				model.query = terminalAppendQuery(model.query, ev.text)
+				model.findMatches(true)
+			} else if ev.mouse != nil {
+				mouse := *ev.mouse
 				if mouse.release {
 					continue
 				}
 				if mouse.wheel != 0 {
-					offset += mouse.wheel * 3
-				} else if mouse.button == 0 && mouse.y == height {
-					if mouse.x > width/2 {
-						offset += maxInt(1, height-2)
-					} else {
-						jump(false)
-					}
+					model.moveView(model.viewOffset()+mouse.wheel*3, time.Now())
+				} else if mouse.button == 0 && mouse.y == model.height-1 && mouse.x >= 3 && mouse.x <= model.width-3 {
+					fraction := maxInt(0, minInt(mouse.x-3, model.width-6))
+					model.moveView(fraction*maxInt(0, model.viewTotal()-model.room)/maxInt(1, model.width-6), time.Now())
+				} else {
+					key = terminalReportActionKey(terminalHitAction(model.hits, mouse))
 				}
-				draw()
-				continue
+			} else {
+				key = ev.key
 			}
-			switch ev.key {
-			case "q", "Q", "esc", "ctrl-c":
-				return finish()
-			case "tab":
-				jump(false)
-			case "shift-tab":
-				jump(true)
-			case "up", "k":
-				offset--
-			case "down", "j", "enter":
-				offset++
-			case "pgup", "left":
-				offset -= maxInt(1, height-2)
-			case "pgdown", "right", " ":
-				offset += maxInt(1, height-2)
-			case "home":
-				offset = 0
-			case "end":
-				offset = int(^uint(0) >> 1)
-			}
-			draw()
 		case <-ticker.C:
-			w, h := terminalSize(runtime.stdout)
-			if w != width || h != height {
-				width, height = w, h
-				draw()
+			nextWidth, nextHeight := terminalSize(runtime.stdout)
+			if nextWidth != model.width || nextHeight != model.height {
+				model.rebuild(nextWidth, nextHeight)
+			} else if at, _ := model.motion.position(time.Now()); model.help || at == model.paintOffset {
+				continue // no output or render work while the view is at rest
 			}
+		}
+		if key == "ctrl-c" || (key == "q" || key == "Q") && !model.editing {
+			return finish()
+		}
+		if model.editing {
+			switch key {
+			case "enter":
+				model.editing = false
+				model.findMatches(true)
+			case "esc":
+				model.editing, model.query = false, ""
+				model.findMatches(false)
+			case "ctrl-u":
+				model.query = ""
+				model.findMatches(false)
+			case "backspace":
+				if model.query != "" {
+					_, size := utf8.DecodeLastRuneInString(model.query)
+					model.query = model.query[:len(model.query)-size]
+					model.findMatches(true)
+				}
+			default:
+				if len([]rune(key)) == 1 {
+					model.query = terminalAppendQuery(model.query, key)
+					model.findMatches(true)
+				}
+			}
+		} else {
+			now := time.Now()
+			switch key {
+			case "esc":
+				if model.help {
+					model.help = false
+				} else if model.query != "" {
+					model.query = ""
+					model.findMatches(false)
+				} else {
+					return finish()
+				}
+			case "/":
+				model.help, model.editing = false, true
+			case "?":
+				model.help = !model.help
+				model.helpOffset = 0
+				model.motion.snap(model.offset)
+			case "ctrl-u":
+				model.query = ""
+				model.findMatches(false)
+			case "n":
+				model.nextMatch(1, now)
+			case "N":
+				model.nextMatch(-1, now)
+			case "tab", "shift-tab":
+				model.help = false
+				model.jumpSection(key == "shift-tab", now)
+			case "up", "k":
+				model.moveView(model.viewOffset()-1, now)
+			case "down", "j", "enter":
+				model.moveView(model.viewOffset()+1, now)
+			case "pgup", "left":
+				model.moveView(model.viewOffset()-model.room, now)
+			case "pgdown", "right", " ":
+				model.moveView(model.viewOffset()+model.room, now)
+			case "home":
+				model.moveView(0, now)
+			case "end":
+				model.moveView(model.viewTotal(), now)
+			}
+		}
+		if err := draw(); err != nil {
+			return 0, err
 		}
 	}
 }
 
+func terminalReportActionKey(action string) string {
+	return map[string]string{"next-section": "tab", "search": "/", "help": "?", "quit": "ctrl-c", "next-page": "right", "prev-page": "left", "next-match": "n", "prev-match": "N", "clear": "ctrl-u", "commit-query": "enter", "cancel-query": "esc"}[action]
+}
+
 func reportLines(text string) []string {
-	// Split without a trailing phantom row.
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if len(lines) == 1 && lines[0] == "" {
 		return nil
@@ -161,5 +171,6 @@ func reportLines(text string) []string {
 }
 
 func containsReportSection(line string) bool {
-	return strings.HasPrefix(strings.TrimSpace(stripANSI(line)), "╭")
+	plain := strings.TrimSpace(stripANSI(line))
+	return strings.HasPrefix(plain, "╭") && strings.Count(plain, "╭") == 1
 }

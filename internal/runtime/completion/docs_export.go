@@ -187,8 +187,12 @@ type docExample struct {
 // docExamples 覆盖高频命令；未登记的命令不编造示例。
 var docExamples = map[string]docExample{
 	"aih ls": {
-		Usage:   "aih ls [provider] [account] [--scope <glob>] [--json]",
-		Example: "aih ls codex",
+		Usage:   "aih ls [provider] [account] [--server [name|id|active]] [--scope <glob>] [--json]",
+		Example: "aih ls codex --server windows",
+	},
+	"aih server ls": {
+		Usage:   "aih server ls [--json]",
+		Example: "aih server ls",
 	},
 	"aih resume": {
 		Usage:   "aih resume [sessionID] [--provider <p>] [--account <id>]",

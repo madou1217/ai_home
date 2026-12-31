@@ -73,6 +73,9 @@ func isManagedValueFlag(flag string, prior []string) bool {
 	if head == "shell" && flag == "--shell" {
 		return true
 	}
+	if flag == "--server" && (head == "ls" || head == "list" || knownProvider(head) && (at(prior, 1) == "ls" || at(prior, 1) == "list")) {
+		return true
+	}
 	if head == "workspace" && flag == "--server" {
 		return true
 	}

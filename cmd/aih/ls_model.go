@@ -35,9 +35,11 @@ type lsAccount struct {
 	RemainingPct  *float64
 	QuotaStatus   string
 
-	Runtime        lsRuntimeStatus
-	RuntimeBlocked bool
-	Throttle       []string
+	Runtime           lsRuntimeStatus
+	RuntimeBlocked    bool
+	RuntimePending    bool
+	RuntimeReadFailed bool
+	Throttle          []string
 
 	IsMobile    bool
 	DuplicateOf int64
@@ -104,20 +106,27 @@ func buildLSAccounts(
 			// Node 侧不把它当 API Key mode，而显示 OpenCode API 与 Unknown。
 			account.APIKeyMode = false
 		}
-		account.IdentityVariants = buildLSIdentityVariants(raw, facts, account.APIKeyMode)
-		account.IdentityKey = lsIdentityKeyForProvider(raw, facts, account.IdentityVariants)
-		doc := parseLSUsageDocument(raw.Snapshot)
-		account.PlanType, account.PlanLabel = lsPlan(raw, facts, doc, account.APIKeyMode)
-		account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured, now)
-		account.Runtime = lsRuntimeStatusFor(raw, now)
-		account.RuntimeBlocked = account.Runtime.blocked()
-		account.Throttle = lsThrottleVariants(raw, account.Runtime, now)
+		populateLSAccount(account, facts, now)
 		account.IsMobile = raw.Provider == "codex" && mobileRef != "" && raw.AccountRef == mobileRef
-		account.Hidden = shouldHideLSAccount(*account)
 		accounts = append(accounts, account)
 	}
 	assignLSDuplicates(accounts)
 	return accounts
+}
+
+// populateLSAccount derives the same presentation from local or public remote
+// facts. Credential detection remains exclusively in the local reader.
+func populateLSAccount(account *lsAccount, facts lsIdentityFacts, now time.Time) {
+	raw := account.Account
+	account.IdentityVariants = buildLSIdentityVariants(raw, facts, account.APIKeyMode)
+	account.IdentityKey = lsIdentityKeyForProvider(raw, facts, account.IdentityVariants)
+	doc := parseLSUsageDocument(raw.Snapshot)
+	account.PlanType, account.PlanLabel = lsPlan(raw, facts, doc, account.APIKeyMode)
+	account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured, now)
+	account.Runtime = lsRuntimeStatusFor(raw, now)
+	account.RuntimeBlocked = account.Runtime.blocked()
+	account.Throttle = lsThrottleVariants(raw, account.Runtime, now)
+	account.Hidden = shouldHideLSAccount(*account)
 }
 
 func shouldHideLSAccount(account lsAccount) bool {
@@ -393,7 +402,7 @@ func lsWindowUsage(
 			if entry.WindowSeconds <= 0 {
 				continue
 			}
-			label := humanizeLSWindow(entry.Bucket, int(entry.WindowSeconds/60))
+			label := humanizeLSWindow("", int(entry.WindowSeconds/60))
 			if seen[label] {
 				continue
 			}
@@ -741,8 +750,11 @@ func humanizeLSBucket(bucket string) string {
 
 func humanizeLSWindow(window string, minutes int) string {
 	text := strings.TrimSpace(window)
-	if matched, ok := parseLSMinutes(text); ok {
-		minutes = matched
+	// Resolve actual durations, never infer a duration from primary/secondary.
+	if duration := lsWindowDuration(text, 0); duration > 0 {
+		minutes = int(duration / time.Minute)
+		text = ""
+	} else if minutes > 0 && (strings.EqualFold(text, "primary") || strings.EqualFold(text, "secondary")) {
 		text = ""
 	}
 	if text != "" {
@@ -750,6 +762,9 @@ func humanizeLSWindow(window string, minutes int) string {
 	}
 	if minutes <= 0 {
 		return "Balance"
+	}
+	if minutes == 7*1440 {
+		return "week"
 	}
 	if minutes%1440 == 0 {
 		return fmt.Sprintf("%ddays", minutes/1440)

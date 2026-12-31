@@ -2,15 +2,9 @@ package main
 
 import (
 	"context"
-	"os"
-	"os/signal"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/term"
 )
 
 const (
@@ -46,40 +40,24 @@ func runLSAnimated(
 	load func() (*lsData, error),
 	aiHomeDir string,
 	palette terminalPalette,
+	terminal *terminalSession,
+	returnToServers bool,
 ) (bool, error) {
-	stdin, ok := runtime.stdin.(*os.File)
-	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
+	if terminal == nil {
 		return false, nil
 	}
-	runtime.activity.handoff()
-	previous, err := term.MakeRaw(int(stdin.Fd()))
-	if err != nil {
-		return false, nil
-	}
-
-	// MakeRaw 后、读键协程前探测 OSC 11 底色，早到的非协议按键字节预置进解码器不丢键。
-	bgRGB, bgOK, earlyKeys := queryTerminalBackground(stdin, runtime.stdout)
-	setPickerTerminalBackground(bgRGB, bgOK)
-
-	screen := openTerminalScreen(runtime.stdout)
-	inputCh, stopInput := startPickerInputMode(stdin, earlyKeys, true)
-	var cleanupOnce sync.Once
-	cleanup := func() {
-		cleanupOnce.Do(func() {
-			stopInput()
-			screen.Close()
-			_ = term.Restore(int(stdin.Fd()), previous)
-		})
-	}
-	defer cleanup()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	screen, inputCh := terminal.screen, terminal.input
 
 	width, height := terminalSize(runtime.stdout)
 	model := &lsScreenModel{
-		data:          data,
-		activities:    make(map[string]lsActivity),
-		rotationStart: time.Now(),
-		loadedAt:      time.Now(),
-		syncing:       load != nil,
+		data:            data,
+		returnToServers: returnToServers,
+		activities:      make(map[string]lsActivity),
+		rotationStart:   time.Now(),
+		loadedAt:        time.Now(),
+		syncing:         load != nil,
 	}
 
 	var paintErr error
@@ -103,7 +81,10 @@ func runLSAnimated(
 		refreshInFlight = true
 		go func() {
 			next, loadErr := load()
-			acts := readLSActivity(aiHomeDir)
+			var acts map[string]lsActivity
+			if aiHomeDir != "" {
+				acts = readLSActivity(aiHomeDir)
+			}
 			select {
 			case refreshCh <- lsLoadResult{data: next, activities: acts, loadedData: true, ok: loadErr == nil && next != nil}:
 			case <-ctx.Done():
@@ -132,13 +113,13 @@ func runLSAnimated(
 	requestRefresh()
 	requestActivity()
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP)
-	defer signal.Stop(signals)
-
 	ticker := time.NewTicker(lsTickInterval)
 	defer ticker.Stop()
-	refreshTicker := time.NewTicker(lsRefreshInterval)
+	refreshEvery := lsRefreshInterval
+	if data.Source != nil {
+		refreshEvery = 10 * time.Second
+	}
+	refreshTicker := time.NewTicker(refreshEvery)
 	defer refreshTicker.Stop()
 	actTicker := time.NewTicker(lsActivityInterval)
 	defer actTicker.Stop()
@@ -169,11 +150,12 @@ func runLSAnimated(
 		select {
 		case <-ctx.Done():
 			return true, paintErr
-		case <-signals:
-			return true, paintErr
+		case <-terminal.signals:
+			return true, errTerminalInputClosed
 		case res := <-refreshCh:
 			refreshInFlight = false
 			model.syncing = false
+			model.loadFailed = !res.ok
 			if res.ok && res.data != nil {
 				model.data = res.data
 				model.loadedAt = time.Now()
@@ -190,7 +172,7 @@ func runLSAnimated(
 			draw()
 		case ev, open := <-inputCh:
 			if !open || ev.err != nil {
-				return true, paintErr
+				return true, errTerminalInputClosed
 			}
 			if ev.pasted {
 				// 括号粘贴只在筛选输入态进搜索词；非输入态整体忽略，绝不触发 q 等快捷键。
@@ -202,6 +184,9 @@ func runLSAnimated(
 			}
 			if ev.mouse != nil {
 				model.handleMouse(*ev.mouse, width, height)
+				if model.returnRequested {
+					return true, paintErr
+				}
 				draw()
 				continue
 			}

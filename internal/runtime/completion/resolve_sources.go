@@ -207,6 +207,11 @@ func persistentDetail(row persistentChoice, now time.Time) string {
 }
 
 func resolveProviderCompletion(target *collector, context *resolverContext, prior []string, head, current string) []Candidate {
+	if at(prior, 1) == "ls" || at(prior, 1) == "list" {
+		node, _ := findTopLevelCommand("ls")
+		words := append([]string{head}, prior[2:]...)
+		return resolveCommandTree(&node, words, current, context, target)
+	}
 	if len(prior) == 1 {
 		for _, action := range listProviderActions(head) {
 			target.add(action.Name, action.Summary, groupAction, "")

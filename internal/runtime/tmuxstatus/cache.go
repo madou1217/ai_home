@@ -37,6 +37,10 @@ type Cache struct {
 	HarnessURL           string `json:"harness_url,omitempty"`
 	HarnessPidFileSessID string `json:"harness_pid_file_sess_id,omitempty"`
 	HarnessTreeAtMs      int64  `json:"harness_tree_at_ms,omitempty"`
+
+	SubagentsKey   string `json:"subagents_key,omitempty"`
+	SubagentsAtMs  int64  `json:"subagents_at_ms,omitempty"`
+	SubagentsCount int    `json:"subagents_count,omitempty"`
 }
 
 // CachePath maps a (socket, session) pair to a bounded cache file under run/.

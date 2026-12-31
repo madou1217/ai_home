@@ -14,8 +14,17 @@ type lsHit struct {
 	provider, action string
 }
 
+func (m *lsScreenModel) tabSupported(index int) bool {
+	return m.data.Source == nil || lsTabs[index].key != "active"
+}
+
 func (m *lsScreenModel) changeTab(delta int) {
-	m.tab = (m.tab + delta + len(lsTabs)) % len(lsTabs)
+	for step := 0; step < len(lsTabs); step++ {
+		m.tab = (m.tab + delta + len(lsTabs)) % len(lsTabs)
+		if m.tabSupported(m.tab) {
+			break
+		}
+	}
 	m.offset = 0
 	m.help = false
 }
@@ -45,7 +54,10 @@ func (m *lsScreenModel) filteredGroups() []lsGroup {
 func (m *lsScreenModel) tabsLine(p pickerPalette, width, x, y int) string {
 	parts := make([]string, 0, len(lsTabs))
 	total := 0
-	for _, tab := range lsTabs {
+	for i, tab := range lsTabs {
+		if !m.tabSupported(i) {
+			continue
+		}
 		total += ofSize(tab.label) + 4
 	}
 	if total > width {
@@ -55,6 +67,9 @@ func (m *lsScreenModel) tabsLine(p pickerPalette, width, x, y int) string {
 	}
 	used := 0
 	for i, tab := range lsTabs {
+		if !m.tabSupported(i) {
+			continue
+		}
 		label := " " + tab.label + " "
 		if i == m.tab {
 			label = ofPill(p, tab.label, ofPink)
@@ -84,6 +99,8 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 			continue
 		}
 		switch hit.action {
+		case "back-servers":
+			m.returnRequested = true
 		case "tab":
 			m.tab = hit.tab
 			m.offset = 0

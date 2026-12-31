@@ -47,7 +47,9 @@ func runModelsCommand(ctx context.Context, arguments []string, runtime commandRu
 		return true, err
 	}
 	if invocation.help {
-		_, _ = fmt.Fprint(runtime.stdout, modelsCommandUsage)
+		output, done := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprint(output, modelsCommandUsage)
+		done()
 		return true, nil
 	}
 	key := lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", "")

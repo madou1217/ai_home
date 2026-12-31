@@ -10,7 +10,7 @@ import (
 
 // cli_hud.go：全站 CLI 共享的 Cyber HUD × OpenBot Prism × OpenFactory 自适应光学终端引擎。
 // 统一复用 picker_palette.go 的 OSC 11 / COLORFGBG 深浅底色检测与 WCAG 对比度校准；
-// 仅在真实 TTY 且非 NO_COLOR 下启用，非 TTY 管道 / --json 始终回退纯文本或 JSON。
+// 仅在真实 TTY 下启用；NO_COLOR 保留无色交互，非 TTY 管道 / --json 始终回退纯文本或 JSON。
 // 严格约束每一行显示宽度 <= width，绝不折行。
 
 type cliTone int
@@ -57,11 +57,13 @@ var (
 )
 
 type cliHUD struct {
-	runtime commandRuntime
-	p       pickerPalette
-	width   int
-	inner   int
-	lines   []string
+	blocks    []func(*cliHUD)
+	replaying bool
+	runtime   commandRuntime
+	p         pickerPalette
+	width     int
+	inner     int
+	lines     []string
 }
 
 func newCLIHUD(runtime commandRuntime, title, meta string) (*cliHUD, bool) {
@@ -69,10 +71,10 @@ func newCLIHUD(runtime commandRuntime, title, meta string) (*cliHUD, bool) {
 		return nil, false
 	}
 	p := staticCommandPalette(runtime.stdin, runtime.stdout)
-	if p.depth == depthNone {
+	if p.depth == depthNone && !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return nil, false
 	}
-	w := usageTerminalWidth(runtime.stdout)
+	w, _ := terminalSize(runtime.stdout)
 	h := &cliHUD{
 		runtime: runtime,
 		p:       p,
@@ -431,6 +433,11 @@ func renderMetricDeckLines(p pickerPalette, innerWidth int, cards []cliMetricCar
 
 // MetricDeck 渲染并排的数值卡片（宽屏 4 列，窄屏自动折叠为标签）。
 func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
+	if !h.replaying {
+		copy := append([]cliMetricCard(nil), cards...)
+		h.Block(func(view *cliHUD) { view.MetricDeck(copy) })
+		return
+	}
 	if len(cards) == 0 {
 		return
 	}
@@ -453,6 +460,11 @@ func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 
 // Chips 按行宽度自动换行装填对称胶囊徽章，确保关键 KPI 永不丢失或截断。
 func (h *cliHUD) Chips(specs []lsChipSpec) {
+	if !h.replaying {
+		copy := append([]lsChipSpec(nil), specs...)
+		h.Block(func(view *cliHUD) { view.Chips(copy) })
+		return
+	}
 	if len(specs) == 0 {
 		return
 	}
@@ -468,6 +480,13 @@ func (h *cliHUD) Chips(specs []lsChipSpec) {
 	}
 	for _, spec := range specs {
 		cw := displayWidth(spec.label) + 2
+		if cw > h.inner {
+			flush()
+			for _, part := range terminalWrap(spec.label, maxInt(1, h.inner-2)) {
+				h.Row(lsChip(h.p, part, spec.fg, spec.tone, ""))
+			}
+			continue
+		}
 		need := cw
 		if len(line) > 0 {
 			need += 2
@@ -483,14 +502,25 @@ func (h *cliHUD) Chips(specs []lsChipSpec) {
 }
 
 func (h *cliHUD) KV(key, value string, keyWidth int) {
+	if !h.replaying {
+		h.Block(func(view *cliHUD) { view.KV(key, value, keyWidth) })
+		return
+	}
 	if keyWidth < 4 {
 		keyWidth = 10
 	}
-	h.Row(lsCell(h.p.dim(key), keyWidth) + "  " + value)
+	for _, line := range cliHUDKVLines(h.p, cliKV{key, value}, keyWidth, h.inner) {
+		h.Row(line)
+	}
 }
 
 // KVGrid 宽屏（>=84 内宽）双列对齐，窄屏自动堆叠为单列。
 func (h *cliHUD) KVGrid(pairs []cliKV) {
+	if !h.replaying {
+		copy := append([]cliKV(nil), pairs...)
+		h.Block(func(view *cliHUD) { view.KVGrid(copy) })
+		return
+	}
 	if len(pairs) == 0 {
 		return
 	}
@@ -509,12 +539,21 @@ func (h *cliHUD) KVGrid(pairs []cliKV) {
 	}
 	colW := (h.inner - 4) / 2
 	for i := 0; i < len(pairs); i += 2 {
-		left := lsCell(h.p.dim(pairs[i].Key), keyW) + "  " + lsCell(pairs[i].Value, maxInt(6, colW-keyW-2))
-		if i+1 < len(pairs) {
-			right := lsCell(h.p.dim(pairs[i+1].Key), keyW) + "  " + lsCell(pairs[i+1].Value, maxInt(6, colW-keyW-2))
-			h.Row(lsCell(left, colW) + "    " + right)
-		} else {
-			h.Row(left)
+		if i+1 == len(pairs) {
+			h.KV(pairs[i].Key, pairs[i].Value, keyW)
+			continue
+		}
+		left := cliHUDKVLines(h.p, pairs[i], keyW, colW)
+		right := cliHUDKVLines(h.p, pairs[i+1], keyW, colW)
+		for row := 0; row < maxInt(len(left), len(right)); row++ {
+			l, r := "", ""
+			if row < len(left) {
+				l = left[row]
+			}
+			if row < len(right) {
+				r = right[row]
+			}
+			h.Row(lsCell(l, colW) + "    " + r)
 		}
 	}
 }
@@ -655,6 +694,11 @@ func cliThermalBar(p pickerPalette, remainPct float64, cells int, fillGlyph, emp
 
 // KeycapFooter 渲染 OpenFactory 纯文字键位底栏（键名正文色、说明暗色）。
 func (h *cliHUD) KeycapFooter(pairs [][2]string) {
+	if !h.replaying {
+		copy := append([][2]string(nil), pairs...)
+		h.Block(func(view *cliHUD) { view.KeycapFooter(copy) })
+		return
+	}
 	if len(pairs) == 0 {
 		return
 	}
@@ -677,8 +721,7 @@ func (h *cliHUD) Footer(hints ...string) {
 }
 
 func (h *cliHUD) Render() string {
-	out := make([]string, len(h.lines), len(h.lines)+1)
-	copy(out, h.lines)
+	out := h.expandedLines()
 	out = append(out, ofMarkBottom)
 	return ofLayout(h.p, h.width, out)
 }

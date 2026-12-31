@@ -23,7 +23,9 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
+	"github.com/madou1217/ai_home/internal/runtime/terminalhost"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
+	"github.com/madou1217/ai_home/internal/runtime/titlehost"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionwatchapi"
 )
@@ -65,8 +67,10 @@ func providerTerminalTitleEnabled(runtime commandRuntime) bool {
 }
 
 // startProviderTerminalTitle keeps the outer terminal title in sync with the
-// session while the provider TUI runs. It must run in the process that owns
-// the real terminal: inside tmux a pane's OSC title is intercepted by tmux.
+// session while the provider TUI runs. The title loop runs in an independent
+// renderer child process (see titlehost), so style/animation changes can be
+// hot-swapped when the on-disk binary is replaced without reopening the
+// session. This process only supervises that renderer.
 func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) func() {
 	if !terminaltitle.IsTerminal(opts.Stdout) {
 		return func() {}
@@ -83,78 +87,130 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 	if strings.TrimSpace(opts.HostHome) == "" {
 		opts.HostHome, _ = os.UserHomeDir()
 	}
+	project := ""
+	if path := strings.TrimSpace(opts.ProjectPath); path != "" {
+		project = filepath.Base(path)
+	}
+	announceTerminalCLIAgent(opts.Stdout, terminalhost.CLIAgentIdentity{
+		Provider:  opts.Provider,
+		SessionID: opts.Session,
+		CWD:       opts.ProjectPath,
+		Project:   project,
+	})
+	// This is a foreground launcher, so the calling tab is the active tab. Let
+	// hosts that pin manually renamed titles clear that pin before OSC updates
+	// start; no-op when the host has no working reset mechanism.
+	resetManualTerminalTitle(ctx, true)
+	config, err := titlehost.EncodeConfig("provider", newProviderTitleSpec(opts))
+	if err != nil {
+		return func() {}
+	}
+	return titlehost.Start(ctx, titlehost.Options{
+		Config: config,
+		Stdout: opts.Stdout,
+		Events: opts.SwitchEvents,
+	})
+}
+
+// runProviderTitleRenderer is the renderer-process loop: facts, watchers,
+// rotator and the 120ms working animation. It writes OSC titles directly to
+// the terminal handed down by the host process.
+func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, switchEvents <-chan sessionevents.AccountSwitch) {
+	if opts.Stdout == nil {
+		opts.Stdout = os.Stdout
+	}
 	facts := &providerTitleFacts{opts: opts, hostname: localHostname()}
 	runCtx, cancel := context.WithCancel(ctx)
-	stop := make(chan struct{})
-	var once sync.Once
-	done := make(chan struct{})
+	// The renderer may be hot-swapped in the background, so only directly
+	// session-scoped resets are safe here; active-tab resets happen in the
+	// foreground launcher before the renderer starts.
+	resetManualTerminalTitle(runCtx, false)
 	wake := make(chan providerTitleEvent, 16)
 	var watchers sync.WaitGroup
 	watchers.Add(2)
 	go func() { defer watchers.Done(); facts.watchSessionEvents(runCtx, wake) }()
 	go func() { defer watchers.Done(); facts.watchLaunchEvents(runCtx, wake) }()
-
-	go func() {
-		defer close(done)
-		rotator := terminaltitle.NewRotator()
-		ticker := time.NewTicker(rotator.Interval())
-		defer ticker.Stop()
-		lastWritten := ""
-		render := func(event *providerTitleEvent, tick bool) {
-			if event != nil && event.AccountSwitch != nil {
-				facts.accountSwitched(*event.AccountSwitch)
-			}
-			titleContext := facts.context(runCtx, event != nil)
-			if facts.shouldApplyNotice(event, time.Now()) {
-				applyTitleEventNotice(rotator, event, titleContext)
-			}
-			rotator.SyncSubagents(titleContext.SubagentsRunning, time.Now())
-			frames := terminaltitle.Build(titleContext)
-			title := ""
-			if tick {
-				// Only the rotation tick advances to the next slot, and re-asserts
-				// the title even when unchanged so external overwrites are repaired.
-				title = rotator.Next(frames, time.Now())
-			} else {
-				// Hook/route events refresh the current frame or active notice in
-				// place; they never advance the carousel index.
-				title = rotator.Peek(frames, time.Now())
-			}
-			if title == "" || (!tick && title == lastWritten) {
-				return
-			}
-			if terminaltitle.Write(opts.Stdout, title) {
-				lastWritten = title
-			}
-		}
-		render(nil, true)
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-stop:
-				return
-			case event := <-wake:
-				// Hook events often coincide with a provider writing its session
-				// title. Refresh the native-title lookup on the next render, while
-				// keeping the last good title visible until the new one arrives.
-				facts.invalidateNativeTitle()
-				render(&event, false)
-			case event := <-opts.SwitchEvents:
-				render(&providerTitleEvent{AccountSwitch: &event}, false)
-			case <-ticker.C:
-				render(nil, true)
-			}
-		}
+	defer func() {
+		cancel()
+		watchers.Wait()
 	}()
 
-	return func() {
-		once.Do(func() {
-			close(stop)
-			cancel()
-			<-done
-			watchers.Wait()
-		})
+	rotator := terminaltitle.NewRotator()
+	ticker := time.NewTicker(rotator.Interval())
+	defer ticker.Stop()
+	var spinnerTicker *time.Ticker
+	var spinnerC <-chan time.Time
+	stopSpinner := func() {
+		if spinnerTicker != nil {
+			spinnerTicker.Stop()
+			spinnerTicker = nil
+			spinnerC = nil
+		}
+	}
+	defer stopSpinner()
+	lastWritten := ""
+	var frames []terminaltitle.Frame
+	working := false
+	writeTitle := func(title string, reassert bool) {
+		if title == "" || (!reassert && title == lastWritten) {
+			return
+		}
+		if terminaltitle.Write(opts.Stdout, title) {
+			lastWritten = title
+		}
+	}
+	render := func(event *providerTitleEvent, tick bool) {
+		if event != nil && event.AccountSwitch != nil {
+			facts.accountSwitched(*event.AccountSwitch)
+		}
+		titleContext := facts.context(runCtx, event != nil)
+		if facts.shouldApplyNotice(event, time.Now()) {
+			applyTitleEventNotice(rotator, event, titleContext)
+		}
+		rotator.SyncSubagents(titleContext.SubagentsRunning, time.Now())
+		frames = terminaltitle.Build(titleContext)
+		working = terminaltitle.Working(titleContext)
+		rotator.SetWorking(working)
+		if working {
+			if spinnerTicker == nil {
+				spinnerTicker = time.NewTicker(terminaltitle.SpinnerInterval)
+				spinnerC = spinnerTicker.C
+			}
+		} else {
+			stopSpinner()
+		}
+		title := ""
+		if tick {
+			// Only the rotation tick advances to the next slot, and re-asserts
+			// the title even when unchanged so external overwrites are repaired.
+			title = rotator.Next(frames, time.Now())
+		} else {
+			// Hook/route events refresh the current frame or active notice in
+			// place; they never advance the carousel index.
+			title = rotator.Peek(frames, time.Now())
+		}
+		writeTitle(title, tick)
+	}
+	render(nil, true)
+	for {
+		select {
+		case <-runCtx.Done():
+			return
+		case event := <-wake:
+			// Hook events often coincide with a provider writing its session
+			// title. Refresh the native-title lookup on the next render, while
+			// keeping the last good title visible until the new one arrives.
+			facts.invalidateNativeTitle()
+			render(&event, false)
+		case event := <-switchEvents:
+			render(&providerTitleEvent{AccountSwitch: &event}, false)
+		case <-spinnerC:
+			if working {
+				writeTitle(rotator.Spin(frames, time.Now()), false)
+			}
+		case <-ticker.C:
+			render(nil, true)
+		}
 	}
 }
 
@@ -501,10 +557,10 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 	case strings.Contains(kind, "clear"), strings.Contains(kind, "turn-started"):
 		rotator.ClearNotice()
 	case strings.Contains(kind, "completed"):
+		// The persistent ✓ prefix comes from Build's completed state; only a
+		// still-running subagent group needs an immediate notice.
 		if titleContext.SubagentsRunning > 0 {
 			rotator.Notify(terminaltitle.SubagentRunningLabel(titleContext.SubagentsRunning), 12*time.Second, now)
-		} else {
-			rotator.Notify("✓ 完成", 4*time.Second, now)
 		}
 	}
 }
@@ -533,6 +589,10 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	paneTitle := facts.readPaneTitle(ctx, now)
 	state := facts.readState(ctx, now, provider, nativeID, forceState)
 	activity := facts.readActivity(ctx, now, provider, nativeID)
+	state = reconcileTitleState(state, activity)
+	if !activity.Active {
+		activity = sessionread.WorkingFallbackActivity(provider, state.TurnState, sessionevents.WorkingSince(state))
+	}
 
 	project := ""
 	if strings.TrimSpace(facts.opts.ProjectPath) != "" {
@@ -582,9 +642,7 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	}
 	if activity.Active {
 		result.Activity = activity.Text
-		if !activity.Since.IsZero() {
-			result.ActivityElapsed = terminaltitle.FormatActivityElapsed(now.Sub(activity.Since))
-		}
+		result.ActivityKind = activity.Kind
 	}
 	accountRefForSubagents := strings.TrimSpace(facts.opts.AccountRef)
 	if facts.currentAccount.AccountRef != "" {

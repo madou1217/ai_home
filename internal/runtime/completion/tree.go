@@ -308,6 +308,10 @@ func emitTreeValues(target *collector, context *resolverContext, state *treeStat
 	case kindProvider:
 		addRegisteredProviders(target)
 	case kindAccount:
+		if state.server != "" && state.node.Name == "ls" {
+			// Remote numeric aliases belong to that Server; never suggest local IDs.
+			break
+		}
 		addAccountValues(target, context, state.provider, false)
 	case kindAccountTarget:
 		addAccountTargets(target, context, state.provider, current)

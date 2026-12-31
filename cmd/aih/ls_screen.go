@@ -22,23 +22,26 @@ var (
 )
 
 type lsScreenModel struct {
-	tab           int
-	provider      string
-	hits          []lsHit
-	data          *lsData
-	activities    map[string]lsActivity
-	query         string
-	editing       bool
-	help          bool
-	offset        int
-	scrollStart   int
-	scrollEnd     int
-	scrollTotal   int
-	pageSize      int
-	animFrame     int
-	rotationStart time.Time
-	loadedAt      time.Time
-	syncing       bool
+	returnToServers bool
+	returnRequested bool
+	tab             int
+	provider        string
+	hits            []lsHit
+	data            *lsData
+	activities      map[string]lsActivity
+	query           string
+	editing         bool
+	help            bool
+	offset          int
+	scrollStart     int
+	scrollEnd       int
+	scrollTotal     int
+	pageSize        int
+	animFrame       int
+	rotationStart   time.Time
+	loadedAt        time.Time
+	syncing         bool
+	loadFailed      bool
 }
 
 type lsGroup struct {
@@ -352,6 +355,8 @@ func lsCountSummary(m *lsScreenModel) (ok, active, throttled, errs, disabled, to
 			disabled++
 		case "active":
 			active++
+		case "unknown":
+			// A pending/failed remote runtime read is not a healthy account.
 		default:
 			ok++
 		}
@@ -406,6 +411,9 @@ func lsStatusBucket(a *lsAccount, activity lsActivity) string {
 	if !a.Account.Enabled || !a.Configured {
 		return "disabled"
 	}
+	if a.Runtime.normalized() == "unknown" {
+		return "unknown"
+	}
 	if activity.InFlight > 0 {
 		return "active"
 	}
@@ -426,6 +434,8 @@ func lsAttentionLine(geo pickerFrameGeometry, m *lsScreenModel, groups []lsGroup
 			disabled++
 		case "active":
 			active++
+		case "unknown":
+			// A pending/failed remote runtime read is not a healthy account.
 		default:
 			ok++
 		}

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -694,6 +695,26 @@ func StateFilePath(aiHomeDir string, session StateSession) string {
 		return ""
 	}
 	return filepath.Join(home, "run", stateDirName, sha256Hex(key)+".json")
+}
+
+// WorkingSince returns the start of the step currently in flight for a working
+// turn. Providers that report per-step invocations (AGY's PreInvocation) carry
+// the step start in the recent-event ring; otherwise the latest event time is
+// the best anchor available.
+func WorkingSince(state SessionState) time.Time {
+	for i := len(state.RecentEventIds) - 1; i >= 0; i-- {
+		parts := strings.Split(strings.TrimSpace(state.RecentEventIds[i]), ":")
+		if len(parts) < 3 || parts[len(parts)-2] != "PreInvocation" {
+			continue
+		}
+		if ms, err := strconv.ParseInt(parts[len(parts)-1], 10, 64); err == nil && ms > 0 {
+			return time.UnixMilli(ms)
+		}
+	}
+	if state.LastEventAt > 0 {
+		return time.UnixMilli(state.LastEventAt)
+	}
+	return time.Time{}
 }
 
 // IsNonTurnIdleSnapshot reports whether an "idle" turnState was synthesized by a

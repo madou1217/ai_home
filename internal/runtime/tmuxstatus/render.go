@@ -6,38 +6,44 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 )
 
 // Data carries the read-only facts available to one statusline tick.
 type Data struct {
-	Provider        string // launch provider or harness id
-	ProviderLabel   string // human-readable label
-	Harness         string // external harness id when launched as a harness
-	AccountProvider string // owning provider of the bound/routed account
-	CLIID           string // pinned numeric account id ("" when pool/unresolved)
-	RouteCLIID      string // gateway routed numeric account id when observed
-	AccountRef      string
-	Gateway         bool
-	NativeID        string
-	SessionTitle    string
-	Project         string
-	CWD             string
-	Model           string
-	TurnState       string
-	Activity        string
-	Question        string
-	ErrorMessage    string
-	RetryAttempt    int
-	RetryMax        int
-	ContextPct      *float64
-	Tokens          int64
-	UsageLabel      string
-	UsageRemain     *float64
-	Plan            string
-	CreatedAt       time.Time
-	Now             time.Time
-	TmuxSession     string
-	TmuxSocket      string
+	Provider         string // launch provider or harness id
+	ProviderLabel    string // human-readable label
+	Harness          string // external harness id when launched as a harness
+	AccountProvider  string // owning provider of the bound/routed account
+	CLIID            string // pinned numeric account id ("" when pool/unresolved)
+	RouteCLIID       string // gateway routed numeric account id when observed
+	AccountRef       string
+	Gateway          bool
+	NativeID         string
+	SessionTitle     string
+	Project          string
+	CWD              string
+	Model            string
+	TurnState        string
+	Activity         string
+	ActivityKind     string
+	Frame            int // 120ms animation frame index shared with the title glyph families
+	SubagentsRunning int
+	Question         string
+	ErrorMessage     string
+	RetryAttempt     int
+	RetryMax         int
+	ContextPct       *float64
+	Tokens           int64
+	UsageLabel       string
+	UsageRemain      *float64
+	Plan             string
+	CreatedAt        time.Time
+	Now              time.Time
+	TmuxSession      string
+	TmuxSocket       string
+	AttachedClients  int
 }
 
 func (d Data) now() time.Time {
@@ -91,6 +97,60 @@ func (d Data) DisplayTitle() string {
 		return TruncateWidth(project, 56)
 	}
 	return "session"
+}
+
+// visibleActivity returns the activity text only when the title contract lets
+// it replace attention frames.
+func (d Data) visibleActivity() string {
+	text := strings.TrimSpace(d.Activity)
+	if !terminaltitle.ActivityVisible(d.Question, d.TurnState, text) {
+		return ""
+	}
+	return text
+}
+
+// ActivityDisplay renders the shared animated activity segment for this frame.
+func (d Data) ActivityDisplay() string {
+	activity := d.visibleActivity()
+	if activity == "" {
+		return ""
+	}
+	return terminaltitle.ActivityFrame(d.ActivityKind, activity, d.Frame)
+}
+
+// DonePrefix mirrors the persistent completion checkmark used by title frames.
+func (d Data) DonePrefix() string {
+	return terminaltitle.DonePrefix(d.Question, d.TurnState, strings.TrimSpace(d.Activity), d.SubagentsRunning, d.RetryAttempt)
+}
+
+// Working reports whether the session should animate a busy spinner, matching
+// terminaltitle.Working.
+func (d Data) Working() bool {
+	return terminaltitle.WorkingFields(d.Question, d.TurnState, strings.TrimSpace(d.Activity), d.SubagentsRunning)
+}
+
+// Animating reports whether re-rendering at the 120ms animation cadence can
+// change the statusline (activity glyph or the default busy spinner).
+func (d Data) Animating() bool {
+	if activity := d.visibleActivity(); activity != "" {
+		return terminaltitle.ActivityAnimates(d.ActivityKind, activity)
+	}
+	return d.Working()
+}
+
+// StatusTitle decorates the session title with the same completion checkmark
+// or default busy spinner the terminal title adds to its frames.
+func (d Data) StatusTitle() string {
+	title := d.DisplayTitle()
+	if prefix := d.DonePrefix(); prefix != "" {
+		return prefix + title
+	}
+	if d.visibleActivity() == "" && d.Working() {
+		if glyph := terminaltitle.SpinnerFrame(d.Frame); glyph != "" {
+			return glyph + " " + title
+		}
+	}
+	return title
 }
 
 // Badge returns an attention banner when the session needs the user.
@@ -250,7 +310,14 @@ func renderDefaultLeft(cfg Config, d Data) string {
 	providerSeg := paint(cfg, "#89b4fa", true, provider) + paint(cfg, "#f9e2af", true, "#"+d.EffectiveCLIID())
 	parts = append(parts, providerSeg)
 	parts = append(parts, paint(cfg, "#7f849c", false, "sid ")+paint(cfg, "#cdd6f4", false, d.ShortSessionID()))
-	parts = append(parts, paint(cfg, "#a6e3a1", false, d.DisplayTitle()))
+	if activity := d.ActivityDisplay(); activity != "" {
+		parts = append(parts, paint(cfg, "#fab387", false, TruncateWidth(activity, 50)))
+	}
+	if d.SubagentsRunning > 0 {
+		label := TruncateWidth(terminaltitle.SubagentRunningLabel(d.SubagentsRunning), 30)
+		parts = append(parts, paint(cfg, "#f9e2af", false, label))
+	}
+	parts = append(parts, paint(cfg, "#a6e3a1", false, d.StatusTitle()))
 
 	out := joinSegments(cfg, parts)
 	if cfg.Theme != ThemePlain {
@@ -323,7 +390,7 @@ func templateValues(d Data) map[string]string {
 		"native_id":        d.NativeID,
 		"session_id_short": d.ShortSessionID(),
 		"session_title":    d.DisplayTitle(),
-		"title":            d.DisplayTitle(),
+		"title":            d.StatusTitle(),
 		"project":          d.Project,
 		"cwd":              d.CWD,
 		"model":            d.Model,
@@ -332,7 +399,7 @@ func templateValues(d Data) map[string]string {
 		"usage":            d.usageText(),
 		"state":            d.TurnState,
 		"turn_state":       d.TurnState,
-		"activity":         d.Activity,
+		"activity":         d.ActivityDisplay(),
 		"state_badge":      badge,
 		"question":         d.Question,
 		"duration":         d.durationText(),

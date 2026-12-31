@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/terminalhost"
 )
 
 const (
@@ -315,26 +316,6 @@ type WarpEntry struct {
 	AgentName string
 }
 
-// warpAgentNames 与 Node WARP_AGENT_NAME_BY_PROVIDER 一致。
-var warpAgentNames = map[string]string{
-	"codex":       "codex",
-	"claude":      "claude",
-	"gemini":      "gemini",
-	"agy":         "antigravity",
-	"opencode":    "opencode",
-	"grok":        "grok",
-	"qoder":       "qoder",
-	"qodercn":     "qoder",
-	"kimi":        "kimi",
-	"kiro":        "kiro",
-	"zcode":       "zcode",
-	"codebuddy":   "codebuddy",
-	"codebuddycn": "codebuddy",
-	"workbuddy":   "workbuddy",
-	"workbuddycn": "workbuddy",
-	"cline":       "cline",
-}
-
 // BuildWarpEntries 生成 Warp agent 命令映射。
 func BuildWarpEntries(items []Provider, aihCommand string) []WarpEntry {
 	if strings.TrimSpace(aihCommand) == "" {
@@ -342,14 +323,14 @@ func BuildWarpEntries(items []Provider, aihCommand string) []WarpEntry {
 	}
 	entries := make([]WarpEntry, 0, len(items))
 	for _, provider := range items {
-		agentName, ok := warpAgentNames[provider.ID]
+		agent, ok := terminalhost.WarpAgentForProvider(provider.ID)
 		if !ok {
 			continue
 		}
 		entries = append(entries, WarpEntry{
 			Provider:  provider.ID,
 			Pattern:   "^" + escapeRegex(aihCommand) + "\\s+" + provider.ID + "(?:\\s|$).*",
-			AgentName: agentName,
+			AgentName: agent.SettingsName,
 		})
 	}
 	return entries

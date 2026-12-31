@@ -215,7 +215,7 @@ func Run(ctx context.Context, config Config) (int, error) {
 	if ttyHangup.Load() {
 		return 129, &ExitError{Code: 129}
 	}
-	if outputErr != nil && !errors.Is(outputErr, io.EOF) {
+	if outputErr != nil && !errors.Is(outputErr, io.EOF) && !isPTYReadClosed(outputErr) {
 		return 1, outputErr
 	}
 	code, err := exitCode(waitErr)

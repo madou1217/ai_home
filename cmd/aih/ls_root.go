@@ -29,6 +29,8 @@ func runRootLS(ctx context.Context, arguments []string, runtime commandRuntime) 
 		FilterID:         parsed.FilterID,
 		ProviderExplicit: explicit,
 		JSON:             parsed.JSON,
+		Server:           parsed.Server,
+		SelectServer:     parsed.SelectServer,
 	})
 }
 
@@ -40,7 +42,7 @@ func resolveLSProviders(parsed lsArguments) ([]string, bool, error) {
 	patterns := make([]string, 0, len(parsed.Scope)+len(parsed.Positional))
 	patterns = append(patterns, parsed.Scope...)
 	explicit := len(parsed.Scope) > 0
-	if parsed.FilterID == 0 && len(parsed.Positional) > 0 {
+	if len(parsed.Positional) > 0 {
 		patterns = append(patterns, parsed.Positional...)
 		explicit = true
 	}

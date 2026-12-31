@@ -62,6 +62,16 @@ func testProvider(id string, label string, binaryName string, installPaths []str
 					ExecNames:    []string{label},
 					InstallPaths: installPaths,
 				},
+				Windows: &providers.DesktopPlatform{
+					ClientName:   label,
+					ExecNames:    []string{label},
+					InstallPaths: installPaths,
+				},
+				Linux: &providers.DesktopPlatform{
+					ClientName:   label,
+					ExecNames:    []string{label},
+					InstallPaths: installPaths,
+				},
 			},
 		},
 	}

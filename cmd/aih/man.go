@@ -15,7 +15,7 @@ import (
 
 const manUsage = `用法: aih man [aih|<命令>] [--out <file>] [--no-open] [--json]
 
-  aih man                 生成命令手册并在默认浏览器打开
+  aih man                 生成命令手册并在默认浏览器打开，同时更新 man aih
   aih man aih             同上（兼容 man aih 的习惯写法）
   aih man --out <file>    只写文件，不打开
   aih man --no-open       不打开浏览器，打印路径
@@ -65,13 +65,22 @@ func runMan(arguments []string, runtime commandRuntime) (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	explicitOut := strings.TrimSpace(*out) != ""
 	path := strings.TrimSpace(*out)
 	if path == "" {
 		path = filepath.Join(home, "man", "aih.html")
 	}
+	notes := completion.DocumentationGroupNotes()
 	meta := manual.Meta{Model: *model, Server: *server, GeneratedAt: time.Now().Format("2006-01-02 15:04")}
-	if err := manual.Write(entries, completion.DocumentationGroupNotes(), meta, path); err != nil {
+	if err := manual.Write(entries, notes, meta, path); err != nil {
 		return true, fmt.Errorf("生成命令手册失败: %w", err)
+	}
+	manPath := ""
+	if !explicitOut {
+		manPath, err = installUserManPage(runtime, entries, notes, meta, "")
+		if err != nil {
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] man 手册页生成失败（%v），可运行 aih install 重试\n", err)
+		}
 	}
 	if !*noOpen {
 		if err := manual.Open(path); err != nil {
@@ -79,5 +88,38 @@ func runMan(arguments []string, runtime commandRuntime) (bool, error) {
 		}
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "命令手册已生成：%s（%d 条）\n", path, len(entries))
+	if manPath != "" {
+		_, _ = fmt.Fprintln(runtime.stdout, "终端手册已更新：man aih")
+	}
 	return true, nil
+}
+
+// installUserManPage 把同一份命令树渲染成 roff 手册页，安装到 man(1) 默认可发现的
+// 用户级目录（<binDir>/../share/man/man1/aih.1）。binDir 为空时按
+// ~/.local/bin（发行包默认安装位置）推断；AIH_HOST_HOME 优先于 HOME。
+func installUserManPage(runtime commandRuntime, entries []completion.DocEntry, notes map[string]string, meta manual.Meta, binDir string) (string, error) {
+	binDir = strings.TrimSpace(binDir)
+	if binDir == "" {
+		hostHome := ""
+		if value, found := runtime.lookupEnv("AIH_HOST_HOME"); found {
+			hostHome = strings.TrimSpace(value)
+		}
+		if hostHome == "" {
+			if resolved, err := runtime.userHomeDir(); err == nil {
+				hostHome = strings.TrimSpace(resolved)
+			}
+		}
+		if hostHome == "" {
+			return "", nil
+		}
+		binDir = filepath.Join(hostHome, ".local", "bin")
+	}
+	manPath, ok := manual.ManInstallPath(binDir)
+	if !ok {
+		return "", nil
+	}
+	if err := manual.WriteMan(entries, notes, meta, manPath); err != nil {
+		return "", err
+	}
+	return manPath, nil
 }

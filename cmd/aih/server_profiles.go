@@ -144,6 +144,9 @@ func listServerProfiles(ctx context.Context, home string, args []string, runtime
 		}
 		return writeProfileJSON(runtime, map[string]any{"ok": true, "activeProfileId": active, "profiles": views})
 	}
+	if isInteractiveLS(runtime) {
+		return runServerBrowser(ctx, home, runtime, lsOptions{})
+	}
 	if renderServerProfilesHUD(runtime, profiles, active) {
 		return nil
 	}

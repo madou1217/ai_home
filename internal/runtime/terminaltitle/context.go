@@ -57,47 +57,55 @@ type Context struct {
 
 	// Activity is the provider's current in-turn activity derived from the
 	// transcript tail (for example a Codex reasoning summary or the Claude
-	// tool call in flight). ActivityElapsed is its optional duration label.
-	Activity        string
-	ActivityElapsed string
+	// tool call in flight).
+	Activity     string
+	ActivityKind string
 }
 
 // Frame is one complete title text. Attention frames pin the title instead of
 // waiting for a rotation slot (a pending question or a failure must stay
 // visible).
 type Frame struct {
-	Text      string
-	Attention bool
+	Text         string
+	Attention    bool
+	ActivityKind string
 }
 
 // Build returns frames in rotation order. The order mirrors the historical
 // contract: session → identity → route → usage → account → interaction.
 func Build(ctx Context) []Frame {
 	frames := make([]Frame, 0, 10)
-	add := func(text string, attention bool) {
+	question := strings.TrimSpace(ctx.Question)
+	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
+	activity := strings.TrimSpace(ctx.Activity)
+	// A completed turn keeps a success checkmark in front of every regular
+	// frame while the carousel keeps rotating, until the next trigger.
+	donePrefix := DonePrefix(question, turnState, activity, ctx.SubagentsRunning, ctx.RetryAttempt)
+	addWithKind := func(text string, attention bool, activityKind string) {
 		text = Clean(text, MaxFrameRunes)
 		if text == "" {
 			return
 		}
-		frames = append(frames, Frame{Text: text, Attention: attention})
+		if donePrefix != "" {
+			text = Clean(donePrefix+text, MaxFrameRunes)
+		}
+		frames = append(frames, Frame{Text: text, Attention: attention, ActivityKind: activityKind})
+	}
+	add := func(text string, attention bool) {
+		addWithKind(text, attention, "")
 	}
 
 	add(Clean(ctx.SessionLabel, SessionLabelRunes), false)
 	if ctx.SubagentsRunning > 0 {
 		add(SubagentRunningLabel(ctx.SubagentsRunning), false)
 	}
-	question := strings.TrimSpace(ctx.Question)
-	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
 	// While the provider is working, pin the current activity in the title so
 	// it stays visible instead of waiting for a rotation slot. Pending
 	// questions and failures keep priority and suppress it.
-	activity := strings.TrimSpace(ctx.Activity)
-	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
-		text := "▶ " + activity
-		if elapsed := strings.TrimSpace(ctx.ActivityElapsed); elapsed != "" {
-			text += " (" + elapsed + ")"
-		}
-		add(text, true)
+	if ActivityVisible(question, turnState, activity) {
+		visualKind := ActivityVisualKind(ctx.ActivityKind, activity)
+		text := ActivityText(visualKind, activity)
+		addWithKind(text, true, visualKind)
 	}
 
 	provider := strings.TrimSpace(ctx.ProviderLabel)
@@ -173,6 +181,31 @@ func Build(ctx Context) []Frame {
 	return frames
 }
 
+// ActivityVisible reports whether an in-flight activity replaces regular frames
+// instead of an attention state (question, waiting, failure, interruption or a
+// closed session) taking priority.
+func ActivityVisible(question, turnState, activity string) bool {
+	if strings.TrimSpace(activity) == "" || strings.TrimSpace(question) != "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(turnState)) {
+	case "waiting", "failed", "interrupted", "closed":
+		return false
+	}
+	return true
+}
+
+// DonePrefix returns the persistent completion checkmark prefix for a turn that
+// finished with no pending question, activity, subagent or retry signal.
+func DonePrefix(question, turnState, activity string, subagentsRunning, retryAttempt int) string {
+	if strings.ToLower(strings.TrimSpace(turnState)) == "completed" &&
+		strings.TrimSpace(question) == "" && strings.TrimSpace(activity) == "" &&
+		subagentsRunning == 0 && retryAttempt == 0 {
+		return "✓ "
+	}
+	return ""
+}
+
 // SubagentRunningLabel is the shared label used for both the carousel frame
 // and the immediate hook notice while child agents are still running.
 func SubagentRunningLabel(count int) string {
@@ -210,19 +243,28 @@ func formatUsageFrame(entry UsageFrame) string {
 // Select applies the attention contract: when any attention frame exists, only
 // those frames are eligible for display.
 func Select(frames []Frame) []string {
+	selected := selectFrames(frames)
+	out := make([]string, 0, len(selected))
+	for _, frame := range selected {
+		out = append(out, frame.Text)
+	}
+	return out
+}
+
+func selectFrames(frames []Frame) []Frame {
 	if len(frames) == 0 {
 		return nil
 	}
-	attention := make([]string, 0, len(frames))
-	all := make([]string, 0, len(frames))
+	attention := make([]Frame, 0, len(frames))
+	all := make([]Frame, 0, len(frames))
 	for _, frame := range frames {
-		text := strings.TrimSpace(frame.Text)
-		if text == "" {
+		frame.Text = strings.TrimSpace(frame.Text)
+		if frame.Text == "" {
 			continue
 		}
-		all = append(all, text)
+		all = append(all, frame)
 		if frame.Attention {
-			attention = append(attention, text)
+			attention = append(attention, frame)
 		}
 	}
 	if len(attention) > 0 {

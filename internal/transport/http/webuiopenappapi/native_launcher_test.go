@@ -932,14 +932,16 @@ func TestNativeLauncherAgyKimiClaudeCodebuddyAndKiroStrategies(t *testing.T) {
 		t.Fatalf("expected seeded refresh token in %s, got %s", tokenStore, rawStore)
 	}
 
-	claudeRes, err := launcher.Launch(context.Background(), Request{
-		Provider:   "claude",
-		AccountRef: claudeRef.String(),
-		Kind:       "desktop",
-		Action:     "open",
-	})
-	if err != nil || !claudeRes.OK || claudeRes.Status != "launched" {
-		t.Fatalf("claude Launch: res=%+v err=%v", claudeRes, err)
+	if runtime.GOOS == "darwin" {
+		claudeRes, err := launcher.Launch(context.Background(), Request{
+			Provider:   "claude",
+			AccountRef: claudeRef.String(),
+			Kind:       "desktop",
+			Action:     "open",
+		})
+		if err != nil || !claudeRes.OK || claudeRes.Status != "launched" {
+			t.Fatalf("claude Launch: res=%+v err=%v", claudeRes, err)
+		}
 	}
 
 	kiroRes, err := launcher.Launch(context.Background(), Request{

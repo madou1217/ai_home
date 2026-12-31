@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -16,9 +17,17 @@ import (
 // presentation data for terminal titles and statuslines.
 type Activity struct {
 	Active bool
-	Kind   string // "tool" | "reasoning" | "thinking"
+	Kind   string // "tool" | "reasoning" | "thinking" | "waiting" | "streaming" | "compacting"
 	Text   string
 	Since  time.Time
+
+	// TerminalState/TerminalAt capture an explicit transcript turn boundary
+	// (Codex task_complete / turn_aborted). When a hook misses the matching
+	// Stop/StopFailure event the state snapshot can stay "working" forever;
+	// callers reconcile it only if this boundary is newer than the snapshot.
+	TerminalState string // "completed" | "failed" | "interrupted"
+	TerminalAt    time.Time
+	TerminalError string
 }
 
 const (
@@ -28,21 +37,75 @@ const (
 )
 
 // ReadActivity reads the current in-turn activity for one native session.
-// Only providers with a known transcript tail format return a value.
+// Providers with a known transcript tail format (Claude, Codex, AGY and the
+// CodeBuddy family) return a value; everything else stays empty.
 func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projectDirName string) Activity {
 	norm := NormalizeProvider(provider)
-	if norm != "claude" && norm != "codex" {
+	if norm != "claude" && norm != "codex" && norm != "agy" && !IsCodebuddyFamilyProvider(norm) {
 		return Activity{}
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" || ValidateSessionRef(norm, sid, projectDirName) != nil {
 		return Activity{}
 	}
+	if norm == "agy" {
+		if activity := readAgyLiveActivity(ctx, opts, sid); activity.Active {
+			return activity
+		}
+	}
 	path := ResolveSessionFilePath(ctx, opts, norm, sid, projectDirName)
 	if path == "" {
 		return Activity{}
 	}
-	return readActivityFile(norm, path)
+	activity := readActivityFile(norm, path)
+	if IsCodebuddyFamilyProvider(norm) {
+		return mergeCodebuddyLiveState(ctx, opts, norm, sid, activity)
+	}
+	return activity
+}
+
+// WorkingFallbackActivity fills the gap for transcripts that only record
+// completed steps (CodeBuddy before its first record lands): while the
+// provider hook state reports a working turn there is no transcript activity
+// to show yet, so surface a generic thinking frame anchored at since. AGY is
+// deliberately excluded: its live step text comes from the conversation DB,
+// and a generic placeholder must not replace it.
+// TerminalTurnState applies an explicit transcript turn boundary to a hook
+// turn state. It only overrides a stale "working" snapshot and only when the
+// terminal record is at least as new as the last hook event, so a freshly
+// started turn cannot be cleared by an older task_complete in the transcript.
+// The returned error message is non-empty for failed/interrupted turns.
+func TerminalTurnState(turnState string, lastEventAt int64, activity Activity) (string, string) {
+	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
+		return turnState, ""
+	}
+	terminal := strings.ToLower(strings.TrimSpace(activity.TerminalState))
+	if terminal == "" || activity.TerminalAt.IsZero() {
+		return turnState, ""
+	}
+	if lastEventAt > 0 && activity.TerminalAt.UnixMilli() < lastEventAt {
+		return turnState, ""
+	}
+	switch terminal {
+	case "completed":
+		return "completed", ""
+	case "failed":
+		return "failed", strings.TrimSpace(activity.TerminalError)
+	case "interrupted":
+		return "interrupted", "interrupted"
+	default:
+		return turnState, ""
+	}
+}
+
+func WorkingFallbackActivity(provider, turnState string, since time.Time) Activity {
+	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
+		return Activity{}
+	}
+	if !IsCodebuddyFamilyProvider(NormalizeProvider(provider)) {
+		return Activity{}
+	}
+	return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}
 }
 
 func readActivityFile(provider, path string) Activity {
@@ -104,10 +167,16 @@ type activityClaudeBlock struct {
 }
 
 func scanActivityLines(provider string, lines [][]byte) (Activity, bool) {
-	if provider == "claude" {
+	switch {
+	case provider == "claude":
 		return scanClaudeActivity(lines)
+	case provider == "agy":
+		return scanAgyActivity(lines)
+	case IsCodebuddyFamilyProvider(provider):
+		return scanCodebuddyActivity(lines)
+	default:
+		return scanCodexActivity(lines)
 	}
-	return scanCodexActivity(lines)
 }
 
 func scanClaudeActivity(lines [][]byte) (Activity, bool) {
@@ -234,10 +303,215 @@ func claudeToolActivity(name string, input json.RawMessage, since time.Time) Act
 	}
 }
 
+type agyActivityRecord struct {
+	Type      string `json:"type"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+	Content   string `json:"content"`
+}
+
+// scanAgyActivity inspects only the newest transcript record: AGY writes a
+// record when a step finishes, so an earlier RUNNING entry (a background task
+// that was later awaited) stays in the file forever and must not be mistaken
+// for current work. While a model step is streaming there is no new record at
+// all; callers cover that case with the hook-state fallback.
+func scanAgyActivity(lines [][]byte) (Activity, bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record agyActivityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(record.Status), "RUNNING") {
+			return Activity{}, true
+		}
+		return Activity{
+			Active: true,
+			Kind:   "tool",
+			Text:   agyRunningTaskText(record.Content),
+			Since:  activityTimestamp(record.CreatedAt),
+		}, true
+	}
+	return Activity{}, false
+}
+
+func agyRunningTaskText(content string) string {
+	text := "后台任务"
+	for _, line := range strings.Split(content, "\n") {
+		desc, ok := strings.CutPrefix(strings.TrimSpace(line), "Task Description:")
+		if !ok {
+			continue
+		}
+		if desc = strings.Join(strings.Fields(desc), " "); desc != "" {
+			text = "后台任务 · " + desc
+		}
+		break
+	}
+	return truncateActivityText(text)
+}
+
+type codebuddyActivityRecord struct {
+	Type         string          `json:"type"`
+	Role         string          `json:"role"`
+	Timestamp    json.RawMessage `json:"timestamp"`
+	CallID       string          `json:"callId"`
+	Name         string          `json:"name"`
+	Arguments    json.RawMessage `json:"arguments"`
+	RawContent   json.RawMessage `json:"rawContent"`
+	Content      json.RawMessage `json:"content"`
+	ProviderData json.RawMessage `json:"providerData"`
+}
+
+type codebuddyReasoningBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// codebuddyReasoningText extracts the model's thinking summary. CodeBuddy
+// writes the reasoning text under rawContent[].type="reasoning_text" and
+// leaves content empty, so the generic placeholder hides the real summary.
+func codebuddyReasoningText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var blocks []codebuddyReasoningBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	for _, block := range blocks {
+		if strings.TrimSpace(block.Type) != "reasoning_text" {
+			continue
+		}
+		if text := collapseActivityText(block.Text); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func codebuddyMessageText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(blocks))
+	for _, block := range blocks {
+		if value := strings.TrimSpace(block.Text); value != "" {
+			parts = append(parts, value)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// codebuddyLocalCommandUser reports whether a user message was generated by a
+// local slash command (for example /resume or /model) rather than submitted to
+// the model. CodeBuddy stores these in their own session transcript with
+// providerData.skipRun=true and protocol wrapper text; they must not start a
+// thinking activity.
+func codebuddyLocalCommandUser(record codebuddyActivityRecord) bool {
+	if len(record.ProviderData) > 0 {
+		var providerData struct {
+			SkipRun bool `json:"skipRun"`
+		}
+		if json.Unmarshal(record.ProviderData, &providerData) == nil && providerData.SkipRun {
+			return true
+		}
+	}
+	text := codebuddyMessageText(record.Content)
+	if text == "" {
+		return false
+	}
+	for _, prefix := range []string{"<local-command-stdout", "<local-command-stderr", "<local-command-caveat"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return strings.HasPrefix(text, "<system-reminder") && strings.Contains(text, "command-caveat")
+}
+
+// scanCodebuddyActivity derives the in-turn activity from the CodeBuddy family
+// JSONL: an unmatched function_call is a running tool, otherwise a turn that
+// has not reached its turn-metrics/assistant message is waiting on the model.
+func scanCodebuddyActivity(lines [][]byte) (Activity, bool) {
+	completedCalls := map[string]bool{}
+	latestAt := time.Time{}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record codebuddyActivityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		at := activityEpoch(record.Timestamp)
+		if latestAt.IsZero() && !at.IsZero() {
+			latestAt = at
+		}
+		switch record.Type {
+		case "turn-metrics":
+			return Activity{}, true
+		case "message":
+			switch strings.ToLower(strings.TrimSpace(record.Role)) {
+			case "assistant":
+				return Activity{}, true
+			case "user":
+				if codebuddyLocalCommandUser(record) {
+					continue
+				}
+				return codebuddyThinkingActivity(latestAt, at), true
+			}
+		case "function_call":
+			callID := strings.TrimSpace(record.CallID)
+			if callID == "" || completedCalls[callID] {
+				continue
+			}
+			name := strings.TrimSpace(record.Name)
+			if name == "" {
+				continue
+			}
+			return Activity{
+				Active: true,
+				Kind:   "tool",
+				Text:   formatActivityTool(name, record.Arguments, true),
+				Since:  at,
+			}, true
+		case "function_call_result":
+			if callID := strings.TrimSpace(record.CallID); callID != "" {
+				completedCalls[callID] = true
+			}
+		case "reasoning":
+			if text := codebuddyReasoningText(record.RawContent); text != "" {
+				activity := codebuddyThinkingActivity(latestAt, at)
+				activity.Kind = "reasoning"
+				activity.Text = text
+				return activity, true
+			}
+			return codebuddyThinkingActivity(latestAt, at), true
+		}
+	}
+	return Activity{}, false
+}
+
+func codebuddyThinkingActivity(latestAt, fallback time.Time) Activity {
+	since := latestAt
+	if since.IsZero() {
+		since = fallback
+	}
+	return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}
+}
+
 type codexActivityPayload struct {
 	Type      string          `json:"type"`
 	StartedAt json.RawMessage `json:"started_at"`
-	Item      struct {
+	Error     struct {
+		Message string `json:"message"`
+	} `json:"error"`
+	Item struct {
 		Type        string   `json:"type"`
 		SummaryText []string `json:"summary_text"`
 	} `json:"item"`
@@ -271,8 +545,22 @@ func scanCodexActivity(lines [][]byte) (Activity, bool) {
 				continue
 			}
 			switch payload.Type {
-			case "task_complete", "turn_aborted":
-				return Activity{}, true
+			case "task_complete":
+				terminal := Activity{
+					TerminalState: "completed",
+					TerminalAt:    activityTimestamp(record.Timestamp),
+				}
+				if message := strings.TrimSpace(payload.Error.Message); message != "" {
+					terminal.TerminalState = "failed"
+					terminal.TerminalError = message
+				}
+				return terminal, true
+			case "turn_aborted":
+				return Activity{
+					TerminalState: "interrupted",
+					TerminalAt:    activityTimestamp(record.Timestamp),
+					TerminalError: "interrupted",
+				}, true
 			case "task_started":
 				since := activityEpoch(payload.StartedAt)
 				if since.IsZero() {
@@ -329,7 +617,7 @@ func scanCodexActivity(lines [][]byte) (Activity, bool) {
 					raw = payload.Input
 				}
 				toolName = name
-				toolDetail = activityToolDetail(raw, false)
+				toolDetail = toolActivityDetail(name, raw, false)
 				toolSince = activityTimestamp(record.Timestamp)
 			case "function_call_output", "custom_tool_call_output":
 				if callID := strings.TrimSpace(payload.CallID); callID != "" {
@@ -370,12 +658,98 @@ func formatActivityTool(name string, raw json.RawMessage, preferDescription bool
 	if name == "" {
 		name = "tool"
 	}
-	detail := activityToolDetail(raw, preferDescription)
+	detail := toolActivityDetail(name, raw, preferDescription)
 	text := name
 	if detail != "" {
 		text = name + " · " + detail
 	}
 	return truncateActivityText(text)
+}
+
+func toolActivityDetail(name string, raw json.RawMessage, preferDescription bool) string {
+	if isQuestionActivityTool(name) {
+		return questionActivityDetail(raw)
+	}
+	return activityToolDetail(raw, preferDescription)
+}
+
+func isQuestionActivityTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "askuserquestion", "ask_user_question", "request_user_input", "requestuserinput",
+		"ask_followup_question", "askfollowupquestion", "askquestion", "ask_question":
+		return true
+	}
+	return false
+}
+
+type activityQuestion struct {
+	Question string `json:"question"`
+	Header   string `json:"header"`
+	Label    string `json:"label"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+}
+
+// questionActivityDetail extracts the user-facing prompt from
+// AskUserQuestion/request_user_input style arguments. The payload can be a
+// JSON object or a JSON-encoded string (Claude permission tool wrappers), and
+// must never leak as raw JSON into the title.
+func questionActivityDetail(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		trimmed := strings.TrimSpace(text)
+		if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			return ""
+		}
+		raw = []byte(trimmed)
+	}
+	var payload struct {
+		Question  string             `json:"question"`
+		Header    string             `json:"header"`
+		Questions []activityQuestion `json:"questions"`
+	}
+	prompts := make([]string, 0, 2)
+	if json.Unmarshal(raw, &payload) == nil {
+		for _, question := range payload.Questions {
+			if prompt := firstActivityQuestionText(question.Question, question.Header, question.Label, question.Title, question.Text); prompt != "" {
+				prompts = append(prompts, prompt)
+			}
+		}
+		if len(prompts) == 0 {
+			if prompt := firstActivityQuestionText(payload.Question, payload.Header); prompt != "" {
+				prompts = append(prompts, prompt)
+			}
+		}
+	} else {
+		var questions []activityQuestion
+		if json.Unmarshal(raw, &questions) == nil {
+			for _, question := range questions {
+				if prompt := firstActivityQuestionText(question.Question, question.Header, question.Label, question.Title, question.Text); prompt != "" {
+					prompts = append(prompts, prompt)
+				}
+			}
+		}
+	}
+	if len(prompts) == 0 {
+		return ""
+	}
+	detail := prompts[0]
+	if len(prompts) > 1 {
+		detail += fmt.Sprintf(" (+%d)", len(prompts)-1)
+	}
+	return detail
+}
+
+func firstActivityQuestionText(values ...string) string {
+	for _, value := range values {
+		if text := strings.Join(strings.Fields(value), " "); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func activityToolDetail(raw json.RawMessage, preferDescription bool) string {
@@ -385,10 +759,15 @@ func activityToolDetail(raw json.RawMessage, preferDescription bool) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		trimmed := strings.TrimSpace(text)
-		if strings.HasPrefix(trimmed, "{") {
-			if detail := activityToolDetail([]byte(trimmed), preferDescription); detail != "" {
-				return detail
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			if strings.HasPrefix(trimmed, "{") {
+				if detail := activityToolDetail([]byte(trimmed), preferDescription); detail != "" {
+					return detail
+				}
 			}
+			// Structured arguments without a known display field must not dump
+			// raw JSON into the activity label.
+			return ""
 		}
 		return collapseActivityText(trimmed)
 	}

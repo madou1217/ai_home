@@ -120,6 +120,33 @@ func TestDesktopEntry(t *testing.T) {
 	}
 }
 
+// TestBuildWarpEntriesUsesWarpAgentNames Warp 映射值必须是 Warp 能识别的
+// CLIAgent 名称（历史小写名字会被 Warp 解析成 Unknown 导致图标丢失）；codebuddy
+// 家族借用 Claude 图标，未知 Provider 不写入。
+func TestBuildWarpEntriesUsesWarpAgentNames(t *testing.T) {
+	entries := BuildWarpEntries([]Provider{
+		{ID: "codex"},
+		{ID: "codebuddy"},
+		{ID: "codebuddycn"},
+		{ID: "workbuddycn"},
+		{ID: "qoder"},
+	}, "aih")
+	want := map[string]string{
+		"codex":       "Codex",
+		"codebuddy":   "Claude",
+		"codebuddycn": "Claude",
+		"workbuddycn": "Claude",
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("entries = %#v, want %d mapped providers", entries, len(want))
+	}
+	for _, entry := range entries {
+		if got, ok := want[entry.Provider]; !ok || entry.AgentName != got {
+			t.Fatalf("provider %s mapped to %q, want %q", entry.Provider, entry.AgentName, got)
+		}
+	}
+}
+
 // TestWarpPatternEscapesAIHCommand aih 命令里的正则元字符必须转义。
 func TestWarpPatternEscapesAIHCommand(t *testing.T) {
 	entries := BuildWarpEntries([]Provider{{ID: "codex"}}, "aih.v2")

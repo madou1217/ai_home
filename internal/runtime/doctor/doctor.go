@@ -49,6 +49,19 @@ type Options struct {
 	HostHome  string
 	LookupEnv func(string) (string, bool)
 	Timeout   time.Duration
+	// OnProgress observes each check before and after execution, synchronously.
+	// A nil observer preserves the existing non-interactive report contract.
+	OnProgress func(Progress)
+}
+
+// Progress identifies measured work; Result is nil while a check is running.
+// Observers must return promptly and must not mutate the result.
+type Progress struct {
+	Index  int
+	Total  int
+	ID     string
+	Name   string
+	Result *CheckResult
 }
 
 // HostInfo captures static host and runtime facts.
@@ -132,31 +145,47 @@ func Run(ctx context.Context, opts Options) Report {
 		},
 	}
 
-	checks := []CheckResult{
-		checkHostRuntime(report.Host),
-		checkFDLimit(),
-		checkDiskSpace(aiHome),
-		checkLocalServer(runCtx, aiHome),
-		checkResidentServices(runCtx, aiHome, hostHome, lookupEnv),
-		checkNetworkFabricDB(runCtx, aiHome),
-		checkClipboardCertificates(aiHome, lookupEnv),
-		checkOutboundInterface(),
-		checkPlatformWorkspaceReadiness(runCtx, aiHome),
-		checkPluginTrustAndPolicy(aiHome),
-		checkBusinessDatabase(runCtx, aiHome),
-		checkBackupFreshness(aiHome),
+	tasks := []struct {
+		id   string
+		name string
+		run  func() CheckResult
+	}{
+		{"host.runtime", "Host runtime", func() CheckResult { return checkHostRuntime(report.Host) }},
+		{"host.fd_limit", "File descriptor limit", checkFDLimit},
+		{"host.disk_space", "Disk space", func() CheckResult { return checkDiskSpace(aiHome) }},
+		{"server.reachability", "Local server", func() CheckResult { return checkLocalServer(runCtx, aiHome) }},
+		{"server.autostart", "Resident services", func() CheckResult { return checkResidentServices(runCtx, aiHome, hostHome, lookupEnv) }},
+		{"network.identity_db", "Network identity database", func() CheckResult { return checkNetworkFabricDB(runCtx, aiHome) }},
+		{"network.certificates", "Clipboard certificates", func() CheckResult { return checkClipboardCertificates(aiHome, lookupEnv) }},
+		{"network.outbound_interface", "Outbound interface", checkOutboundInterface},
+		{"workspace.fuse_sandbox", "Workspace readiness", func() CheckResult { return checkPlatformWorkspaceReadiness(runCtx, aiHome) }},
+		{"plugins.trust_policy", "Plugin trust policy", func() CheckResult { return checkPluginTrustAndPolicy(aiHome) }},
+		{"storage.aih_db", "Primary database integrity", func() CheckResult { return checkBusinessDatabase(runCtx, aiHome) }},
+		{"storage.backup_freshness", "Backup freshness", func() CheckResult { return checkBackupFreshness(aiHome) }},
 	}
 
-	report.Checks = checks
-	for _, c := range checks {
+	for index, task := range tasks {
+		progress := Progress{Index: index + 1, Total: len(tasks), ID: task.id, Name: task.name}
+		if opts.OnProgress != nil {
+			opts.OnProgress(progress)
+		}
+		result := CheckResult{ID: task.id, Name: task.name, Status: StatusWarn, Summary: "canceled; not checked"}
+		if !errors.Is(runCtx.Err(), context.Canceled) {
+			result = task.run()
+		}
+		report.Checks = append(report.Checks, result)
 		report.Summary.Total++
-		switch c.Status {
+		switch result.Status {
 		case StatusPass:
 			report.Summary.Pass++
 		case StatusWarn:
 			report.Summary.Warn++
 		case StatusFail:
 			report.Summary.Fail++
+		}
+		if opts.OnProgress != nil {
+			progress.Result = &result
+			opts.OnProgress(progress)
 		}
 	}
 	report.Healthy = report.Summary.Fail == 0
@@ -770,6 +799,12 @@ func checkBusinessDatabase(ctx context.Context, aiHome string) CheckResult {
 	qcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	check, checkErr := drbackup.QuickCheckSQLite(qcCtx, dbPath)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		res.Status = StatusWarn
+		res.Summary = "database integrity check canceled; integrity not verified"
+		res.Remediation = "Retry aih doctor when ready; cancellation is not evidence of database corruption."
+		return res
+	}
 	if checkErr != nil && (errors.Is(checkErr, context.DeadlineExceeded) || strings.Contains(strings.ToLower(checkErr.Error()), "deadline exceeded")) {
 		probeCtx, probeCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer probeCancel()

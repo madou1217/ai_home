@@ -216,6 +216,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	if !ok {
 		return errors.New("交互看台需要真实终端")
 	}
+	runtime.activity.handoff()
 	previous, err := term.MakeRaw(int(file.Fd()))
 	if err != nil {
 		return err

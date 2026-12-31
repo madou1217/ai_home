@@ -63,11 +63,16 @@ func runDoctorCommand(ctx context.Context, arguments []string, runtime commandRu
 	}
 
 	report := doctor.Run(ctx, doctor.Options{
-		AIHomeDir: strings.TrimSpace(*home),
-		HostHome:  hostHome,
-		LookupEnv: runtime.lookupEnv,
-		Timeout:   *timeout,
+		AIHomeDir:  strings.TrimSpace(*home),
+		HostHome:   hostHome,
+		LookupEnv:  runtime.lookupEnv,
+		Timeout:    *timeout,
+		OnProgress: doctorProgressObserver(runtime, *asJSON),
 	})
+
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 
 	if *asJSON {
 		enc := json.NewEncoder(runtime.stdout)

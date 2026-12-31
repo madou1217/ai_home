@@ -51,6 +51,7 @@ type providerApplication interface {
 
 // commandRuntime 隔离环境、用户目录、终端 I/O 和 Composition Root 创建。
 type commandRuntime struct {
+	activity      *commandActivity
 	lookupEnv     func(string) (string, bool)
 	userHomeDir   func() (string, error)
 	stdin         io.Reader

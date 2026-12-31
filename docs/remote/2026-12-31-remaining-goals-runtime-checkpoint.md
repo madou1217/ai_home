@@ -338,3 +338,18 @@ W9 source `f0525ef95863132e09701455a3eacb0a26cd3e14`、integration/Main `7ca001e
 | W9 | H03源码checkpoint之外的实际 OS/生产安全、真实 full-app READY/Edge/auth、服务/开机、签名/发布门仍OPEN |
 
 仍是 W4/W7/W8/W9四包未完整闭环；W2只保留历史限定证据，不报本轮全平台生产复验。原交接只有 W1–W9，不补造 W10–W12。AWS已退役，不新建无本机能力云端循环，不扫描/唤醒可选 Mini。`.test-artifacts/` 删除/移动、worktree/branch prune均0，不修改同伴代码或其已有测试文件。完整原件见 r17/w9/h03-process-sandbox-core-revision3-5da181b0-fbed-4444-9b8e-c2b78a4d76be.gauss/，本追加不是全交接完成签收。
+
+
+## 23. 2026-12-31 18:28 CST processSnapshot 已审源码 checkpoint；中断后的真实角色接替
+
+已实际提交受限 `processSnapshot` broker / process-manager 0.3.5 托管只读业务源码 `fbb9e46ad70639bceedd3d16a6b0745a4348cd4a`，parent `597d4f5c01696b47e089179a4edcc527425e6329`；精确20路径、4个新模块，+1697/-74，提交tree与已审R4全部20 source pins一致，隔离树clean/index空。**两个源码checkpoint均仍仅在临时owner分支，未Main落地或push；没有编译、OS隔离或业务运行结果。** 权限字段/确认UI/broker接线的源码存在，不等于取得真实新权限同意或启用新制品。
+
+原Dirac的R1报告实际BLOCKED四项；R2已source关闭原异步owner状态、UNKNOWN继续查询/成功、原cleanup再收三项，并修正真实单调窗口CPU采样；R3唯一剩余是实际consumer总8display槽被新增字段挤占。R4仅Python实例投影恢复原8display字段/值，将有界CPU来源、近似/混合/未知回退与真实summary计数放入1条compact warning，发布前512字节/200条界检查。旧R1–R3和失败均保留，未删除非零采样或提高宿主上限。
+
+用户中断后，原R4 Dirac turn `01a2cb9e-95f2-7833-ad17-b9cf5637ddd9` 实际为 interrupted/notLoaded，无review文件；原native对Dirac与Gauss均返回 agent not found，未通过queue/resume绕过。Main按已有workflow的 `native_review` 接替最终有限复核，未改作者Gauss的20候选源码：实核20 source/33 deps/3 consumer pins，内存重建固定base+R3patch+R4delta与现源逐byte一致，AST确认仅instances_list变化、原3route+8display key/value表达式保持。Main作者独立的实际 SOURCE_ONLY_PASS 报告 SHA `11891719caf487cabffcc2dceed2a9017518f64e418c9a26799e28063d129839`，不是Dirac或人工签名。随后仅接管checkpoint提交，未改变实现/权限。原Main HEAD/ref/index/status及peer源码bytes/metadata在该提交窗口精确保持。
+
+实际delivery SHA `8d133dec949dd89f97a52e85952ce5e86584d32fd4c669bb866f3a5e92cc91ff`，原Git children wait/双EOF/close已收，无Main在途command sessions；完整证据在 `r17/w9/h03-process-snapshot-source-revision4-7d47fe71-7b89-4ea8-a0b0-425efe84ea6d.gauss/` 的 `main-native-source-review-*` 与 `main-checkpoint-owner-transfer-*`。**Source-only PASS/commit 不签 actual permission consent、runtime ticket、编译、生产或 whole H03/W9 PASS。**
+
+18:28:47 CST实际磁盘可用 `21286195200B`；单build原门 `35030827008B` 仍缺 `13744631808B`，两target gather原门 `35567697920B` 仍缺 `14281502720B`。ps原0、Go名进程样本为空，但不作完整Go0/独占/未来准入。未降低floor/scratch预算、未停用户/peer应用、未清peer缓存/证据凑门槛。
+
+**整目标仍W4/W7/W8/W9四包OPEN，W2只保留历史限定证据；无活跃24/48h，旧Jan2 ETA无效。** 新源码尚需fresh committed Main/依赖闭包与真实资源准入后的资格构建、真实新制品确认和受限托管业务。stop/control、bridge常驻listener/SOCKS/外部文件的generation-owned broker、Windows/Linux、签名helper/生产OS隔离仍OPEN，不把拒绝这些操作视作业务完成。`.test-artifacts/` 删除/移动和worktree/branch prune仍0；AWS仍退役，不新增测试、不回退同伴代码。本追加不是全交接完成签收。

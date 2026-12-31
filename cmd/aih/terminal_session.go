@@ -30,8 +30,12 @@ func openTerminalSession(runtime commandRuntime) (*terminalSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	bg, known, earlyKeys := queryTerminalBackground(stdin, runtime.stdout)
-	setPickerTerminalBackground(bg, known)
+	var earlyKeys []byte
+	if detectPickerDepth() != depthNone && !pickerBackgroundResolved() {
+		bg, known, keys := queryTerminalBackground(stdin, runtime.stdout)
+		setPickerTerminalBackground(bg, known)
+		earlyKeys = keys
+	}
 	screen := openTerminalScreen(runtime.stdout)
 	input, stop := startPickerInputMode(stdin, earlyKeys, true)
 	signals := make(chan os.Signal, 1)

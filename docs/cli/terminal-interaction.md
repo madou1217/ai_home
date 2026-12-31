@@ -12,7 +12,7 @@ invent provider-specific interactions.
 | `aih ls`, `aih <provider> ls` | Tab / Shift-Tab switches status; arrows scroll; Left / Right or PageUp / PageDown pages; `/` filters; mouse clicks status/Provider navigation and page chevrons; wheel scrolls. Click a selected Provider again to clear that scope. |
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
-| Command overview, help, shared HUD reports, usage reports | Reports taller than the terminal open a read-only viewport. Tab / Shift-Tab jumps sections; arrows/wheel scroll; Left / Right pages; Home / End jumps. `q` closes the viewport and writes the result snapshot into normal scrollback. Short reports remain non-blocking. |
+| Command overview, help, shared HUD reports, usage reports | Long reports share searchable navigation: `/` edits a literal query, Enter locates it, `n` / `N` cycles matches, Tab / Shift-Tab cycles sections. Header and location stay visible; arrows/wheel scroll, Left / Right pages, Home / End jumps. Bottom actions and the position rail have exact mouse targets. `q` closes the viewport and writes the full snapshot at the current physical width. Short reports remain non-blocking unless `AIH_PAGER=1`. |
 | `aih doctor` and other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. The report viewport starts only after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
 
@@ -26,7 +26,7 @@ not proof that fresh quota arrived. Narrow views wrap instead of dropping data.
 
 ## Local and remote account lists
 
-`aih ls` retains the local, read-only SQL fast path. Use
+`aih ls` retains the local, read-only SQL fast path.
 `aih server ls` is an interactive browser on capable terminals. It includes the
 local account pool and saved Servers. Use Up/Down, Tab/Shift-Tab, paging keys or
 mouse-wheel to choose; Enter or a click opens the same account view used by
@@ -65,10 +65,10 @@ that status tab/counter instead of displaying a misleading local or zero value.
 ## Compatibility and escape hatches
 
 - `AIH_TUI=0`: use ordinary snapshots rather than full-screen views.
-- `AIH_PAGER=0`: do not open the long-report viewport.
+- `AIH_PAGER=0`: do not open the report viewport. `AIH_PAGER=1` also opens short human reports.
 - `AIH_MOUSE=0`: retain keyboard interaction without taking over mouse input.
 - `AIH_MOTION=0` or `AIH_REDUCED_MOTION=1`: stop decorative frame advancement.
-- `NO_COLOR`: remove color; account/session/application views retain keyboard input.
+- `NO_COLOR`: remove color without disabling keyboard/mouse navigation in account, session, application, help and shared HUD views. Use `AIH_TUI=0` or `AIH_PAGER=0` for non-interactive snapshots.
 - `TERM=dumb`, legacy VT100/VT220 and unrecognized capabilities use stable
   snapshots instead of unsupported screen/mouse operations. ASCII/font fallback
   remains owned by the existing terminal-text layer.
@@ -78,6 +78,27 @@ that status tab/counter instead of displaying a misleading local or zero value.
   console reader and background probe consume actual console input records
   after a bounded wait. Resize/focus records do not cause a blocking key read,
   and stop joins the single reader before handing input to a child.
+
+## Report layout and motion
+
+Shared report headers are sticky. A search result and a section selected near
+the last page retain a visible focus marker even when their final viewport
+shares rows with the preceding section. Empty searches are explicit; paste is
+accepted only as query text and cannot trigger shortcuts. Query size is bounded.
+Search is case-insensitive literal text, not a regular-expression interpreter.
+
+Command overview rows retain full descriptions and aliases. Deferred HUD blocks
+rebuild command columns, metric tiles, chips, key/value grids and footers at the
+current width instead of cropping a previously formatted wide grid. Key/value
+text wraps without dropping SGR colors; prose uses Unicode line-break boundaries.
+Narrowing a window must not remove entries from its former right-hand column.
+
+Navigation motion is a bounded 130ms ease-out, not a continuous idle animation.
+Rapid navigation retargets the current transition; large jumps animate only a
+short final distance. Reduced-motion settings snap to the destination. Resting
+reports produce no redraw bytes. Each process resolves the terminal background
+once; a composed help/HUD plus viewport does not repeat the OSC 11 probe.
+NO_COLOR views do not need a background probe.
 
 The terminal renderer reserves the final physical column to prevent delayed
 wrapping/bottom-right scrolling. Resize invalidates the full frame cache; steady

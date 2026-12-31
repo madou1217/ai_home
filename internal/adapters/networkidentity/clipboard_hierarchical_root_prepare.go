@@ -246,7 +246,15 @@ func prepareHierarchicalRootWithCompletion(ctx context.Context, root, required, 
 		}
 		result = ClipboardHierarchicalRootResult{Format: hierarchicalRootCandidateFormat, State: state, Root: rootRef, Policy: policyRef, SourceCheckpoint: seal.SourceCheckpoint, WitnessRevision: seal.SourceWitness.Revision, Totals: value.Totals, Objects: int64(len(store.objects)), ObjectBytesPerCopy: store.bytes, SourceReconciled: true, GlobalIndexBijection: true, BothCopiesVerified: true}
 		if completion != nil {
-			return completion(ctx, w, head, selection, value, result)
+			// Before any IMPORT preparation callback, pin the complete legacy
+			// WB D0/R0/L0 under these same original owners. Private material
+			// construction cannot install controls or alter retained history.
+			before, e := captureHierarchicalImportWitnessBefore(ctx, w, result.SourceCheckpoint)
+			if e != nil {
+				return e
+			}
+			e = completion(ctx, w, head, selection, value, result)
+			return errors.Join(e, before.verify(ctx, w))
 		}
 		return nil
 	}

@@ -30,9 +30,9 @@ type WarpAgent struct {
 }
 
 // WarpAgentForProvider maps an aih provider to a Warp-recognized CLI agent.
-// Warp ships no CodeBuddy/WorkBuddy brand asset and rejects unknown CLIAgent
-// names, so the codebuddy family borrows Claude's icon and behavior; the
-// family CLI shares the Claude Code command/hook surface.
+// Warp's CLIAgent enum is closed and ships no CodeBuddy/WorkBuddy brand asset.
+// Borrowing Claude's icon mislabels the family (and its rich input/hooks), so
+// these providers deliberately keep Warp's plain terminal icon instead.
 func WarpAgentForProvider(provider string) (WarpAgent, bool) {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "codex":
@@ -49,8 +49,6 @@ func WarpAgentForProvider(provider string) (WarpAgent, bool) {
 		return WarpAgent{SettingsName: "Grok", EventName: "grok"}, true
 	case "kiro":
 		return WarpAgent{SettingsName: "Kiro", EventName: "kiro"}, true
-	case "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
-		return WarpAgent{SettingsName: "Claude", EventName: "claude"}, true
 	default:
 		return WarpAgent{}, false
 	}

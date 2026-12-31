@@ -178,11 +178,11 @@ func codebuddyRunStateActivity(state codebuddyRunState) (Activity, bool) {
 	return Activity{Active: true, Kind: "thinking", Text: text, Since: state.Since}, true
 }
 
-// mergeCodebuddyLiveState replaces the generic "思考中" placeholder with the
-// live run-state label while the model is being awaited/streamed. Concrete
-// tool and reasoning activity from the transcript always wins.
+// mergeCodebuddyLiveState replaces the generic "思考中" placeholder and stale
+// reasoning text with the live run-state label while the model is being
+// awaited/streamed. A concrete running tool from the transcript always wins.
 func mergeCodebuddyLiveState(ctx context.Context, opts Options, provider, sessionID string, transcript Activity) Activity {
-	if transcript.Active && transcript.Kind != "thinking" {
+	if transcript.Active && transcript.Kind == "tool" {
 		return transcript
 	}
 	state, ok := readCodebuddyRunState(ctx, opts, provider, sessionID)

@@ -104,6 +104,23 @@ func TestReadActivityCodebuddyLiveStateOverridesGenericThinking(t *testing.T) {
 	}
 }
 
+func TestReadActivityCodebuddyLiveStateOverridesStaleReasoning(t *testing.T) {
+	const projectDir = "Users-model-proj"
+	hostHome := t.TempDir()
+	transcript := `{"type":"message","role":"user","content":"hello","timestamp":1700000000000}` + "\n" +
+		`{"type":"reasoning","timestamp":1700000001000,"content":[],"rawContent":[{"type":"reasoning_text","text":"Inspect the repository layout"}]}` + "\n" +
+		`{"type":"function_call","timestamp":1700000002000,"callId":"c1","name":"Bash","arguments":"{\"command\":\"ls\"}"}` + "\n" +
+		`{"type":"function_call_result","timestamp":1700000002500,"callId":"c1","status":"success"}` + "\n"
+	writeCodebuddyTranscript(t, hostHome, projectDir, transcript)
+	writeCodebuddyStateLog(t, hostHome, ".codebuddy", "ai_home__proj.log", []string{
+		`[12/31/2026, 3:18:39 PM.255] [Info] [pid=4129] [SessionRunStateMachine] transition | sessionId=` + codebuddyStateTestSID + ` | event=MODEL_STREAM_STARTED | from=model_requesting | to=model_streaming | lifecycle=running | busy=true`,
+	}, time.Time{})
+	got := ReadActivity(context.Background(), Options{HostHomeDir: hostHome}, "codebuddy", codebuddyStateTestSID, projectDir)
+	if !got.Active || got.Kind != "thinking" || got.Text != "模型输出中" {
+		t.Fatalf("activity = %+v, want live streaming state over stale reasoning text", got)
+	}
+}
+
 func TestReadActivityCodebuddyToolWinsOverLiveState(t *testing.T) {
 	const projectDir = "Users-model-proj"
 	hostHome := t.TempDir()

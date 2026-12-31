@@ -50,7 +50,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
-  p2p-gather [--stun host:port] [--timeout seconds]
+  p2p-gather [--stun host:port] [--timeout seconds] [--interface name --local-ip IPv4]
   p2p-coordinator <loopback-ipv4:port> (TCP control only; maximum120s)
   p2p-probe <dial|accept> <coordinator-node> <peer-node> <loopback-coordinator-ip:port> <physical-interface> <source-ipv4> <stun-ipv4:port> [second-stun-ipv4:port] (public UDP only; one64KiB echo, maximum120s)
   rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
@@ -74,11 +74,25 @@ Never copy an identity database to another device.`)
 	}
 	if args[0] == "p2p-gather" {
 		var stunServers []string
+		var interfaceName, localIP string
+		var interfaceSet, localIPSet bool
 		timeout := 6 * time.Second
 		for i := 1; i < len(args); i++ {
 			switch args[i] {
 			case "--json":
 				// p2p-gather always emits structured JSON; accept --json explicitly.
+			case "--interface":
+				if interfaceSet || i+1 >= len(args) {
+					return errInvalidCommand
+				}
+				i++
+				interfaceName, interfaceSet = args[i], true
+			case "--local-ip":
+				if localIPSet || i+1 >= len(args) {
+					return errInvalidCommand
+				}
+				i++
+				localIP, localIPSet = args[i], true
 			case "--stun":
 				if i+1 >= len(args) {
 					return errInvalidCommand
@@ -103,7 +117,19 @@ Never copy an identity database to another device.`)
 				return errInvalidCommand
 			}
 		}
+		var localV4 *nf.PhysicalEndpoint
+		if interfaceSet || localIPSet {
+			if !interfaceSet || !localIPSet {
+				return errInvalidCommand
+			}
+			var e error
+			localV4, e = networkP2PGatherLocalV4(interfaceName, localIP)
+			if e != nil {
+				return e
+			}
+		}
 		res, e := nf.GatherCandidates(ctx, nf.GatherOptions{
+			LocalV4:     localV4,
 			STUNServers: stunServers,
 			Timeout:     timeout,
 		})

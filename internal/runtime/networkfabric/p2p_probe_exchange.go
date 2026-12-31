@@ -23,6 +23,18 @@ const (
 	p2pProbeReplyLimit   = 2 * maxPunchRounds
 )
 
+// p2pProbeGatherCode describes only the observed gather outcome. It does not
+// alter error chains, P2PProbeErrorCode, or resource-finalization classification.
+func p2pProbeGatherCode(err error, publicCount int) string {
+	if err != nil {
+		return "gather_call_failed"
+	}
+	if publicCount == 0 {
+		return "gather_no_public_ipv4"
+	}
+	return "gather_ready"
+}
+
 // P2PProbeErrorCode returns only fixed metadata, never an error message,
 // endpoint, session nonce, certificate contents or packet bytes.
 func P2PProbeErrorCode(err error) string {

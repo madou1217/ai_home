@@ -71,6 +71,16 @@ func (c P2PProbeConfig) physicalEndpoint() (PhysicalEndpoint, error) {
 	return PhysicalEndpoint{}, ErrP2PProbe
 }
 
+// P2PProbeGatherDiagnostics distinguishes the gather call from public filtering
+// without exporting GatherResult.STUNErrors or any additional endpoint data.
+type P2PProbeGatherDiagnostics struct {
+	Code            string            `json:"code"`
+	CallErrorClass  string            `json:"callErrorClass,omitempty"`
+	CandidateCount  uint16            `json:"candidateCount"`
+	PublicIPv4Count uint16            `json:"publicIPv4Count"`
+	Stats           GatherDiagnostics `json:"stats"`
+}
+
 // Only fixed typed metadata leaves the probe; no candidate free-form strings,
 // session nonce, identity key, raw datagram or payload is returned.
 type P2PProbeResult struct {
@@ -99,6 +109,8 @@ type P2PProbeResult struct {
 	ReceivedEOF             bool             `json:"receivedEOF"`
 	PeerNormalCloseObserved bool             `json:"peerNormalCloseObserved"`
 	ElapsedMS               int64            `json:"elapsedMs"`
+
+	Gather *P2PProbeGatherDiagnostics `json:"gather,omitempty"`
 }
 
 // ProbeP2P keeps exactly one physical UDP socket from STUN through native
@@ -142,12 +154,20 @@ func (m *Manager) ProbeP2P(ctx context.Context, cfg P2PProbeConfig) (result P2PP
 	demux := NewUDPDemuxConn(udp)
 	defer func() { err = errors.Join(err, demux.Close()) }()
 	result.LocalSocket = demux.LocalAddrPort()
-	result.Phase, result.Step = "gather", "gather"
+	result.Phase, result.Step = "gather", "gather_call"
 	gathered, e := GatherCandidates(life, GatherOptions{LocalV4: &ep, DemuxV4: demux, STUNServers: cfg.STUNServers, Timeout: 6 * time.Second})
+	result.Gather = &P2PProbeGatherDiagnostics{
+		Stats: gathered.Diagnostics, CandidateCount: uint16(len(gathered.Candidates)),
+	}
 	if e != nil {
+		result.Gather.Code = p2pProbeGatherCode(e, 0)
+		result.Gather.CallErrorClass = gatherErrorClass(e)
 		return result, e
 	}
+	result.Step = "gather_public_filter"
 	local := publicProbeCandidates(gathered.Candidates)
+	result.Gather.PublicIPv4Count = uint16(len(local))
+	result.Gather.Code = p2pProbeGatherCode(nil, len(local))
 	if len(local) == 0 {
 		return result, ErrP2PProbe
 	}

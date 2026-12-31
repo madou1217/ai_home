@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"sort"
 	"sync"
@@ -116,12 +118,69 @@ type GatherOptions struct {
 	Timeout            time.Duration
 }
 
+// GatherDiagnostics contains only bounded counts and fixed failure labels. It
+// never carries STUNErrors, server addresses, transaction IDs or packet bytes.
+// Mutations during gathering are protected by the existing candidate mutex.
+type GatherDiagnostics struct {
+	STUNResolveFailures uint16 `json:"stunResolveFailures"`
+	STUNBindAttempts    uint16 `json:"stunBindAttempts"`
+	STUNBindSuccesses   uint16 `json:"stunBindSuccesses"`
+	STUNBindFailures    uint16 `json:"stunBindFailures"`
+	CandidateRejections uint16 `json:"candidateRejections"`
+	FirstFailureStage   string `json:"firstFailureStage,omitempty"`
+	FirstFailureClass   string `json:"firstFailureClass,omitempty"`
+	CountsSaturated     bool   `json:"countsSaturated,omitempty"`
+}
+
+func (d *GatherDiagnostics) count(value *uint16) {
+	if *value == ^uint16(0) {
+		d.CountsSaturated = true
+		return
+	}
+	(*value)++
+}
+
+// failure records the first observed failure, not a network root-cause claim.
+// Call sites supply only fixed stages and classes; concurrent families may win
+// this slot in either order. Counts still cover all existing attempted binds.
+func (d *GatherDiagnostics) failure(stage, class string) {
+	if d.FirstFailureStage == "" {
+		d.FirstFailureStage, d.FirstFailureClass = stage, class
+	}
+}
+
+func gatherErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, ErrSTUNTimeout):
+		return "stun_timeout"
+	case errors.Is(err, ErrSTUNInvalid):
+		return "stun_invalid"
+	case errors.Is(err, network.ErrPath):
+		return "path_rejected"
+	case errors.Is(err, network.ErrEvidence):
+		return "evidence_rejected"
+	}
+	var timed net.Error
+	if errors.As(err, &timed) && timed.Timeout() {
+		return "io_timeout"
+	}
+	return "other"
+}
+
 // GatherResult holds gathered host, srflx, and relay candidates plus diagnostics.
 type GatherResult struct {
 	Outbound   PhysicalOutbound `json:"outbound"`
 	Candidates []ICECandidate   `json:"candidates"`
 	STUNErrors []string         `json:"stunErrors,omitempty"`
 	GatheredAt time.Time        `json:"gatheredAt"`
+
+	Diagnostics GatherDiagnostics `json:"diagnostics"`
 }
 
 // GatherCandidates discovers host (physical IPv4 + IPv6), srflx (STUN +
@@ -188,6 +247,7 @@ func GatherCandidates(ctx context.Context, opts GatherOptions) (GatherResult, er
 	var mu sync.Mutex
 	candidates := make([]ICECandidate, 0, maxSignalingCandidates)
 	var stunErrors []string
+	var diagnostics GatherDiagnostics
 
 	addCandidate := func(c ICECandidate) {
 		c.Address = netip.AddrPortFrom(c.Address.Addr().Unmap(), c.Address.Port())
@@ -195,6 +255,10 @@ func GatherCandidates(ctx context.Context, opts GatherOptions) (GatherResult, er
 			c.Related = netip.AddrPortFrom(c.Related.Addr().Unmap(), c.Related.Port())
 		}
 		if err := c.Validate(now); err != nil {
+			mu.Lock()
+			diagnostics.count(&diagnostics.CandidateRejections)
+			diagnostics.failure("candidate_validation", gatherErrorClass(err))
+			mu.Unlock()
 			return
 		}
 		mu.Lock()
@@ -267,6 +331,7 @@ func GatherCandidates(ctx context.Context, opts GatherOptions) (GatherResult, er
 				obs, err := opts.CoordinatorObserve(gatherCtx, family, demux)
 				if err != nil {
 					mu.Lock()
+					diagnostics.failure("coordinator_observe", gatherErrorClass(err))
 					stunErrors = append(stunErrors, fmt.Sprintf("coordinator-v%d: %v", family, err))
 					mu.Unlock()
 					return
@@ -303,26 +368,39 @@ func GatherCandidates(ctx context.Context, opts GatherOptions) (GatherResult, er
 				addrs, err := resolveSTUNServerWithEndpoint(gatherCtx, serverSpec, family, ep)
 				if err != nil {
 					mu.Lock()
+					diagnostics.count(&diagnostics.STUNResolveFailures)
+					diagnostics.failure("resolve", gatherErrorClass(err))
 					stunErrors = append(stunErrors, fmt.Sprintf("stun-v%d(%s): %v", family, serverSpec, err))
 					mu.Unlock()
 					continue
 				}
 				if len(addrs) == 0 {
+					mu.Lock()
+					diagnostics.failure("resolve", "no_address")
+					mu.Unlock()
 					continue
 				}
 				for _, serverAddr := range addrs {
 					if gatherCtx.Err() != nil {
 						return
 					}
+					mu.Lock()
+					diagnostics.count(&diagnostics.STUNBindAttempts)
+					mu.Unlock()
 					probeCtx, probeCancel := context.WithTimeout(gatherCtx, 2200*time.Millisecond)
 					res, err := STUNBindOnConn(probeCtx, stunConn, serverAddr)
 					probeCancel()
 					if err != nil {
 						mu.Lock()
+						diagnostics.count(&diagnostics.STUNBindFailures)
+						diagnostics.failure("bind", gatherErrorClass(err))
 						stunErrors = append(stunErrors, fmt.Sprintf("stun-v%d(%s): %v", family, serverSpec, err))
 						mu.Unlock()
 						continue
 					}
+					mu.Lock()
+					diagnostics.count(&diagnostics.STUNBindSuccesses)
+					mu.Unlock()
 					pref := localPref - uint16(idx*2)
 					addCandidate(ICECandidate{
 						Foundation: ComputeFoundation(ICECandidateSrflx, localAddr.Addr(), "udp", serverSpec),
@@ -379,6 +457,8 @@ func GatherCandidates(ctx context.Context, opts GatherOptions) (GatherResult, er
 		Candidates: deduped,
 		STUNErrors: stunErrors,
 		GatheredAt: time.Now().UTC(),
+
+		Diagnostics: diagnostics,
 	}, nil
 }
 

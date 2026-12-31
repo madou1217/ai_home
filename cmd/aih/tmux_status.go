@@ -48,6 +48,7 @@ func managedTmuxStatusArgs(ctx context.Context, runtime commandRuntime, exe, aiH
 	}
 	args := tmuxstatus.SessionOptionArgs(cfg, name, windowLabel)
 	if cfg.Enabled {
+		args = append(args, tmuxstatus.CopyBindingArgs(socket, exe, resolveStatusTmuxPath())...)
 		// Initial content rendered at launch; the pane's resident ticker replaces it
 		// with live data within milliseconds and keeps pushing on every real change.
 		initCtx, initCancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -117,6 +118,7 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 		interval := 3 * time.Second
 		var cache tmuxstatus.Cache
 		var lastLeft, lastRight, lastStyle string
+		var lastPlainLeft, lastPlainRight string
 		var lastEnabled, initialized bool
 
 		runTick := func() {
@@ -147,6 +149,7 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 						lastEnabled = false
 						initialized = true
 						lastLeft, lastRight = "", ""
+						lastPlainLeft, lastPlainRight = "", ""
 					}
 				}
 				return
@@ -171,11 +174,19 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 			if !initialized || right != lastRight {
 				add("status-right", right)
 			}
+			plainLeft, plainRight := tmuxstatus.PlainText(left), tmuxstatus.PlainText(right)
+			if !initialized || plainLeft != lastPlainLeft {
+				add("@aih_status_left", plainLeft)
+			}
+			if !initialized || plainRight != lastPlainRight {
+				add("@aih_status_right", plainRight)
+			}
 			if len(push) == 0 {
 				return
 			}
 			if pushTmuxStatusArgs(socket, push) {
 				lastLeft, lastRight, lastStyle = left, right, style
+				lastPlainLeft, lastPlainRight = plainLeft, plainRight
 				lastEnabled, initialized = true, true
 				_ = tmuxstatus.WriteCache(home, socket, session, cache)
 			}
@@ -404,6 +415,24 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		}
 	}
 	data.SessionTitle = realTitle
+
+	if data.NativeID != "" {
+		aCtx, aCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		activity := sessionread.ReadActivity(aCtx, sessionread.Options{
+			AIHomeDir:   home,
+			HostHomeDir: statusHostHome(),
+			AccountRef:  data.AccountRef,
+		}, data.Provider, data.NativeID, "")
+		aCancel()
+		if activity.Active {
+			data.Activity = activity.Text
+			if !activity.Since.IsZero() {
+				if elapsed := formatActivityElapsed(now.Sub(activity.Since)); elapsed != "" {
+					data.Activity += " (" + elapsed + ")"
+				}
+			}
+		}
+	}
 
 	// Account usage snapshot (30s cache so steady ticks never open sqlite for usage).
 	if data.AccountRef != "" {

@@ -1,0 +1,476 @@
+package sessionread
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+)
+
+// Activity describes what a provider CLI session is doing right now, derived
+// from the tail of its native transcript. Codex publishes reasoning summaries
+// ("**Awaiting check results**") plus task_started/task_complete; Claude
+// publishes call-started/api-request/tool_result records. This is read-only
+// presentation data for terminal titles and statuslines.
+type Activity struct {
+	Active bool
+	Kind   string // "tool" | "reasoning" | "thinking"
+	Text   string
+	Since  time.Time
+}
+
+const (
+	activityTailBytes      = 512 << 10
+	activityTailRetryBytes = 2 << 20
+	activityTextLimit      = 96
+)
+
+// ReadActivity reads the current in-turn activity for one native session.
+// Only providers with a known transcript tail format return a value.
+func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projectDirName string) Activity {
+	norm := NormalizeProvider(provider)
+	if norm != "claude" && norm != "codex" {
+		return Activity{}
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || ValidateSessionRef(norm, sid, projectDirName) != nil {
+		return Activity{}
+	}
+	path := ResolveSessionFilePath(ctx, opts, norm, sid, projectDirName)
+	if path == "" {
+		return Activity{}
+	}
+	return readActivityFile(norm, path)
+}
+
+func readActivityFile(provider, path string) Activity {
+	for _, window := range []int64{activityTailBytes, activityTailRetryBytes} {
+		lines, err := activityTailLines(path, window)
+		if err != nil || len(lines) == 0 {
+			return Activity{}
+		}
+		if activity, decided := scanActivityLines(provider, lines); decided {
+			return activity
+		}
+	}
+	return Activity{}
+}
+
+func activityTailLines(path string, maxBytes int64) ([][]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return nil, err
+	}
+	raw, err := readFileTail(path, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	lines := bytes.Split(raw, []byte{'\n'})
+	if info.Size() > maxBytes && len(lines) > 1 {
+		// Drop the partial first line when the window starts mid-record.
+		lines = lines[1:]
+	}
+	out := make([][]byte, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			out = append(out, trimmed)
+		}
+	}
+	return out, nil
+}
+
+type activityRecord struct {
+	Type        string          `json:"type"`
+	Subtype     string          `json:"subtype"`
+	Timestamp   string          `json:"timestamp"`
+	IsMeta      bool            `json:"isMeta"`
+	IsSidechain bool            `json:"isSidechain"`
+	ToolUseID   string          `json:"toolUseId"`
+	Name        string          `json:"name"`
+	Input       json.RawMessage `json:"input"`
+	Message     json.RawMessage `json:"message"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+type activityClaudeBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	ToolUseID string          `json:"tool_use_id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	Text      string          `json:"text"`
+}
+
+func scanActivityLines(provider string, lines [][]byte) (Activity, bool) {
+	if provider == "claude" {
+		return scanClaudeActivity(lines)
+	}
+	return scanCodexActivity(lines)
+}
+
+func scanClaudeActivity(lines [][]byte) (Activity, bool) {
+	completedTools := map[string]bool{}
+	seenAssistantAfter := false
+	sawAssistant := false
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record activityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		switch record.Type {
+		case "system":
+			switch record.Subtype {
+			case "turn_duration", "stop_hook_summary":
+				return Activity{}, true
+			}
+		case "call-started":
+			id := strings.TrimSpace(record.ToolUseID)
+			if id == "" || completedTools[id] {
+				continue
+			}
+			return claudeToolActivity(record.Name, record.Input, activityTimestamp(record.Timestamp)), true
+		case "user":
+			if record.IsMeta || record.IsSidechain {
+				continue
+			}
+			ids, isPrompt := claudeUserRecord(record.Message)
+			for _, id := range ids {
+				completedTools[id] = true
+			}
+			if len(ids) > 0 || !isPrompt {
+				continue
+			}
+			if sawAssistant {
+				// The assistant already replied after this prompt: the turn is over.
+				return Activity{}, true
+			}
+			return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: activityTimestamp(record.Timestamp)}, true
+		case "api-request":
+			if !seenAssistantAfter {
+				return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: activityTimestamp(record.Timestamp)}, true
+			}
+			seenAssistantAfter = false
+		case "assistant":
+			seenAssistantAfter = true
+			sawAssistant = true
+			for _, block := range claudeBlocks(record.Message) {
+				if block.Type != "tool_use" {
+					continue
+				}
+				id := strings.TrimSpace(block.ID)
+				if id != "" && completedTools[id] {
+					continue
+				}
+				return claudeToolActivity(block.Name, block.Input, activityTimestamp(record.Timestamp)), true
+			}
+		}
+	}
+	return Activity{}, false
+}
+
+func claudeUserRecord(message json.RawMessage) ([]string, bool) {
+	content, ok := claudeMessageContent(message)
+	if !ok || len(content) == 0 {
+		return nil, false
+	}
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return nil, strings.TrimSpace(text) != ""
+	}
+	var blocks []activityClaudeBlock
+	if json.Unmarshal(content, &blocks) != nil {
+		return nil, false
+	}
+	ids := make([]string, 0, 2)
+	isPrompt := false
+	for _, block := range blocks {
+		switch block.Type {
+		case "tool_result":
+			if id := strings.TrimSpace(block.ToolUseID); id != "" {
+				ids = append(ids, id)
+			}
+		case "text":
+			if strings.TrimSpace(block.Text) != "" {
+				isPrompt = true
+			}
+		}
+	}
+	return ids, isPrompt
+}
+
+func claudeBlocks(message json.RawMessage) []activityClaudeBlock {
+	content, ok := claudeMessageContent(message)
+	if !ok || len(content) == 0 {
+		return nil
+	}
+	var blocks []activityClaudeBlock
+	if json.Unmarshal(content, &blocks) != nil {
+		return nil
+	}
+	return blocks
+}
+
+func claudeMessageContent(message json.RawMessage) (json.RawMessage, bool) {
+	if len(message) == 0 {
+		return nil, false
+	}
+	var envelope struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(message, &envelope) != nil || len(envelope.Content) == 0 {
+		return nil, false
+	}
+	return envelope.Content, true
+}
+
+func claudeToolActivity(name string, input json.RawMessage, since time.Time) Activity {
+	return Activity{
+		Active: true,
+		Kind:   "tool",
+		Text:   formatActivityTool(name, input, true),
+		Since:  since,
+	}
+}
+
+type codexActivityPayload struct {
+	Type      string          `json:"type"`
+	StartedAt json.RawMessage `json:"started_at"`
+	Item      struct {
+		Type        string   `json:"type"`
+		SummaryText []string `json:"summary_text"`
+	} `json:"item"`
+	Summary []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"summary"`
+	Name      string          `json:"name"`
+	CallID    string          `json:"call_id"`
+	Arguments json.RawMessage `json:"arguments"`
+	Input     json.RawMessage `json:"input"`
+}
+
+func scanCodexActivity(lines [][]byte) (Activity, bool) {
+	completedCalls := map[string]bool{}
+	summaryText := ""
+	summaryKind := ""
+	summarySince := time.Time{}
+	toolName := ""
+	toolDetail := ""
+	toolSince := time.Time{}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var record activityRecord
+		if json.Unmarshal(lines[i], &record) != nil {
+			continue
+		}
+		switch record.Type {
+		case "event_msg":
+			var payload codexActivityPayload
+			if json.Unmarshal(record.Payload, &payload) != nil {
+				continue
+			}
+			switch payload.Type {
+			case "task_complete", "turn_aborted":
+				return Activity{}, true
+			case "task_started":
+				since := activityEpoch(payload.StartedAt)
+				if since.IsZero() {
+					since = activityTimestamp(record.Timestamp)
+				}
+				switch {
+				case summaryText != "":
+					return Activity{Active: true, Kind: summaryKind, Text: summaryText, Since: since}, true
+				case toolName != "":
+					text := toolName
+					if toolDetail != "" {
+						text = toolName + " · " + toolDetail
+					}
+					return Activity{Active: true, Kind: "tool", Text: truncateActivityText(text), Since: since}, true
+				default:
+					return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}, true
+				}
+			case "item_completed":
+				if strings.EqualFold(strings.TrimSpace(payload.Item.Type), "Reasoning") && summaryText == "" {
+					if text := codexSummaryText(payload.Item.SummaryText); text != "" {
+						summaryText, summaryKind = text, "reasoning"
+						summarySince = activityTimestamp(record.Timestamp)
+					}
+				}
+			}
+		case "response_item":
+			var payload codexActivityPayload
+			if json.Unmarshal(record.Payload, &payload) != nil {
+				continue
+			}
+			switch payload.Type {
+			case "reasoning":
+				if summaryText == "" {
+					texts := make([]string, 0, len(payload.Summary))
+					for _, item := range payload.Summary {
+						texts = append(texts, item.Text)
+					}
+					if text := codexSummaryText(texts); text != "" {
+						summaryText, summaryKind = text, "reasoning"
+						summarySince = activityTimestamp(record.Timestamp)
+					}
+				}
+			case "function_call", "custom_tool_call":
+				callID := strings.TrimSpace(payload.CallID)
+				if callID == "" || completedCalls[callID] || toolName != "" {
+					continue
+				}
+				name := strings.TrimSpace(payload.Name)
+				if name == "" {
+					continue
+				}
+				raw := payload.Arguments
+				if len(raw) == 0 || string(raw) == "null" {
+					raw = payload.Input
+				}
+				toolName = name
+				toolDetail = activityToolDetail(raw, false)
+				toolSince = activityTimestamp(record.Timestamp)
+			case "function_call_output", "custom_tool_call_output":
+				if callID := strings.TrimSpace(payload.CallID); callID != "" {
+					completedCalls[callID] = true
+				}
+			}
+		}
+	}
+	// The tail window may start mid-turn (long turns with large outputs): a
+	// reasoning summary or running tool without a newer terminal marker means
+	// the turn is still active.
+	if summaryText != "" {
+		return Activity{Active: true, Kind: summaryKind, Text: summaryText, Since: summarySince}, true
+	}
+	if toolName != "" {
+		text := toolName
+		if toolDetail != "" {
+			text = toolName + " · " + toolDetail
+		}
+		return Activity{Active: true, Kind: "tool", Text: truncateActivityText(text), Since: toolSince}, true
+	}
+	return Activity{}, false
+}
+
+func codexSummaryText(items []string) string {
+	for i := len(items) - 1; i >= 0; i-- {
+		text := strings.TrimSpace(strings.ReplaceAll(items[i], "**", ""))
+		text = strings.Join(strings.Fields(text), " ")
+		if text != "" {
+			return truncateActivityText(text)
+		}
+	}
+	return ""
+}
+
+func formatActivityTool(name string, raw json.RawMessage, preferDescription bool) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "tool"
+	}
+	detail := activityToolDetail(raw, preferDescription)
+	text := name
+	if detail != "" {
+		text = name + " · " + detail
+	}
+	return truncateActivityText(text)
+}
+
+func activityToolDetail(raw json.RawMessage, preferDescription bool) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		trimmed := strings.TrimSpace(text)
+		if strings.HasPrefix(trimmed, "{") {
+			if detail := activityToolDetail([]byte(trimmed), preferDescription); detail != "" {
+				return detail
+			}
+		}
+		return collapseActivityText(trimmed)
+	}
+	var input map[string]json.RawMessage
+	if json.Unmarshal(raw, &input) != nil {
+		return ""
+	}
+	keys := []string{"file_path", "filePath", "path", "notebook_path", "pattern", "query", "url", "cmd", "command", "description"}
+	if preferDescription {
+		keys = []string{"description", "file_path", "filePath", "path", "notebook_path", "pattern", "query", "url", "command", "cmd"}
+	}
+	for _, key := range keys {
+		if value := activityDetailValue(input[key]); value != "" {
+			return collapseActivityText(value)
+		}
+	}
+	return ""
+}
+
+func activityDetailValue(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []string
+	if json.Unmarshal(raw, &parts) == nil {
+		return strings.Join(parts, " ")
+	}
+	return ""
+}
+
+func collapseActivityText(value string) string {
+	return truncateActivityText(strings.Join(strings.Fields(value), " "))
+}
+
+func truncateActivityText(value string) string {
+	value = strings.TrimSpace(value)
+	runes := []rune(value)
+	if len(runes) <= activityTextLimit {
+		return value
+	}
+	return string(runes[:activityTextLimit]) + "…"
+}
+
+func activityTimestamp(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return parsed
+	}
+	return time.Time{}
+}
+
+func activityEpoch(raw json.RawMessage) time.Time {
+	if len(raw) == 0 {
+		return time.Time{}
+	}
+	var number float64
+	if json.Unmarshal(raw, &number) == nil && number > 0 {
+		return epochToTime(number)
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(text)); err == nil {
+			return parsed
+		}
+		var parsedNumber float64
+		if json.Unmarshal([]byte(strings.TrimSpace(text)), &parsedNumber) == nil && parsedNumber > 0 {
+			return epochToTime(parsedNumber)
+		}
+	}
+	return time.Time{}
+}
+
+func epochToTime(value float64) time.Time {
+	if value > 1e12 {
+		return time.UnixMilli(int64(value))
+	}
+	return time.Unix(int64(value), 0)
+}

@@ -63,6 +63,7 @@ func CommandPayload(d Data) map[string]any {
 			"session_title":       d.DisplayTitle(),
 			"project":             d.Project,
 			"turn_state":          d.TurnState,
+			"activity":            d.Activity,
 			"context_pct":         d.ContextPct,
 			"tokens":              d.Tokens,
 			"usage_label":         d.UsageLabel,

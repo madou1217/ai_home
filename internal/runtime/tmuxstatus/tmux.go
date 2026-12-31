@@ -53,16 +53,63 @@ func SessionOptionArgs(cfg Config, session, windowLabel string) []string {
 
 // ContentOptionArgs builds session-local status-left/status-right updates for
 // the requested sides. Values must already be tmux-formatted (Render output).
+// Plain-text copies are stored alongside in @aih_status_left / @aih_status_right
+// so statusline selection can copy exactly what is displayed.
 func ContentOptionArgs(session, left, right string, setLeft, setRight bool) []string {
 	target := "=" + session + ":"
-	args := make([]string, 0, 8)
+	args := make([]string, 0, 16)
 	if setLeft {
 		args = append(args, ";", "set-option", "-t", target, "status-left", left)
+		args = append(args, ";", "set-option", "-t", target, "@aih_status_left", PlainText(left))
 	}
 	if setRight {
 		args = append(args, ";", "set-option", "-t", target, "status-right", right)
+		args = append(args, ";", "set-option", "-t", target, "@aih_status_right", PlainText(right))
 	}
 	return args
+}
+
+// CopyBindingArgs returns key bindings on the dedicated aih tmux socket that
+// make the managed statusline mouse-selectable: dragging across a status range
+// copies the selected columns, double-click copies the whole side. Bindings
+// live on the aih-owned socket server, never the user's default tmux server.
+func CopyBindingArgs(socket, exe, tmuxPath string) []string {
+	socket = strings.TrimSpace(socket)
+	exe = strings.TrimSpace(exe)
+	tmuxPath = strings.TrimSpace(tmuxPath)
+	if socket == "" || exe == "" {
+		return nil
+	}
+	if tmuxPath == "" {
+		tmuxPath = "tmux"
+	}
+	args := make([]string, 0, 48)
+	bind := func(key, command string) {
+		args = append(args, ";", "bind-key", "-T", "root", key, "run-shell", command)
+	}
+	sockArg := shellQuote(socket)
+	tmuxArg := shellQuote(tmuxPath)
+	exeArg := shellQuote(exe)
+	selectCommand := func(side string) string {
+		return tmuxArg + " -L " + sockArg + " set-option -t '#{session_id}' @aih_status_sel '" + side + ":#{mouse_x}'"
+	}
+	dragCommand := exeArg + " __tmux-status-copy " + sockArg + " '#{session_id}' '#{client_name}' '#{mouse_x}'"
+	wholeCommand := func(side string) string {
+		return exeArg + " __tmux-status-copy " + sockArg + " '#{session_id}' '#{client_name}' 0 '" + side + "'"
+	}
+	bind("MouseDown1StatusLeft", selectCommand("left"))
+	bind("MouseDown1StatusRight", selectCommand("right"))
+	bind("MouseDragEnd1StatusLeft", dragCommand)
+	bind("MouseDragEnd1StatusRight", dragCommand)
+	bind("MouseDragEnd1Status", dragCommand)
+	bind("MouseDragEnd1StatusDefault", dragCommand)
+	bind("DoubleClick1StatusLeft", wholeCommand("left"))
+	bind("DoubleClick1StatusRight", wholeCommand("right"))
+	return args
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func cleanWindowLabel(value string) string {

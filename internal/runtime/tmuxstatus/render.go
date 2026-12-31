@@ -24,6 +24,7 @@ type Data struct {
 	CWD             string
 	Model           string
 	TurnState       string
+	Activity        string
 	Question        string
 	ErrorMessage    string
 	RetryAttempt    int
@@ -331,6 +332,7 @@ func templateValues(d Data) map[string]string {
 		"usage":            d.usageText(),
 		"state":            d.TurnState,
 		"turn_state":       d.TurnState,
+		"activity":         d.Activity,
 		"state_badge":      badge,
 		"question":         d.Question,
 		"duration":         d.durationText(),

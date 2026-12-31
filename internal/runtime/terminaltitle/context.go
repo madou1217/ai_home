@@ -54,6 +54,12 @@ type Context struct {
 	RetryMax         int
 	ContextPct       *float64
 	Tokens           int64
+
+	// Activity is the provider's current in-turn activity derived from the
+	// transcript tail (for example a Codex reasoning summary or the Claude
+	// tool call in flight). ActivityElapsed is its optional duration label.
+	Activity        string
+	ActivityElapsed string
 }
 
 // Frame is one complete title text. Attention frames pin the title instead of
@@ -79,6 +85,19 @@ func Build(ctx Context) []Frame {
 	add(Clean(ctx.SessionLabel, SessionLabelRunes), false)
 	if ctx.SubagentsRunning > 0 {
 		add(SubagentRunningLabel(ctx.SubagentsRunning), false)
+	}
+	question := strings.TrimSpace(ctx.Question)
+	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
+	// While the provider is working, pin the current activity in the title so
+	// it stays visible instead of waiting for a rotation slot. Pending
+	// questions and failures keep priority and suppress it.
+	activity := strings.TrimSpace(ctx.Activity)
+	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
+		text := "▶ " + activity
+		if elapsed := strings.TrimSpace(ctx.ActivityElapsed); elapsed != "" {
+			text += " (" + elapsed + ")"
+		}
+		add(text, true)
 	}
 
 	provider := strings.TrimSpace(ctx.ProviderLabel)
@@ -118,8 +137,6 @@ func Build(ctx Context) []Frame {
 		add(strings.TrimSpace(email+" "+plan), false)
 	}
 
-	question := strings.TrimSpace(ctx.Question)
-	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
 	if question != "" {
 		add("? "+question, true)
 	} else if turnState == "waiting" {

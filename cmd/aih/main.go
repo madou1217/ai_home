@@ -32,6 +32,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == tmuxStatusCommand {
 		os.Exit(runTmuxStatus(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == tmuxStatusCopyCommand {
+		os.Exit(runTmuxStatusCopy(os.Args[2:]))
+	}
 	os.Exit(runMainArgs(os.Args[1:]))
 }
 

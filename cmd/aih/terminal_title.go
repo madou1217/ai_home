@@ -227,6 +227,9 @@ type providerTitleFacts struct {
 	subagentsCount     int
 	subagentsAt        time.Time
 	subagentsKey       string
+	activity           sessionread.Activity
+	activityAt         time.Time
+	activityKey        string
 }
 
 const (
@@ -237,6 +240,7 @@ const (
 	titleUsageInterval       = 30 * time.Second
 	titleNativeInterval      = 20 * time.Second
 	titleNativeRetryInterval = 5 * time.Second
+	titleActivityInterval    = 2 * time.Second
 )
 
 // providerTitleEvent is one hook-driven session event delivered by the
@@ -528,6 +532,7 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	facts.syncCurrentAccount(ctx, now)
 	paneTitle := facts.readPaneTitle(ctx, now)
 	state := facts.readState(ctx, now, provider, nativeID, forceState)
+	activity := facts.readActivity(ctx, now, provider, nativeID)
 
 	project := ""
 	if strings.TrimSpace(facts.opts.ProjectPath) != "" {
@@ -574,6 +579,12 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 		RetryMax:      stateRetryMax(state),
 		ContextPct:    stateContextPct(state),
 		Tokens:        stateTokens(state),
+	}
+	if activity.Active {
+		result.Activity = activity.Text
+		if !activity.Since.IsZero() {
+			result.ActivityElapsed = formatActivityElapsed(now.Sub(activity.Since))
+		}
 	}
 	accountRefForSubagents := strings.TrimSpace(facts.opts.AccountRef)
 	if facts.currentAccount.AccountRef != "" {
@@ -974,6 +985,45 @@ func (facts *providerTitleFacts) readState(ctx context.Context, now time.Time, p
 	}
 	facts.state = best
 	return facts.state
+}
+
+// readActivity derives the provider's current in-turn activity from the tail of
+// the native transcript. Throttled so frequent hook events never re-read the
+// transcript file more than once per interval.
+func (facts *providerTitleFacts) readActivity(ctx context.Context, now time.Time, provider, nativeID string) sessionread.Activity {
+	if provider == "" || nativeID == "" {
+		return sessionread.Activity{}
+	}
+	key := provider + "|" + nativeID
+	if key == facts.activityKey && !facts.activityAt.IsZero() && now.Sub(facts.activityAt) < titleActivityInterval {
+		return facts.activity
+	}
+	activityCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	activity := sessionread.ReadActivity(activityCtx, sessionread.Options{
+		AIHomeDir:   facts.opts.Home,
+		HostHomeDir: facts.opts.HostHome,
+		AccountRef:  facts.opts.AccountRef,
+	}, provider, nativeID, "")
+	cancel()
+	facts.activityKey = key
+	facts.activityAt = now
+	facts.activity = activity
+	return activity
+}
+
+func formatActivityElapsed(elapsed time.Duration) string {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	seconds := int(elapsed.Seconds())
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	minutes := seconds / 60
+	if minutes < 60 {
+		return fmt.Sprintf("%dm%02ds", minutes, seconds%60)
+	}
+	return fmt.Sprintf("%dh%02dm", minutes/60, minutes%60)
 }
 
 func betterTitleState(candidate, current sessionevents.SessionState) bool {

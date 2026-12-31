@@ -623,9 +623,6 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	if activity.Active {
 		result.Activity = activity.Text
 		result.ActivityKind = activity.Kind
-		if !activity.Since.IsZero() {
-			result.ActivityElapsed = terminaltitle.FormatActivityElapsed(now.Sub(activity.Since))
-		}
 	}
 	accountRefForSubagents := strings.TrimSpace(facts.opts.AccountRef)
 	if facts.currentAccount.AccountRef != "" {

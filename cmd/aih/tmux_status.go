@@ -469,11 +469,6 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		if activity.Active {
 			data.Activity = activity.Text
 			data.ActivityKind = activity.Kind
-			if !activity.Since.IsZero() {
-				if elapsed := terminaltitle.FormatActivityElapsed(now.Sub(activity.Since)); elapsed != "" {
-					data.Activity += " (" + elapsed + ")"
-				}
-			}
 		}
 	}
 

@@ -51,8 +51,8 @@ func TestBuildCompletedCheckmarkYieldsToNextTrigger(t *testing.T) {
 	}{
 		{
 			name:     "new activity replaces completed",
-			ctx:      Context{SessionLabel: "proj", TurnState: "completed", Activity: "Bash · go test", ActivityElapsed: "1s"},
-			wantText: "go test (1s)",
+			ctx:      Context{SessionLabel: "proj", TurnState: "completed", Activity: "Bash · go test"},
+			wantText: "go test",
 		},
 		{
 			name:     "question replaces completed",

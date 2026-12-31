@@ -70,16 +70,15 @@ func TestWorkingSpinnerAnimatesWithoutAdvancingCarousel(t *testing.T) {
 
 func TestSpinnerPrefixesPinnedActivityAndYieldsToNoticeAndComplete(t *testing.T) {
 	ctx := Context{
-		SessionLabel:    "proj",
-		TurnState:       "working",
-		Activity:        "Bash · ls",
-		ActivityElapsed: "2s",
+		SessionLabel: "proj",
+		TurnState:    "working",
+		Activity:     "Bash · ls",
 	}
 	frames := Build(ctx)
 	rotator := NewRotator()
 	rotator.SetWorking(true)
 	now := time.Unix(1700000000, 0)
-	if got, want := rotator.Peek(frames, now), "❯█ ls (2s)"; got != want {
+	if got, want := rotator.Peek(frames, now), "❯█ ls"; got != want {
 		t.Fatalf("activity title = %q, want %q", got, want)
 	}
 	// Transient notices replace the frame without a spinner prefix.

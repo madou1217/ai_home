@@ -57,10 +57,9 @@ type Context struct {
 
 	// Activity is the provider's current in-turn activity derived from the
 	// transcript tail (for example a Codex reasoning summary or the Claude
-	// tool call in flight). ActivityElapsed is its optional duration label.
-	Activity        string
-	ActivityKind    string
-	ActivityElapsed string
+	// tool call in flight).
+	Activity     string
+	ActivityKind string
 }
 
 // Frame is one complete title text. Attention frames pin the title instead of
@@ -109,9 +108,6 @@ func Build(ctx Context) []Frame {
 	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
 		visualKind := ActivityVisualKind(ctx.ActivityKind, activity)
 		text := ActivityText(visualKind, activity)
-		if elapsed := strings.TrimSpace(ctx.ActivityElapsed); elapsed != "" {
-			text += " (" + elapsed + ")"
-		}
 		addWithKind(text, true, visualKind)
 	}
 

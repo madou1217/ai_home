@@ -224,23 +224,6 @@ func joinSegments(cfg Config, segments []string) string {
 	return strings.Join(nonEmpty, sepSpan(cfg))
 }
 
-var activityElapsedSuffixPattern = regexp.MustCompile(`^(.*\S)\s+\((\d+s|\d+m\d{2}s|\d+h\d{2}m)\)$`)
-
-// truncateStatusActivity bounds long activity text while keeping its trailing
-// elapsed label ("... (1m05s)") visible on the statusline.
-func truncateStatusActivity(activity string, maxCells int) string {
-	activity = strings.TrimSpace(activity)
-	if match := activityElapsedSuffixPattern.FindStringSubmatch(activity); match != nil {
-		suffix := " (" + match[2] + ")"
-		budget := maxCells - TextWidth(suffix)
-		if budget < 1 {
-			budget = 1
-		}
-		return TruncateWidth(match[1], budget) + suffix
-	}
-	return TruncateWidth(activity, maxCells)
-}
-
 func renderDefaultLeft(cfg Config, d Data) string {
 	parts := make([]string, 0, 4)
 	hasPill := false
@@ -272,7 +255,7 @@ func renderDefaultLeft(cfg Config, d Data) string {
 	parts = append(parts, paint(cfg, "#7f849c", false, "sid ")+paint(cfg, "#cdd6f4", false, d.ShortSessionID()))
 	if activity := strings.TrimSpace(d.Activity); activity != "" {
 		display := terminaltitle.ActivityStatic(d.ActivityKind, activity)
-		parts = append(parts, paint(cfg, "#fab387", false, truncateStatusActivity(display, 50)))
+		parts = append(parts, paint(cfg, "#fab387", false, TruncateWidth(display, 50)))
 	}
 	parts = append(parts, paint(cfg, "#a6e3a1", false, d.DisplayTitle()))
 

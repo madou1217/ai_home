@@ -10,20 +10,18 @@ func TestThinkingActivityAnimatesWithDistinctPhaseGlyph(t *testing.T) {
 	cases := []struct {
 		name     string
 		activity string
-		elapsed  string
 		wantText string
 	}{
-		{"generic thinking", "思考中", "0s", "思考中 (0s)"},
-		{"reasoning summary", "Checking the parser", "1s", "Checking the parser (1s)"},
+		{"generic thinking", "思考中", "思考中"},
+		{"reasoning summary", "Checking the parser", "Checking the parser"},
 	}
 	phases := []string{"◐", "◓", "◑", "◒"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := Context{
-				SessionLabel:    "proj",
-				TurnState:       "working",
-				Activity:        tc.activity,
-				ActivityElapsed: tc.elapsed,
+				SessionLabel: "proj",
+				TurnState:    "working",
+				Activity:     tc.activity,
 			}
 			frames := Build(ctx)
 			selected := Select(frames)
@@ -59,21 +57,20 @@ func TestShellToolActivityAnimatesPromptCursor(t *testing.T) {
 		activity string
 		wantText string
 	}{
-		{"bash explicit tool kind", "tool", "Bash · ls -la", "ls -la (2s)"},
-		{"bash inferred tool kind", "", "Bash · ls -la", "ls -la (2s)"},
-		{"repl shell", "tool", "REPL · 运行 sleep 12", "运行 sleep 12 (2s)"},
-		{"codex exec", "tool", "run_command · List files", "List files (2s)"},
-		{"powershell", "tool", "powershell · Get-ChildItem", "Get-ChildItem (2s)"},
-		{"shell name only", "tool", "Bash", "Bash (2s)"},
+		{"bash explicit tool kind", "tool", "Bash · ls -la", "ls -la"},
+		{"bash inferred tool kind", "", "Bash · ls -la", "ls -la"},
+		{"repl shell", "tool", "REPL · 运行 sleep 12", "运行 sleep 12"},
+		{"codex exec", "tool", "run_command · List files", "List files"},
+		{"powershell", "tool", "powershell · Get-ChildItem", "Get-ChildItem"},
+		{"shell name only", "tool", "Bash", "Bash"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := Context{
-				SessionLabel:    "proj",
-				TurnState:       "working",
-				Activity:        tc.activity,
-				ActivityKind:    tc.kind,
-				ActivityElapsed: "2s",
+				SessionLabel: "proj",
+				TurnState:    "working",
+				Activity:     tc.activity,
+				ActivityKind: tc.kind,
 			}
 			frames := Build(ctx)
 			selected := Select(frames)
@@ -101,7 +98,7 @@ func TestShellToolActivityAnimatesPromptCursor(t *testing.T) {
 			}
 		})
 	}
-	if got, want := ActivityStatic("tool", "Bash · 检查文件 (11s)"), "❯█ 检查文件 (11s)"; got != want {
+	if got, want := ActivityStatic("tool", "Bash · 检查文件"), "❯█ 检查文件"; got != want {
 		t.Fatalf("static shell activity = %q, want %q", got, want)
 	}
 	if strings.Contains(ActivityStatic("tool", "Bash · ls"), ">_") {
@@ -130,14 +127,13 @@ func TestModelLifecycleActivitiesUseDistinctAnimations(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := Context{
-				SessionLabel:    "proj",
-				TurnState:       "working",
-				Activity:        tc.activity,
-				ActivityKind:    tc.kind,
-				ActivityElapsed: "3s",
+				SessionLabel: "proj",
+				TurnState:    "working",
+				Activity:     tc.activity,
+				ActivityKind: tc.kind,
 			}
 			frames := Build(ctx)
-			wantText := tc.activity + " (3s)"
+			wantText := tc.activity
 			selected := Select(frames)
 			if len(selected) != 1 || selected[0] != wantText {
 				t.Fatalf("selected = %v, want %q", selected, wantText)
@@ -181,14 +177,13 @@ func TestQuestionActivityUsesIconAndExtractedPrompt(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := Context{
-				SessionLabel:    "proj",
-				TurnState:       "working",
-				Activity:        tc.activity,
-				ActivityKind:    "tool",
-				ActivityElapsed: "3m12s",
+				SessionLabel: "proj",
+				TurnState:    "working",
+				Activity:     tc.activity,
+				ActivityKind: "tool",
 			}
 			frames := Build(ctx)
-			want := tc.want + " (3m12s)"
+			want := tc.want
 			selected := Select(frames)
 			if len(selected) != 1 || selected[0] != want {
 				t.Fatalf("selected = %v, want %q", selected, want)
@@ -228,13 +223,12 @@ func TestToolActivityUsesSemanticIconInsteadOfArrow(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := Context{
-				SessionLabel:    "proj",
-				TurnState:       "working",
-				Activity:        tc.activity,
-				ActivityElapsed: "2s",
+				SessionLabel: "proj",
+				TurnState:    "working",
+				Activity:     tc.activity,
 			}
 			frames := Build(ctx)
-			want := tc.want + " (2s)"
+			want := tc.want
 			selected := Select(frames)
 			if len(selected) != 1 || selected[0] != want {
 				t.Fatalf("selected = %v, want %q", selected, want)

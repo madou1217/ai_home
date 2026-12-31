@@ -11,11 +11,15 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 )
 
-// runTitles consumes existing read models only: no quota refresh or network calls.
-// The mux pane title survives attach/detach and is visible to existing collectors.
-func runTitles(ctx context.Context, home string, entry Entry, output io.Writer, switchEvents <-chan sessionevents.AccountSwitch) {
+// RunTitleRenderer consumes existing read models only: no quota refresh or
+// network calls. It runs inside the independent title renderer process; the
+// mux pane title survives attach/detach and is visible to existing collectors.
+func RunTitleRenderer(ctx context.Context, home string, entry Entry, output io.Writer, switchEvents <-chan sessionevents.AccountSwitch) {
 	if intentField(os.Getenv("AIH_RUNTIME_USAGE"), "show") == "0" {
 		return
+	}
+	if output == nil {
+		output = os.Stdout
 	}
 	ticker := time.NewTicker(terminaltitle.DefaultRotateInterval)
 	defer ticker.Stop()

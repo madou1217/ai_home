@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
+	"github.com/madou1217/ai_home/internal/runtime/titlehost"
 )
 
 // silentExit 是前台 TUI 透传退出码的窄合同：不打印 aih 自身错误，只保留子进程退出码。
@@ -37,6 +38,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == tmuxStatusSelectCommand {
 		os.Exit(runTmuxStatusSelect(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == titlehost.Command {
+		os.Exit(runTitleRenderer(os.Args[2:]))
 	}
 	os.Exit(runMainArgs(os.Args[1:]))
 }

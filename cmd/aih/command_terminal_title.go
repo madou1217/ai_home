@@ -43,7 +43,7 @@ func shouldWriteCommandTitle(args []string) bool {
 	if first == "" || strings.HasPrefix(first, "__") || isRootHelp(first) {
 		return false
 	}
-	// native terminal supervision owns its own runTitles loop; top-level resume
+	// native terminal supervision owns its own title renderer; top-level resume
 	// enters a session and delegates to provider session titles.
 	if first == nativeterminal.Command || first == "resume" {
 		return false

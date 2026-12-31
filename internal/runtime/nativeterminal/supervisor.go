@@ -66,9 +66,7 @@ func supervise(home string, value launchEnvelope, rt Runtime) int {
 		default:
 		}
 	})
-	titleCtx, stopTitle := context.WithCancel(context.Background())
-	titleDone := make(chan struct{})
-	go func() { defer close(titleDone); runTitles(titleCtx, home, entry, rt.Stdout, switchEvents) }()
+	stopTitle := startTitleHost(home, entry, rt.Stdout, switchEvents)
 	done := make(chan error, 1)
 	go func() { done <- rt.RunCLI(runCtx, append([]string(nil), entry.Args...)) }()
 	closeTick := time.NewTicker(100 * time.Millisecond)
@@ -103,7 +101,6 @@ wait:
 		}
 	}
 	stopTitle()
-	<-titleDone
 	// RunCLI has returned after its sole credential capture. Check only shared
 	// links here and retain any explicit capture failure, even for silent exits.
 	// TODO: RunCLI and title-worker waits above are not globally time-bounded;

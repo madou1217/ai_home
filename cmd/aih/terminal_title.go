@@ -86,6 +86,10 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 	if strings.TrimSpace(opts.HostHome) == "" {
 		opts.HostHome, _ = os.UserHomeDir()
 	}
+	// This is a foreground launcher, so the calling tab is the active tab. Let
+	// hosts that pin manually renamed titles clear that pin before OSC updates
+	// start; no-op when the host has no working reset mechanism.
+	resetManualTerminalTitle(ctx, true)
 	config, err := titlehost.EncodeConfig("provider", newProviderTitleSpec(opts))
 	if err != nil {
 		return func() {}
@@ -106,6 +110,10 @@ func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, sw
 	}
 	facts := &providerTitleFacts{opts: opts, hostname: localHostname()}
 	runCtx, cancel := context.WithCancel(ctx)
+	// The renderer may be hot-swapped in the background, so only directly
+	// session-scoped resets are safe here; active-tab resets happen in the
+	// foreground launcher before the renderer starts.
+	resetManualTerminalTitle(runCtx, false)
 	wake := make(chan providerTitleEvent, 16)
 	var watchers sync.WaitGroup
 	watchers.Add(2)

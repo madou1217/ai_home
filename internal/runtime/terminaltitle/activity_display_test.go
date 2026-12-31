@@ -110,6 +110,50 @@ func TestShellToolActivityAnimatesPromptCursor(t *testing.T) {
 	}
 }
 
+func TestQuestionActivityUsesIconAndExtractedPrompt(t *testing.T) {
+	const question = "数据迁移方案定了：现有生产数据很少且可完整迁移（沙箱已验证）。切流时采用哪种方式？ (+1)"
+	cases := []struct {
+		name     string
+		activity string
+		want     string
+	}{
+		{"claude ask user question", "AskUserQuestion · " + question, "? " + question},
+		{"codex request user input", "request_user_input · 网络阻塞怎么办？", "? 网络阻塞怎么办？"},
+		{"question name only", "AskUserQuestion", "? AskUserQuestion"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := Context{
+				SessionLabel:    "proj",
+				TurnState:       "working",
+				Activity:        tc.activity,
+				ActivityKind:    "tool",
+				ActivityElapsed: "3m12s",
+			}
+			frames := Build(ctx)
+			want := tc.want + " (3m12s)"
+			selected := Select(frames)
+			if len(selected) != 1 || selected[0] != want {
+				t.Fatalf("selected = %v, want %q", selected, want)
+			}
+			if strings.Contains(selected[0], "{") || strings.Contains(selected[0], "questions") {
+				t.Fatalf("question title leaked raw json or tool name: %q", selected[0])
+			}
+			if strings.Contains(selected[0], "▶") {
+				t.Fatalf("question title still has legacy arrow: %q", selected[0])
+			}
+			rotator := NewRotator()
+			rotator.SetWorking(true)
+			if got := rotator.Peek(frames, time.Unix(1700000000, 0)); got != want {
+				t.Fatalf("question title = %q, want %q", got, want)
+			}
+			if got := ActivityStatic("tool", tc.activity); got != tc.want {
+				t.Fatalf("static question activity = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestToolActivityUsesSemanticIconInsteadOfArrow(t *testing.T) {
 	cases := []struct {
 		name     string

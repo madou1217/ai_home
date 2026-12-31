@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -563,7 +564,7 @@ func scanCodexActivity(lines [][]byte) (Activity, bool) {
 					raw = payload.Input
 				}
 				toolName = name
-				toolDetail = activityToolDetail(raw, false)
+				toolDetail = toolActivityDetail(name, raw, false)
 				toolSince = activityTimestamp(record.Timestamp)
 			case "function_call_output", "custom_tool_call_output":
 				if callID := strings.TrimSpace(payload.CallID); callID != "" {
@@ -604,12 +605,98 @@ func formatActivityTool(name string, raw json.RawMessage, preferDescription bool
 	if name == "" {
 		name = "tool"
 	}
-	detail := activityToolDetail(raw, preferDescription)
+	detail := toolActivityDetail(name, raw, preferDescription)
 	text := name
 	if detail != "" {
 		text = name + " · " + detail
 	}
 	return truncateActivityText(text)
+}
+
+func toolActivityDetail(name string, raw json.RawMessage, preferDescription bool) string {
+	if isQuestionActivityTool(name) {
+		return questionActivityDetail(raw)
+	}
+	return activityToolDetail(raw, preferDescription)
+}
+
+func isQuestionActivityTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "askuserquestion", "ask_user_question", "request_user_input", "requestuserinput",
+		"ask_followup_question", "askfollowupquestion", "askquestion", "ask_question":
+		return true
+	}
+	return false
+}
+
+type activityQuestion struct {
+	Question string `json:"question"`
+	Header   string `json:"header"`
+	Label    string `json:"label"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+}
+
+// questionActivityDetail extracts the user-facing prompt from
+// AskUserQuestion/request_user_input style arguments. The payload can be a
+// JSON object or a JSON-encoded string (Claude permission tool wrappers), and
+// must never leak as raw JSON into the title.
+func questionActivityDetail(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		trimmed := strings.TrimSpace(text)
+		if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			return ""
+		}
+		raw = []byte(trimmed)
+	}
+	var payload struct {
+		Question  string             `json:"question"`
+		Header    string             `json:"header"`
+		Questions []activityQuestion `json:"questions"`
+	}
+	prompts := make([]string, 0, 2)
+	if json.Unmarshal(raw, &payload) == nil {
+		for _, question := range payload.Questions {
+			if prompt := firstActivityQuestionText(question.Question, question.Header, question.Label, question.Title, question.Text); prompt != "" {
+				prompts = append(prompts, prompt)
+			}
+		}
+		if len(prompts) == 0 {
+			if prompt := firstActivityQuestionText(payload.Question, payload.Header); prompt != "" {
+				prompts = append(prompts, prompt)
+			}
+		}
+	} else {
+		var questions []activityQuestion
+		if json.Unmarshal(raw, &questions) == nil {
+			for _, question := range questions {
+				if prompt := firstActivityQuestionText(question.Question, question.Header, question.Label, question.Title, question.Text); prompt != "" {
+					prompts = append(prompts, prompt)
+				}
+			}
+		}
+	}
+	if len(prompts) == 0 {
+		return ""
+	}
+	detail := prompts[0]
+	if len(prompts) > 1 {
+		detail += fmt.Sprintf(" (+%d)", len(prompts)-1)
+	}
+	return detail
+}
+
+func firstActivityQuestionText(values ...string) string {
+	for _, value := range values {
+		if text := strings.Join(strings.Fields(value), " "); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func activityToolDetail(raw json.RawMessage, preferDescription bool) string {
@@ -619,10 +706,15 @@ func activityToolDetail(raw json.RawMessage, preferDescription bool) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		trimmed := strings.TrimSpace(text)
-		if strings.HasPrefix(trimmed, "{") {
-			if detail := activityToolDetail([]byte(trimmed), preferDescription); detail != "" {
-				return detail
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			if strings.HasPrefix(trimmed, "{") {
+				if detail := activityToolDetail([]byte(trimmed), preferDescription); detail != "" {
+					return detail
+				}
 			}
+			// Structured arguments without a known display field must not dump
+			// raw JSON into the activity label.
+			return ""
 		}
 		return collapseActivityText(trimmed)
 	}

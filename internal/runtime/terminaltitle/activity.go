@@ -175,6 +175,9 @@ func toolIconForName(name string) (icon string, ok bool) {
 		return "↳", true
 	case "todowrite", "update_plan", "plan", "todo":
 		return "☰", true
+	case "askuserquestion", "ask_user_question", "request_user_input", "requestuserinput",
+		"ask_followup_question", "askfollowupquestion", "askquestion", "ask_question":
+		return "?", true
 	default:
 		return "", false
 	}

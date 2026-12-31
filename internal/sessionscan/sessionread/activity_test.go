@@ -2,6 +2,7 @@ package sessionread
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -345,6 +346,105 @@ func TestReadActivityAgyAndCodebuddyFamilyFiles(t *testing.T) {
 
 	if got := ReadActivity(ctx, opts, "gemini", "agy-live", ""); got.Active {
 		t.Fatalf("unsupported provider should stay empty, got %+v", got)
+	}
+}
+
+func TestQuestionActivityExtractsPromptInsteadOfRawJSON(t *testing.T) {
+	const askPayload = `{"questions": [{"header": "数据迁移", "multiSelect": false, "options": [{"label": "保留并迁移现有数据"}, {"label": "全新空库部署"}], "question": "数据迁移方案定了：现有生产数据很少且可完整迁移（沙箱已验证）。切流时采用哪种方式？"}, {"header": "网络阻塞", "multiSelect": false, "options": [], "question": "网络阻塞时如何处理？"}]}`
+	const wantAsk = "AskUserQuestion · 数据迁移方案定了：现有生产数据很少且可完整迁移（沙箱已验证）。切流时采用哪种方式？ (+1)"
+	encodedAsk, err := json.Marshal(askPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedSecret, err := json.Marshal(`{"secret": "value"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const askTimestamp = "2026-01-02T03:04:05Z"
+	cases := []struct {
+		name     string
+		provider string
+		lines    [][]byte
+		wantText string
+	}{
+		{
+			name:     "claude object input extracts questions",
+			provider: "claude",
+			lines: activityTestLines(
+				`{"type":"assistant","timestamp":"` + askTimestamp + `","message":{"content":[{"type":"tool_use","id":"tu1","name":"AskUserQuestion","input":` + askPayload + `}]}}`,
+			),
+			wantText: wantAsk,
+		},
+		{
+			name:     "claude stringified json input never leaks raw json",
+			provider: "claude",
+			lines: activityTestLines(
+				`{"type":"call-started","timestamp":"` + askTimestamp + `","toolUseId":"tu2","name":"AskUserQuestion","input":` + string(encodedAsk) + `}`,
+			),
+			wantText: wantAsk,
+		},
+		{
+			name:     "claude header fallback when question field is absent",
+			provider: "claude",
+			lines: activityTestLines(
+				`{"type":"assistant","timestamp":"` + askTimestamp + `","message":{"content":[{"type":"tool_use","id":"tu3","name":"AskUserQuestion","input":{"questions":[{"header":"数据迁移","options":[]}]}}]}}`,
+			),
+			wantText: "AskUserQuestion · 数据迁移",
+		},
+		{
+			name:     "codebuddy stringified arguments extract questions",
+			provider: "codebuddy",
+			lines: activityTestLines(
+				`{"type":"function_call","timestamp":1700000002000,"callId":"c1","name":"AskUserQuestion","arguments":` + string(encodedAsk) + `}`,
+			),
+			wantText: wantAsk,
+		},
+		{
+			name:     "codex request_user_input extracts question",
+			provider: "codex",
+			lines: activityTestLines(
+				`{"type":"response_item","timestamp":"` + askTimestamp + `","payload":{"type":"function_call","name":"request_user_input","call_id":"c1","arguments":{"questions":[{"header":"数据迁移","question":"网络阻塞怎么办？"}]}}}`,
+			),
+			wantText: "request_user_input · 网络阻塞怎么办？",
+		},
+		{
+			name:     "codex request_user_input stringified arguments extract question",
+			provider: "codex",
+			lines: activityTestLines(
+				`{"type":"response_item","timestamp":"` + askTimestamp + `","payload":{"type":"function_call","name":"request_user_input","call_id":"c2","arguments":` + string(encodedAsk) + `}}`,
+			),
+			wantText: "request_user_input · 数据迁移方案定了：现有生产数据很少且可完整迁移（沙箱已验证）。切流时采用哪种方式？ (+1)",
+		},
+		{
+			name:     "unknown tool with structured arguments omits raw json",
+			provider: "claude",
+			lines: activityTestLines(
+				`{"type":"call-started","timestamp":"` + askTimestamp + `","toolUseId":"tu4","name":"mcp__foo","input":` + string(encodedSecret) + `}`,
+			),
+			wantText: "mcp__foo",
+		},
+		{
+			name:     "question payload without prompts stays readable",
+			provider: "claude",
+			lines: activityTestLines(
+				`{"type":"call-started","timestamp":"` + askTimestamp + `","toolUseId":"tu5","name":"AskUserQuestion","input":{"foo":"bar"}}`,
+			),
+			wantText: "AskUserQuestion",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, decided := scanActivityLines(tc.provider, tc.lines)
+			if !decided || !got.Active || got.Kind != "tool" {
+				t.Fatalf("activity = %+v decided=%v", got, decided)
+			}
+			if got.Text != tc.wantText {
+				t.Fatalf("activity text = %q, want %q", got.Text, tc.wantText)
+			}
+			if strings.Contains(got.Text, `{"`) || strings.Contains(got.Text, `"questions"`) {
+				t.Fatalf("activity text leaked raw json: %q", got.Text)
+			}
+		})
 	}
 }
 

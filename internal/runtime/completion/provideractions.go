@@ -52,18 +52,10 @@ var bareLaunchPreviewFlags = []namedSummary{
 	{Name: "--preview-selection", Summary: "等同 --dry-run（不启动会话）"},
 }
 
-// providerSupportsBareLaunchPreview 对齐裸启动选号分流：Codex / Claude / Gemini
-// 的裸启动仍交给网关池，不算本地自动选号预演。
+// providerSupportsBareLaunchPreview 对齐裸启动选号分流：所有 CLI Provider 的
+// 裸启动都走账号模式自动选号，因此都支持预演。
 func providerSupportsBareLaunchPreview(provider string) bool {
-	id := normalizeProviderID(provider)
-	if !providerHasCLI(id) {
-		return false
-	}
-	switch id {
-	case "codex", "claude", "gemini":
-		return false
-	}
-	return true
+	return providerHasCLI(normalizeProviderID(provider))
 }
 
 // providerSessionFlags 是某个 Provider 启动位的旗标面：通用会话旗标 +
@@ -175,8 +167,9 @@ var providerActionFlags = map[string][]string{
 func listProviderActions(provider string) []namedSummary {
 	id := normalizeProviderID(provider)
 	actions := make([]namedSummary, 0, 2+len(providerActions)+len(providerActionExtras[id]))
-	// relay 需要原生 CLI；纯桌面端 Provider 只有打开 App 与账号管理。
-	if providerHasCLI(id) && providerSupportsGatewayRelay(id) {
+	// relay/pool 需要客户端 Provider 在合同里声明 gateway_profile（实际可执行性
+	// 仍由宿主网关策略决定）；纯桌面端 Provider 只有打开 App 与账号管理。
+	if providerHasCLI(id) && supportsAihServerProfile(id) {
 		actions = append(actions, gatewayActions...)
 	}
 	actions = append(actions, providerEntryActions...)

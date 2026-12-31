@@ -552,8 +552,10 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			}
 		}
 	}
-	if handled, err := maybeRunInTmux(ctx, runtime, providerID, append([]string{providerID}, arguments...)); handled {
-		return err
+	if !explicitPoolUnsupported(providerID, arguments) {
+		if handled, err := maybeRunInTmux(ctx, runtime, providerID, append([]string{providerID}, arguments...)); handled {
+			return err
+		}
 	}
 	arguments, wantDesktop := stripDesktopFlag(arguments)
 	// 显式 --desktop：任何声明了桌面客户端的 Provider 都走 open-app。
@@ -569,7 +571,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			return runDesktopOnlyProviderLaunch(ctx, providerID, arguments, runtime)
 		}
 		// relay/resume/fork 需要原生 CLI；之前会落到通用路径静默返回 0。
-		if isDesktopUnsupportedVerb(arguments[0]) && !(arguments[0] == "relay" && providercli.UsesDesktopBundledRuntime(providerID)) {
+		if isDesktopUnsupportedVerb(arguments[0]) && !((arguments[0] == "relay" || arguments[0] == "pool") && providercli.UsesDesktopBundledRuntime(providerID)) {
 			return fmt.Errorf("%w: %s 是桌面端，不支持 %s；用 aih %s [<id>] 打开 App",
 				errInvalidCommand, providerID, arguments[0], providerID)
 		}
@@ -713,7 +715,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		gatewayMode := true
 		if catalog, catalogErr := providers.NewCatalog(providers.BuiltinManifest()); catalogErr == nil {
 			if intent, intentErr := providerlaunch.ParseLaunchIntent(catalog, providerID, arguments); intentErr == nil {
-				gatewayMode = intent.Mode() == providerlaunch.LaunchModeGatewayRelay
+				gatewayMode = intent.ExplicitGateway()
 			}
 		}
 		correlationID, restoreTitleEnv := prepareNonTmuxTitleCorrelation()
@@ -780,7 +782,29 @@ func commandNeedsNativeStore(providerID string, arguments []string) bool {
 		return true
 	}
 	intent, err := providerlaunch.ParseLaunchIntent(catalog, providerID, arguments)
-	return err == nil && intent.Mode() == providerlaunch.LaunchModeNativeDirect
+	if err != nil {
+		return true
+	}
+	// 裸启动会由 App 解析为 Native Direct 账号模式，不是网关请求。
+	return intent.Mode() == providerlaunch.LaunchModeNativeDirect ||
+		(intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !intent.ExplicitGateway())
+}
+
+// explicitPoolUnsupported 报告显式 pool/relay 请求是否不该进入 tmux 包装：
+// Provider 合同未声明网关档（不支持 BYOK/pool）时，交由 App 原地提示并短路阻断。
+func explicitPoolUnsupported(providerID string, arguments []string) bool {
+	if len(arguments) == 0 {
+		return false
+	}
+	token := strings.ToLower(strings.TrimSpace(arguments[0]))
+	if token != "pool" && token != "relay" {
+		return false
+	}
+	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	if err != nil {
+		return false
+	}
+	return !catalog.Supports(providerID, providers.CapabilityGatewayProfile)
 }
 
 // resolveAIHomeDir 复用全局 AIH_HOME_DIR；当未显式指定且处于账号投影 HOME 时穿透回宿主 .ai_home。
@@ -846,7 +870,8 @@ func writeUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih <外部命令> [参数...] [--proxy[=选择器]]              # 默认自动代理：git pull、brew install、apt update 等")
 	_, _ = fmt.Fprintln(output, "  aih exec [--proxy=选择器] -- <命令> [原生参数...]        # 同名命令或原样传递 --proxy；见 aih exec --help")
-	_, _ = fmt.Fprintln(output, "  aih <codex|claude> [provider_args...]                  # Gateway 账号池")
+	_, _ = fmt.Fprintln(output, "  aih <provider> [provider_args...]                     # 自动选号（Native Direct）")
+	_, _ = fmt.Fprintln(output, "  aih <provider> pool [provider_args...]                # AIH Server 网关账号池（BYOK）")
 	_, _ = fmt.Fprintln(output, "  aih <codex|claude> relay [account_id] [provider_args...] # Gateway 同 Provider 固定账号")
 	_, _ = fmt.Fprintln(output, "  aih <client> relay <provider> <account_id> [provider_args...] # Gateway 跨 Provider 固定账号")
 	_, _ = fmt.Fprintln(output, "  aih <codex|claude> <account_id> [provider_args...]       # Native Direct")
@@ -916,7 +941,8 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "AIH Claude 用法:")
 		_, _ = fmt.Fprintf(output, "  aih %s models [accountID|accountRef] [--json]  # 只读目标 Server 模型目录\n", providerID)
 		_, _ = fmt.Fprintf(output, "  aih %s [<id>] --desktop                       # 打开 Claude 桌面端（同一账号单例）\n", providerID)
-		_, _ = fmt.Fprintln(output, "  aih claude [claude_args...]                    # Gateway 账号池")
+		_, _ = fmt.Fprintln(output, "  aih claude [claude_args...]                    # 自动选号（Native Direct）")
+		_, _ = fmt.Fprintln(output, "  aih claude pool [claude_args...]               # Gateway 账号池（BYOK）")
 		_, _ = fmt.Fprintln(output, "  aih claude relay <account_id> [claude_args...] # Gateway 固定账号")
 		_, _ = fmt.Fprintln(output, "  aih claude <account_id> [claude_args...]       # Native Direct")
 		_, _ = fmt.Fprintln(output)
@@ -928,6 +954,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output)
 		_, _ = fmt.Fprintln(output, "示例:")
 		_, _ = fmt.Fprintln(output, "  aih claude --model claude-opus-5")
+		_, _ = fmt.Fprintln(output, "  aih claude pool --model claude-opus-5")
 		_, _ = fmt.Fprintln(output, "  aih claude --model-alias deepseek-flash # 本次会话任意模型经 Go Gateway 改写")
 		_, _ = fmt.Fprintln(output, "  aih claude relay 9 --model claude-opus-5")
 		_, _ = fmt.Fprintln(output, "  aih claude 9 --model claude-opus-5")
@@ -956,6 +983,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 			_, _ = fmt.Fprintln(output, "说明:")
 			_, _ = fmt.Fprintf(output, "  %s 没有独立发行的 CLI；aih %s [<id>] 会请求本机 Server 投影账号并打开 App。\n", providerID, providerID)
 			if providercli.UsesDesktopBundledRuntime(providerID) {
+				_, _ = fmt.Fprintf(output, "  aih %s pool [原生参数...]                     # 使用桌面内嵌 runtime 的 BYOK 网关账号池\n", providerID)
 				_, _ = fmt.Fprintf(output, "  aih %s relay <provider> <id> [原生参数...]  # 使用桌面内嵌 runtime 的 BYOK 网关档\n", providerID)
 			}
 			_, _ = fmt.Fprintln(output, "  CLI 负责账号、额度与会话，不会为它创建账号级 HOME。")
@@ -967,7 +995,8 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" [原生参数...]                 # 自动择号启动（Native Direct）")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" --dry-run [--model <m>]       # 预演自动选号概率排序（不启动）")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" <id> [原生参数...]              # 指定账号启动（伪 HOME 投影）")
-		_, _ = fmt.Fprintln(output, "  aih "+providerID+" relay [原生参数...]              # AIH Server 网关档（models.json 注入）")
+		_, _ = fmt.Fprintln(output, "  aih "+providerID+" pool [原生参数...]               # AIH Server 网关账号池（BYOK，models.json 注入）")
+		_, _ = fmt.Fprintln(output, "  aih "+providerID+" relay [原生参数...]              # 兼容写法：AIH Server 网关档（models.json 注入）")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" relay [<provider>] <id> ...      # 网关档固定账号 / 跨 Provider")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" resume [<id>] [原生参数...]      # 续接（无 id = 最近一段）")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" sessions [<id>] [--all-projects]   # 列出受管持久会话")
@@ -997,7 +1026,8 @@ func writeProviderUsage(output io.Writer, providerID string) {
 	_, _ = fmt.Fprintln(output, "AIH Codex 用法:")
 	_, _ = fmt.Fprintf(output, "  aih %s models [accountID|accountRef] [--json]  # 只读目标 Server 模型目录\n", providerID)
 	_, _ = fmt.Fprintln(output, "  aih codex [<id>] --desktop                            # 打开 ChatGPT / Codex 桌面端（同一账号单例）")
-	_, _ = fmt.Fprintln(output, "  aih codex [codex_args...]                            # Gateway 账号池")
+	_, _ = fmt.Fprintln(output, "  aih codex [codex_args...]                            # 自动选号（Native Direct）")
+	_, _ = fmt.Fprintln(output, "  aih codex pool [codex_args...]                       # Gateway 账号池（BYOK）")
 	_, _ = fmt.Fprintln(output, "  aih codex relay <account_id> [codex_args...]         # Gateway 固定账号")
 	_, _ = fmt.Fprintln(output, "  aih codex relay <provider> <account_id> [codex_args...] # Gateway 跨 Provider 固定账号")
 	_, _ = fmt.Fprintln(output, "  aih codex <account_id> [codex_args...]               # Native Direct")
@@ -1011,6 +1041,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "示例:")
 	_, _ = fmt.Fprintln(output, "  aih codex --model gpt-5.5")
+	_, _ = fmt.Fprintln(output, "  aih codex pool --model gpt-5.5")
 	_, _ = fmt.Fprintln(output, "  aih codex relay 1 --model gpt-5.5")
 	_, _ = fmt.Fprintln(output, "  aih codex 1 --model gpt-5.5")
 	_, _ = fmt.Fprintln(output, "  aih codex relay claude 9 --model claude-opus-5")

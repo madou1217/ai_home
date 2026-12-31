@@ -741,36 +741,38 @@ func (app *App) run(
 	if err != nil {
 		return fmt.Errorf("解析 Provider CLI 命令失败: %w", err)
 	}
+	// 显式 pool/relay 在安装与规划之前先做能力校验：不支持的 Provider 要明确
+	// 说不支持 pool/BYOK 并短路阻断，再询问是否切换到账号模式。
+	if intent.ExplicitGateway() && !app.supportsGatewayPool(intent.ClientProviderID()) {
+		return app.rejectUnsupportedPool(ctx, providerID, arguments, gateway, allowAccountRecovery)
+	}
 	if err := app.ensureProviderCLIInstalled(ctx, providerID); err != nil {
 		return err
 	}
-	explicitRelay := len(arguments) > 0 && arguments[0] == "relay"
-	// 不带账号编号的启动等价于"用宿主默认账号"（Node 入口一直是这个语义）。
-	// 当前客户端 CLI 没有注册 Gateway Strategy 时，裸启动先落到默认账号；
-	// 没有默认账号则进入缺失账号选择/登录流程，不能直接撞 StrategyNotFound。
-	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !app.supportsGatewayClient(intent.ClientProviderID()) {
-		if explicitRelay {
-			return fmt.Errorf("%w: %s 不支持 Gateway Relay", ErrInvalidRunRequest, providerID)
-		}
+	// 裸启动（没有数字账号，也没有 pool/relay token）是账号模式：先用默认账号，
+	// 否则列出现有账号/进入登录流程；任何情况下都不再静默回落到 pool。
+	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !intent.ExplicitGateway() {
 		if nativeIntent, ok := app.resolveDefaultAccountIntent(ctx, providerID, arguments); ok {
 			intent = nativeIntent
+		} else if allowAccountRecovery {
+			if next, handled, recoverErr := app.recoverMissingBareLaunchAccount(ctx, providerID, arguments); handled {
+				if recoverErr != nil || next == nil {
+					return recoverErr
+				}
+				return app.run(ctx, providerID, next, gateway, false)
+			}
+		}
+		if intent.Mode() == providerlaunch.LaunchModeGatewayRelay {
+			return fmt.Errorf("%w: %s 没有可用账号（裸启动不回落 pool）；请先 aih %s login，或显式使用 aih %s pool（需 Provider 支持 BYOK）", ErrInvalidRunRequest, providerID, providerID, providerID)
 		}
 	}
 	var endpoint providerlaunch.GatewayEndpoint
 	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay {
-		if !app.supportsGatewayClient(intent.ClientProviderID()) {
-			if allowAccountRecovery && !explicitRelay {
-				if next, handled, recoverErr := app.recoverMissingBareLaunchAccount(ctx, providerID, arguments); handled {
-					if recoverErr != nil || next == nil {
-						return recoverErr
-					}
-					return app.run(ctx, providerID, next, gateway, false)
-				}
-			}
-			return fmt.Errorf("%w: %s 没有可用账号（健康账号与默认账号均不可用）", ErrInvalidRunRequest, providerID)
+		if !app.supportsGatewayPool(intent.ClientProviderID()) {
+			return fmt.Errorf("%w: %s 不支持 pool / BYOK 网关模式", ErrInvalidRunRequest, providerID)
 		}
 		if !supportedGatewayCLIProvider(intent.RelayProviderID()) {
-			return fmt.Errorf("%w: %s 没有可用账号（健康账号与默认账号均不可用）", ErrInvalidRunRequest, providerID)
+			return fmt.Errorf("%w: %s 没有可用的上游承接能力", ErrInvalidRunRequest, providerID)
 		}
 		endpoint, err = providerlaunch.NewGatewayEndpoint(gateway.BaseURL, gateway.ClientKey)
 		if err != nil {
@@ -1291,6 +1293,60 @@ func (app *App) supportsGatewayClient(providerID string) bool {
 		return false
 	}
 	return app.gatewayCLIProviders[strings.ToLower(strings.TrimSpace(providerID))]
+}
+
+// supportsGatewayPool 报告 Provider 是否同时满足合同声明与组合根已注册的网关
+// 启动策略；统一用它判定 pool/relay 是否可用。
+func (app *App) supportsGatewayPool(providerID string) bool {
+	if app == nil || app.catalog == nil || !app.supportsGatewayClient(providerID) {
+		return false
+	}
+	return app.catalog.Supports(strings.ToLower(strings.TrimSpace(providerID)), providers.CapabilityGatewayProfile)
+}
+
+// rejectUnsupportedPool 处理显式 pool/relay 请求：先明确告知不支持并短路阻断，
+// 交互式终端再询问是否切换到账号模式；非交互直接返回明确错误。
+func (app *App) rejectUnsupportedPool(
+	ctx context.Context,
+	providerID string,
+	arguments []string,
+	gateway GatewayConfig,
+	allowAccountRecovery bool,
+) error {
+	label := app.providerCLILabel(providerID)
+	stderr := app.stderr
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	if !app.interactive {
+		return fmt.Errorf(
+			"%w: %s 不支持 pool / BYOK 网关模式（没有可用的网关启动策略），已阻断启动；请改用账号模式：aih %s [<账号编号>]（首次使用先 aih %s login）",
+			ErrInvalidRunRequest, label, providerID, providerID,
+		)
+	}
+	_, _ = fmt.Fprintf(stderr, "[aih] %s 不支持 pool / BYOK 网关模式（没有可用的网关启动策略），已阻断本次启动。\n", label)
+	_, _ = fmt.Fprint(stderr, "[aih] 是否切换到账号模式？[Y/n] ")
+	answer, readErr := readConfirmation(app.stdin)
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return fmt.Errorf("读取选择失败: %w", readErr)
+	}
+	if !confirmedSwitchToAccountMode(answer) {
+		_, _ = fmt.Fprintln(stderr)
+		_, _ = fmt.Fprintln(stderr, "[aih] 已取消启动。")
+		return nil
+	}
+	rest := append([]string(nil), arguments[1:]...)
+	return app.run(ctx, providerID, rest, gateway, allowAccountRecovery)
+}
+
+// confirmedSwitchToAccountMode 把空回车与常见肯定回答视为切换到账号模式。
+func confirmedSwitchToAccountMode(answer string) bool {
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "", "y", "yes", "是", "好", "切换", "账号", "账号模式":
+		return true
+	default:
+		return false
+	}
 }
 
 // supportedGatewayCLIProvider 报告 Provider 合同的 go relay 承接能力（账号池/

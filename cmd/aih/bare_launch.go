@@ -21,16 +21,14 @@ import (
 // errBareLaunchPreviewed 表示裸启动预演已打印，命令应以 0 退出且不启动会话。
 var errBareLaunchPreviewed = errors.New("bare launch previewed")
 
-// gatewayRelayProviders 的裸启动语义是"网关账号池"，保持交给 Node/Relay。
-var gatewayRelayProviders = map[string]bool{"codex": true, "claude": true, "gemini": true}
-
 // resolveBareLaunchArgs 把 "aih <provider>" 解析成 "aih <provider> <账号编号>"。
 //
-// 只处理非 Relay 家族：它们没有 Gateway Profile，裸启动必须落到某个具体账号。
-// 选号口径借用 relay 调度：健康优先 → 余量优先 → 最少最近使用（状态落在
-// run/launch-selection.json 并加锁，保证并发启动不会命中同一个账号）。
+// 所有 Provider 的裸启动都走账号模式，不再静默进入网关账号池；网关模式必须
+// 显式使用 `aih <provider> pool` 或 `relay`。选号口径借用 relay 调度：
+// 健康优先 → 余量优先 → 最少最近使用（状态落在 run/launch-selection.json 并加锁，
+// 保证并发启动不会命中同一个账号）。
 func resolveBareLaunchArgs(args []string) ([]string, bool, error) {
-	if len(args) == 0 || !launchProviders[args[0]] || gatewayRelayProviders[args[0]] {
+	if len(args) == 0 || !launchProviders[args[0]] {
 		return nil, false, nil
 	}
 	provider := args[0]
@@ -76,23 +74,25 @@ func bareLaunchNeedsSelection(rest []string) bool {
 		return true
 	}
 	first := strings.ToLower(strings.TrimSpace(rest[0]))
-	if first == "" || isNumericAccountToken(first) || strings.HasPrefix(first, "acct_") || first == "--" {
+	if first == "" || isNumericAccountToken(first) || strings.HasPrefix(first, "acct_") {
 		return false
 	}
 	if strings.HasPrefix(first, "acc_") {
 		return false
 	}
 	switch first {
-	case "relay", "resume", "fork", "ls", "list", "usage", "stats", "--usage",
+	case "pool", "relay", "resume", "fork", "ls", "list", "usage", "stats", "--usage",
 		"sessions", "ss", "login", "detect", "home", "version", "install", "update",
-		"auto-switch", "set-default", "unset-default", "history-scope", "delete", "deleteall",
+		"auto-switch", "set-default", "unset-default", "history-scope", "delete", "deleteall", "delete-all",
+		"export", "import", "default", "effort", "policy", "model", "gateway-auth", "takeover",
+		"mobile", "set-mobile", "unset-mobile", "session",
 		"terminal-icon", "terminal-icons", "models", "help", "--help", "-h",
 		"--version", "-v", "--desktop", "--restart-client", "--force-quit-client", "--fresh", "--new":
 		return false
 	}
 	for _, argument := range rest {
 		switch strings.ToLower(strings.TrimSpace(argument)) {
-		case "--desktop", "--restart-client", "--force-quit-client", "--help", "-h", "--version", "-v", "--":
+		case "--desktop", "--restart-client", "--force-quit-client", "--help", "-h", "--version", "-v":
 			return false
 		}
 	}

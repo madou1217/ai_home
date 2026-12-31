@@ -167,6 +167,7 @@ func launchGrammarDocEntries() []DocEntry {
 	return []DocEntry{
 		{Group: "启动语法", Path: "aih <provider>", Description: "裸启动：按健康度自动选号（Native Direct）", Usage: "aih codex", Example: "aih codex"},
 		{Group: "启动语法", Path: "aih <provider> <cliID> [原生参数...]", Description: "指定账号启动（伪 HOME 投影）"},
+		{Group: "启动语法", Path: "aih <provider> pool [原生参数...]", Description: "网关账号池（BYOK）：经 AIH Server；不支持的 Provider 会阻断并提示切换账号模式"},
 		{Group: "启动语法", Path: "aih <provider> relay [<cliID>] [原生参数...]", Description: "网关档：经 AIH Server，固定账号不换号"},
 		{Group: "启动语法", Path: "aih <client> relay <provider> <cliID> [原生参数...]", Description: "跨 Provider：Codex/Claude 客户端跑别的 Provider 账号"},
 		{Group: "启动语法", Path: "aih <cliID> [原生参数...]", Description: "裸数字：编号只在一个 Provider 内唯一时才解释"},
@@ -189,6 +190,10 @@ var docExamples = map[string]docExample{
 	"aih ls": {
 		Usage:   "aih ls [provider] [account] [--server [name|id|active]] [--scope <glob>] [--json]",
 		Example: "aih ls codex --server windows",
+	},
+	"aih models": {
+		Usage:   "aih models [provider] [account] [--provider <p>] [--account <id|ref>] [--server [name|id|active]] [--json]",
+		Example: "aih models codex --server windows",
 	},
 	"aih server ls": {
 		Usage:   "aih server ls [--json]",

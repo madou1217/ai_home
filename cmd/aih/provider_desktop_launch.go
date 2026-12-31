@@ -14,7 +14,7 @@ import (
 // isDesktopUnsupportedVerb 判断参数是否是桌面端无法执行的 CLI 动词。
 func isDesktopUnsupportedVerb(token string) bool {
 	switch strings.ToLower(strings.TrimSpace(token)) {
-	case "relay", "resume", "fork":
+	case "pool", "relay", "resume", "fork":
 		return true
 	default:
 		return false

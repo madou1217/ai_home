@@ -227,7 +227,7 @@ func builtinGemini() Definition {
 		// Gemini CLI 的 Code Assist 推理已由 Go 承接（gemini.code_assist），
 		// Node 只保留 CLI/桌面宿主能力。
 		RelayHosts:   relayHostsCanonical("gemini.code_assist"),
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityQuotaUsage, CapabilitySessionHistory, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityQuotaUsage, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			disabledAuthOption(
 				AuthModeOAuthBrowser,
@@ -787,7 +787,7 @@ func builtinKimi() Definition {
 			HostAuthRoot:     &[]string{},
 		},
 		RelayHosts:   relayHostsGoRelay("gateway.openai.chat_completions"),
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityQuotaUsage, CapabilityUsageScan, CapabilityGatewayProfile},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityQuotaUsage, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(AuthModeAPIKey, "Moonshot 密钥", "绑定 MOONSHOT_API_KEY / KIMI_BASE_URL（支持 api.moonshot.cn 和 api.moonshot.ai 双端点）。"),
 			authOption(AuthModeOAuthBrowser, "Kimi Code 登录", "使用 Kimi Code CLI 原生 OAuth 设备码流程（需 Kimi 会员订阅）。"),
@@ -917,7 +917,7 @@ func builtinZcode() Definition {
 			HostAuthRoot:     &[]string{},
 		},
 		RelayHosts:   relayHostsGoRelay("gateway.openai.chat_completions"),
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
 		// 目录登记裸 id（glm-5.3），客户端会用 `zcode/glm-5.3` / `zai/glm-5.3`
 		// 这种显式归属写法；声明后入口把它还原成裸 id 并钉死本 Provider。
 		ModelPrefix: &ModelPrefix{Supported: true, Aliases: []string{"zai"}},
@@ -1056,7 +1056,7 @@ func builtinCodebuddy() Definition {
 		// codebuddy-quota-probe.js，端点/鉴权头见 lib/account/codebuddy-billing.js。
 		// model_catalog：从会话使用的 CLI `--help` 读取该账号支持的模型，家族四支共用
 		// lib/server/workbuddy-model-discovery.js，运行时与账号环境保持一致。
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(
 				AuthModeOAuthBrowser,
@@ -1192,7 +1192,7 @@ func builtinCodebuddyCN() Definition {
 		// 同一份积分，因此四支一起声明。适配器在 lib/cli/services/usage/
 		// codebuddy-quota-probe.js，端点/鉴权头见 lib/account/codebuddy-billing.js。
 		// model_catalog：与 codebuddy 同一适配器，CLI 与凭据严格取本地区、本账号。
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(
 				AuthModeOAuthBrowser,
@@ -1320,7 +1320,7 @@ func builtinWorkbuddy() Definition {
 		// model_catalog：个人账号没有模型接口，模型列表取 App 内嵌 CLI `--help` 里按当前登录
 		// 给出的「当前支持」列表（会话 --model 校验的也是它），适配器在
 		// lib/server/workbuddy-model-discovery.js，家族四支共用。
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(
 				AuthModeOAuthBrowser,
@@ -1448,7 +1448,7 @@ func builtinWorkbuddyCN() Definition {
 		// model_catalog：个人账号没有模型接口，模型列表取 App 内嵌 CLI `--help` 里按当前登录
 		// 给出的「当前支持」列表（会话 --model 校验的也是它），适配器在
 		// lib/server/workbuddy-model-discovery.js，家族四支共用。
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityQuotaUsage, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(
 				AuthModeOAuthBrowser,
@@ -1583,7 +1583,7 @@ func builtinCline() Definition {
 		// 启动时再推导 `-P openai-compatible`（见 launch-profile/cline-strategy.js）。
 		// 槽位形态与本机实测证据（cline 3.0.74 向 127.0.0.1 的 OpenAI 兼容端点
 		// POST /v1/chat/completions、Bearer 为槽位 apiKey）见该策略注释。
-		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilityGatewayProfile, CapabilitySessionHistory, CapabilityAccountSessionStore, CapabilitySessionRuntime, CapabilityUsageScan},
+		Capabilities: []Capability{CapabilityAPIKeyAccount, CapabilityModelCatalog, CapabilitySessionHistory, CapabilityAccountSessionStore, CapabilitySessionRuntime, CapabilityUsageScan},
 		AuthOptions: []AuthOption{
 			authOption(AuthModeAPIKey, "Cline API Key", "绑定 CLINE_API_KEY / CLINE_API_BASE_URL。"),
 			authOption(AuthModeOAuthBrowser, "Cline Pass 登录", "使用 Cline 原生 auth 流程（需 Cline Pass 订阅）。"),

@@ -611,7 +611,10 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		b.WriteString(line)
 		b.WriteString("\x1b[K")
 	}
-	fmt.Fprintf(&b, "\x1b[%d;1H\x1b[J\x1b[?2026l", len(lines)+1)
+	if len(lines) < height {
+		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[J", len(lines)+1)
+	}
+	b.WriteString("\x1b[?2026l")
 	_, _ = io.WriteString(output, b.String())
 }
 

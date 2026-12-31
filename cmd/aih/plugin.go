@@ -76,11 +76,15 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 	rest := args[1:]
 	jsonOutput := pluginHasFlag(rest, "--json")
 	if command == "" || command == "help" || command == "--help" || command == "-h" {
-		_, _ = fmt.Fprintln(runtime.stdout, pluginUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		_, _ = fmt.Fprintln(helpOut, pluginUsage)
 		return nil
 	}
 	if !pluginKnownCommand(command) {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 未识别的子命令 '%s'，以下是可用用法：\n%s\n", command, pluginUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		_, _ = fmt.Fprintf(helpOut, "[aih] 未识别的子命令 '%s'，以下是可用用法：\n%s\n", command, pluginUsage)
 		return nil
 	}
 
@@ -119,7 +123,9 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 	if err != nil {
 		var argumentError *pluginArgumentError
 		if errors.As(err, &argumentError) {
-			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 参数不足：%s\n%s\n", argumentError.Message, pluginUsage)
+			helpOut, helpDone := ofHelpOutput(runtime.stdout)
+			defer helpDone()
+			_, _ = fmt.Fprintf(helpOut, "[aih] 参数不足：%s\n%s\n", argumentError.Message, pluginUsage)
 			return nil
 		}
 		printPluginFailure(runtime, command, err)
@@ -142,6 +148,11 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 			_, _ = fmt.Fprintln(runtime.stdout, renderPluginDoctor(result))
 		}
 		return nil
+	}
+	if command == "trusted" {
+		if renderPluginTrustedHUD(runtime, result) {
+			return nil
+		}
 	}
 	return printPluginJSON(runtime.stdout, result)
 }

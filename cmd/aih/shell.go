@@ -521,22 +521,35 @@ func runShellTypo(options shellOptions, runtime commandRuntime) error {
 		return nil
 	}
 	if len(entries) == 0 {
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m还没有学习到任何纠正。命令打错时选择候选运行，就会记下来。\x1b[0m")
+		if renderShellTypoHUD(runtime, store.FilePath, nil) {
+			return nil
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "还没有学习到任何纠正。命令打错时选择候选运行，就会记下来。")
 		return nil
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "\x1b[36m已学习的纠正\x1b[0m \x1b[90m(%s)\x1b[0m\n", store.FilePath)
+	pairs := make([]cliKV, 0, len(entries))
+	for _, entry := range entries {
+		pairs = append(pairs, cliKV{Key: entry.Typo, Value: entry.Command})
+	}
+	if renderShellTypoHUD(runtime, store.FilePath, pairs) {
+		return nil
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "已学习的纠正 (%s)\n", store.FilePath)
 	for _, entry := range entries {
 		_, _ = fmt.Fprintf(runtime.stdout, "  %s  →  %s\n", entry.Typo, entry.Command)
 	}
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m遗忘一条：aih shell typo --forget <打错的命令>\x1b[0m")
+	_, _ = fmt.Fprintln(runtime.stdout, "遗忘一条：aih shell typo --forget <打错的命令>")
 	return nil
 }
 
 func printShellStatus(runtime commandRuntime, status shellsetup.Status, all []shellsetup.Describe) {
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36mAIH Shell\x1b[0m - 终端集成")
+	if renderShellStatusHUD(runtime, status, all) {
+		return
+	}
+	_, _ = fmt.Fprintln(runtime.stdout, "AIH Shell - 终端集成")
 	if !status.OK {
-		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     \x1b[33m未识别（支持：%s）\x1b[0m\n", strings.Join(shellsetup.SupportedShells(), " / "))
-		_, _ = fmt.Fprintln(runtime.stdout, "  \x1b[90m显式指定：aih shell apply --shell zsh\x1b[0m")
+		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     未识别（支持：%s）\n", strings.Join(shellsetup.SupportedShells(), " / "))
+		_, _ = fmt.Fprintln(runtime.stdout, "  显式指定：aih shell apply --shell zsh")
 	} else {
 		_, _ = fmt.Fprintf(runtime.stdout, "  当前 shell     %s\n", status.Shell)
 		_, _ = fmt.Fprintf(runtime.stdout, "  aih 路径       %s\n", status.AihBinPath)
@@ -545,21 +558,21 @@ func printShellStatus(runtime commandRuntime, status shellsetup.Status, all []sh
 	}
 	if len(all) > 0 {
 		_, _ = fmt.Fprintln(runtime.stdout)
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m各 shell 状态：\x1b[0m")
+		_, _ = fmt.Fprintln(runtime.stdout, "各 shell 状态：")
 		for _, entry := range all {
 			current := ""
 			if entry.Shell == status.Shell {
-				current = "\x1b[36m← 当前\x1b[0m"
+				current = "← 当前"
 			}
-			state := "\x1b[90m未装（rc 不存在）\x1b[0m"
+			state := "未装（rc 不存在）"
 			if entry.Installed {
 				if entry.UpToDate {
-					state = "\x1b[32m已装\x1b[0m"
+					state = "已装"
 				} else {
-					state = "\x1b[33m已装（内容与当前参数不一致，可重新 apply）\x1b[0m"
+					state = "已装（内容与当前参数不一致，可重新 apply）"
 				}
 			} else if entry.RcExists {
-				state = "\x1b[90m未装\x1b[0m"
+				state = "未装"
 			}
 			_, _ = fmt.Fprintf(runtime.stdout, "  %-11s %s %s %s\n", entry.Shell, state, entry.RcFile, current)
 		}
@@ -574,6 +587,9 @@ func onOff(value bool) string {
 }
 
 func printShellPlan(runtime commandRuntime, plan shellsetup.Plan) {
+	if renderShellPlanHUD(runtime, plan) {
+		return
+	}
 	if !plan.OK {
 		reason := plan.Reason
 		if reason == "" {
@@ -582,12 +598,12 @@ func printShellPlan(runtime commandRuntime, plan shellsetup.Plan) {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 无法生成方案：%s\n", reason)
 		return
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "\x1b[36m[aih] 将要写入\x1b[0m %s（只替换 `# >>> aih:shell >>>` 标记之间的内容）\n", plan.RcFile)
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] 将要写入 %s（只替换 `# >>> aih:shell >>>` 标记之间的内容）\n", plan.RcFile)
 	if plan.Installed {
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[90m（该文件里已有一个 aih:shell 块，会被整体替换）\x1b[0m")
+		_, _ = fmt.Fprintln(runtime.stdout, "（该文件里已有一个 aih:shell 块，会被整体替换）")
 	}
 	if plan.SnippetFile != "" {
-		_, _ = fmt.Fprintf(runtime.stdout, "\x1b[90m片段文件：%s（TAB 补全与拼写纠正都在这里，rc 里只留一行 source）\x1b[0m\n", plan.SnippetFile)
+		_, _ = fmt.Fprintf(runtime.stdout, "片段文件：%s（TAB 补全与拼写纠正都在这里，rc 里只留一行 source）\n", plan.SnippetFile)
 	}
 	_, _ = fmt.Fprintln(runtime.stdout)
 	_, _ = fmt.Fprintln(runtime.stdout, strings.TrimRight(plan.Content, "\n"))

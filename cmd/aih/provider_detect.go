@@ -32,6 +32,9 @@ func runProviderDetect(
 	if !result.OK {
 		return fmt.Errorf("扫描本机账号失败")
 	}
+	if renderProviderDetectHUD(runtime, result) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(
 		runtime.stdout,
 		"[aih] 扫描本机已登录账号：%d 个来源，新增/更新 %d 个\n",

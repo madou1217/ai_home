@@ -557,6 +557,9 @@ func runEffortBindingPreview(ctx context.Context, args []string, w io.Writer) er
 		_, _ = fmt.Fprintln(w, string(encoded))
 		return nil
 	}
+	if renderEffortBindingPreviewHUD(w, spec, raw) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(w, "意图: %s | 分层契约生效: %v\n", strings.TrimSpace(spec), raw["active"])
 	if note, ok := raw["note"].(string); ok && note != "" {
 		_, _ = fmt.Fprintf(w, "说明: %s\n", note)

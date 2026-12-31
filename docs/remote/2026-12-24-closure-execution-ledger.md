@@ -1210,3 +1210,12 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 ### 2026-12-31 09:25 CST R7资源保护真实中止
 
 原49607已收outer1/terminal1ef25c，不再live。实际负载12662.03754536435s，15driver原角色全收，remote投影双mount absent，workspace双撤销/readbacktrue；未完成48h且旧2027-01-02起点推算失效。guard明确MAC_ACTIVE_RETIRE_HEADROOM，阈值34628173824B，失守瞬时free未记录、来源未证明，不能推给某个build。暂停新build/实跑，先核原终态及更稳资源准入；不重放/不累计旧时长/不减floor。仅只读coldGo-d census、delete0，不动test-artifacts、源码、module、runtime或worktrees。详见12-31检查点第17节及r17/w8/r7-original-terminal.main.json。W4/W7/W8/W9仍OPEN。
+
+
+### 2026-12-31 09:53 CST 两项产品交付与异常原件收尾
+
+W7 WB source7b7be48e2/a9a2c083c三路径+321/-1，build0、6真实CLI0/0/0/1/1/0、Dirac有限actualPASS后已commit/FF/push；W9 J06 source/main312b07d6f一文件+19/-6，normal及1ns strictdoctor原1保留、三role超时warn/unknown，独审后已FF/push/remote核。peerstatus/diff/index保护保持；不签全W7/W9。
+
+W4新2cac真进入Windows native但gather失败，Mac peer_eof、零字节，原17572/720b42 outer1；stderr原缺证和197.47s收尾不洗白。W8最终Book三lane各43成功/slots0–42共129；单次取证SSH实际0/EOF，本地包装器ApplePython3.9 Path.stat兼容TypeError原outer1仍存。仅existing closed captures新fd有限恢复395原receipts，独审PASS_LIMITED_POST_CLOSE_RECOVERY，不冒原sameFDseal或48hPASS；Jan2推算仍无效。
+
+exact独审后只维护1024个24h冷Go-d、df整机净增1352790016B；test-artifacts/source/module/runtime/worktree删除0。W4完整resume/gather、W7durablebundle、W9原lint工程继续，fourOPEN不变。详见12-31检查点第18节及r17原证。

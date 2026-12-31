@@ -36,7 +36,9 @@ func writeSessionVerbHelp(providerID string, arguments []string, runtime command
 		return false
 	}
 	verb := arguments[index]
-	fmt.Fprintf(runtime.stdout, "用法: aih %s [账号] [原生旗标...] %s [会话ID] [原生参数...]\n", providerID, verb)
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	fmt.Fprintf(helpOut, "用法: aih %s [账号] [原生旗标...] %s [会话ID] [原生参数...]\n", providerID, verb)
 	var command *providers.NativeSessionCommand
 	if definition.NativeBoundary != nil {
 		if verb == "resume" {
@@ -46,14 +48,14 @@ func writeSessionVerbHelp(providerID string, arguments []string, runtime command
 		}
 	}
 	if command == nil {
-		fmt.Fprintln(runtime.stdout, "该 Provider 未声明此启动命令；请使用其原生界面。")
+		fmt.Fprintln(helpOut, "该 Provider 未声明此启动命令；请使用其原生界面。")
 		return true
 	}
-	fmt.Fprintf(runtime.stdout, "指定会话: %s\n", strings.Join(command.WithID, " "))
+	fmt.Fprintf(helpOut, "指定会话: %s\n", strings.Join(command.WithID, " "))
 	if len(command.WithoutID) == 0 {
-		fmt.Fprintln(runtime.stdout, "必须提供精确会话 ID。")
+		fmt.Fprintln(helpOut, "必须提供精确会话 ID。")
 	} else {
-		fmt.Fprintf(runtime.stdout, "省略会话 ID: %s\n", strings.Join(command.WithoutID, " "))
+		fmt.Fprintf(helpOut, "省略会话 ID: %s\n", strings.Join(command.WithoutID, " "))
 	}
 	return true
 }

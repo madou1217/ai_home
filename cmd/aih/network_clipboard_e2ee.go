@@ -53,7 +53,9 @@ func clipboardOverlayConfig(binary, socket, peer string) (*nt.TailscaleConfig, e
 
 func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) (retErr error) {
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
-		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
+		helpOut, helpDone := ofHelpOutput(r.stdout)
+		defer helpDone()
+		_, e := fmt.Fprintln(helpOut, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   resident-status
   capacity-status
   witness-init <absolute-independent-private-directory> <trusted-sha256>

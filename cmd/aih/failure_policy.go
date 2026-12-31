@@ -602,6 +602,9 @@ func failurePolicyHits(ctx context.Context, runtime commandRuntime, args []strin
 	if *asJSON {
 		return json.NewEncoder(runtime.stdout).Encode(payload)
 	}
+	if renderFailurePolicyHitsHUD(runtime, payload.Entries, payload.Dropped) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "最近命中 %d 条（dropped=%d）\n", len(payload.Entries), payload.Dropped)
 	_, _ = fmt.Fprintln(runtime.stdout, "TIME                ACCOUNT              MODEL        STATUS SEMANTIC           ACTION           SOURCE:SIGNAL")
 	for _, entry := range payload.Entries {

@@ -154,6 +154,13 @@ func printHistoryScope(ctx context.Context, runtime commandRuntime, store *codex
 		}
 		return string(mode)
 	}
+	envOverride := ""
+	if env := strings.TrimSpace(os.Getenv(codexhistoryscope.EnvOverride)); env != "" {
+		envOverride = codexhistoryscope.EnvOverride + "=" + env
+	}
+	if renderHistoryScopeHUD(runtime, accountRef, label, show(resolution.Account), show(resolution.Global), string(resolution.Default), string(resolution.Effective), string(resolution.Source), envOverride) {
+		return nil
+	}
 	if accountRef != "" {
 		_, _ = fmt.Fprintf(runtime.stdout, "%s (%s): %s\n", label, accountRef, show(resolution.Account))
 	} else if label != "" {

@@ -243,3 +243,36 @@ W4新1a6原67704/ba6557 actual1，全部原local句柄已收、remoteUNKNOWN保�
 - 已暂停本任务所有新build/实跑；只收原handles、做只读核对及源码/提交。现有失败scope不重放，不把旧3h31m计入新48h，不在未确认更稳资源预算时盲开下一轮。单次build预算及活跃保护不能保证共享Mac其它负载不干扰；下一次应先完成当前工程/构建资源峰值、重新审核有余量的准入及原安全合同。
 - 09:25只读Go data-cache metadata census：既有精确`/Users/model/Library/Caches/go-build`内24h冷mtime/atime的`*-d`候选8260个、allocated2799874048B，排除44已知compiler pins，**删除0**。这不是.test-artifacts/source/module/runtime清理；后续如需维护，必须另做双快照、exact allowlist独审、fresh Go0/lsof双空、dirfdNOFOLLOW及完整metadata复验，未批准列表不能删除。
 - 最新本地终态绑定：r17/w8/r7-original-terminal.main.json，SHA256 `60d56273c64e983cabc66c3c3b6f8f177661585ffa86c99a78fab2a746c5cfe4`。整W8/整handoff仍未通过，W4/W7/W8/W9四包继续OPEN；测试产物删除/移动和worktree/branch prune仍0。
+
+
+## 18. 09:53 CST 两项真实产品交付、R7原件收尾与工程恢复
+
+本节覆盖第17节后的执行队列：**R7仍已终止，没有计时中的48h；资源维护后已恢复受预算的串行build/真实CLI，没有降低保护底线。整份原交接仍未完成。**
+
+### 18.1 W7 WB与W9 J06真实提交、FF和推送
+
+- **W7 source `7b7be48e2f9c4194adc712fba84f2cb7b3b00352` / integration `a9a2c083c5390dfc6bccec06ee9e8c5991584e01`**。仅 `clipboard_hierarchical_import_witness_before.go`、`clipboard_hierarchical_import_witness_before_rows.go`、`clipboard_hierarchical_root_prepare.go`，+321/-1。build原46609/4d506e0；fresh真实CLI原87336/f8a5d2 outer0、六child0/0/0/1/1/0、双EOF/close及50pins一致。125files/184dirs与私有B/A保持；5目录mtime/ctime变化保留。Dirac `PASS_FINITE_OPERATION_LOCAL_WB_BEFORE_AFTER_ONLY`，报告SHA `a2d50ecdbf6d66798c2f349bc33396126a6202acd0a75e083c22bae9fb6032b9`。Main仅FF三路径，peer status/diff字节保持、index空；原push27555/b879fa0、remote核a9a2。**不是durable WB、I_PREP、完整IMPORT、容量跨界或全W7。**
+- **W9 J06 source/main `312b07d6fc796cb36996fc5e796b741f5d0dc3cb`**。仅 `internal/runtime/doctor/doctor.go` +19/-6，源码SHA `2c8a516ad1d6d07c9a751ffc96ab28252a2a3b9a059f2317b3a98dadfe6085ad`。query错误/ctx超时→warn+unknown，不误报pass，成功语义不变。原64393/06a2f7 outer0，四Popen实际0/0/1/1、八stream wait/EOF/fsync/close；normal strictdoctor真实1但autostart=pass/其他4warn保留，合法1ns strictdoctor1、三role warn/unknown/context deadline exceeded。Dirac有限actual报告SHA `b6a47baec684f0b8c6c0dfdaf41d92389f5858255b272da0f7f8efe9d8cd61a6`。Main FF/peer保持，原66649/a008f6 push0、remote核312b。派发前NameError原失败保留。**仅此有限项闭环，不另设全doctor硬deadline门槛，不签全部backend error或全W9。**
+
+证据：r17/main/w7-WB-main-fastforward.main.json、w7-WB-main-push.main.json、j06-main-fastforward.main.json；WB原件r15/w7/revision10-first-import-witness-before/，J06原件r17/w9/j06-build-doctor-9854e01d-5307-4f9f-927e-cf95a66572a4.gauss/。当前主线312b已核远端；之前private binary不冒称重验当前全部peer代码。
+
+### 18.2 W4已到Windows native，首败仍在gather
+
+新scope `2cac33bc-20fa-4474-b395-ab2d2d37be6a` 经独审及free35595788288B/Go0/严格admission35030827008B后实际运行。原17572/720b42 **outer1**、全部local原handles收取，remote `TASK_WORKER_TERMINAL_CHILDREN_COLLECTED`。Windows native取到物理UDP socket，但gather/operation_failed、无本次可用公网srflx IPv4、未进signaling；Mac有公网候选后signaling peer_eof、零业务字节。不能据此归因防火墙/NAT/STUN或独立QUIC故障。
+
+Windows36B native stderr及coordinator57B stderr原包未持久化，**原字节缺失，不按长度猜内容/伪造SSH找回**。另有独立收尾缺陷：两SSH原255/owned abort、coordinator1、data/retirement197.47s、overall206.80s超原120s；不洗0、不放宽时窗。12原件80345B安全保留，Main回执SHA `aeb0618b08e6972bc965b4079eb80cc2f517e81db9f0a974134dd4558b6a2b9a`；Laplace分层报告SHA `0b30d947d3a1a273893330829d2a1405cf72b5076ac4b09e69a3776cc186bd2e`。下一三源gather可观测性只加typed计数/固定分类，不加请求或改timeout/socket/auth/fallback；当前source独审队列，网络首因仍OPEN。
+
+### 18.3 W8终态原件补取；本地包装器失败不洗白
+
+原负载仍12662.03754536435s，未完成48h。固定原root仅一次只读SSH实际wait0/双EOF/close无错，stdout253772B/stderr0；**本地包装器原f41602 outer1/TypeError、same_FD_seals=null、缺original-wait仍保留**。复用capture调用 `Path.stat(follow_symlinks=False)`，本机Apple Python3.9.6该API签名仅(self)，独审确认兼容缺陷；原异常具体文本未记录，不补造traceback位置。不再查SSH，不改旧源或Linux helper，不把包装器改成0。
+
+仅对existing closed captures新fd NOFOLLOW/大小/完整metadata/实际EOF/hash/fsync读回，恢复395份原receipts/141193B：Book131原child（129bench+2mount）、三lane各43成功/slots0–42共**129次真实成功**，两mount原wait0，原wait/双EOF/close对等、incomplete0。final原字节SHA `5661f0823c8a5f3c4c70139fea677bfe7e3d89a74ad584a18b28cb021e2a623d`匹配历史投影；独立观察同boot/原mount namespace，proc/self/mountinfo实际EOF、两个精确路径匹配0，只签该时点absence。
+
+Arendt `PASS_LIMITED_POST_CLOSE_RECOVERY`，报告SHA **`8e3ce912bc758123946472802eb16c91191b9279107337898e0c82d3fb4a0350`**。新post-close hash不是补成原same-FD seal，不是24/48h或全W8。r17/w8/book-final-readonly-postclose/保留恢复/独审，book-final-readonly-source/actual-once/保留原wrapper失败。旧Jan2推算仍失效。
+
+### 18.4 资源、下一工程与清理边界
+
+- exact独审、fresh Go0、两批512的lsof真实1/stdout0/stderr0、dirfdNOFOLLOW、每64项Go0及逐项全metadata后，仅维护**1024个24h冷Go-d输出缓存**，漂移0；不含-a/index/source/module/runtime/key、test artifacts或worktree。allocated估计1352888320B；df整机净增1352790016B（非独占归因），after36810743808B。Dirac有限实际复核SHA `8aa87d1315dfc82bca9d025f8df39cc0199b743ca41c6fe208b59428a21e0915`，1024 exact absence、44compiler pins保持；清单/执行原件r17/main/cold-go-cache-exact-maintenance-actual.main.json。
+- W4真正same-operation resume已有24路径完整R2 source候选：shared create-once registry/同原upstream、ACK/offset/bounded queues/fencing、原lease/expiry/撤销、FIN/result ACK及真实CLI opt-in禁Renew。目前处source独审/受预算Darwin资格build队列，**不是业务PASS或已提交交付**。同伴proxy_command.go四行help/UI有保留方案；实际direct→relay→direct与其他业务迁移仍OPEN。
+- W7已交付WB之后继续owned durable WB/B/A、真实Q4 reserve/barrier和D1/Plan，尚未I_PREP/完整IMPORT验收。W9原14项矩阵r17/w9/w9-original-gates-cumulative-and-next.gauss.json（SHA `558aec531e7ee5b73d3a7b3220355626d7a5be494c526e7ad98bd03021b70f2e`）；K02下一五路径lint/typecheck入口切片仅source授权、尚未签官方检查绿。OS强制sandbox、自动证书运维、当前候选physical startup、真实恢复及最终固定候选仍按原项保留；不自加商业publisher/notarization门槛。未重启个人设备/动共享服务。
+- **W4/W7/W8/W9四包仍OPEN，原件无W10–W12。测试产物删除/移动、worktree/branch prune仍0。** 全部退出条件结清后才逐项核引用/owner/占用清历史产物；失败和不可再生原件保留。

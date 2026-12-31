@@ -406,13 +406,26 @@ func checkResidentServices(ctx context.Context, aiHome, hostHome string, lookupE
 	status := StatusPass
 
 	for _, item := range roles {
-		st, err := autostart.StatusFor(ctx, autostart.Options{
-			Label:    item.label,
-			Home:     aiHome,
-			HostHome: hostHome,
-		})
+		var st autostart.Status
+		err := ctx.Err()
+		if err == nil {
+			st, err = autostart.StatusFor(ctx, autostart.Options{
+				Label:    item.label,
+				Home:     aiHome,
+				HostHome: hostHome,
+			})
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
-			details[string(item.role)] = map[string]any{"error": err.Error()}
+			status = StatusWarn
+			details[string(item.role)] = map[string]any{
+				"state": "unknown",
+				"error": err.Error(),
+			}
+			summaries = append(summaries, fmt.Sprintf("%s=unknown(query-unavailable)", item.role))
+			remediations = append(remediations, fmt.Sprintf("Retry `aih server autostart status --role %s --json` with sufficient time and service-manager access.", item.role))
 			continue
 		}
 		details[string(item.role)] = st

@@ -131,6 +131,9 @@ func runLaunchApps(ctx context.Context, service *launcher.Service, args []string
 	if jsonOutput {
 		return writeLaunchJSON(runtime.stdout, result)
 	}
+	if renderLaunchAppsHUD(runtime, result) {
+		return nil
+	}
 	if len(result.Apps) == 0 {
 		_, _ = fmt.Fprintln(runtime.stdout, "(no applications found)")
 		return nil
@@ -500,6 +503,15 @@ func runLaunchStatus(ctx context.Context, service *launcher.Service, args []stri
 				Running: socketReady,
 			})
 		}
+		linuxExtra := []cliKV{
+			{Key: "桌面会话", Value: fmt.Sprintf("%t", desktop.Supported)},
+			{Key: "运行中", Value: fmt.Sprintf("%t", socketReady)},
+			{Key: "Socket", Value: ofTildePath(sockPath)},
+			{Key: "自启", Value: fmt.Sprintf("%t", desktop.Autostart)},
+		}
+		if renderLaunchStatusHUD(runtime, status, linuxExtra) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "Platform:    %s\n", status.Platform)
 		_, _ = fmt.Fprintf(runtime.stdout, "Supported:   %t\n", status.Supported)
 		_, _ = fmt.Fprintf(runtime.stdout, "Apps:        %d\n", status.Count)
@@ -519,6 +531,9 @@ func runLaunchStatus(ctx context.Context, service *launcher.Service, args []stri
 	}
 	if jsonOutput {
 		return writeLaunchJSON(runtime.stdout, status)
+	}
+	if renderLaunchStatusHUD(runtime, status, nil) {
+		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "Platform:    %s\n", status.Platform)
 	_, _ = fmt.Fprintf(runtime.stdout, "Supported:   %t\n", status.Supported)

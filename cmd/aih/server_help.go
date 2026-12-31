@@ -66,7 +66,12 @@ const defaultBaseURLToken = "{{default-base-url}}"
 func showServerUsage(runtime commandRuntime) {
 	text := strings.ReplaceAll(serverUsageText, `\x1b`, "\x1b")
 	text = strings.ReplaceAll(text, defaultBaseURLToken, defaultGatewayBaseURL)
-	_, _ = fmt.Fprint(runtime.stdout, text+"\n")
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	if staticCommandPalette(runtime.stdin, runtime.stdout).depth == depthNone {
+		text = stripANSI(text)
+	}
+	_, _ = fmt.Fprint(helpOut, text+"\n")
 }
 
 func runServerFallback(arguments []string, runtime commandRuntime) (bool, error) {

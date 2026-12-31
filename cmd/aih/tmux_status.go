@@ -545,6 +545,12 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 			AccountRef:  data.AccountRef,
 		}, data.Provider, data.NativeID, "")
 		aCancel()
+		reconciled := reconcileTitleState(state, activity)
+		if reconciled.TurnState != data.TurnState || reconciled.Error != state.Error {
+			state = reconciled
+			data.TurnState = state.TurnState
+			data.ErrorMessage = stateError(state)
+		}
 		if !activity.Active {
 			activity = sessionread.WorkingFallbackActivity(data.Provider, data.TurnState, sessionevents.WorkingSince(state))
 		}

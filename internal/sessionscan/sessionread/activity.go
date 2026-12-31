@@ -20,6 +20,14 @@ type Activity struct {
 	Kind   string // "tool" | "reasoning" | "thinking" | "waiting" | "streaming" | "compacting"
 	Text   string
 	Since  time.Time
+
+	// TerminalState/TerminalAt capture an explicit transcript turn boundary
+	// (Codex task_complete / turn_aborted). When a hook misses the matching
+	// Stop/StopFailure event the state snapshot can stay "working" forever;
+	// callers reconcile it only if this boundary is newer than the snapshot.
+	TerminalState string // "completed" | "failed" | "interrupted"
+	TerminalAt    time.Time
+	TerminalError string
 }
 
 const (
@@ -62,6 +70,34 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 // to show yet, so surface a generic thinking frame anchored at since. AGY is
 // deliberately excluded: its live step text comes from the conversation DB,
 // and a generic placeholder must not replace it.
+// TerminalTurnState applies an explicit transcript turn boundary to a hook
+// turn state. It only overrides a stale "working" snapshot and only when the
+// terminal record is at least as new as the last hook event, so a freshly
+// started turn cannot be cleared by an older task_complete in the transcript.
+// The returned error message is non-empty for failed/interrupted turns.
+func TerminalTurnState(turnState string, lastEventAt int64, activity Activity) (string, string) {
+	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
+		return turnState, ""
+	}
+	terminal := strings.ToLower(strings.TrimSpace(activity.TerminalState))
+	if terminal == "" || activity.TerminalAt.IsZero() {
+		return turnState, ""
+	}
+	if lastEventAt > 0 && activity.TerminalAt.UnixMilli() < lastEventAt {
+		return turnState, ""
+	}
+	switch terminal {
+	case "completed":
+		return "completed", ""
+	case "failed":
+		return "failed", strings.TrimSpace(activity.TerminalError)
+	case "interrupted":
+		return "interrupted", "interrupted"
+	default:
+		return turnState, ""
+	}
+}
+
 func WorkingFallbackActivity(provider, turnState string, since time.Time) Activity {
 	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
 		return Activity{}
@@ -472,7 +508,10 @@ func codebuddyThinkingActivity(latestAt, fallback time.Time) Activity {
 type codexActivityPayload struct {
 	Type      string          `json:"type"`
 	StartedAt json.RawMessage `json:"started_at"`
-	Item      struct {
+	Error     struct {
+		Message string `json:"message"`
+	} `json:"error"`
+	Item struct {
 		Type        string   `json:"type"`
 		SummaryText []string `json:"summary_text"`
 	} `json:"item"`
@@ -506,8 +545,22 @@ func scanCodexActivity(lines [][]byte) (Activity, bool) {
 				continue
 			}
 			switch payload.Type {
-			case "task_complete", "turn_aborted":
-				return Activity{}, true
+			case "task_complete":
+				terminal := Activity{
+					TerminalState: "completed",
+					TerminalAt:    activityTimestamp(record.Timestamp),
+				}
+				if message := strings.TrimSpace(payload.Error.Message); message != "" {
+					terminal.TerminalState = "failed"
+					terminal.TerminalError = message
+				}
+				return terminal, true
+			case "turn_aborted":
+				return Activity{
+					TerminalState: "interrupted",
+					TerminalAt:    activityTimestamp(record.Timestamp),
+					TerminalError: "interrupted",
+				}, true
 			case "task_started":
 				since := activityEpoch(payload.StartedAt)
 				if since.IsZero() {

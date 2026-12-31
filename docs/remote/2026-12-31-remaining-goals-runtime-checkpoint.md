@@ -317,3 +317,24 @@ W9 source `f0525ef95863132e09701455a3eacb0a26cd3e14`、integration/Main `7ca001e
 - **W9 OPEN：** 四路径源码和有限静态检查已交付；真实 Edge握手/实际候选页面、冷启动资源、服务/签名/全量生产门仍分开验收，不能用源码推送替代。
 
 仍是 W4/W7/W8/W9四包未完整闭环；原交接只有W1–W9，不补造W10–W12。`.test-artifacts/`删除/移动、worktree/branch清理仍0。无需重复人类批准，按已授权 source审查/实际资源/原句柄条件继续；不依赖AWS，不新建测试用例，不回退同伴代码。
+
+
+## 22. 2026-12-31 14:47 CST H03 已审源码 checkpoint，尚未资格构建或落 Main
+
+本轮实际完成 H03 process sandbox / 父 Runtime 收尾 ownership 的源码修复和独立审查，而不是把资源不足等同全目标停工。Gauss 隔离树提交 `597d4f5c01696b47e089179a4edcc527425e6329`，parent `e3a15f53ccfeba11557f7885c297b0728880f226`，tree `121b17497c29f5feebb2d3ff7201572f52d99d2f`；严格9路径、4个新文件，+1598/-201。Main 直接核对提交9源码 blobs 与 R3 manifest 一致，无非 owned 文件或测试产物混入，owner clean/index空。该 commit **仍仅在原 owner 临时分支，未落 Main、未 push，不是当前产品生效或运行通过**；未资格验证前不清其 worktree/branch。
+
+- R1 的 B1–B4 在 R2 源码上关闭，但 Dirac R2 仍 BLOCKED：Stop nil-error 可绕过原 wait 确认，Dispose nil-error 可跳过 Hybrid 原 node cleanupPending。原件全部保留。
+- R3 仅相对 R2 修改 `runtime_retirement.go`、`hybrid_host.go`，+175/-59，其余7源 byte不变。内建 host 的 nil 不替代原 wait/IO/cleanup 事实；pending generation 重收到同一原 node，绑定原 client/launch，断连的 disposed/nil fallback 不冒充 ACK；原 attempt/done 跨观察超时保留，外部 RPC 不持 r.mu，UNKNOWN 继续上浮状态和 admission gate。
+- Dirac 实际 R3 **SOURCE_ONLY_PASS**，blockers=[]；报告22217B，SHA256 `fcda4af0df7b96c381fa85e5eff2b218e2f20e219d40a3089389e708517a1156`，绑定 manifest `5873720e163298a00e586f2614f39d0cba67eafa60b8775d97761f4d50ad544f`。9 source/22 readonly依赖、fullpatch/delta已核；只允许 source checkpoint，Main_landing_allowed=false。
+- owner delivery SHA256 `97fab53741afc4bfab30fff0faea9d79056aadd942412b33b9eb77041701bd59`；原 Git wait均0、stdout/stderr EOF/close已收，handles=[]。本子阶段 build/type/OS/业务验收、新测试、清理均0。源码 Seatbelt 构造不是内核/完整 App Sandbox/签名 helper 或生产 PASS；canonical broker、两个真实插件的受限迁移、Windows/Linux及完整 H03/R18/W9仍 OPEN。
+
+14:47:26 CST Main 实际 df 可用 `27689189376B`，距既定单 build `35030827008B` 门仍缺 `7341637632B`，距两 target gather `35567697920B` 门仍缺 `7878508544B`。这是非独占磁盘观察，不是完整 Go0、未来容量或 slot 预留；不降低 floor/scratch 门，不关闭用户/同伴应用，不清 peer 缓存或测试证据。真正资格前仍按既定串行 owner/资源队列重新核最新 committed Main、source/依赖 pins、原 reviews、fresh Go0及严格预算，不把旧 release 或 source PASS 作为运行准入。
+
+| 未完整闭环包 | 当前仍缺的真实退出条件 |
+|---|---|
+| W4 | 新资格产物和 reviewed Windows gather actual；同一 operation direct→relay→direct、三节点、撤销等仍未全部验收 |
+| W7 | C3 新资格 build + 七次真实 CLI；完整 IMPORT/journal/pager/I_PREP/live authority 仍未实现/验收，不能由 Plan 或 collector SOURCE_ONLY_PASS 替代 |
+| W8 | 无活跃24/48h；旧 R7中止时间不累计，旧2027-01-02 ETA无效，需真持续时长及完整故障/性能矩阵 |
+| W9 | H03源码checkpoint之外的实际 OS/生产安全、真实 full-app READY/Edge/auth、服务/开机、签名/发布门仍OPEN |
+
+仍是 W4/W7/W8/W9四包未完整闭环；W2只保留历史限定证据，不报本轮全平台生产复验。原交接只有 W1–W9，不补造 W10–W12。AWS已退役，不新建无本机能力云端循环，不扫描/唤醒可选 Mini。`.test-artifacts/` 删除/移动、worktree/branch prune均0，不修改同伴代码或其已有测试文件。完整原件见 r17/w9/h03-process-sandbox-core-revision3-5da181b0-fbed-4444-9b8e-c2b78a4d76be.gauss/，本追加不是全交接完成签收。

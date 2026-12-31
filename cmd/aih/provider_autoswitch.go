@@ -47,7 +47,9 @@ func runProviderAutoSwitch(
 		case token == "on" || token == "off" || token == "status" || token == "show":
 			action = token
 		case token == "--help" || token == "-h" || token == "help":
-			_, _ = fmt.Fprintf(runtime.stdout, "Usage: aih %s auto-switch on|off|status [--remaining <0-100>]\n", providerID)
+			helpOut, helpDone := ofHelpOutput(runtime.stdout)
+			_, _ = fmt.Fprintf(helpOut, "Usage: aih %s auto-switch on|off|status [--remaining <0-100>]\n", providerID)
+			helpDone()
 			return nil
 		default:
 			return fmt.Errorf(
@@ -99,6 +101,9 @@ func writeAutoSwitchStatus(
 	providerID string,
 	config managementapi.UsageConfig,
 ) {
+	if renderAutoSwitchHUD(output, providerID, config) {
+		return
+	}
 	state := "关闭"
 	if config.AutoSwitch {
 		state = "已开启"

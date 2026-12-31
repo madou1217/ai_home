@@ -36,6 +36,14 @@ func runServerSyncCodex(ctx context.Context, arguments []string, runtime command
 	if len(arguments) < 2 || arguments[0] != "server" || (arguments[1] != "sync-codex" && arguments[1] != "sync_codex") {
 		return false, nil
 	}
+	for _, arg := range arguments[2:] {
+		if isRootHelp(arg) {
+			out, done := ofHelpOutput(runtime.stdout)
+			fmt.Fprintln(out, "用法: aih server sync-codex [--dry-run] [--limit N] [--parallel N] [--management-url URL] [--name-prefix PREFIX]\n--dry-run 仅检查本机凭据与同步资格，不上传；管理密钥从配置或 AIH_SERVER_MANAGEMENT_KEY 读取。")
+			done()
+			return true, nil
+		}
+	}
 	options, err := parseServerSyncOptions(arguments[2:], runtime)
 	if err != nil {
 		return true, err
@@ -113,16 +121,22 @@ func runServerSyncCodex(ctx context.Context, arguments []string, runtime command
 	if options.dryRun {
 		mode = "dry-run"
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] server sync-codex done (%s)\n", mode)
-	_, _ = fmt.Fprintf(runtime.stdout, "  management: %s\n", options.managementURL)
-	_, _ = fmt.Fprintf(runtime.stdout, "  scanned: %d\n", scanned)
-	_, _ = fmt.Fprintf(runtime.stdout, "  eligible: %d\n", eligible)
-	_, _ = fmt.Fprintf(runtime.stdout, "  uploaded: %d\n", uploaded)
-	_, _ = fmt.Fprintf(runtime.stdout, "  invalid: %d\n", skippedInvalid)
-	if !options.dryRun {
-		_, _ = fmt.Fprintf(runtime.stdout, "  failed: %d\n", failed)
-		if firstError != "" {
-			_, _ = fmt.Fprintf(runtime.stdout, "  first_error: %s\n", firstError)
+	var notes []string
+	if firstError != "" {
+		notes = append(notes, firstError)
+	}
+	if !renderOperationHUD(runtime, "Codex 同步", mode, []cliKV{{"管理面", options.managementURL}, {"已扫描", fmt.Sprint(scanned)}, {"可同步", fmt.Sprint(eligible)}, {"已上传", fmt.Sprint(uploaded)}, {"无效", fmt.Sprint(skippedInvalid)}, {"失败", fmt.Sprint(failed)}}, notes) {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] server sync-codex done (%s)\n", mode)
+		_, _ = fmt.Fprintf(runtime.stdout, "  management: %s\n", options.managementURL)
+		_, _ = fmt.Fprintf(runtime.stdout, "  scanned: %d\n", scanned)
+		_, _ = fmt.Fprintf(runtime.stdout, "  eligible: %d\n", eligible)
+		_, _ = fmt.Fprintf(runtime.stdout, "  uploaded: %d\n", uploaded)
+		_, _ = fmt.Fprintf(runtime.stdout, "  invalid: %d\n", skippedInvalid)
+		if !options.dryRun {
+			_, _ = fmt.Fprintf(runtime.stdout, "  failed: %d\n", failed)
+			if firstError != "" {
+				_, _ = fmt.Fprintf(runtime.stdout, "  first_error: %s\n", firstError)
+			}
 		}
 	}
 	if failed > 0 {

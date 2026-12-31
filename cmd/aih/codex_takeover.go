@@ -21,6 +21,14 @@ import (
 // "thread 只能同时只有一个会话发送消息"且无法接管。这里定位持有者，经确认后
 // 结束它，让新会话能接着写。
 func runCodexTakeover(arguments []string, runtime commandRuntime) error {
+	for _, argument := range arguments {
+		if isRootHelp(argument) {
+			out, done := ofHelpOutput(runtime.stdout)
+			fmt.Fprintln(out, "用法: aih codex takeover <thread-id> [--force]\n不带 --force 只检查占用状态；--force 才会结束已确认归属的旧进程。")
+			done()
+			return nil
+		}
+	}
 	threadID, force, err := parseCodexTakeoverArgs(arguments)
 	if err != nil {
 		return err
@@ -36,7 +44,9 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		}
 	}
 	if len(lockPaths) == 0 {
-		_, _ = fmt.Fprintf(runtime.stdout, "thread %s 没有锁文件：会话空闲，可直接 resume\n", threadID)
+		if !renderCodexTakeoverHUD(runtime, threadID, "会话空闲，可直接 resume", nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "thread %s 没有锁文件：会话空闲，可直接 resume\n", threadID)
+		}
 		return nil
 	}
 	holders := make([]int, 0, 4)
@@ -51,7 +61,9 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		}
 	}
 	if len(holders) == 0 {
-		_, _ = fmt.Fprintf(runtime.stdout, "thread %s 的锁文件存在但无人持有（陈旧文件，不影响接管）\n", threadID)
+		if !renderCodexTakeoverHUD(runtime, threadID, "陈旧锁文件，无人持有", nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "thread %s 的锁文件存在但无人持有（陈旧文件，不影响接管）\n", threadID)
+		}
 		return nil
 	}
 	// lsof 和 isCodexProcess 之间进程可能已退出；死 PID 不能当成
@@ -61,13 +73,19 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		if !processExists(pid) {
 			continue
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "占用者: pid=%d %s\n", pid, processSummary(pid))
 		liveHolders = append(liveHolders, pid)
 	}
 	holders = liveHolders
 	if len(holders) == 0 {
-		_, _ = fmt.Fprintf(runtime.stdout, "thread %s 的旧持有者已退出，锁正在释放\n", threadID)
+		if !renderCodexTakeoverHUD(runtime, threadID, "旧持有者已退出，锁正在释放", nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "thread %s 的旧持有者已退出，锁正在释放\n", threadID)
+		}
 		return nil
+	}
+	if !renderCodexTakeoverHUD(runtime, threadID, "仍被占用", holders) {
+		for _, pid := range holders {
+			_, _ = fmt.Fprintf(runtime.stdout, "占用者: pid=%d %s\n", pid, processSummary(pid))
+		}
 	}
 	if !force {
 		return fmt.Errorf("thread %s 仍被 %d 个进程持有；确认要结束它们以接管，请加 --force", threadID, len(holders))
@@ -89,7 +107,9 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		}
 	}
 	if waitCodexLocksReleased(lockPaths, 10*time.Second) {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已释放 thread %s 的写锁\n", threadID)
+		if !renderCodexTakeoverHUD(runtime, threadID, "写锁已释放", nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已释放 thread %s 的写锁\n", threadID)
+		}
 		return nil
 	}
 	for _, lockPath := range lockPaths {
@@ -100,7 +120,9 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 		}
 	}
 	if waitCodexLocksReleased(lockPaths, 5*time.Second) {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已强制释放 thread %s 的写锁\n", threadID)
+		if !renderCodexTakeoverHUD(runtime, threadID, "写锁已强制释放", nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已强制释放 thread %s 的写锁\n", threadID)
+		}
 		return nil
 	}
 	return fmt.Errorf("thread %s 的写锁仍被占用；请手动检查持有者", threadID)

@@ -17,14 +17,27 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 		writeWorkspaceWSLUsage(runtime.stdout)
 		return nil
 	}
+	for _, arg := range args[1:] {
+		if isRootHelp(arg) {
+			writeWorkspaceWSLUsage(runtime.stdout)
+			return nil
+		}
+	}
 	switch strings.ToLower(args[0]) {
 	case "list":
-		if len(args) != 1 {
-			return errors.New("usage: aih workspace wsl list")
+		jsonOutput := len(args) == 2 && args[1] == "--json"
+		if len(args) != 1 && !jsonOutput {
+			return errors.New("usage: aih workspace wsl list [--json]")
 		}
 		items, err := wslhost.List(ctx)
 		if err != nil {
 			return err
+		}
+		if jsonOutput {
+			return json.NewEncoder(runtime.stdout).Encode(items)
+		}
+		if renderWorkspaceWSLListHUD(runtime, items) {
+			return nil
 		}
 		if len(items) == 0 {
 			_, _ = fmt.Fprintln(runtime.stdout, "No WSL distributions installed.")
@@ -74,6 +87,9 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 			enc.SetIndent("", "  ")
 			return enc.Encode(info)
 		}
+		if renderWorkspaceWSLInspectHUD(runtime, info) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "Distribution: %s\nState before inspection: %s\nWSL version: %d\nRuntime: %s\nKernel: %s\nArchitecture: %s\nUser namespaces: %t\nProcess-group control tools trusted: %t\nSystem layout trusted: %t\nBubblewrap: %s\nBubblewrap trusted: %t\nBubblewrap sandbox probe: %t\nWSL execution preflight: %t\nDrvFS verified: %t\nWorkspace Linux path: %s\nState Linux path: %s\nWorkspace filesystem: %s\n", info.Distribution.Name, info.Distribution.State, info.Distribution.Version, info.Runtime, info.KernelRelease, info.Architecture, info.UserNamespaces, info.ProcessGroupControl, info.SystemLayoutTrusted, info.BubblewrapPath, info.BubblewrapTrusted, info.BubblewrapSandbox, info.ExecutionReady, info.DrvFSVerified, info.WorkspaceRootLinux, info.StateDirLinux, info.WorkspaceFilesystem)
 		_, _ = fmt.Fprintf(runtime.stdout, "WSL FUSE prerequisites ready: %t\nFUSE device: %t\nWindows interop disabled: %t\nWSL gateway: %s\n", info.ExecutionBoundaryReady, info.FUSEDeviceReady, info.InteropDisabled, info.WSLGateway)
 		if info.ExecutionBoundaryBlocker != "" {
@@ -91,6 +107,6 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 func writeWorkspaceWSLUsage(output io.Writer) {
 	output, helpDone := ofHelpOutput(output)
 	defer helpDone()
-	_, _ = fmt.Fprintln(output, "  aih workspace wsl list")
+	_, _ = fmt.Fprintln(output, "  aih workspace wsl list [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace wsl inspect --distribution NAME [--root DIR --state-dir DIR] [--json]  (starts a stopped distro for read-only preflight)")
 }

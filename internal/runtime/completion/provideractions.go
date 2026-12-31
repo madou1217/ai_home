@@ -108,6 +108,7 @@ var providerActions = []namedSummary{
 	{Name: "install", Summary: "安装 harness/provider CLI（可指定本次代理）"},
 	{Name: "update", Summary: "更新 harness/provider CLI（可指定本次代理）"},
 	{Name: "terminal-icon", Summary: "安装终端里的 provider 图标"},
+	{Name: "default", Summary: "只读显示目标 Server 的默认账号"},
 	{Name: "set-default", Summary: "设置宿主默认账号 / AIH Server 档"},
 	{Name: "unset-default", Summary: "清除宿主默认账号"},
 	{Name: "delete", Summary: "按 id 删除账号（如 1,2,3 或 1-9）"},
@@ -117,6 +118,7 @@ var providerActions = []namedSummary{
 // providerActionExtras 只放仅对某个 CLI 有意义的界面动作（CLI 面数据）。
 var providerActionExtras = map[string][]namedSummary{
 	"codex": {
+		{Name: "mobile", Summary: "只读查看本机 Codex App 绑定"},
 		{Name: "set-mobile", Summary: "设置 Codex App 账号（仅 ChatGPT OAuth）"},
 		{Name: "unset-mobile", Summary: "清除 Codex App 账号指针"},
 		{Name: "effort", Summary: "设置推理强度或 fast 快速模式"},
@@ -150,6 +152,8 @@ var providerActionFlags = map[string][]string{
 	"set-default":   {"--restart-client", "--force-quit-client"},
 	"unset-default": {"--restart-client", "--force-quit-client"},
 	"set-mobile":    {},
+	"mobile":        {"--json"},
+	"default":       {},
 	"resume":        {},
 	"fork":          {},
 	"terminal-icon": {"--install", "--install-iterm2", "--install-linux", "--install-windows-terminal", "--all"},

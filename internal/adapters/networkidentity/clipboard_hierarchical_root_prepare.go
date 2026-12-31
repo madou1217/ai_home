@@ -33,7 +33,7 @@ type ClipboardHierarchicalRootResult struct {
 // The completion is package-private and executes before the original source,
 // witness, selected archive and both Root owners are released. A caller cannot
 // persist or manufacture it as an admission certificate.
-type hierarchicalRootCompletion func(context.Context, *fenceWitness, segmentAuthorityHead, hierarchicalStageSelection, ClipboardHierarchicalRoot, ClipboardHierarchicalRootResult) error
+type hierarchicalRootCompletion func(context.Context, *fenceWitness, hierarchicalImportWitnessBefore, segmentAuthorityHead, hierarchicalStageSelection, ClipboardHierarchicalRoot, ClipboardHierarchicalRootResult) error
 
 // The initial-root constructor is executable, but deliberately not an IMPORT
 // commit. Q5/Q6 still own W1/S1, pending/current/outcome, recovery and startup.
@@ -253,7 +253,7 @@ func prepareHierarchicalRootWithCompletion(ctx context.Context, root, required, 
 			if e != nil {
 				return e
 			}
-			e = completion(ctx, w, head, selection, value, result)
+			e = completion(ctx, w, before, head, selection, value, result)
 			return errors.Join(e, before.verify(ctx, w))
 		}
 		return nil

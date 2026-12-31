@@ -11,7 +11,9 @@ import (
 
 func runToolkitSource(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, _ = fmt.Fprintln(rt.stdout, "用法: aih toolkit source <app-id> [--method <来源> [--path <已扫描路径>]] [--json]")
+		out, done := ofHelpOutput(rt.stdout)
+		defer done()
+		_, _ = fmt.Fprintln(out, "用法: aih toolkit source <app-id> [--method <来源> [--path <已扫描路径>]] [--json]")
 		return nil
 	}
 	appID := args[0]
@@ -72,6 +74,9 @@ func runToolkitSource(ctx context.Context, args []string, rt commandRuntime) err
 		enc := json.NewEncoder(rt.stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(view)
+	}
+	if renderToolkitSourceHUD(rt, appID, view) {
+		return nil
 	}
 	for _, m := range view.Methods {
 		marker := " "

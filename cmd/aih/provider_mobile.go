@@ -46,6 +46,36 @@ func runProviderMobile(
 			errInvalidCommand, verb, verb,
 		)
 	}
+	for _, argument := range arguments[1:] {
+		if isRootHelp(argument) {
+			out, done := ofHelpOutput(runtime.stdout)
+			fmt.Fprintln(out, "用法: aih codex mobile [--json]\n      aih codex set-mobile <id>\n      aih codex unset-mobile\nmobile 只读展示本机 Codex App 绑定，不代表远端 Server 的宿主状态。")
+			done()
+			return nil
+		}
+	}
+	if verb == "mobile" {
+		asJSON := len(arguments) == 2 && arguments[1] == "--json"
+		if len(arguments) != 1 && !asJSON {
+			return fmt.Errorf("%w: 用法: aih codex mobile [--json]", errInvalidCommand)
+		}
+		home, err := resolveAIHomeDir(runtime)
+		if err != nil {
+			return err
+		}
+		ref := readCodexDesktopAccountRef(home)
+		if asJSON {
+			return json.NewEncoder(runtime.stdout).Encode(map[string]any{"provider": "codex", "desktopAccountRef": ref, "source": codexDesktopHookStatePath(home)})
+		}
+		state := ref
+		if state == "" {
+			state = "未绑定"
+		}
+		if !renderOperationHUD(runtime, "Codex App 账号", "本机状态", []cliKV{{"AccountRef", state}, {"来源", codexDesktopHookStatePath(home)}}, []string{"本机宿主绑定；不代表远端 Server 的宿主状态。"}) {
+			fmt.Fprintf(runtime.stdout, "本机 Codex App 账号: %s\n来源: %s\n", state, codexDesktopHookStatePath(home))
+		}
+		return nil
+	}
 	client, err := newAccountManagementClient(runtime)
 	if err != nil {
 		return err
@@ -71,9 +101,16 @@ func runProviderMobile(
 		if bindErr != nil {
 			return fmt.Errorf("设置 Codex App 账号失败: %w", bindErr)
 		}
+		var notes []string
+		if result.Changed {
+			notes = append(notes, "重启 Codex App 后生效。")
+		}
+		if renderOperationHUD(runtime, "Codex App 账号", "已绑定", []cliKV{{"账号别名", fmt.Sprint(id)}, {"AccountRef", result.DesktopAccountRef}}, notes) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(
 			runtime.stdout,
-			"[Success] Set Codex Account ID %d as Codex App account.\\n",
+			"[Success] Set Codex Account ID %d as Codex App account.\n",
 			id,
 		)
 		if result.Changed {
@@ -86,13 +123,17 @@ func runProviderMobile(
 		}
 		current := readCodexDesktopAccountRef(aiHomeDir)
 		if current == "" {
-			_, _ = fmt.Fprintln(runtime.stdout, "[Success] Cleared Codex App account.")
+			if !renderOperationHUD(runtime, "Codex App 账号", "已清除绑定", nil, nil) {
+				_, _ = fmt.Fprintln(runtime.stdout, "[Success] Cleared Codex App account.")
+			}
 			return nil
 		}
 		if _, bindErr := client.ClearMobile(ctx, "codex", current); bindErr != nil {
 			return fmt.Errorf("清除 Codex App 账号失败: %w", bindErr)
 		}
-		_, _ = fmt.Fprintln(runtime.stdout, "[Success] Cleared Codex App account.")
+		if !renderOperationHUD(runtime, "Codex App 账号", "已清除绑定", nil, nil) {
+			_, _ = fmt.Fprintln(runtime.stdout, "[Success] Cleared Codex App account.")
+		}
 		return nil
 	default:
 		return fmt.Errorf("%w: 未知 mobile 动作 %s", errInvalidCommand, verb)

@@ -38,6 +38,9 @@ func runUsageRecalculateCosts(ctx context.Context, home string, options usageOpt
 		_, _ = fmt.Fprintln(runtime.stdout, string(encoded))
 		return nil
 	}
+	if renderOperationHUD(runtime, "用量成本重算", fmt.Sprintf("dry-run=%t", options.dryRun), []cliKV{{"已扫描", fmt.Sprint(result.Scanned)}, {"已重算", fmt.Sprint(result.Recalculated)}, {"批次", fmt.Sprint(result.Batches)}}, nil) {
+		return nil
+	}
 	mode := ""
 	if options.dryRun {
 		mode = " (dry-run)"

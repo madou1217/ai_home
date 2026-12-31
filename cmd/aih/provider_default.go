@@ -68,7 +68,9 @@ func runProviderDefaultCommand(
 		if syncErr := syncHostCredential(ctx, providerID, view.AccountRef.String(), runtime); syncErr != nil {
 			return syncErr
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "已设置 %s 默认账号: %s\n", providerID, snapshot.AccountRef)
+		if !renderAccountDefaultHUD(runtime.stdout, "默认账号已设置。", snapshot) {
+			_, _ = fmt.Fprintf(runtime.stdout, "已设置 %s 默认账号: %s\n", providerID, snapshot.AccountRef)
+		}
 		if restart {
 			return runProviderRestart(ctx, providerID, accountID, runtime)
 		}
@@ -81,7 +83,9 @@ func runProviderDefaultCommand(
 		if clearErr := client.ClearProviderDefault(ctx, providerID); clearErr != nil {
 			return fmt.Errorf("清除默认账号失败: %w", clearErr)
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "已清除 %s 默认账号\n", providerID)
+		if !renderOperationHUD(runtime, "默认账号", "已清除", []cliKV{{"Provider", providerID}, {"AccountRef", "未设置"}}, nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "已清除 %s 默认账号\n", providerID)
+		}
 		return nil
 	default:
 		writeProviderDefaultUsage(runtime.stderr, providerID)

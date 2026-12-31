@@ -276,3 +276,26 @@ Arendt `PASS_LIMITED_POST_CLOSE_RECOVERY`，报告SHA **`8e3ce912bc7581239464728
 - W4真正same-operation resume已有24路径完整R2 source候选：shared create-once registry/同原upstream、ACK/offset/bounded queues/fencing、原lease/expiry/撤销、FIN/result ACK及真实CLI opt-in禁Renew。目前处source独审/受预算Darwin资格build队列，**不是业务PASS或已提交交付**。同伴proxy_command.go四行help/UI有保留方案；实际direct→relay→direct与其他业务迁移仍OPEN。
 - W7已交付WB之后继续owned durable WB/B/A、真实Q4 reserve/barrier和D1/Plan，尚未I_PREP/完整IMPORT验收。W9原14项矩阵r17/w9/w9-original-gates-cumulative-and-next.gauss.json（SHA `558aec531e7ee5b73d3a7b3220355626d7a5be494c526e7ad98bd03021b70f2e`）；K02下一五路径lint/typecheck入口切片仅source授权、尚未签官方检查绿。OS强制sandbox、自动证书运维、当前候选physical startup、真实恢复及最终固定候选仍按原项保留；不自加商业publisher/notarization门槛。未重启个人设备/动共享服务。
 - **W4/W7/W8/W9四包仍OPEN，原件无W10–W12。测试产物删除/移动、worktree/branch prune仍0。** 全部退出条件结清后才逐项核引用/owner/占用清历史产物；失败和不可再生原件保留。
+
+
+## 19. 10:27 CST K02真实检查及五路径交付，后续源码按串行资源队列推进
+
+- **K02五路径源码 `a6b79bfb013b2dae772bcda52783b2a85693a729` 已main FF/push、远端精确核实**，parent为同伴CLI提交 `77e9287a4cfd31492efd94b1a6f67e7389fad468`；只改web/package.json、public/sw.js、ComposerModelMenu.tsx、AppDeskPanel.tsx、markdown-raw-mermaid.ts，+3/-3。同伴77全部保持，Main peer status/working diff字节及主index保护已核，owner下一批未提交4路径未混入。Main原91077/525205 push0，r17/main/k02-five-path-main-fastforward.main.json为FF原证。
+- 官方lint**唯一调用wait0/8.213s、0 errors/0 warnings**；正式typecheck首次真实调用**wait2/19.517s、4文件7条诊断**，不是历史828。两个原npm均双EOF/fsync/close，九个source/config pins保持。lint所在部分批次outer1（原20448/14018c）与typecheck outer1（原7081/f5f874）不洗0；前置Go-active/ignore-path失败与未执行typecheck的旧root保留，未重放旧票。真实ignored `.umi`父目录+13个有限直接子项链接采用原政策，无安装/复制tree/改strict或ignore例外，primary直接元数据仅允许读取atime变化。
+- Main非author有限actual复核报告SHA `615712eb71b74892c1bc3b676226a19957867691a33fa0065be3fe9fb2241ce8`，仅签已修lint/正式检查入口，不签全K02或全W9。七条是AccountCardGrid.tsx TS2367×1、ComposerModelMenu.tsx TS2345×1、AppDeskPanel.tsx TS2345×1、NetworkTrafficPanel.tsx TS2339×4；下一独立4路径修正已交Gauss，必须核真实Account/CLI身份与AppDesk实例语义，禁any-cast/ts-ignore/放宽严格性，不为消音改变UI。源码复审/新候选正式检查及必要真实页面验收仍需。
+- W4真正resume **R3资格build0仍被独审拦住四项**：正式host relay composition缺失、idle writer stop/join、>64KiB Read handoff、后来资源未收取的pruning/accounting。原blocked报告SHA `75a1d37fb3d6cb8b49831c5ac5015e7ad5298215b33cdabd6a871dfc1218155f`保留。Halley已冻结28路径R4修正，manifest SHA `3382bcca21a590e1cd2d9a8e37737f371c6c8f53e6b9d0791ab72968c8b1d479`，当前仅source、待Dirac独审，不能借R3 build0签R4或真实业务。
+- W4 gather v2完整5路径已source独审PASS，报告SHA `088b9f8589cee2a556607dba1569edf0b3ea3ea23d71b278a60bd648e44c6cfd`；尚未build/真实Windowsgather。显式参数核已分配IPv4，不能外推下游fallback实现了严格内核interface-only。W7 C2旧VFS URI blocker已单行对齐，v2十路径source PASS报告SHA `e11608e4f016305424279434d48e6dd96673aa1481869823efdaa876f28d6c2e`；尚未签真实bundle或完整IMPORT。
+- 后续无需重复人类许可，但**既定独审与资源门不可跳过**：Gauss检查原handles已收/slot已释放；Curie C2单Darwinbuild+fresh private bundle CLI优先，释放后Laplace gather序列build/唯一fresh Windowsgather，再安排Halley资格/业务准备。各自保唯一scope/原Popen/wait/EOF/close、不按PID接管，不杀peer。未达source PASS或fresh Go0/资源预算就不执行，不降低32.25GiB active floor；不把协作队列当全机资源预约。
+- peer77新增CLI改动后，W4 owner必须在隔离树按最新main处理冲突、保全部peer hunks，不能沿旧四行假设或覆盖network.go/proxy_command.go；旧构建不冒新集成树资格。**仍W4/W7/W8/W9四包OPEN；无活跃48h、旧Jan2推算失效；测试产物删除/移动和worktree/branch prune仍0。**
+
+
+## 20. C2本轮交付终检查点（时间及原工具见r17收据）
+
+W7 C2 source **`296477250e5bf4ff78e143c687e0d47a9c3c95cc`**、integration **`94d97828765a7ed7ab60ba73711d923c1407e338`** 已Main FF/push，原85954/209bca actual0、remote exact94。仅十路径+1092/-103，保留peer77/0bd和当前并行CLI脏hunks；Main index空，peer status/diff字节相等，owner已开始的C3未提交3路径没有导入。原件r17/main/w7-C2-main-fastforward.main.json及r15/w7/revision11-owned-import-bundle/revision2-b1-vfs-uri-fix/source-integration-handoff.curie.json。
+
+- 原build48257/487647 outer0/child0；actual47652/b718a5 outer0，七正式CLI真实 **0/0/0/0/1/1/0**、原EOF/fsync/close齐全。fresh20MiB-policy Root→正式source-predict/bundle→B/A回读→固定Root兼容成功；S1与已有输出固定拒绝。原125files/184dirs保持、3目录时间变化保留；private72files/99dirs、新Root66files/94dirs保持，各2目录时间变化另存。63source/设计/依赖pins、binary/driver/result与4个inventory物理文件SHA/dev/ino独立复核。
+- Main非author actual结论 **PASS_FINITE_PRIVATE_OWNED_WB_B_A_BUNDLE_DARWIN_ONLY**，报告SHA `6954bc9ac671ed102799e903934e34041c7d1d9fec2d6eb4cfd56fd6e555ba57`。at-seal allocated6684672B、charged7077888B、backedFiles6，与close后当前分配分开；**credit文件不是SQLite journal backing或全局Q4，不是APFS/COW/掉电未来保证**。新20MiB scratch-policy有实际Root摘要绑定，不改旧16MiB Root，更不证明生产64MiB/行数/代数扩展。binary证明a9a2+exact10而非当前peer合并树/全平台release。
+- 下一C3固定D0/D1/W1 codec及canonical Plan只准source接线，绑定真实owned refs/accounting，livewitness/authority/I_PREP仍不可写。完整IMPORT、capacity跨界、恢复及三节点常驻仍OPEN。
+- W9七诊断4路径修复已Main非author **SOURCE_ONLY_PASS**，报告SHA `2baa8de2edb6166cfbdbb0e869652bcf2568b64040808e5965a528695315e437`；尚无新候选官方检查或真实页面验收，旧0/2不能升格。新路由/实际accountRef筛选、displayId及model menu必须按真实页面与候选核对，不通过投影链接生成器写primary。
+
+当前协作执行队列为Curie已收/释放→Laplace序列gather构建及reviewed唯一Windowsgather→Gauss新4路径官方检查→Halley R4资格/业务准备。允许在既定独审与fresh资源门都满足后自行推进，不等待重复人类批准；队列不是全机配额或已执行证明。**W4/W7/W8/W9四包仍未完整闭环；没有活跃48h，旧Jan2推算失效。测试产物删除/移动、worktree/branch prune仍0，不新增测试用例，不恢复无本机能力的云端日程。**

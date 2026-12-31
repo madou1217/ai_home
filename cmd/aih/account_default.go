@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -71,6 +72,12 @@ func runAccountDefaultShow(
 	}
 	result, err := client.GetProviderDefault(ctx, providerID)
 	if err != nil {
+		var remote managementapi.RemoteError
+		if errors.As(err, &remote) && remote.StatusCode == 404 && remote.Code == "default_account_not_found" {
+			if renderOperationHUD(runtime, "默认账号", providerID, []cliKV{{"Provider", providerID}, {"AccountRef", "未设置"}, {"状态", remote.Code}}, []string{remote.Message}) {
+				return cliExitCode{code: 1}
+			}
+		}
 		return fmt.Errorf("读取 Server 默认账号失败: %w", err)
 	}
 	writeAccountDefaultResult(runtime.stdout, "默认账号:", result)
@@ -123,6 +130,9 @@ func writeAccountDefaultResult(
 	title string,
 	result managementapi.ProviderDefaultSnapshot,
 ) {
+	if renderAccountDefaultHUD(output, title, result) {
+		return
+	}
 	_, _ = fmt.Fprintln(output, title)
 	writeAccountDetailField(output, "Provider", result.ProviderID)
 	writeAccountDetailField(output, "AccountRef", result.AccountRef.String())

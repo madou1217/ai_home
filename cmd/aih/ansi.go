@@ -21,7 +21,7 @@ type terminalPalette struct {
 }
 
 func paletteFor(output io.Writer) terminalPalette {
-	return terminalPalette{enabled: terminalWriterIsTTY(output)}
+	return terminalPalette{enabled: terminalWriterIsTTY(output) && detectPickerDepth() != depthNone}
 }
 
 func (palette terminalPalette) paint(code string, text string) string {

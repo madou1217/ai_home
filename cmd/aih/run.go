@@ -451,6 +451,19 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if len(arguments) >= 2 && arguments[1] == "login" {
 		return runProviderLogin(ctx, providerID, arguments[2:], runtime)
 	}
+	// Read-only shorthand; never pass "default" to a native CLI as a prompt.
+	if len(arguments) >= 2 && arguments[1] == "default" && isRegisteredProvider(providerID) {
+		if len(arguments) == 3 && isRootHelp(arguments[2]) {
+			helpOut, done := ofHelpOutput(runtime.stdout)
+			_, _ = fmt.Fprintf(helpOut, "用法: aih %s default\n只读显示目标 Server 的默认账号；等价于 aih account default show %s。\n", providerID, providerID)
+			done()
+			return nil
+		}
+		if len(arguments) != 2 {
+			return fmt.Errorf("%w: 用法: aih %s default", errInvalidCommand, providerID)
+		}
+		return runAccountDefaultShow(ctx, providerID, runtime)
+	}
 	if len(arguments) >= 2 && (arguments[1] == "set-default" || arguments[1] == "unset-default") {
 		return runProviderDefaultCommand(ctx, providerID, arguments[1:], runtime)
 	}
@@ -942,6 +955,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" detect                          # 扫描本机已登录账号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" auto-switch on|off|status       # 全局自动换号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" set-default <id> | unset-default")
+		_, _ = fmt.Fprintln(output, "  aih "+providerID+" default  # 只读显示默认账号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" delete <id[,id...|start-end]...> | deleteall")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" terminal-icon [--install|--install-iterm2|--install-linux|--install-windows-terminal] [--all]")
 		_, _ = fmt.Fprintln(output)

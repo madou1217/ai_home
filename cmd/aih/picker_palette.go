@@ -115,7 +115,7 @@ func newPickerPalette() pickerPalette {
 // 非 TTY 或 NO_COLOR 下返回 depthNone 纯文本；TTY 下临时 MakeRaw 做一次短超时 OSC 11 探测并立即恢复 termios，
 // 避免 canonical 模式把 OSC 回复留在行缓冲里污染用户 shell 输入。
 func staticCommandPalette(stdin io.Reader, stdout io.Writer) pickerPalette {
-	if !terminalWriterIsTTY(stdout) {
+	if !terminalWriterIsTTY(stdout) || detectPickerDepth() == depthNone {
 		return pickerPalette{depth: depthNone}
 	}
 	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {

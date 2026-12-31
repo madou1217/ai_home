@@ -163,6 +163,12 @@ func Build(ctx Context) []Frame {
 		}
 	case "closed":
 		add("■ 会话已结束", true)
+	case "completed":
+		// Keep the completion mark pinned after the turn ends until the next
+		// trigger (new prompt/activity, question, subagent, retry or failure).
+		if question == "" && activity == "" && ctx.SubagentsRunning == 0 && ctx.RetryAttempt == 0 {
+			add("✓ 完成", true)
+		}
 	}
 	if ctx.ContextPct != nil {
 		add(fmt.Sprintf("context %.0f%%", *ctx.ContextPct), false)

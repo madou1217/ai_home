@@ -92,6 +92,7 @@ func (a *processBridgeEntryRead) allowed() bool {
 
 func (a *processBridgeEntryRead) run() {
 	defer func() {
+		clear(a.body[:]) // Best effort; no secret-erasure guarantee.
 		// No host/runtime/state/global-owner mutex while native Close runs.
 		if a.file != nil {
 			err := a.file.Close() // Same file, once; no reopen or repeated Close.

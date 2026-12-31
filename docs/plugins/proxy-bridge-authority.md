@@ -94,3 +94,40 @@ failed Close never releases its finite slot or becomes success on a repeated
 observation. Actual use still requires the selected managed ref and a current
 published-owner callback. This reader is not itself that publication admission,
 SOCKS transport, listener, lifecycle or real user consent.
+
+## Target-aware client transport source candidate
+
+The following candidate implements the client byte path, still without a
+published listener/control adapter or any runtime acceptance. A global set of
+32 original clients includes pending dials, relays, file reads, native closes
+and UNKNOWN owners. Client admission cannot be supplied by plugin parameters;
+it needs the future exact serving-owner callback and private prepared scope.
+
+Each original client has two64KiB header arrays, two32KiB streaming buffers and
+a768B SOCKS control array. The listed32-client arrays plus four17KiB reader
+arenas are below7MiB, inside the planned16MiB controlled-storage budget; Go/OS,
+DNS implementation and transient allocations are not a hard RSS guarantee.
+The256MiB incremental service reservation is unchanged and still unqualified.
+No body is buffered in full and no short tunnel lifetime substitutes business.
+
+HTTP input has a10s header bound,64KiB header/8KiB request-line/128-header
+limits before line-array allocation. Parse absolute HTTP or explicit CONNECT,
+validate Host/authority, reject ambiguous Content-Length/Transfer-Encoding,
+strip proxy authorization, preserve valid upgrade byte streams, and allow
+HTTP/1.0 Host synthesis. CONNECT writes200 only after the actual SOCKS CONNECT
+reply and a fresh current-owner/target check. No direct fallback or TLS
+termination exists. Buffered post-header bytes and both relay directions are
+preserved; normal EOF half-closes only the corresponding destination direction.
+
+SOCKS dialing/handshake has one15s context. Static socks5 explicitly uses local
+target DNS; socks5h and managed refs send domain addresses to the upstream.
+Validate offered auth method, version/status/reserved/address frames and keep
+credential bytes bounded without truncation/downgrade. Late original dial
+results are stored before cancellation checks. The original sockets are each
+closed once, and original file/close/relay/cancellation-callback joins determine
+collection. A timeout or failed Close retains capacity and reports UNKNOWN.
+
+This remains source-only self-review, not an independent approval, compiled
+candidate, real permission grant, actual CONNECT transfer, DNS proof, long-run
+acceptance, Windows readiness or H03/W9 closure. Listener/control/publication
+and parent Runtime retirement integration remain mandatory next work.

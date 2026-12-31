@@ -99,7 +99,27 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 		rotator := terminaltitle.NewRotator()
 		ticker := time.NewTicker(rotator.Interval())
 		defer ticker.Stop()
+		var spinnerTicker *time.Ticker
+		var spinnerC <-chan time.Time
+		stopSpinner := func() {
+			if spinnerTicker != nil {
+				spinnerTicker.Stop()
+				spinnerTicker = nil
+				spinnerC = nil
+			}
+		}
+		defer stopSpinner()
 		lastWritten := ""
+		var frames []terminaltitle.Frame
+		working := false
+		writeTitle := func(title string, reassert bool) {
+			if title == "" || (!reassert && title == lastWritten) {
+				return
+			}
+			if terminaltitle.Write(opts.Stdout, title) {
+				lastWritten = title
+			}
+		}
 		render := func(event *providerTitleEvent, tick bool) {
 			if event != nil && event.AccountSwitch != nil {
 				facts.accountSwitched(*event.AccountSwitch)
@@ -109,7 +129,17 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				applyTitleEventNotice(rotator, event, titleContext)
 			}
 			rotator.SyncSubagents(titleContext.SubagentsRunning, time.Now())
-			frames := terminaltitle.Build(titleContext)
+			frames = terminaltitle.Build(titleContext)
+			working = terminaltitle.Working(titleContext)
+			rotator.SetWorking(working)
+			if working {
+				if spinnerTicker == nil {
+					spinnerTicker = time.NewTicker(terminaltitle.SpinnerInterval)
+					spinnerC = spinnerTicker.C
+				}
+			} else {
+				stopSpinner()
+			}
 			title := ""
 			if tick {
 				// Only the rotation tick advances to the next slot, and re-asserts
@@ -120,12 +150,7 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				// place; they never advance the carousel index.
 				title = rotator.Peek(frames, time.Now())
 			}
-			if title == "" || (!tick && title == lastWritten) {
-				return
-			}
-			if terminaltitle.Write(opts.Stdout, title) {
-				lastWritten = title
-			}
+			writeTitle(title, tick)
 		}
 		render(nil, true)
 		for {
@@ -142,6 +167,10 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 				render(&event, false)
 			case event := <-opts.SwitchEvents:
 				render(&providerTitleEvent{AccountSwitch: &event}, false)
+			case <-spinnerC:
+				if working {
+					writeTitle(rotator.Spin(frames, time.Now()), false)
+				}
 			case <-ticker.C:
 				render(nil, true)
 			}

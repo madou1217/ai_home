@@ -123,6 +123,7 @@ func maybeRunInTmux(
 		}
 		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)
 	}
+	handoffTerminalActivity()
 
 	// Keep the outer terminal's tab title on the same carousel as the session
 	// (session name / account identity / remaining usage). The provider's own

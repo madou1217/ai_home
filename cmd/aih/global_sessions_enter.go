@@ -161,6 +161,7 @@ func launchNativeSession(ctx context.Context, row persistent.SessionRow, runtime
 	command.Stdout = runtime.stdout
 	command.Stderr = runtime.stderr
 	command.Env = os.Environ()
+	handoffTerminalActivity()
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("进入原生会话 %s 失败: %w", threadID, err)
 	}

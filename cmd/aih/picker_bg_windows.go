@@ -15,7 +15,7 @@ func queryTerminalBackground(file *os.File, out io.Writer) ([3]int, bool, []byte
 	if bg, ok := colorFGBGBackground(os.Getenv("COLORFGBG")); ok {
 		return bg, true, nil
 	}
-	if err := cancelPickerRead.Find(); err != nil {
+	if err := peekConsoleInput.Find(); err != nil {
 		return [3]int{}, false, nil
 	}
 	chunks, errors, closeInput := consoleInputChunks(file)

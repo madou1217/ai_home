@@ -34,8 +34,9 @@ Narrow views wrap reset details instead of silently dropping the timestamp.
 - Truecolor, 256-color and basic palettes progressively degrade. Browser SVG
   blur/glow and fractional typography are not promised on character terminals.
 - Screen exit stops and joins input before restoring modes. On Windows the
-  console reader and background probe share a cancellable dedicated reader
-  thread, so neither leaves a blocked read behind to steal child input.
+  console reader and background probe consume actual console input records
+  after a bounded wait. Resize/focus records do not cause a blocking key read,
+  and stop joins the single reader before handing input to a child.
 
 The terminal renderer reserves the final physical column to prevent delayed
 wrapping/bottom-right scrolling. Resize invalidates the full frame cache; steady

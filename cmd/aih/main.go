@@ -206,6 +206,10 @@ func execute(args []string, runtime commandRuntime) int {
 	}
 	if handled, err := runRootLS(context.Background(), args, runtime); handled {
 		if err != nil {
+			var silent silentExit
+			if errors.As(err, &silent) {
+				return silent.ExitCode()
+			}
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1
 		}

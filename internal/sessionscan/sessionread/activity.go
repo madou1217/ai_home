@@ -48,7 +48,11 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 	if path == "" {
 		return Activity{}
 	}
-	return readActivityFile(norm, path)
+	activity := readActivityFile(norm, path)
+	if IsCodebuddyFamilyProvider(norm) {
+		return mergeCodebuddyLiveState(ctx, opts, norm, sid, activity)
+	}
+	return activity
 }
 
 // WorkingFallbackActivity fills the gap for transcripts that only record

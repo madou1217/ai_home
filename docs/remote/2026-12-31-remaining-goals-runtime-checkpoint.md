@@ -368,3 +368,21 @@ Main 新隔离树先整合已提交 Main `efe80b09b04ded9d550c22733a2c68c1df2d69
 本轮只做既有源码检查/格式与镜像字节核对：`git diff --check`、Go `gofmt` 语法格式、两schema镜像逐byte一致。无新增/修改测试用例；未运行Go编译、Node checker、UI producer或浏览器。Go/JS执行态指纹与host语义一致性仍待验证。完整candidate/pins/patch/self-review/commit收据在 `.test-artifacts/closure-continuation-20261231-r17/main/bridge-policy-owner-20261231/`（含 `configuration-slice/`）。隔离树 `/var/folders/nj/0mx5gymd41x8f64xcfm635440000gn/T/aih-main-w9-bridge-policy-7sa33pa8/source` 保留至实际整合Main，不能删除其仅分支存在的提交。
 
 20:16:32 CST磁盘可用 `15076360192B`；单build门35030827008B仍缺 `19954466816B`，两target门35567697920B仍缺 `20491337728B`。仅物理样本，非Go0/独占或未来准入；floor/scratch不降，不停同伴/用户应用、不清cache或证据凑门。仍W4/W7/W8/W9四包OPEN、W2仅历史限定，无活跃24/48h；W10–W12不补造。测试产物/工作树/分支清理0，不用AWS、不扫描/唤醒Mini。本节不是全交接完成签收。
+
+
+## 25. 2026-12-31 21:07 CST 桥接实际实现继续推进；原监听/转发/代次/CAS已接线但未运行签收
+
+本轮没有停留在权限合同。Main在同一隔离owner实际完成四个显式路径源码提交：
+
+- `7c65f2ab0daee81d27e05daf276f9a9c578ad24c`（4路径+322/-3）：Darwin/Linux固定受管入口原读取owner，4全局slot、16KiB+1arena、原Root/File/rawFD及Close结果保留。核本机Go源码发现Root.OpenFile即使传NOFOLLOW也会跟随root内symlink，因此真正entry使用原directoryFD的kernel openat(NO_FOLLOW/NONBLOCK/CLOEXEC)，身份/私有regular/nlink/前后size/mtime/parentchain均检查。
+- `36d460c14a4344f32a5a4589a18edcb7576fae3c`（6路径+709）：目标感知HTTP CONNECT/绝对地址HTTP/SOCKS认证与远端DNS、双向原流/半关闭、有限32client及迟到dial/原Close/relay/cancelcallback收取；没有直连fallback或短寿命隧道替代。
+- `84aff30a671e9d806fc15c922fddb8d99ee25530`（13路径+1123/-796）：4原service监听/Accept/overload原Close、真实trust撤销monitor、lifecycle-v1 published/retiring与父Runtime pending接线，实际network.connector start/stop/restart/status/probe，以及既有InstanceOperator/pluginstatestore CAS持久配置与autostart。配置不设置acceptPermissions:true；原generation lease先幂等释放再替换，避免自己阻塞退休；状态提交/激活失败不冒充回滚成功。Python1.2.0已改为纯lifecycle，不再开socket/thread/读上游文件，也不接收上游配置/凭据。
+- `5a6283621ae9cc6205d8c9dd1d14721bd39482fb`（3路径+103/-35）：仅真实受管上游故障且原第一次read/socket收完、入口确实变化后，才允许共享15s内的一次新dial；target拒绝/static/不变入口/UNKNOWN/过期不重试，旧失败与原句柄不丢，无第三次。
+
+以上均是**实现作者Main的明确self_review源码checkpoint，尚未编译/type/OS/真实页面或应用流量验收、未安装或确认新制品权限、未Main落源码或push源码**。正常拒绝、listener存在、SOCKS CONNECT探测都不作为应用/TLS/整体PASS。独立固定prior reader+client审查已按用户指定gpt-6.1-sol/xhigh发起，native agent `01a2cc2f-dd57-79b2-a7ce-7ae43a1f6bfa`；截至本节最近实际观测为inProgress、无最终review核验，不能把请求已发出算通过，也不是最终moving服务候选审查。此前失败任务不复活、不绕过。
+
+新owner clean，已无冲突merge committed Main `7f1eae57de20e8a8b014b6f874c6b94025046065`；整合commit `ae3f6e23c4f7ebf02c04ece29433d6dab47b114e`，相对Main完整依赖48路径+6331/-987，其他Main blobs保留。原Gauss冻结树和报告不动，不混入主工作区未提交CLI/login/test文件。原source与每次staged/committed pins、self-review、patch和真实Git收据见r17/main/bridge-policy-owner-20261231/下四个新slice及integration-latest-committed-main/（整合收据SHA `a1571a1bb27e4e6439a97289a455d0e0dc28c001531e96ff9605641294e2fdd0`）。没有新写/修改测试用例；新增验证只为gofmt语法格式、git diff检查、Python AST/JSON语法等静态事实。
+
+21:06:36 CST fresh磁盘可用 `19321266176B`，单build门仍缺 `15709560832B`、双target门仍缺 `16246431744B`；ps原进程exit0仅是一次样本，5个Node行不判归属/不关用户peer进程，不是完整Go0或资源独占。严格冷Go缓存旧清单仅约65MiB，不填补这个缺口；未扩大年龄/删热peer缓存或历史证据凑门槛，未降低floor/scratch，0compiler/Nodechecker/browser/bridge业务执行。**实际资格仍不能准入。**
+
+最终独审、实际编译、新受信制品与真实范围同意、静态/受管应用字节、轮换/撤权/超时/原收据/rebind/recovery仍待实证；Windows私有ACL/reparse/全平台sandbox、任意外部文件导入迁移仍未实现或资格通过。仍W4/W7/W8/W9四包OPEN，W2历史限定，无活跃24/48h、不累计旧时间；`.test-artifacts/`及worktree/branch清理0，AWS不使用，不扫描/唤醒Mini。本节不能签全交接完成。

@@ -21,6 +21,10 @@ type terminalSession struct {
 }
 
 func openTerminalSession(runtime commandRuntime) (*terminalSession, error) {
+	return openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true})
+}
+
+func openTerminalSessionInput(runtime commandRuntime, inputOptions pickerInputOptions) (*terminalSession, error) {
 	stdin, ok := runtime.stdin.(*os.File)
 	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return nil, nil
@@ -37,7 +41,7 @@ func openTerminalSession(runtime commandRuntime) (*terminalSession, error) {
 		earlyKeys = keys
 	}
 	screen := openTerminalScreen(runtime.stdout)
-	input, stop := startPickerInputMode(stdin, earlyKeys, true)
+	input, stop := startPickerInputOptions(stdin, earlyKeys, inputOptions)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP)
 	var once sync.Once

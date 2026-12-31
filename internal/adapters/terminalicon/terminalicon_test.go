@@ -121,21 +121,21 @@ func TestDesktopEntry(t *testing.T) {
 }
 
 // TestBuildWarpEntriesUsesWarpAgentNames Warp 映射值必须是 Warp 能识别的
-// CLIAgent 名称（历史小写名字会被 Warp 解析成 Unknown 导致图标丢失）；codebuddy
-// 家族借用 Claude 图标，未知 Provider 不写入。
+// CLIAgent 名称（历史小写名字会被 Warp 解析成 Unknown 导致图标丢失）。
+// codebuddy 家族在 Warp 没有品牌枚举/资产，不再借用 Claude 图标；未知 Provider 不写入。
 func TestBuildWarpEntriesUsesWarpAgentNames(t *testing.T) {
 	entries := BuildWarpEntries([]Provider{
 		{ID: "codex"},
+		{ID: "claude"},
 		{ID: "codebuddy"},
 		{ID: "codebuddycn"},
+		{ID: "workbuddy"},
 		{ID: "workbuddycn"},
 		{ID: "qoder"},
 	}, "aih")
 	want := map[string]string{
-		"codex":       "Codex",
-		"codebuddy":   "Claude",
-		"codebuddycn": "Claude",
-		"workbuddycn": "Claude",
+		"codex":  "Codex",
+		"claude": "Claude",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("entries = %#v, want %d mapped providers", entries, len(want))
@@ -144,6 +144,21 @@ func TestBuildWarpEntriesUsesWarpAgentNames(t *testing.T) {
 		if got, ok := want[entry.Provider]; !ok || entry.AgentName != got {
 			t.Fatalf("provider %s mapped to %q, want %q", entry.Provider, entry.AgentName, got)
 		}
+		if strings.Contains(entry.Provider, "buddy") {
+			t.Fatalf("codebuddy family must not borrow another Warp agent icon: %#v", entry)
+		}
+	}
+}
+
+func TestUpdateWarpSettingsRemovesRetiredCodeBuddyMappings(t *testing.T) {
+	stale := "[agents.third_party.cli_agent_toolbar_enabled_commands]\n\"^aih\\\\s+codebuddy(?:\\\\s|$).*\" = \"Claude\"\n\"^aih\\\\s+codex(?:\\\\s|$).*\" = \"Codex\"\n"
+	entries := BuildWarpEntries([]Provider{{ID: "codex"}}, "aih")
+	updated := UpdateWarpSettingsContent(stale, entries)
+	if strings.Contains(updated, "codebuddy") || strings.Contains(updated, "Claude") {
+		t.Fatalf("retired codebuddy Claude mapping survived:\n%s", updated)
+	}
+	if strings.Count(updated, "codex") != 1 {
+		t.Fatalf("codex mapping missing or duplicated:\n%s", updated)
 	}
 }
 

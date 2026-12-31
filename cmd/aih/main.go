@@ -59,6 +59,11 @@ func runMainArgs(args []string) (exitCode int) {
 	runtime.activity = startCommandActivity(args, runtime)
 	defer func() { runtime.activity.finish(exitCode) }()
 	runtime = withCommandActivityHTTP(runtime)
+	// Discovery must not read account configuration or bootstrap management
+	// credentials. A selected foreground command starts its normal entry path.
+	if len(args) == 0 || len(args) == 1 && isRootHelp(args[0]) {
+		return execute(args, runtime)
+	}
 	// 旧 Node 入口会为动作命令注入管理密钥；Go 命令直接读同一份 config:server，
 	// 显式环境变量优先，保证迁移后的命令不需要额外的宿主包装。
 	// 补全入口是最热的 shell 路径，必须在任何数据库访问之前分流。

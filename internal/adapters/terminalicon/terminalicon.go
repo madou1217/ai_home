@@ -351,9 +351,6 @@ func escapeRegex(value string) string {
 // UpdateWarpSettingsContent 把 agent 命令映射写入 settings.toml 的固定段。
 // 与 Node 同语义：已有同名 key 先删再追加，其余行保持原样。
 func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
-	if len(entries) == 0 {
-		return content
-	}
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := []string{}
 	if normalized != "" {
@@ -370,6 +367,9 @@ func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
 	}
 	start, end := findTomlSection(lines, warpCommandSection)
 	if start < 0 {
+		if len(entries) == 0 {
+			return content
+		}
 		next := append([]string(nil), lines...)
 		if len(next) > 0 && strings.TrimSpace(next[len(next)-1]) != "" {
 			next = append(next, "")
@@ -380,7 +380,8 @@ func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
 	}
 	body := make([]string, 0, end-start)
 	for _, line := range lines[start+1 : end] {
-		if entryKeys[tomlKey(line)] {
+		key := tomlKey(line)
+		if entryKeys[key] || strings.HasPrefix(key, "^aih\\s+") {
 			continue
 		}
 		body = append(body, line)

@@ -88,6 +88,11 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		runtime.newApp == nil {
 		return errInvalidCommand
 	}
+	if len(arguments) == 0 {
+		if handled, err := runCommandNavigator(ctx, runtime); handled {
+			return err
+		}
+	}
 	if len(arguments) == 0 || isRootHelp(arguments[0]) {
 		if !renderRootHelpHUD(runtime) {
 			writeUsage(runtime.stdout)

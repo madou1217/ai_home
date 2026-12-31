@@ -60,6 +60,7 @@ type pickerInputEvent struct {
 
 // pickerInputDecoder 是有状态流式按键解码器，只在单一消费循环里调用（无需锁）。
 type pickerInputDecoder struct {
+	commandKeys  bool
 	buf          []byte
 	inPaste      bool
 	pasteSince   time.Time
@@ -191,6 +192,15 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 					out = append(out, pickerInputEvent{key: "ctrl-u"})
 				case 0x0b:
 					out = append(out, pickerInputEvent{key: "ctrl-k"})
+				case 0x0f, 0x19:
+					key := "other"
+					if d.commandKeys {
+						key = "ctrl-o"
+						if b == 0x19 {
+							key = "ctrl-y"
+						}
+					}
+					out = append(out, pickerInputEvent{key: key})
 				default:
 					// 其它控制字符不触发快捷键，但发 other 让上层取消待确认状态。
 					out = append(out, pickerInputEvent{key: "other"})
@@ -523,9 +533,20 @@ func appendPickerPaste(dst, chunk []byte) []byte {
 	return append(dst, chunk...)
 }
 
+type pickerInputOptions struct {
+	includePaste bool
+	commandKeys  bool
+}
+
 // startPickerInputMode 与 startPickerInputInitial 共用同一输入泵；includePaste=true 时
 // 括号粘贴正文随 pasted 事件返回，供 aih ls 筛选输入使用（绝不作为快捷键逐个触发）。
 func startPickerInputMode(file *os.File, initial []byte, includePaste bool) (<-chan pickerInputEvent, func()) {
+	return startPickerInputOptions(file, initial, pickerInputOptions{includePaste: includePaste})
+}
+
+// Command-only control keys are opt-in; existing pickers still receive other
+// for these bytes, preserving their cancellation/confirmation contract.
+func startPickerInputOptions(file *os.File, initial []byte, options pickerInputOptions) (<-chan pickerInputEvent, func()) {
 	pickerPendingInput.Lock()
 	initial = append(append([]byte(nil), pickerPendingInput.bytes...), initial...)
 	pickerPendingInput.bytes = nil
@@ -543,7 +564,7 @@ func startPickerInputMode(file *os.File, initial []byte, includePaste bool) (<-c
 	go func() {
 		defer close(doneCh)
 		defer close(out)
-		dec := &pickerInputDecoder{includePaste: includePaste}
+		dec := &pickerInputDecoder{includePaste: options.includePaste, commandKeys: options.commandKeys}
 		if len(initial) > 0 {
 			dec.buf = append(dec.buf, initial...)
 		}

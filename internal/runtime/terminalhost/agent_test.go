@@ -9,17 +9,13 @@ import (
 
 func TestWarpAgentForProvider(t *testing.T) {
 	cases := map[string]WarpAgent{
-		"codex":       {SettingsName: "Codex", EventName: "codex"},
-		"claude":      {SettingsName: "Claude", EventName: "claude"},
-		"gemini":      {SettingsName: "Gemini", EventName: "gemini"},
-		"agy":         {SettingsName: "Antigravity", EventName: "antigravity"},
-		"opencode":    {SettingsName: "OpenCode", EventName: "opencode"},
-		"grok":        {SettingsName: "Grok", EventName: "grok"},
-		"kiro":        {SettingsName: "Kiro", EventName: "kiro"},
-		"codebuddy":   {SettingsName: "Claude", EventName: "claude"},
-		"codebuddycn": {SettingsName: "Claude", EventName: "claude"},
-		"workbuddy":   {SettingsName: "Claude", EventName: "claude"},
-		"workbuddycn": {SettingsName: "Claude", EventName: "claude"},
+		"codex":    {SettingsName: "Codex", EventName: "codex"},
+		"claude":   {SettingsName: "Claude", EventName: "claude"},
+		"gemini":   {SettingsName: "Gemini", EventName: "gemini"},
+		"agy":      {SettingsName: "Antigravity", EventName: "antigravity"},
+		"opencode": {SettingsName: "OpenCode", EventName: "opencode"},
+		"grok":     {SettingsName: "Grok", EventName: "grok"},
+		"kiro":     {SettingsName: "Kiro", EventName: "kiro"},
 	}
 	for provider, want := range cases {
 		got, ok := WarpAgentForProvider(provider)
@@ -27,8 +23,10 @@ func TestWarpAgentForProvider(t *testing.T) {
 			t.Fatalf("WarpAgentForProvider(%q) = %+v, %v; want %+v, true", provider, got, ok, want)
 		}
 	}
-	if got, ok := WarpAgentForProvider("unknown-provider"); ok {
-		t.Fatalf("unknown provider should not map, got %+v", got)
+	for _, provider := range []string{"codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "unknown-provider"} {
+		if got, ok := WarpAgentForProvider(provider); ok {
+			t.Fatalf("WarpAgentForProvider(%q) = %+v, want no Warp agent (must not borrow Claude)", provider, got)
+		}
 	}
 }
 
@@ -73,16 +71,14 @@ func TestWarpHostAnnouncesCLIAgentViaOSC777(t *testing.T) {
 		t.Fatalf("unexpected OSC 777 payload: %+v", payload)
 	}
 
-	out.Reset()
-	if !announcer.AnnounceCLIAgent(&out, CLIAgentIdentity{Provider: "workbuddycn"}) {
-		t.Fatal("workbuddycn should announce borrowed Warp agent")
-	}
-	body = strings.TrimSuffix(strings.TrimPrefix(out.String(), prefix), "")
-	if err := json.Unmarshal([]byte(body), &payload); err != nil {
-		t.Fatalf("invalid borrowed agent JSON %q: %v", body, err)
-	}
-	if payload.Agent != "claude" {
-		t.Fatalf("workbuddycn Warp event agent = %q, want claude", payload.Agent)
+	for _, provider := range []string{"codebuddy", "codebuddycn", "workbuddy", "workbuddycn"} {
+		out.Reset()
+		if announcer.AnnounceCLIAgent(&out, CLIAgentIdentity{Provider: provider}) {
+			t.Fatalf("%s should not announce a borrowed Warp CLI agent", provider)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s announcement wrote %q, want no OSC output", provider, out.String())
+		}
 	}
 }
 

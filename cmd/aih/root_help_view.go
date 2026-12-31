@@ -91,6 +91,7 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 		})
 
 		h.KeycapFooter([][2]string{
+			{"aih", "命令导航"},
 			{"aih man", "离线手册"},
 			{"aih <cmd> --help", "子命令帮助"},
 			{"aih --version", "版本"},

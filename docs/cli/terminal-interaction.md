@@ -9,6 +9,7 @@ invent provider-specific interactions.
 
 | Entry | Interaction |
 | --- | --- |
+| Bare `aih` | Searchable command navigator from the existing registry: type to search, arrows/mouse select, Enter expands a group or opens a reviewed view, Right shows full usage, Tab cycles all/common/Provider. Child views return to the prior search and selection. Management/native-launch routes are documentation-only; examples and query text are never executed. |
 | `aih ls`, `aih <provider> ls` | Tab / Shift-Tab switches status; arrows scroll; Left / Right or PageUp / PageDown pages; `/` filters; mouse clicks status/Provider navigation and page chevrons; wheel scrolls. Click a selected Provider again to clear that scope. |
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
@@ -25,6 +26,35 @@ never internal `primary`/`secondary` bucket names. Times are local, without a
 zone suffix: `15:04` today, `01-02 15:04` on other dates. Countdown units are
 compact (`2h15m`, `3d4h`). An elapsed reset is marked as awaiting synchronization,
 not proof that fresh quota arrived. Narrow views wrap instead of dropping data.
+
+## Command navigator
+
+A capable interactive terminal opens navigation when `aih` has no arguments.
+Explicit `aih --help` and `aih help` still open the report overview. Pipes,
+`TERM=dumb`, `AIH_TUI=0` and `AIH_PAGER=0` retain non-blocking overview output.
+Discovery does not read the account database or bootstrap a management key.
+
+The browser derives fixed literal command paths and documentation from the
+existing completion registry, not a second command inventory. Type keywords to
+match paths, aliases, descriptions and flags; exact paths rank first. Enter
+expands children; Right opens complete usage. Tab/Shift-Tab selects all, common
+or Provider groups. Page keys, Home/End, a clickable breadcrumb, row selection,
+double click, scrollable details/help and bounded list motion share the terminal
+input and width rules. Escape backs out one layer; Ctrl+C exits with 130.
+Ctrl+Y explicitly copies only the selected fixed entry, never an example or
+query; clipboard failure/timeout is inline. Ctrl+O opens an explicitly reviewed
+default view even when the entry also has children.
+
+Visibility and execution are separate: only reviewed read-only/interactive view
+arguments can launch from navigation. Adding a registry entry cannot silently
+make it executable. Destructive/configuration/export/install/native-launch
+routes show documentation; no free-form search text is executed or shell-split.
+Children run the actual installed executable with real terminal descriptors.
+The parent input pump is fully stopped first, so there are no nested readers.
+A child-local `AIH_PAGER=1` keeps short reports open for inspection. Normal and
+signal exits restore termios, cursor, mouse/paste state and original navigation.
+Normal child exits must not restore the alternate-screen cursor twice; only
+signal-killed children need the parent's emergency alternate-screen restoration.
 
 ## Local and remote account lists
 

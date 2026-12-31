@@ -80,10 +80,11 @@ func TestReadActivityCodebuddyLiveStateOverridesGenericThinking(t *testing.T) {
 	userLine := `{"type":"message","role":"user","content":"hello","timestamp":1700000000000}`
 	cases := []struct {
 		state    string
+		wantKind string
 		wantText string
 	}{
-		{"model_requesting", "等待模型响应"},
-		{"model_streaming", "模型输出中"},
+		{"model_requesting", "waiting", "等待模型响应"},
+		{"model_streaming", "streaming", "模型输出中"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.state, func(t *testing.T) {
@@ -93,8 +94,8 @@ func TestReadActivityCodebuddyLiveStateOverridesGenericThinking(t *testing.T) {
 				`[12/31/2026, 3:18:39 PM.255] [Info] [pid=4129] [SessionRunStateMachine] transition | sessionId=` + codebuddyStateTestSID + ` | event=TICK | from=agent_running | to=` + tc.state + ` | lifecycle=running | busy=true`,
 			}, time.Time{})
 			got := ReadActivity(context.Background(), Options{HostHomeDir: hostHome}, "codebuddy", codebuddyStateTestSID, projectDir)
-			if !got.Active || got.Kind != "thinking" || got.Text != tc.wantText {
-				t.Fatalf("activity = %+v, want active thinking %q", got, tc.wantText)
+			if !got.Active || got.Kind != tc.wantKind || got.Text != tc.wantText {
+				t.Fatalf("activity = %+v, want active %s %q", got, tc.wantKind, tc.wantText)
 			}
 			wantSince := time.Date(2026, 12, 31, 15, 18, 39, 255_000_000, time.Local)
 			if !got.Since.Equal(wantSince) {
@@ -116,7 +117,7 @@ func TestReadActivityCodebuddyLiveStateOverridesStaleReasoning(t *testing.T) {
 		`[12/31/2026, 3:18:39 PM.255] [Info] [pid=4129] [SessionRunStateMachine] transition | sessionId=` + codebuddyStateTestSID + ` | event=MODEL_STREAM_STARTED | from=model_requesting | to=model_streaming | lifecycle=running | busy=true`,
 	}, time.Time{})
 	got := ReadActivity(context.Background(), Options{HostHomeDir: hostHome}, "codebuddy", codebuddyStateTestSID, projectDir)
-	if !got.Active || got.Kind != "thinking" || got.Text != "模型输出中" {
+	if !got.Active || got.Kind != "streaming" || got.Text != "模型输出中" {
 		t.Fatalf("activity = %+v, want live streaming state over stale reasoning text", got)
 	}
 }
@@ -162,7 +163,7 @@ func TestReadActivityCodebuddyStateFromFamilyLogDir(t *testing.T) {
 		`[12/31/2026, 3:18:39 PM.255] [Info] [pid=4129] [SessionRunStateMachine] transition | sessionId=` + codebuddyStateTestSID + ` | event=TICK | from=agent_running | to=compacting | lifecycle=compacting | busy=true`,
 	}, time.Time{})
 	got := ReadActivity(context.Background(), Options{HostHomeDir: hostHome}, "codebuddycn", codebuddyStateTestSID, projectDir)
-	if !got.Active || got.Kind != "thinking" || got.Text != "压缩上下文中" {
+	if !got.Active || got.Kind != "compacting" || got.Text != "压缩上下文中" {
 		t.Fatalf("activity = %+v, want compacting state from .codebuddy-cn logs", got)
 	}
 }

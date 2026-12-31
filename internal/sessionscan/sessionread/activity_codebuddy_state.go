@@ -164,18 +164,18 @@ func parseCodebuddyStateLogTime(prefix string) time.Time {
 }
 
 func codebuddyRunStateActivity(state codebuddyRunState) (Activity, bool) {
-	var text string
+	var kind, text string
 	switch state.State {
 	case "model_requesting":
-		text = "等待模型响应"
+		kind, text = "waiting", "等待模型响应"
 	case "model_streaming":
-		text = "模型输出中"
+		kind, text = "streaming", "模型输出中"
 	case "compacting":
-		text = "压缩上下文中"
+		kind, text = "compacting", "压缩上下文中"
 	default:
 		return Activity{}, false
 	}
-	return Activity{Active: true, Kind: "thinking", Text: text, Since: state.Since}, true
+	return Activity{Active: true, Kind: kind, Text: text, Since: state.Since}, true
 }
 
 // mergeCodebuddyLiveState replaces the generic "思考中" placeholder and stale

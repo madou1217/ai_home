@@ -39,6 +39,21 @@ func TestRenderDefaultLeftShowsActivityBetweenSIDAndTitle(t *testing.T) {
 	if want := "codebuddy##6 │ sid 11112222 │ ◐ 思考中 (5s) │ Simple greeting"; thinking != want {
 		t.Fatalf("thinking statusline = %q, want %q", thinking, want)
 	}
+	base.ActivityKind = "waiting"
+	base.Activity = "等待模型响应 (3s)"
+	if got, want := renderDefaultLeft(cfg, base), "codebuddy##6 │ sid 11112222 │ · 等待模型响应 (3s) │ Simple greeting"; got != want {
+		t.Fatalf("waiting statusline = %q, want %q", got, want)
+	}
+	base.ActivityKind = "streaming"
+	base.Activity = "模型输出中 (3s)"
+	if got, want := renderDefaultLeft(cfg, base), "codebuddy##6 │ sid 11112222 │ ▁ 模型输出中 (3s) │ Simple greeting"; got != want {
+		t.Fatalf("streaming statusline = %q, want %q", got, want)
+	}
+	base.ActivityKind = "compacting"
+	base.Activity = "压缩上下文中 (3s)"
+	if got, want := renderDefaultLeft(cfg, base), "codebuddy##6 │ sid 11112222 │ ◰ 压缩上下文中 (3s) │ Simple greeting"; got != want {
+		t.Fatalf("compacting statusline = %q, want %q", got, want)
+	}
 }
 
 func TestRenderDefaultLeftTruncatesLongActivity(t *testing.T) {

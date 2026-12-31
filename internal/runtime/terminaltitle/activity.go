@@ -52,15 +52,74 @@ func ShellFrame(index int) string {
 	return shellFrames[index%len(shellFrames)]
 }
 
+// Waiting for the model response pulses a single beacon dot.
+func WaitingFrame(index int) string {
+	return activityFrameAt(waitingFrames, index)
+}
+
+// Model streaming breathes a signal-level bar while tokens arrive.
+func StreamingFrame(index int) string {
+	return activityFrameAt(streamingFrames, index)
+}
+
+// Compacting context sweeps quadrants around a square while packing.
+func CompactingFrame(index int) string {
+	return activityFrameAt(compactingFrames, index)
+}
+
+var (
+	waitingFrames    = resolveWaitingFrames()
+	streamingFrames  = resolveStreamingFrames()
+	compactingFrames = resolveCompactingFrames()
+)
+
+func resolveWaitingFrames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{".", "o", "O", "o"}
+	}
+	return []string{"·", "•", "●", "•"}
+}
+
+func resolveStreamingFrames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"_", "=", "#", "="}
+	}
+	return []string{"▁", "▄", "▇", "▄"}
+}
+
+func resolveCompactingFrames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"[#]", "[=]", "[-]", "[=]"}
+	}
+	return []string{"◰", "◳", "◲", "◱"}
+}
+
+func activityFrameAt(frames []string, index int) string {
+	if len(frames) == 0 {
+		return ""
+	}
+	if index < 0 {
+		index = -index
+	}
+	return frames[index%len(frames)]
+}
+
 // ActivityVisualKind normalizes a provider activity kind into the visual
-// family: "thinking" (animated), "shell" (animated command prompt), "tool"
-// (semantic icon) or "working" (default busy spinner). Empty kinds are
-// inferred from the activity text so older callers and tests remain
-// provider-agnostic.
+// family: "thinking" (reasoning), "waiting" (awaiting model response),
+// "streaming" (model output), "compacting" (context compaction), "shell"
+// (animated command prompt), "tool" (semantic icon) or "working" (default busy
+// spinner). Empty kinds are inferred from the activity text so older callers
+// and tests remain provider-agnostic.
 func ActivityVisualKind(kind, text string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "thinking", "reasoning":
 		return "thinking"
+	case "waiting", "model_requesting":
+		return "waiting"
+	case "streaming", "model_streaming":
+		return "streaming"
+	case "compacting":
+		return "compacting"
 	case "shell":
 		return "shell"
 	case "tool":
@@ -74,9 +133,15 @@ func ActivityVisualKind(kind, text string) string {
 	if text == "" {
 		return "working"
 	}
-	switch text {
-	case "思考中", "等待模型响应", "模型输出中", "压缩上下文中":
-		return "thinking"
+	for _, state := range []struct{ prefix, visual string }{
+		{"思考中", "thinking"},
+		{"等待模型响应", "waiting"},
+		{"模型输出中", "streaming"},
+		{"压缩上下文中", "compacting"},
+	} {
+		if text == state.prefix || strings.HasPrefix(text, state.prefix+" ") {
+			return state.visual
+		}
 	}
 	name, _, _ := strings.Cut(text, " · ")
 	if isShellToolName(name) {
@@ -136,6 +201,12 @@ func ActivityStatic(kind, text string) string {
 	switch ActivityVisualKind(kind, text) {
 	case "thinking":
 		return ThinkingFrame(0) + " " + ActivityText(kind, text)
+	case "waiting":
+		return WaitingFrame(0) + " " + ActivityText(kind, text)
+	case "streaming":
+		return StreamingFrame(0) + " " + ActivityText(kind, text)
+	case "compacting":
+		return CompactingFrame(0) + " " + ActivityText(kind, text)
 	case "shell":
 		return ShellFrame(0) + " " + ActivityText(kind, text)
 	case "tool":

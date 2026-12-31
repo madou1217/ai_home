@@ -17,7 +17,7 @@ import (
 // presentation data for terminal titles and statuslines.
 type Activity struct {
 	Active bool
-	Kind   string // "tool" | "reasoning" | "thinking"
+	Kind   string // "tool" | "reasoning" | "thinking" | "waiting" | "streaming" | "compacting"
 	Text   string
 	Since  time.Time
 }

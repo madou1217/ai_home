@@ -156,6 +156,18 @@ func (r *Rotator) decorateFrame(frame Frame) string {
 		if glyph := ThinkingFrame(r.spinner); glyph != "" {
 			return glyph + " " + text
 		}
+	case "waiting":
+		if glyph := WaitingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "streaming":
+		if glyph := StreamingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "compacting":
+		if glyph := CompactingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
 	case "shell":
 		if glyph := ShellFrame(r.spinner); glyph != "" {
 			return glyph + " " + text

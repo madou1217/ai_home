@@ -14,7 +14,6 @@ func TestThinkingActivityAnimatesWithDistinctPhaseGlyph(t *testing.T) {
 		wantText string
 	}{
 		{"generic thinking", "思考中", "0s", "思考中 (0s)"},
-		{"waiting model", "等待模型响应", "3s", "等待模型响应 (3s)"},
 		{"reasoning summary", "Checking the parser", "1s", "Checking the parser (1s)"},
 	}
 	phases := []string{"◐", "◓", "◑", "◒"}
@@ -107,6 +106,64 @@ func TestShellToolActivityAnimatesPromptCursor(t *testing.T) {
 	}
 	if strings.Contains(ActivityStatic("tool", "Bash · ls"), ">_") {
 		t.Fatalf("static shell activity still has >_: %q", ActivityStatic("tool", "Bash · ls"))
+	}
+}
+
+func TestModelLifecycleActivitiesUseDistinctAnimations(t *testing.T) {
+	thinking := map[string]bool{"◐": true, "◓": true, "◑": true, "◒": true}
+	cases := []struct {
+		name     string
+		kind     string
+		activity string
+		phases   []string
+		static   string
+	}{
+		{"thinking text", "", "思考中", []string{"◐", "◓", "◑", "◒"}, "◐ 思考中"},
+		{"thinking kind", "thinking", "思考中", []string{"◐", "◓", "◑", "◒"}, "◐ 思考中"},
+		{"waiting model text", "", "等待模型响应", []string{"·", "•", "●", "•"}, "· 等待模型响应"},
+		{"waiting model kind", "waiting", "等待模型响应", []string{"·", "•", "●", "•"}, "· 等待模型响应"},
+		{"model streaming text", "", "模型输出中", []string{"▁", "▄", "▇", "▄"}, "▁ 模型输出中"},
+		{"model streaming kind", "streaming", "模型输出中", []string{"▁", "▄", "▇", "▄"}, "▁ 模型输出中"},
+		{"compacting context text", "", "压缩上下文中", []string{"◰", "◳", "◲", "◱"}, "◰ 压缩上下文中"},
+		{"compacting context kind", "compacting", "压缩上下文中", []string{"◰", "◳", "◲", "◱"}, "◰ 压缩上下文中"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := Context{
+				SessionLabel:    "proj",
+				TurnState:       "working",
+				Activity:        tc.activity,
+				ActivityKind:    tc.kind,
+				ActivityElapsed: "3s",
+			}
+			frames := Build(ctx)
+			wantText := tc.activity + " (3s)"
+			selected := Select(frames)
+			if len(selected) != 1 || selected[0] != wantText {
+				t.Fatalf("selected = %v, want %q", selected, wantText)
+			}
+			rotator := NewRotator()
+			rotator.SetWorking(true)
+			now := time.Unix(1700000000, 0)
+			for i := 0; i < len(tc.phases)*2; i++ {
+				want := tc.phases[i%len(tc.phases)] + " " + wantText
+				var got string
+				if i == 0 {
+					got = rotator.Peek(frames, now)
+				} else {
+					got = rotator.Spin(frames, now.Add(time.Duration(i)*SpinnerInterval))
+				}
+				if got != want {
+					t.Fatalf("frame %d = %q, want %q", i, got, want)
+				}
+				if tc.activity != "思考中" && thinking[strings.Fields(got)[0]] {
+					t.Fatalf("non-thinking state %q reused thinking glyph: %q", tc.activity, got)
+				}
+			}
+			if got := ActivityStatic(tc.kind, tc.activity); got != tc.static {
+				t.Fatalf("static activity = %q, want %q", got, tc.static)
+			}
+		})
 	}
 }
 

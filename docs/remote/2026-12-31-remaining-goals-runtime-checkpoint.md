@@ -353,3 +353,18 @@ W9 source `f0525ef95863132e09701455a3eacb0a26cd3e14`、integration/Main `7ca001e
 18:28:47 CST实际磁盘可用 `21286195200B`；单build原门 `35030827008B` 仍缺 `13744631808B`，两target gather原门 `35567697920B` 仍缺 `14281502720B`。ps原0、Go名进程样本为空，但不作完整Go0/独占/未来准入。未降低floor/scratch预算、未停用户/peer应用、未清peer缓存/证据凑门槛。
 
 **整目标仍W4/W7/W8/W9四包OPEN，W2只保留历史限定证据；无活跃24/48h，旧Jan2 ETA无效。** 新源码尚需fresh committed Main/依赖闭包与真实资源准入后的资格构建、真实新制品确认和受限托管业务。stop/control、bridge常驻listener/SOCKS/外部文件的generation-owned broker、Windows/Linux、签名helper/生产OS隔离仍OPEN，不把拒绝这些操作视作业务完成。`.test-artifacts/` 删除/移动和worktree/branch prune仍0；AWS仍退役，不新增测试、不回退同伴代码。本追加不是全交接完成签收。
+
+
+## 24. 2026-12-31 20:16 CST 桥接权限/配置源码实际推进；未把自审或拒绝当业务闭环
+
+Main 新隔离树先整合已提交 Main `efe80b09b04ded9d550c22733a2c68c1df2d69b6`，再实际完成两个显式路径 source checkpoint：`3a194e825705fba104ae270d18be018643d80267`（14路径，+547/-9）补齐 process-only `proxyBridge` 合同/schema/Go与JS规范化/权限指纹/确认展示；`12807dd33f0830c66fa3baf70c2abf0a67f4816c`（7路径，+370/-7）补上既有实际已确认指纹和受信制品私有投影、配置范围交集、受管入口16KiB有界数据解码。两段均源码自审后提交，owner clean；**未Main落地/未push、未编译/运行或真实页面检查，未取得任何新权限同意。** 原Gauss工作树、冻结source报告及bridge.py/plugin.json不改写。
+
+原Confucius配置侧任务已失败无报告；按用户指定新建的 `gpt-6.1-sol/xhigh` Darwin实际也为503 `The account network route is unavailable`，不是在途等待。未复活/绕过原agent，也未伪称可用模型或独立PASS。本轮Main是新实现作者，明确按 `self_review` 降级；不是上一段作者独立native_review、Dirac、Arendt或人类批准。基于现有继续授权只交付source checkpoint，不用于Main源码发布/运行批准。
+
+权限明确区分回环监听端口（0为显式临时端口）、静态SOCKS端点、固定逻辑 `proxy.serve.current`、指定TCP目标和显式任意TCP（含本机/局域网），不从HTTPS/probe URL/配置/connector confirmed推导网络权。配置拒越界/双上游/未知字段/凭据截断与外部文件自动映射；空上游只表示未配置。实际producer用 `socks5://`，受管桥接ref明确保留远端DNS；只改解码/展示语义，未声称安全文件resolver已存在。`proxyBridge` sandbox仍明确拒绝执行，不因配置存在而放宽原生网络隔离。
+
+已静态核对publication：旧代retire后才 lifecycle-v1 published，原hook不在宿主锁内做Listen/Dial/Close/Wait；后续须桥接真正opt-in、原listener全收后再bind并真实ACK。**安全固定文件读取/轮换、generation-owned listener/SOCKS/relay/原资源收据、start/stop/restart/status/probe/autostart、完整真实迁移与所有平台/生产门均OPEN。** 不把权限合同、私有准备对象、有界JSON解码或拒绝旧插件当作可用业务。
+
+本轮只做既有源码检查/格式与镜像字节核对：`git diff --check`、Go `gofmt` 语法格式、两schema镜像逐byte一致。无新增/修改测试用例；未运行Go编译、Node checker、UI producer或浏览器。Go/JS执行态指纹与host语义一致性仍待验证。完整candidate/pins/patch/self-review/commit收据在 `.test-artifacts/closure-continuation-20261231-r17/main/bridge-policy-owner-20261231/`（含 `configuration-slice/`）。隔离树 `/var/folders/nj/0mx5gymd41x8f64xcfm635440000gn/T/aih-main-w9-bridge-policy-7sa33pa8/source` 保留至实际整合Main，不能删除其仅分支存在的提交。
+
+20:16:32 CST磁盘可用 `15076360192B`；单build门35030827008B仍缺 `19954466816B`，两target门35567697920B仍缺 `20491337728B`。仅物理样本，非Go0/独占或未来准入；floor/scratch不降，不停同伴/用户应用、不清cache或证据凑门。仍W4/W7/W8/W9四包OPEN、W2仅历史限定，无活跃24/48h；W10–W12不补造。测试产物/工作树/分支清理0，不用AWS、不扫描/唤醒Mini。本节不是全交接完成签收。

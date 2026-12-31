@@ -91,7 +91,12 @@ func bareLaunchNeedsSelection(rest []string) bool {
 		return false
 	}
 	for _, argument := range rest {
-		switch strings.ToLower(strings.TrimSpace(argument)) {
+		text := strings.ToLower(strings.TrimSpace(argument))
+		if text == "--" {
+			// `--` 之后是原生参数逃生门，后续 token 不再参与 aih 动作判定。
+			break
+		}
+		switch text {
 		case "--desktop", "--restart-client", "--force-quit-client", "--help", "-h", "--version", "-v":
 			return false
 		}

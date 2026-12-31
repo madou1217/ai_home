@@ -81,6 +81,8 @@ func nativeUsageHelpRequested(args []string) bool {
 }
 
 func writeNativeUsageHelp(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, `aih usage — Go 原生模型用量查询
 
 用法:

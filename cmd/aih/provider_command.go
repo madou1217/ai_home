@@ -204,38 +204,53 @@ func runProviderDirectory(ctx context.Context, arguments []string, runtime comma
 		return nil
 	}
 
-	// TTY：与 aih ls / aih ss 同源的圆角自适应面板，静态打印一次退出。
-	geo := pickerFrameGeometry{pal: pal, bodyWidth: 78}
-	innerW := geo.bodyWidth + 2
-	titleStyled := pal.borderRunes('─', 1) + pal.seg(" aih provider ls", lsFgAccent(pal), true) + pal.seg("  Provider 目录 ", lsFgHeading(pal), false)
-	fill := innerW - displayWidth(stripANSI(titleStyled))
-	if fill < 0 {
-		fill = 0
+	// TTY：OpenFactory 版式（顶栏 + 页头 + 卡片 + 纯文字底栏），静态打印一次退出。
+	h, ok := newCLIHUD(runtime, "Provider 目录", "")
+	if !ok {
+		return nil
 	}
-	lines := []string{pal.seg("╭", pal.borderFg(), false) + titleStyled + pal.borderRunes('─', fill) + pal.seg("╮", pal.borderFg(), false)}
-	summary := lsChip(pal, fmt.Sprintf("%d 个 Provider", len(selected)), lsFgAccent(pal), lsToneSky, "") + " " +
-		lsChip(pal, fmt.Sprintf("%d 个账号", totalAccounts), lsFgOK(pal), lsToneOK, "")
-	lines = append(lines, geo.wrap(summary, ""), geo.wrap("", ""))
-	labelFg := pal.fgPrefix([3]int{160, 210, 235}, 117, 36)
-	widths := []int{26, 16, geo.bodyWidth - 26 - 16 - 4}
-	lines = append(lines, geo.wrap(lsRenderCells([]string{pal.seg("Provider", labelFg, true), pal.seg("账号", labelFg, true), pal.seg("原生 CLI", labelFg, true)}, widths), pal.surfaceBG()))
+	withAccounts, cliCount := 0, 0
 	for _, provider := range selected {
-		nameCell := pal.seg("◆", lsProviderAccent(pal, provider), true) + " " + pal.seg(provider, lsFgHeading(pal), true)
+		if counts[provider] > 0 {
+			withAccounts++
+		}
+		if withCLI[provider] {
+			cliCount++
+		}
+	}
+	h.lines[0] = ofTopMark("Provider 目录", ofInk(pal, "●", ofGood)+fmt.Sprintf(" %d 有账号", withAccounts)+"   "+ofInk(pal, "●", ofPink)+fmt.Sprintf(" %d 个账号", totalAccounts))
+	h.Lead(ofBold(pal, "Provider") + "  " + ofPill(pal, fmt.Sprintf("%d 个", len(selected)), ofPink))
+	h.Lead(ofDimText(pal, fmt.Sprintf("%d 个可直接启动原生 CLI · %d 个已登录账号", cliCount, withAccounts)))
+	h.Section(fmt.Sprintf("目录, %d", len(selected)), ofDimText(pal, "账号 · 原生 CLI"))
+	nameW := 0
+	for _, provider := range selected {
+		nameW = maxInt(nameW, displayWidth(ofBrandOf(provider).name)+displayWidth(provider)+3)
+	}
+	nameW = minInt(nameW+2, maxInt(18, h.inner-30))
+	for _, provider := range selected {
+		brand := ofBrandOf(provider)
+		name := ofInk(pal, brand.sign, brand.color) + " " + ofBold(pal, brand.name)
+		if !strings.EqualFold(brand.name, provider) {
+			name += " " + ofDimText(pal, provider)
+		}
 		count := counts[provider]
-		countCell := lsChip(pal, fmt.Sprintf("%d 个", count), lsFgOK(pal), lsToneOK, "")
-		if count == 0 {
-			countCell = lsChip(pal, "0 个", pal.fgPrefix([3]int{148, 163, 184}, 250, 37), lsToneMuted, "")
+		countText := ofDimText(pal, "无账号")
+		if count > 0 {
+			countText = ofInk(pal, "●", ofGood) + " " + fmt.Sprintf("%d 个账号", count)
 		}
-		cliCell := lsChip(pal, "CLI 可用", lsFgOK(pal), lsToneOK, "")
+		cli := ofPill(pal, "CLI", ofGood)
 		if !withCLI[provider] {
-			cliCell = lsChip(pal, "无原生 CLI", pal.fgPrefix([3]int{148, 163, 184}, 250, 37), lsToneMuted, "")
+			cli = ofDimText(pal, "仅网关")
 		}
-		lines = append(lines, geo.wrap(lsRenderCells([]string{nameCell, countCell, cliCell}, widths), ""))
+		left := ofPad(ofCut(name, nameW), nameW) + "  " + ofPad(countText, 12)
+		h.Row(ofEnds(left, cli, h.inner))
 	}
-	lines = append(lines, geo.bottomBorder())
-	for _, line := range lines {
-		_, _ = fmt.Fprintln(runtime.stdout, line)
-	}
+	h.KeycapFooter([][2]string{
+		{"aih <provider> login", "添加账号"},
+		{"aih provider models <p>", "模型目录"},
+		{"aih ls", "账号池"},
+	})
+	h.WriteTo(runtime.stdout)
 	return nil
 }
 

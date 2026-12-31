@@ -77,7 +77,7 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 		})
 		h.Section("交互与行为", "BEHAVIOR")
 		h.Row(h.p.dim("· 首帧只读本地账号索引；凭据镜像、额度与运行态在后台异步补算，不阻塞首屏。"))
-		h.Row(h.p.dim("· 支持 Truecolor Prism 渐变边框、4 格 KPI 瓦片、1/8 块热力额度条与斑马底纹。"))
+		h.Row(h.p.dim("· 按 Provider 分卡片：状态点、#id、身份、套餐与 5 小时 / 周期两条细线额度条，紧张账号卡片转暖色。"))
 		h.Row(h.p.dim("· 非 TTY 管道 / NO_COLOR=1 自动回退纯文本快照；Ctrl+C 退出返回 130。"))
 		h.Section("示例", "EXAMPLES")
 		h.KVGrid([]cliKV{

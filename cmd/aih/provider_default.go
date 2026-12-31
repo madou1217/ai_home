@@ -90,6 +90,8 @@ func runProviderDefaultCommand(
 }
 
 func writeProviderDefaultUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintf(output, "用法:\n  aih %s set-default <id> [--restart-client]\n  aih %s unset-default\n", providerID, providerID)
 }
 

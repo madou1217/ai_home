@@ -21,6 +21,7 @@ const uninstallUsage = `用法：aih uninstall [--dry-run | --yes] [--json]
 
 func runUninstallCommand(ctx context.Context, args []string, rt commandRuntime) error {
 	flags := flag.NewFlagSet("aih uninstall", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(rt.stderr)
 	flags.Usage = func() { fmt.Fprint(rt.stdout, uninstallUsage) }
 	yes := flags.Bool("yes", false, "确认卸载")

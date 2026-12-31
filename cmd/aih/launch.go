@@ -539,6 +539,8 @@ func isLaunchHelp(arg string) bool {
 }
 
 func writeLaunchUsage(w io.Writer) {
+	w, helpDone := ofHelpOutput(w)
+	defer helpDone()
 	_, _ = fmt.Fprintln(w, "用法:")
 	_, _ = fmt.Fprintln(w, "  aih launch apps [--json] [--q <关键词>] [--refresh] [--limit <N>]")
 	_, _ = fmt.Fprintln(w, "  aih launch open <id|#序号> [--json]")

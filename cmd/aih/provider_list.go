@@ -50,6 +50,8 @@ func runProviderList(ctx context.Context, providerID string, arguments []string,
 }
 
 func writeProviderListUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	writeLSHelp(output, paletteFor(output), "aih "+providerID+" ls")
 }
 

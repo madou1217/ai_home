@@ -33,6 +33,8 @@ func runGlobalAccountList(ctx context.Context, arguments []string, runtime comma
 }
 
 func writeGlobalAccountListUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	writeLSHelp(output, paletteFor(output), "aih ls")
 }
 

@@ -230,6 +230,9 @@ func writeProxyServiceJSON(runtime commandRuntime, payload any) {
 }
 
 func writeProxyServiceUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy service <install|uninstall|status|start|stop|restart|enable|disable> [--selector ...] [--http-port <port>] [--socks-port <port>]")
 	_, _ = fmt.Fprintln(runtime.stdout, "start/stop/restart 只管理进程生命周期，enable/disable 只开关登录自启，均保留服务与配置不删除。")
 	_, _ = fmt.Fprintln(runtime.stdout, "install 使用 launchd（macOS）、systemd --user（Linux）或 Windows 登录任务托管 aih proxy serve。")

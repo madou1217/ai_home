@@ -91,6 +91,8 @@ func writeImportResult(
 
 // writeAccountImportUsage 说明导入命令读取哪些官方文件以及会做什么。
 func writeAccountImportUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account import <codex|claude>")
 	_, _ = fmt.Fprintln(output, "  aih account import <provider> --artifact-file <file.json>  # 显式原生 artifact envelope")

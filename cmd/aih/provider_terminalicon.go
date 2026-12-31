@@ -321,6 +321,8 @@ func environmentMap(runtime commandRuntime) map[string]string {
 }
 
 func writeTerminalIconUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintf(output, "Usage:\n  aih %s terminal-icon\n", providerID)
 	_, _ = fmt.Fprintf(output, "  aih %s terminal-icon --install [--all]\n", providerID)
 	_, _ = fmt.Fprintf(output, "  aih %s terminal-icon --windows-terminal-fragment [--all]\n", providerID)

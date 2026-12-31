@@ -27,7 +27,9 @@ func runStatuslineCommand(ctx context.Context, arguments []string, runtime comma
 	args := arguments[1:]
 	for _, a := range args {
 		if a == "--help" || a == "-h" || a == "help" {
-			_, _ = fmt.Fprint(runtime.stdout, statuslineUsage)
+			helpOut, helpDone := ofHelpOutput(runtime.stdout)
+			_, _ = fmt.Fprint(helpOut, statuslineUsage)
+			helpDone()
 			return true, nil
 		}
 	}
@@ -75,6 +77,9 @@ func runStatuslineCommand(ctx context.Context, arguments []string, runtime comma
 		state := "on"
 		if !cfg.Enabled {
 			state = "off"
+		}
+		if renderStatuslineHUD(runtime, cfg) {
+			return true, nil
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "statusline: %s · theme=%s · type=%s · interval=%ds\n", state, cfg.Theme, cfg.Type, cfg.Interval)
 		_, _ = fmt.Fprintf(runtime.stdout, "  left:   %s\n  right:  %s\n", leftDesc, rightDesc)

@@ -135,6 +135,9 @@ func writeAccountModelsResult(
 	output io.Writer,
 	result aihaccount.AccountModelsResult,
 ) {
+	if renderAccountModelsHUD(output, result) {
+		return
+	}
 	if len(result.Models) == 0 {
 		_, _ = fmt.Fprintf(
 			output,
@@ -183,6 +186,8 @@ func accountModelEffectiveLabel(effective bool) string {
 
 // writeAccountModelsUsage 说明模型列表与刷新各自的数据和网络边界。
 func writeAccountModelsUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account models list <account_ref|provider:id>")
 	_, _ = fmt.Fprintln(output, "  aih account models refresh <account_ref|provider:id>")

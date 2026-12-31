@@ -349,6 +349,8 @@ func globalSessionActivityLabel(row persistent.SessionRow) string {
 }
 
 func writeGlobalSessionsUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "Usage:")
 	_, _ = fmt.Fprintln(output, "  aih ss                    上下选择活跃持久会话")
 	_, _ = fmt.Fprintln(output, "  aih ss <名字>             直接进入指定会话（TAB 可补名字/项目描述）")

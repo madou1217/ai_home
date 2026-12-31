@@ -97,6 +97,8 @@ func executeImport(ctx context.Context, providerID string, arguments []string, r
 }
 
 func writeImportUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih import <文件.json...> [--dry-run]   # 导入账号（同身份更新、不重复）")
 	_, _ = fmt.Fprintln(output, "  aih import --help                     # 显示本帮助")

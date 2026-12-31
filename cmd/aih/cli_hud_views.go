@@ -21,10 +21,11 @@ var cliHeroWordmark = [3]string{
 }
 
 func renderRootHelpHUD(runtime commandRuntime) bool {
-	h, ok := newCLIHUD(runtime, "AI HOME · COMMAND CENTER", "v2 · TRUECOLOR PRISM HUD")
+	h, ok := newCLIHUD(runtime, "命令总览", "")
 	if !ok {
 		return false
 	}
+	p := h.p
 
 	entries := completion.RootHelpEntries()
 	var cmds, provs []completion.RootHelpEntry
@@ -35,92 +36,87 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 			cmds = append(cmds, entry)
 		}
 	}
+	h.lines[0] = ofTopMark("命令总览", ofInk(p, "●", ofPink)+fmt.Sprintf(" %d 个命令", len(cmds))+"   "+ofInk(p, "●", ofGood)+fmt.Sprintf(" %d 个 Provider", len(provs)))
 
-	// 旗舰 3 行半块棱镜字符画 Hero（窄屏优雅折叠）
+	// 字符画标题：品牌粉 → 紫罗兰；右侧三行页头（窄屏折叠为一行）。
 	if h.inner >= 72 {
-		h.Row("")
-		wave := cliTriGradientText(h.p, "⣀⣤⣶⣿⣶⣤⣀⣤⣶⣿⣶⣤⣀⣤", cliPrismCyan, cliPrismViolet, cliPrismEmerald, false)
 		meta := [3]string{
-			cliGradientText(h.p, "UNIFIED AI CONTROL PLANE", cliPrismCyan, cliPrismViolet, true),
-			h.p.dim("Multi-Provider Gateway · Adaptive HUD · Offline Manual"),
-			wave + "  " + h.p.seg("● READY", lsFgOK(h.p), false),
+			ofBold(p, "统一的 AI 控制面"),
+			ofDimText(p, "多 Provider 网关 · 账号池与额度 · 会话 · 离线手册"),
+			ofInk(p, "●", ofGood) + " " + ofDimText(p, "就绪 · aih <命令> --help 查看子命令"),
 		}
 		for i, line := range cliHeroWordmark {
-			art := cliTriGradientText(h.p, line, cliPrismCyan, cliPrismViolet, cliPrismEmerald, true)
-			h.Row(" " + art + "   " + meta[i])
+			h.Lead(cliGradientText(p, line, ofPink, cliPrismCyan, true) + "    " + meta[i])
 		}
-		h.Row("")
 	} else {
-		h.Row(cliTriGradientText(h.p, "◈ AI HOME", cliPrismCyan, cliPrismViolet, cliPrismEmerald, true) + "  " + h.p.dim("Unified AI Control Plane"))
+		h.Lead(ofInk(p, "■", ofPink) + " " + ofBold(p, "AI Home") + "  " + ofDimText(p, "统一的 AI 控制面"))
 	}
 
-	h.MetricDeck([]cliMetricCard{
-		{Icon: "◆", Label: "COMMANDS", Value: fmt.Sprint(len(cmds)), Unit: "top-level", Tone: cliToneAccent},
-		{Icon: "◈", Label: "PROVIDERS", Value: fmt.Sprint(len(provs)), Unit: "integrated", Tone: cliToneViolet},
-		{Icon: "≡", Label: "MANUAL", Value: "641", Unit: "aih man", Tone: cliToneSky},
-		{Icon: "●", Label: "TERMINAL", Value: "HUD", Unit: "truecolor", Tone: cliToneOK},
-	})
-
-	// 一级命令：宽屏双列斑马底纹，窄屏单列
-	h.Section("一级命令", fmt.Sprintf("%d 项", len(cmds)))
+	h.Section(fmt.Sprintf("一级命令, %d", len(cmds)), "")
 	formatCmd := func(e completion.RootHelpEntry, nameW, descW int) string {
-		label := e.Name
+		label := ofBold(p, e.Name)
+		plain := e.Name
 		if len(e.Aliases) > 0 {
-			label += " (" + strings.Join(e.Aliases, ",") + ")"
+			label += " " + ofDimText(p, strings.Join(e.Aliases, ","))
+			plain += " " + strings.Join(e.Aliases, ",")
 		}
-		return lsCell(h.p.seg("▸ ", lsFgAccent(h.p), false)+h.p.seg(label, lsFgHeading(h.p), true), nameW) +
-			" " + lsCell(h.p.dim(e.Summary), descW)
+		_ = plain
+		return ofPad(ofCut(label, nameW), nameW) + " " + ofPad(ofCut(ofDimText(p, e.Summary), descW), descW)
 	}
 	if h.inner >= 92 {
 		colW := (h.inner - 3) / 2
-		nameW := 22
+		nameW := 20
 		descW := maxInt(8, colW-nameW-1)
-		rowIdx := 0
 		for i := 0; i < len(cmds); i += 2 {
 			left := formatCmd(cmds[i], nameW, descW)
 			if i+1 < len(cmds) {
-				right := formatCmd(cmds[i+1], nameW, descW)
-				h.ZebraRow(rowIdx, lsCell(left, colW)+"   "+right)
+				h.Row(ofPad(left, colW) + "   " + formatCmd(cmds[i+1], nameW, descW))
 			} else {
-				h.ZebraRow(rowIdx, left)
+				h.Row(left)
 			}
-			rowIdx++
 		}
 	} else {
-		nameW := 24
+		nameW := 22
 		descW := maxInt(8, h.inner-nameW-1)
-		for i, e := range cmds {
-			h.ZebraRow(i, formatCmd(e, nameW, descW))
+		for _, e := range cmds {
+			h.Row(formatCmd(e, nameW, descW))
 		}
 	}
 
-	// Provider 胶囊坞
 	if len(provs) > 0 {
-		h.Section("Provider 矩阵", fmt.Sprintf("%d 个", len(provs)))
-		specs := make([]lsChipSpec, 0, len(provs))
+		h.Section(fmt.Sprintf("Provider, %d", len(provs)), ofDimText(p, "aih <provider> 启动 · ls · usage · models"))
+		var line []string
+		used := 0
 		for _, e := range provs {
-			specs = append(specs, lsChipSpec{
-				label: e.Name,
-				fg:    lsProviderAccent(h.p, e.Name),
-				tone:  lsToneMuted,
-			})
+			b := ofBrandOf(e.Name)
+			item := ofInk(p, b.sign, b.color) + " " + e.Name
+			w := displayWidth(e.Name) + 2
+			if used > 0 && used+3+w > h.inner {
+				h.Row(strings.Join(line, "   "))
+				line, used = nil, 0
+			}
+			if used > 0 {
+				used += 3
+			}
+			line = append(line, item)
+			used += w
 		}
-		h.Chips(specs)
+		if len(line) > 0 {
+			h.Row(strings.Join(line, "   "))
+		}
 	}
 
-	// 高频速查
-	h.Section("高频速查", "QUICK ACTIONS")
-	quick := []cliKV{
-		{Key: "aih ss", Value: h.p.dim("交互式会话雷达（? 速查 / 1-9 直达）")},
-		{Key: "aih ls", Value: h.p.dim("自适应账号池 HUD")},
-		{Key: "aih usage", Value: h.p.dim("Braille 点阵波形与成本分布")},
-		{Key: "aih doctor", Value: h.p.dim("宿主 / DB / 网络健康体检")},
-		{Key: "aih server status", Value: h.p.dim("服务端口、PID 与自启状态")},
-		{Key: "aih clip ls", Value: h.p.dim("Lumen 剪贴板历史列表")},
-		{Key: "aih <p> models", Value: h.p.dim("只读目标 Server 模型目录")},
-		{Key: "aih <cmd> --proxy", Value: h.p.dim("自动经出口代理执行命令")},
-	}
-	h.KVGrid(quick)
+	h.Section("常用", "")
+	h.KVGrid([]cliKV{
+		{Key: "aih ss", Value: ofDimText(p, "谁在做什么：活跃会话与待你处理")},
+		{Key: "aih ls", Value: ofDimText(p, "账号池与额度")},
+		{Key: "aih usage", Value: ofDimText(p, "Token 用量、波形与成本")},
+		{Key: "aih agy usage", Value: ofDimText(p, "某个 Provider 的账号额度")},
+		{Key: "aih doctor", Value: ofDimText(p, "宿主 / 数据库 / 网络体检")},
+		{Key: "aih server status", Value: ofDimText(p, "网关端口、PID 与自启")},
+		{Key: "aih clip ls", Value: ofDimText(p, "剪贴板历史")},
+		{Key: "aih <cmd> --proxy", Value: ofDimText(p, "经出口代理执行命令")},
+	})
 
 	h.KeycapFooter([][2]string{
 		{"aih man", "离线手册"},

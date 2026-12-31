@@ -36,6 +36,7 @@ Use the same action UUID and parameters for outcome replay. Do not retry an unce
 	}
 	action := args[0]
 	flags := flag.NewFlagSet("workspace recovery retained "+action, flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
 	root := flags.String("root", "", "authority root")
 	state := flags.String("state-dir", "", "existing private authority state")

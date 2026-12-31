@@ -47,6 +47,8 @@ func writeAccountAddResult(
 
 // writeAccountAddUsage 说明静态账号创建的输入、异步边界和 HTTP 合同。
 func writeAccountAddUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account add <codex|claude|zcode> --from-env")
 	_, _ = fmt.Fprintln(output)

@@ -32,7 +32,9 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
 		return runNetworkClipboardE2EE(ctx, args[1:], r)
 	}
 	if len(args) == 0 || isRootHelp(args[0]) {
-		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux/Windows)
+		helpOut, helpDone := ofHelpOutput(r.stdout)
+		defer helpDone()
+		_, err := fmt.Fprintln(helpOut, `aih network — experimental Fabric administration (Darwin/Linux/Windows)
   clipboard-e2ee --help (explicit experimental E2EE foreground commands)
   identity
   peers

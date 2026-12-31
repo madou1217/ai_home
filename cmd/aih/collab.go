@@ -36,7 +36,9 @@ func runLocalCollabEntry(args []string) int {
 
 func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(rt.stdout, `AIH Collaboration — local Agent session messaging
+		helpOut, helpDone := ofHelpOutput(rt.stdout)
+		defer helpDone()
+		_, err := fmt.Fprintln(helpOut, `AIH Collaboration — local Agent session messaging
 
 Room and bridge commands:
   aih collab catalog

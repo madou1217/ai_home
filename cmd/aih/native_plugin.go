@@ -49,6 +49,9 @@ func runNativePlugin(ctx context.Context, arguments []string, runtime commandRun
 		if options.jsonOutput {
 			return writeJSONDocument(runtime.stdout, map[string]any{"revision": revision, "resources": views})
 		}
+		if renderNativePluginListHUD(runtime, revision, resources) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "Native Plugins · revision %d\n", revision)
 		for _, record := range resources {
 			state := "disabled"
@@ -73,7 +76,7 @@ func runNativePlugin(ctx context.Context, arguments []string, runtime commandRun
 		}
 		if options.jsonOutput {
 			_ = writeJSONDocument(runtime.stdout, map[string]any{"revision": report.Revision, "healthy": report.Healthy, "resources": views})
-		} else {
+		} else if !renderNativePluginDoctorHUD(runtime, report) {
 			state := "healthy"
 			if !report.Healthy {
 				state = "needs attention"
@@ -216,6 +219,8 @@ func nativePluginView(record nativeresources.ManagedRecord, projection string, h
 }
 
 func writeNativePluginUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "Usage: aih native plugin <command> [options]")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "  list [--provider <id>|--host <id>] [--json]")

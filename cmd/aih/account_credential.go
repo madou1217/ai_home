@@ -80,6 +80,8 @@ func writeAccountCredentialResult(
 
 // writeAccountCredentialUsage 说明官方变量、原地更新语义和 OAuth 边界。
 func writeAccountCredentialUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account credential update <account_ref|provider:id> --from-env")
 	_, _ = fmt.Fprintln(output)

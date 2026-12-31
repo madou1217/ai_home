@@ -257,6 +257,8 @@ func parseAutostartArgs(args []string) (autostartCLIArgs, error) {
 }
 
 func writeAutostartUsage(out io.Writer) {
+	out, helpDone := ofHelpOutput(out)
+	defer helpDone()
 	_, _ = fmt.Fprintln(out, "Usage:")
 	_, _ = fmt.Fprintln(out, "  aih server autostart [status|install|uninstall|start|stop|restart|render] [--role server|connector|clipboard] [--label NAME] [--prefer-schtasks] [--json]")
 	_, _ = fmt.Fprintln(out, "  Connector options: --root DIR [--server PROFILE] [--native --state-dir DIR] [--isolated-pty] [--approval all|destructive|never] [--no-command]")

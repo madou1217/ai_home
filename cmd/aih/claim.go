@@ -408,6 +408,8 @@ func claimDetail(result map[string]any) string {
 }
 
 func writeClaimUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "AIH Claim - 领取 provider 账号的每日/活动福利")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "用法: aih claim [provider ...] [options]")

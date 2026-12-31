@@ -56,6 +56,9 @@ func runMCP(ctx context.Context, arguments []string, runtime commandRuntime) err
 		if options.jsonOutput {
 			return writeJSONDocument(runtime.stdout, map[string]any{"revision": revision, "resources": resources})
 		}
+		if renderMCPListHUD(runtime, revision, resources) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "MCP · revision %d\n", revision)
 		for _, record := range resources {
 			state := "disabled"
@@ -81,7 +84,7 @@ func runMCP(ctx context.Context, arguments []string, runtime commandRuntime) err
 		}
 		if options.jsonOutput {
 			_ = writeJSONDocument(runtime.stdout, report)
-		} else {
+		} else if !renderMCPDoctorHUD(runtime, report) {
 			state := "healthy"
 			if !report.Healthy {
 				state = "needs attention"
@@ -410,6 +413,8 @@ func runMCPOperation(
 }
 
 func writeMCPUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "Usage: aih mcp <command> [options]")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "  list [--provider <id>] [--json]")

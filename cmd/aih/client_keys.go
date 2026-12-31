@@ -23,6 +23,9 @@ import (
 )
 
 func showClientKeysUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	lines := []string{
 		"用法:",
 		"  aih client-keys list [--json]",

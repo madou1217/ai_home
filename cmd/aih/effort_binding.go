@@ -60,6 +60,8 @@ func runEffortBinding(ctx context.Context, arguments []string, runtime commandRu
 }
 
 func printEffortBindingHelp(w io.Writer) {
+	w, helpDone := ofHelpOutput(w)
+	defer helpDone()
 	lines := []string{
 		"aih effort-binding — 配置客户端推理档位到目标档位/账号的显式绑定",
 		"",
@@ -275,11 +277,17 @@ func runEffortBindingList(ctx context.Context, args []string, w io.Writer) error
 		_, _ = fmt.Fprintln(w, string(encoded))
 		return nil
 	}
+	var labels map[string]string
+	if len(resp.Rules) > 0 {
+		labels = fetchEffortAccountLabels(ctx)
+	}
+	if renderEffortBindingListHUD(w, resp.Rules, resp.Generation, labels) {
+		return nil
+	}
 	if len(resp.Rules) == 0 {
 		_, _ = fmt.Fprintln(w, "当前没有 effort 绑定规则（所有档位走现有自动阶梯对齐）。可用 aih effort-binding add 添加，或在 WebUI「设置 → Effort 绑定」连线配置。")
 		return nil
 	}
-	labels := fetchEffortAccountLabels(ctx)
 	sort.Slice(resp.Rules, func(i, j int) bool {
 		if resp.Rules[i].Source != resp.Rules[j].Source {
 			return resp.Rules[i].Source < resp.Rules[j].Source

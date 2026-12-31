@@ -163,6 +163,8 @@ func writeEdgeUsageError(runtime commandRuntime, edgeErr *edgeproxy.EdgeError) e
 }
 
 func writeEdgeUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法：")
 	_, _ = fmt.Fprintln(output, "  aih edge status")
 	_, _ = fmt.Fprintln(output, "  aih edge plan  <frpc|nginx|caddy> [...选项]")

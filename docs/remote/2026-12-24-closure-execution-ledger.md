@@ -1197,3 +1197,16 @@ Main 工程结论：结合上述既已签收范围、用户无AWS设备替代授
 - W8R7原49607已实际双mount READY，Main通知epoch1798667447.362807（05:50:47CST），原Book起点单独保留；不中断最早2027-01-02 05:50:47CST才到48h。只读原slot0/1的三lane共6次wait0/EOFclose成功，不算全时长。Main唯一原句柄live，本地续接不得重复派发。
 - W7私有B/A/S1切片原89335=0/六CLI0,0,0,1,1,0及125files/184dirs保护经Dirac实际独审；9path源码0ce61d500已MainFF/push并核远端。只签该切片，不签I_PREP/完整IMPORT/全W7。
 - 原r6AppArmor mountpoint拒绝已由精确403B审计证实；R7用现有允许的HOME规则，没有改安全策略。仅维护审过512个24h双冷Go-d缓存，df净增约1.0GiB，测试产物与同伴删除0。W4新原stdout已定位VoidTaskResult污染，单行候选待审不当上传已修。四包仍开，详见[12-31检查点第15节](2026-12-31-remaining-goals-runtime-checkpoint.md)。
+
+
+### 2026-12-31 09:11 CST 续接纠偏与真实产品缺口
+
+- 原R7工具49607仍live且未重启，独立08:50观察为3lane各36成功共108真实调用，不是24/48h通过；原起点仍05:50:47.362807 CST，最早48h仅推算2027-01-02 05:50:47 CST。
+- 旧“本地每小时自动续接”日程实际没有/Users/model访问，云端run未做任何工程写/commit/push/cleanup，当前paused/disabled，未恢复；本目标由当前真实本机会话执行。
+- W4新SCP链已真实走通上传/校验/identity/SETUP_READY，但后续378B含LF控制在0.2745s已写却CONTROL_READ_DEADLINE，原82575/4ec090 outer1，native未开始、UNKNOWN保留。另明确真实proxy产品目前无同operation承载恢复，最小协议设计待独审/实现，不把probe/relay配对ACK当业务恢复。
+- W7 WB三路径SOURCE_ONLY_PASS尚未actual/commit；W9 J06一文件修复仍source review。W4/W7/W8/W9四包继续OPEN，清理0；详见12-31检查点第16节及r17/main原证据。
+
+
+### 2026-12-31 09:25 CST R7资源保护真实中止
+
+原49607已收outer1/terminal1ef25c，不再live。实际负载12662.03754536435s，15driver原角色全收，remote投影双mount absent，workspace双撤销/readbacktrue；未完成48h且旧2027-01-02起点推算失效。guard明确MAC_ACTIVE_RETIRE_HEADROOM，阈值34628173824B，失守瞬时free未记录、来源未证明，不能推给某个build。暂停新build/实跑，先核原终态及更稳资源准入；不重放/不累计旧时长/不减floor。仅只读coldGo-d census、delete0，不动test-artifacts、源码、module、runtime或worktrees。详见12-31检查点第17节及r17/w8/r7-original-terminal.main.json。W4/W7/W8/W9仍OPEN。

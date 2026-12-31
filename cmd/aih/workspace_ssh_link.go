@@ -46,6 +46,7 @@ func workspaceLinkVerify(config connectorapi.Config) workspacelink.VerifyHub {
 
 func runWorkspaceSSHLink(ctx context.Context, args []string, runtime commandRuntime) error {
 	flags := flag.NewFlagSet("aih workspace ssh-link", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
 	connection := flags.String("connection", "", "registered SSH connection ID on the Hub host")
 	server := flags.String("server", "", "local Hub server profile")

@@ -64,6 +64,8 @@ func writeAccountDeleteResult(
 
 // writeAccountDeleteUsage 说明不可恢复边界与显式确认要求。
 func writeAccountDeleteUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account delete <account_ref|provider:id> --yes")
 	_, _ = fmt.Fprintln(output)

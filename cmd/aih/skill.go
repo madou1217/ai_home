@@ -62,6 +62,9 @@ func runSkill(ctx context.Context, arguments []string, runtime commandRuntime) e
 			}
 			return writeJSONDocument(runtime.stdout, map[string]any{"revision": revision, "resources": views})
 		}
+		if renderSkillListHUD(ctx, runtime, service, options.provider, revision, resources) {
+			return nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "Skills · revision %d\n", revision)
 		for _, record := range resources {
 			state := "disabled"
@@ -112,6 +115,12 @@ func runSkill(ctx context.Context, arguments []string, runtime commandRuntime) e
 				views = append(views, skillRecordView(record.ManagedRecord, record.Projection, &healthy))
 			}
 			_ = writeJSONDocument(runtime.stdout, map[string]any{"revision": report.Revision, "healthy": report.Healthy, "resources": views, "providers": providers})
+			if !report.Healthy {
+				return &cliExitCode{code: 1}
+			}
+			return nil
+		}
+		if renderSkillDoctorHUD(runtime, report, providers) {
 			if !report.Healthy {
 				return &cliExitCode{code: 1}
 			}
@@ -384,6 +393,8 @@ func nativeResourceErrorCode(err error) string {
 }
 
 func writeSkillUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "Usage: aih skill <command> [options]")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "  list [--provider <id>] [--json]")

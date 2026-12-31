@@ -217,3 +217,29 @@ Halley一次只读原Book检查已取得**slot0及slot1，各Book native control
 **资源维护仅动Go缓存，未清测试产物。** 为降低48h空间中止风险，Main继续原24h mtime/atime双冷标准，仅选固定512个Go `-d`常规输出，排除44 compiler inputs及R7全部pins，未扩年龄阈值。Gauss非作者逐条元数据/父链dirfd/nonlink/owner/权限/age与排除集独审通过，reportSHA256 `303a31792f24d6ff637e52c56b2bea15a06a0ccd1eb9487a06c9775f435960be`。执行前fresh Go/compiler/link/cgo/asm0；精确512path lsof actual1/stdout0/stderr0；dirfd+O_NOFOLLOW逐文件完整metadata与年龄重核才unlink。实际512删除、0skip/错误、dirFD close_errors=[]，未补选/重试/fallback。df可用实测35305742336→36375756800B，净增1070014464B（约1.0GiB，不保证排除并行磁盘变化），不是st_blocks保证回收。清单/意图/实际在r16/main/pre-soak-cold-go-cache-*；source/modulecache、Go-a/index、runtime/key、测试证据和同伴均未动。
 
 W4新1a6原67704/ba6557 actual1，全部原local句柄已收、remoteUNKNOWN保留；这次补存的1755B stdout明确两次JSON Emit各跟37B VoidTaskResult，首污染offset620与FRAME_JSON相符，已证WriteStream未抑制GetResult返回值；终态明确UPLOAD阶段CONTROL_READ_DEADLINE，但本地停写/远端停读先后仍缺计数时序，不能声称整个上传根因已修。唯一PS一行改[void]的全新2a37候选待有限源码审，未运行；不放宽5s单读写/120s本地上传/130s远端上传或schema。**仍W4/W7/W8/W9四包未完整闭环，W8仅已起钟/6次初始完成，不是48h签收；after-all测试产物删除/移动/prune仍0。** 原controller与本地每小时续接不并发重复派发。
+
+
+## 16. 09:11 CST 续接：纠正自动任务边界，原 R7 继续，推进真实产品缺口
+
+本节是后续时点，保留第14–15节及原交接的历史记录，**不将旧“自动续接已启用”描述继续当作执行能力证明**。
+
+- 已核已创建的 `Automation_7b6b56c643bc8191b65f1a0e866e7afd` 实际暂停/disabled；其运行 `290c7bd0-7760-8329-a474-f7ba741fa41f` 虽有完成标签，但结果明确自动环境没有 `/Users/model`、AgentDock/NexusDock internal errors，未做工程写入、提交、推送或清理。建立日程不等于获得本机执行能力；没有重启/重建这个云端日程。当前由有真实本机权限的本目标会话继续推进。证据：r17/main/resume-baseline.main.json。
+- **原 Main 工具49607仍 live，未重启或按PID接管**。09:11原工具状态回执 `a6d7ea`：dependency `83ab56bc-6f1a-4496-93b4-6bd800e69431`，原角色10、已收3、stop_requested=false。R7原起点及最早48h推算保持第15节，不能把当前时间或一条liveness当作48h完成。
+- W8最新已收的独立只读观察是08:50:36 CST，slots0–35，Book native-control/Mac authority FUSE/Windows authority FUSE各36次成功，共108次真实完成调用；原wait0、双EOF/close保持，mount ID1238/1279保持，Book monotonic elapsed10790.785s。只签此观察，不是24/48h验收。证据：r16/w8/r7-live-readonly-progress-56ae7ed3-e82a-4bad-8bbc-756aa3436f26.halley/live-progress-verified.safe.halley.json，SHA256 `b137dab065da7feb1f7aac880d3e00d6feef38bb7deba9c55353541453d1ed01`。
+- W4全新scope `0b6ac5c1-396f-41d6-8b60-b0f7c64cfd80` 已实际收终态：原Main82575、terminal4ec090、outer1；create SSH0、SCP0、seal/size/SHA/fsync SSH0、Windows native identity0、SETUP_READY与8个本地pair-begin/confirm CLI0。**后续短控制读取仍 CONTROL_READ_DEADLINE，paired=[]，native probe未开始**，remote state保留UNKNOWN。378B含LF的JSON已在READY后0.2745s写入，不能归因“缺换行”或“本地配对超5秒”；PowerShell异步stdin的具体原因未证实。不重放旧scope；下一fresh最小适配拟将已知公开身份/操作配置放入有长度边界的启动参数，需独审后才运行，不放宽超时或认证。原回执：r17/w4/0b6ac5c1-396f-41d6-8b60-b0f7c64cfd80/actual-original-receipts.main/，main-original-terminal.json SHA256 `46bd330f64c7ed1a657cfdfe2930e2d680b000c6b823c54ca1070ad6b0f4d77c`。
+- W4另已追到真实产品缺口：`FabricProxyConnector → ServiceDialer → mTLS Channel → ServeProxyBorrow → backend.Connect` 仅建立连接前择路；原Channel诊断sequence和relay配对ACK都不是业务恢复协议，重复Connect会新拨上游。当前仅完成最小设计/源码追踪，**尚未实现或验收同一operation的direct→relay→direct**。后续实现必须保持同一个server-owned upstream、双向offset/累计ACK、有界未ACK窗口、承载代次fencing及原lease/epoch/expiry/路径授权；不自动续租、不将新Connect伪装恢复、不声称任意外部业务跨崩溃exactly-once。r16/w4/product-operation-resume-trace-cbce84f6-9da5-4a8c-81cb-a19d07645cbb.halley/为当前设计证据。
+- W7下一WB（同一真实lease的完整D0 schema/R0 typed singleton/L0流式行摘要与结束复验）三路径切片已独立SOURCE_ONLY_PASS，报告SHA256 `e876074379fd003b7c6dcfc1f364c53c0bf629c84cfff2779440946281ee2739`。此时尚未build/actual/commit；已派单一有预算的Darwin build及fresh私有真实CLI，严格服从R7资源底线。仍未签I_PREP/完整IMPORT、累计容量扩展或三节点常驻生产。
+- W9 J06 `doctor` 的服务查询错误仍可能留下pass，已准备1路径最小修正（错误/取消→warn+unknown，不假称stopped/not-installed），当前处独立source review；尚未据此签运行或提交。H03既有私有完整性有限PASS保持，不外推到sandbox/开机/生产。
+- 主线仍 `cac9473cb9a2eb51b6c567ca3f974c95ab4481e6`，主索引空；本机并行CLI/login源码改动保留，不计作本任务待清理。**仍W4/W7/W8/W9四包OPEN；测试产物删除/移动、worktree/branch prune均0**。r17/main/active-continue-0911.main.json绑定本次原工具/资源/源码证据，所有r16/r17均位于.test-artifacts下。
+
+
+## 17. 09:21–09:25 CST R7真实中止：不再运行，不继承旧48h推算
+
+**本节覆盖第15–16节的live时点：原49607已实际终止，R7未完成48h；2027-01-02 05:50:47的旧推算已失效。**
+
+- Main原工具49607终态chunk `1ef25c`，实际outer1。guard先退出，driver记录 `DEPENDENCY_EXIT_BEFORE_CONSUMER_CLOSE_mac-resource-guard`；15个driver原角色全部收取，mac-resource-guard/remote-soak-original-ssh各1，其余13个0。原wait/双EOF/close记录仍保留。
+- Book原自然时钟实际负载 `12662.03754536435` 秒（约3h31m），`workload_completed=false`；原远端终态投影记录all_original_handles_collected=true/both_owned_mounts_absent=true，两个workspace撤销与readback均true。投影绑定远端final receipt SHA256 `5661f0823c8a5f3c4c70139fea677bfe7e3d89a74ad584a18b28cb021e2a623d`，完整远端安全终态原件仍需只读收集复核；不把投影当成完整验收。
+- guard真实停止原因为 `MAC_ACTIVE_RETIRE_HEADROOM`。固定源码在 available低于 `34628173824` B（32.25GiB）时先raise再写观察行，因此**未记录失守瞬时free，不能编造该数值或归因某个build/同伴**。最后good观察epoch1798680046.218287：free34663886848B，自有scope104617279B/allocated106655744B、依赖日志256063B；这只能说明已有真实全机资源失守，不能保证所有外部写入来源。保护底线没有降低。
+- 已暂停本任务所有新build/实跑；只收原handles、做只读核对及源码/提交。现有失败scope不重放，不把旧3h31m计入新48h，不在未确认更稳资源预算时盲开下一轮。单次build预算及活跃保护不能保证共享Mac其它负载不干扰；下一次应先完成当前工程/构建资源峰值、重新审核有余量的准入及原安全合同。
+- 09:25只读Go data-cache metadata census：既有精确`/Users/model/Library/Caches/go-build`内24h冷mtime/atime的`*-d`候选8260个、allocated2799874048B，排除44已知compiler pins，**删除0**。这不是.test-artifacts/source/module/runtime清理；后续如需维护，必须另做双快照、exact allowlist独审、fresh Go0/lsof双空、dirfdNOFOLLOW及完整metadata复验，未批准列表不能删除。
+- 最新本地终态绑定：r17/w8/r7-original-terminal.main.json，SHA256 `60d56273c64e983cabc66c3c3b6f8f177661585ffa86c99a78fab2a746c5cfe4`。整W8/整handoff仍未通过，W4/W7/W8/W9四包继续OPEN；测试产物删除/移动和worktree/branch prune仍0。

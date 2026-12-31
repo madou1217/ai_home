@@ -214,6 +214,14 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		return runNativePlugin(ctx, arguments[2:], runtime)
 	}
 	if providerID == "native" {
+		if len(arguments) >= 2 && isRootHelp(arguments[1]) {
+			writeNativePluginUsage(runtime.stdout)
+			return nil
+		}
+		if terminalWriterIsTTY(runtime.stderr) {
+			writeNativePluginUsage(runtime.stderr)
+			return cliExitCode{code: 1}
+		}
 		_, _ = fmt.Fprintln(runtime.stderr, "[aih] Usage: aih native plugin ...")
 		return cliExitCode{code: 1}
 	}
@@ -802,6 +810,8 @@ func isCLIProvider(providerID string) bool {
 
 // writeUsage 说明当前已实现的双模式命令和共享状态约束。
 func writeUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "一级命令:")
 	writeRootHelpSection(output, false)
 	_, _ = fmt.Fprintln(output, "Provider:")
@@ -862,6 +872,8 @@ func providerHasNativeCLI(providerID string) bool {
 
 // writeProviderUsage 在打开数据库或连接 Server 前说明 AIH 模式边界。
 func writeProviderUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	if providerID == "claude" {
 		_, _ = fmt.Fprintln(output, "AIH Claude 用法:")
 		_, _ = fmt.Fprintf(output, "  aih %s models [accountID|accountRef] [--json]  # 只读目标 Server 模型目录\n", providerID)

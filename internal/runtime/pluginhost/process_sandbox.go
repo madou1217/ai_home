@@ -119,6 +119,10 @@ func processSandboxPolicyFor(spec PluginSpec) (processSandboxPolicy, error) {
 	for name := range object {
 		switch name {
 		case "network", "filesystem", "secrets", "environment", "installers", "accountRequest", "translationEndpoint":
+		case "proxyBridge":
+			// A declaration is not a native network grant. Keep this closed until
+			// the generation-owned service and original-resource drain are wired.
+			return policy, pluginerr.New("plugin_proxy_bridge_unavailable", "proxyBridge 服务后端尚未接通；未授权插件直接监听、拨号或读取外部上游文件")
 		case "processSnapshot":
 			if _, ok := object[name].(bool); !ok {
 				return policy, pluginerr.New(codeProcessSandboxPolicy, "processSnapshot 不是 canonical boolean")

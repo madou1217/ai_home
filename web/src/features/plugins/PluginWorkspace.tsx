@@ -35,6 +35,7 @@ import PluginAccountActions, { collectPluginActions } from './PluginAccountActio
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginBusinessFeatures from './PluginBusinessFeatures';
 import { retirementInfo } from './plugin-view-retirement';
+import { proxyBridgePermissionLines } from './proxy-bridge-permission';
 import './AihPluginWorkspace.css';
 import type {
   AihPluginDoctorContribution,
@@ -170,6 +171,11 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     const upgrade = Boolean(instance && instance.version !== plugin.version);
     const inspected = doctor?.installed?.find(item => item.pluginId === plugin.pluginId && item.version === plugin.version && item.digest === plugin.digest);
     const permissions = plugin.permissions ?? inspected?.permissions ?? null;
+    const bridgeLines = proxyBridgePermissionLines(permissions?.proxyBridge);
+    if (bridgeLines === null) {
+      message.warning('无法核对代理桥接权限，请重新探测已安装制品后再启用。');
+      return;
+    }
     if (!inspected || doctor?.revision !== report?.revision) {
       message.warning('无法核对插件权限，请重新探测后再启用。');
       return;
@@ -182,6 +188,9 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
           <Typography.Text strong>{plugin.pluginId}@{plugin.version}</Typography.Text>
           {details}
           {plugin.signature?.status !== 'signed' ? <Typography.Text type="warning">此制品未验证发布者签名，请确认来源可信。</Typography.Text> : null}
+          {bridgeLines.length ? <div style={{ maxHeight: 200, overflow: 'auto' }}>
+            {bridgeLines.map(line => <Typography.Paragraph key={line} style={{ marginBottom: 4 }}>{line}</Typography.Paragraph>)}
+          </div> : null}
           {permissions?.processSnapshot === true ? <Typography.Text>进程快照：允许宿主提供当前用户的进程元数据及有界脱敏命令行；不允许结束进程，也不保证完全去除任意秘密值。</Typography.Text> : null}
             {permissions?.accountRequest === true ? <Typography.Text>账号请求：允许该插件通过宿主使用当前账号的认证请求能力。</Typography.Text> : null}
           <Typography.Text type="secondary">完整权限声明（不包含凭据值）</Typography.Text>
@@ -412,6 +421,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                 <dl className="apw-definition"><dt>插件标识</dt><dd className="apw-code">{selected.pluginId}</dd><dt>当前版本</dt><dd>{plugin?.version||'—'}</dd><dt>发布者签名</dt><dd>{signatureLabel(plugin)}</dd><dt>授权状态</dt><dd>{instance?.permissionsAcceptedAt?'已确认权限':'尚无授权记录'}</dd></dl>
                 <h4>权限声明</h4>
                 <p className="apw-muted">以下权限来自已安装制品；未展示任何凭据值。</p>
+                {(proxyBridgePermissionLines(selectedPermissions?.proxyBridge) ?? ['代理桥接权限格式无法核对，请重新探测。']).map(line => <p className="apw-muted" key={line}>{line}</p>)}
                 {selectedPermissions?.accountRequest===true?<div className="apw-permission"><SafetyCertificateOutlined/> 受控账号认证请求</div>:null}
                 {Array.isArray(selectedPermissions?.network) && selectedPermissions.network.length?<div className="apw-permission-list"><strong>允许访问的服务</strong>{selectedPermissions.network.map((origin:string)=><div className="apw-code" key={origin}>{origin}</div>)}</div>:null}
                 {selectedPermissions ? <details className="apw-permission-details"><summary>查看完整权限声明</summary><pre className="apw-codeblock">{JSON.stringify(selectedPermissions,null,2)}</pre></details>:<p className="apw-muted">无可用权限声明。</p>}

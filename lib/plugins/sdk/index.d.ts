@@ -3,6 +3,11 @@ export * from './wire.generated';
 export * from './account-activity';
 export * from './ui';
 import type { AccountActivityAccount, AccountActivityAccounts } from './account-activity';
+export interface ProxyBridgePermission {
+  listen: { hosts: Array<'127.0.0.1' | '::1'>; /** 0 explicitly permits an OS-assigned port. */ ports: number[] };
+  upstream: { endpoints: Array<{ scheme: 'socks5h' | 'socks5'; host: string; port: number }>; /** Reserved host source, not an arbitrary file/profile. */ managedRefs: Array<'proxy.serve.current'> };
+  targets: { /** Includes loopback and LAN when true; authorities must then be empty. */ allTCP: boolean; authorities: Array<{ host: string; ports: number[] }> };
+}
 
 export interface ContributionScope { providers?: string[]; hosts?: string[]; models?: string[]; }
 export interface Contribution { id: string; capability: string; version: number; order?: number; failurePolicy?: 'deny' | 'delegate'; scope?: ContributionScope; }
@@ -12,7 +17,7 @@ export interface ManifestBase {
   contributes: Contribution[]; requires?: { name: string; versionRange: string }[];
   provides?: { name: string; version: string }[];
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
-  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean; /** Current-user read-only metadata; no exec/signal/network rights. */ processSnapshot?:boolean };
+  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean; /** Current-user read-only metadata; no exec/signal/network rights. */ processSnapshot?:boolean; proxyBridge?: ProxyBridgePermission };
 }
 /** Node plugins keep the original runtime convention; process plugins require a non-empty argv. */
 export interface NodeManifest extends ManifestBase { runtime?: 'node'; exec?: { argv: string[]; env?: string[] }; }

@@ -13,7 +13,8 @@ invent provider-specific interactions.
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
 | Command overview, help, shared HUD reports, usage reports | Long reports share searchable navigation: `/` edits a literal query, Enter locates it, `n` / `N` cycles matches, Tab / Shift-Tab cycles sections. Header and location stay visible; arrows/wheel scroll, Left / Right pages, Home / End jumps. Bottom actions and the position rail have exact mouse targets. `q` closes the viewport and writes the full snapshot at the current physical width. Short reports remain non-blocking unless `AIH_PAGER=1`. |
-| `aih doctor` and other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. The report viewport starts only after work is finished. |
+| `aih doctor` | Live read-only workbench: real per-check progress and pass/warn/fail counts, Tab / Shift-Tab status filters, arrows/mouse selection, Enter details, `/` filtering, scrollable recommendations and diagnostics. `f` follows the current check; `r` reruns only after completion. q cancels unfinished work with exit 130; completed exits keep the full report in scrollback. |
+| Other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. Their report viewport starts after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
 
 Account quota views share the `↻ <window> <time> · <remaining>` reset format.
@@ -78,6 +79,22 @@ that status tab/counter instead of displaying a misleading local or zero value.
   console reader and background probe consume actual console input records
   after a bounded wait. Resize/focus records do not cause a blocking key read,
   and stop joins the single reader before handing input to a child.
+
+## Live diagnosis
+
+`aih doctor` uses the existing diagnostic `OnProgress` observer. A pending check
+is never presented as passed, a canceled run is never reported as healthy, and
+no automatic repair is executed. Progress is measured completed-item count, not
+a fabricated health score or percent estimate. Large-database checks remain
+visibly active while users can inspect earlier results.
+
+Wide terminals show check selection beside full detail. Narrow terminals retain
+the list and use Enter/click to open a wrapped detail view; Escape returns.
+Page keys and the wheel scroll recommendations and published structured detail.
+Filters match localized labels, original check names, IDs and result text.
+Completed views stop idle redraws. The ordinary warning/strict exit contract is
+preserved. Ctrl+C cancels with 130; process signals retain conventional codes.
+`--json`, pipes, `AIH_TUI=0` and `AIH_PAGER=0` do not open the live workbench.
 
 ## Report layout and motion
 

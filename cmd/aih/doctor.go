@@ -18,6 +18,11 @@ const doctorUsage = `AIH Doctor - Unified production readiness & runtime diagnos
 Usage:
   aih doctor [--home DIR] [--json] [--strict] [--timeout 10s]
 
+Interaction:
+  TTY: live checks, Tab status filter, arrows/mouse selection, Enter details.
+  / filter, r recheck after completion; q cancels unfinished checks (exit 130).
+  JSON and pipes remain non-interactive. AIH_PAGER=0 uses the ordinary report.
+
 Checks:
   1. Host OS/arch, Go version, open FD (ulimit -n) headroom, disk space
   2. Local AIH server reachability/version and resident autostart services
@@ -62,13 +67,23 @@ func runDoctorCommand(ctx context.Context, arguments []string, runtime commandRu
 		hostHome = envHome
 	}
 
-	report := doctor.Run(ctx, doctor.Options{
-		AIHomeDir:  strings.TrimSpace(*home),
-		HostHome:   hostHome,
-		LookupEnv:  runtime.lookupEnv,
-		Timeout:    *timeout,
+	options := doctor.Options{
+		AIHomeDir: strings.TrimSpace(*home), HostHome: hostHome,
+		LookupEnv: runtime.lookupEnv, Timeout: *timeout,
 		OnProgress: doctorProgressObserver(runtime, *asJSON),
-	})
+	}
+	var report doctor.Report
+	interactive := false
+	if !*asJSON && isInteractiveLS(runtime) && readEnv(runtime.lookupEnv, "AIH_PAGER") != "0" {
+		var err error
+		report, interactive, err = runDoctorScreen(ctx, runtime, options)
+		if err != nil {
+			return true, err
+		}
+	}
+	if !interactive {
+		report = doctor.Run(ctx, options)
+	}
 
 	if err := ctx.Err(); err != nil {
 		return true, err
@@ -80,7 +95,7 @@ func runDoctorCommand(ctx context.Context, arguments []string, runtime commandRu
 		if err := enc.Encode(report); err != nil {
 			return true, err
 		}
-	} else if !renderDoctorHUD(runtime, report) {
+	} else if !interactive && !renderDoctorHUD(runtime, report) {
 		writeDoctorTable(runtime.stdout, report)
 	}
 

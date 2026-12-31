@@ -225,6 +225,9 @@ func backupConfig(home string, arguments []string, runtime commandRuntime) error
 }
 
 func writeBackupStatus(output io.Writer, config remotebackup.BackupConfig, state remotebackup.BackupState) {
+	if renderBackupStatusHUD(output, config, state) {
+		return
+	}
 	if len(config.Targets) == 0 {
 		_, _ = fmt.Fprintln(output, "[aih] 还没有远程备份目标。用 aih backup add <user@host> 添加。")
 		return

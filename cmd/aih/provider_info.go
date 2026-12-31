@@ -166,6 +166,9 @@ func runProviderVersion(
 		}
 		version = "(未取到版本)"
 	}
+	if renderProviderVersionHUD(runtime, providerID, version, path) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "%s  %s\n", providerID, version)
 	_, _ = fmt.Fprintf(runtime.stdout, "  binary: %s\n", path)
 	return nil
@@ -302,6 +305,36 @@ func runProviderHome(
 		aiHomeDir, "run", "auth-projections", providerID, view.AccountRef.String(),
 	)
 	root = providerruntime.ResolveCLIAuthProjectionDir(root, providerID)
+	var envPairs []cliKV
+	for _, binding := range policy.Env {
+		value := environmentValue(root, binding)
+		if value == "" {
+			continue
+		}
+		envPairs = append(envPairs, cliKV{Key: binding.Key, Value: value})
+	}
+	if codebuddyfamilystorage.SiteInternal(providerID) {
+		envPairs = append(envPairs,
+			cliKV{Key: "CODEBUDDY_INTERNET_ENVIRONMENT", Value: "internal"},
+			cliKV{Key: "CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT", Value: "internal"},
+		)
+	}
+	var pathRows []ofPathRow
+	for _, artifact := range policy.AuthArtifacts {
+		target := artifactPath(root, artifact)
+		if target == "" {
+			continue
+		}
+		pathRows = append(pathRows, ofPathRow{label: "auth", path: target, exists: pathStateLabel(target) == "exists"})
+	}
+	base := policyNativeBase(root, policy)
+	for _, name := range policy.SessionEntries {
+		target := filepath.Join(base, name)
+		pathRows = append(pathRows, ofPathRow{label: name, path: target, exists: pathStateLabel(target) == "exists"})
+	}
+	if renderProviderHomeHUD(inspectRuntime, providerID, view.CLIAccountID.Int64(), string(policy.Mode), root, pathStateLabel(root) == "exists", homeLabel(hostHome), envPairs, pathRows) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(
 		inspectRuntime.stdout,
 		"AIH home diagnostics: %s #%d\n",
@@ -317,42 +350,16 @@ func runProviderHome(
 	)
 	_, _ = fmt.Fprintf(inspectRuntime.stdout, "hostHome: %s\n", homeLabel(hostHome))
 	_, _ = fmt.Fprintln(inspectRuntime.stdout, "env:")
-	for _, binding := range policy.Env {
-		value := environmentValue(root, binding)
-		if value == "" {
-			continue
-		}
-		_, _ = fmt.Fprintf(inspectRuntime.stdout, "  %s=%s\n", binding.Key, value)
-	}
-	if codebuddyfamilystorage.SiteInternal(providerID) {
-		_, _ = fmt.Fprintln(inspectRuntime.stdout, "  CODEBUDDY_INTERNET_ENVIRONMENT=internal")
-		_, _ = fmt.Fprintln(inspectRuntime.stdout, "  CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT=internal")
+	for _, kv := range envPairs {
+		_, _ = fmt.Fprintf(inspectRuntime.stdout, "  %s=%s\n", kv.Key, kv.Value)
 	}
 	_, _ = fmt.Fprintln(inspectRuntime.stdout, "paths:")
-	for _, artifact := range policy.AuthArtifacts {
-		target := artifactPath(root, artifact)
-		if target == "" {
-			continue
+	for _, row := range pathRows {
+		state := "missing"
+		if row.exists {
+			state = "exists"
 		}
-		_, _ = fmt.Fprintf(
-			inspectRuntime.stdout,
-			"  auth: %s [%s]\n",
-			target,
-			pathStateLabel(target),
-		)
-	}
-	// 会话/共享条目挂在该 Provider 的原生配置根下（Policy.ProjectionRoots[0]），
-	// 不是伪 HOME 根目录；诊断必须和投影执行器同路径。
-	base := policyNativeBase(root, policy)
-	for _, name := range policy.SessionEntries {
-		target := filepath.Join(base, name)
-		_, _ = fmt.Fprintf(
-			inspectRuntime.stdout,
-			"  %s: %s [%s]\n",
-			name,
-			target,
-			pathStateLabel(target),
-		)
+		_, _ = fmt.Fprintf(inspectRuntime.stdout, "  %s: %s [%s]\n", row.label, row.path, state)
 	}
 	return nil
 }

@@ -17,8 +17,10 @@ import (
 )
 
 func showServerConfigUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
 	for _, line := range serverConfigHelpLines() {
-		_, _ = fmt.Fprintln(runtime.stdout, line)
+		_, _ = fmt.Fprintln(helpOut, line)
 	}
 }
 
@@ -122,6 +124,9 @@ func showServerConfig(ctx context.Context, home string, args []string, runtime c
 		return nil
 	}
 	values := configToValues(config)
+	if renderServerConfigHUD(runtime, values, filter, includeSecrets) {
+		return nil
+	}
 	keys := sortedKeys(values)
 	_, _ = fmt.Fprintln(runtime.stdout, "[aih] server config")
 	for _, key := range keys {

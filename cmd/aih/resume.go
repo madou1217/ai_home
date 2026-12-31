@@ -77,12 +77,14 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 		_, _ = fmt.Fprintln(runtime.stderr, "[aih] 没找到会话。试试 aih <cli> sessions --history 或 aih <cli> resume <id>")
 		return true, &cliExitError{code: 1}
 	}
-	_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36m[aih]\x1b[0m 选择要续聊的会话（回车 = 第一条，q 退出）：")
-	_, _ = fmt.Fprintln(runtime.stdout)
 	cwd, _ := os.Getwd()
-	_, _ = fmt.Fprintln(runtime.stdout, formatResumeList(sessions, cwd))
-	_, _ = fmt.Fprintln(runtime.stdout)
-	_, _ = fmt.Fprint(runtime.stdout, "> ")
+	if !renderResumeListHUD(runtime, sessions, cwd) {
+		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36m[aih]\x1b[0m 选择要续聊的会话（回车 = 第一条，q 退出）：")
+		_, _ = fmt.Fprintln(runtime.stdout)
+		_, _ = fmt.Fprintln(runtime.stdout, formatResumeList(sessions, cwd))
+		_, _ = fmt.Fprintln(runtime.stdout)
+		_, _ = fmt.Fprint(runtime.stdout, "> ")
+	}
 	reader := bufio.NewReader(runtime.stdin)
 	answer, _ := reader.ReadString(byte(10))
 	answer = strings.TrimSpace(answer)

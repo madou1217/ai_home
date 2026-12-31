@@ -356,6 +356,9 @@ func resolveAutostartCLIBinary(runtime commandRuntime, home string) string {
 }
 
 func writeAutostartStatus(runtime commandRuntime, role autostart.ServiceRole, status autostart.Status) {
+	if renderAutostartStatusHUD(runtime, role, status) {
+		return
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart status\n", role)
 	backend := status.Backend
 	if backend == "" {

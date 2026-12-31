@@ -22,7 +22,9 @@ func runCodexEffort(arguments []string, runtime commandRuntime) error {
 	arguments = normalized
 	const usage = "用法: aih codex effort [show|none|minimal|low|medium|high|xhigh|max|ultra|fast [on|off]]（fast 独立于推理强度）"
 	if len(arguments) == 1 && isRootHelp(arguments[0]) {
-		fmt.Fprintln(runtime.stdout, usage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		fmt.Fprintln(helpOut, usage)
 		return nil
 	}
 	key, value := "", ""

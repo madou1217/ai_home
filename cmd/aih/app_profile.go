@@ -110,6 +110,9 @@ func runAppProfile(ctx context.Context, runtime commandRuntime, homeDir string, 
 		network = applaunch.ProxyModeSystem.Label()
 		proxyText = "不指定单应用代理"
 	}
+	if renderAppProfileHUD(runtime, provider, network, proxyText, profile) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "应用: %s\n网络: %s\n代理: %s\n上次代理: %s\n上次出口: %s %s\n更新: %s\n",
 		provider, network, proxyText,
 		strings.TrimSpace(profile.LastProxy), strings.TrimSpace(profile.LastRegion), strings.TrimSpace(profile.LastExitIP),

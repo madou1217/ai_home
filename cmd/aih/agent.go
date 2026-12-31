@@ -325,6 +325,9 @@ func writeAgentAdapters(output io.Writer) {
 }
 
 func writeAgentCapabilities(output io.Writer, view agentProviderView) {
+	if renderAgentCapabilitiesHUD(output, view) {
+		return
+	}
 	_, _ = fmt.Fprintf(output, "%s (%s)  phase %d\n", view.Label, view.Provider, view.Phase)
 	if strings.TrimSpace(view.Note) != "" {
 		_, _ = fmt.Fprintf(output, "  %s\n", view.Note)

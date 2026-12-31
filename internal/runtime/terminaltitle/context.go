@@ -74,10 +74,22 @@ type Frame struct {
 // contract: session → identity → route → usage → account → interaction.
 func Build(ctx Context) []Frame {
 	frames := make([]Frame, 0, 10)
+	question := strings.TrimSpace(ctx.Question)
+	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
+	activity := strings.TrimSpace(ctx.Activity)
+	// A completed turn keeps a success checkmark in front of every regular
+	// frame while the carousel keeps rotating, until the next trigger.
+	donePrefix := ""
+	if turnState == "completed" && question == "" && activity == "" && ctx.SubagentsRunning == 0 && ctx.RetryAttempt == 0 {
+		donePrefix = "✓ "
+	}
 	add := func(text string, attention bool) {
 		text = Clean(text, MaxFrameRunes)
 		if text == "" {
 			return
+		}
+		if donePrefix != "" {
+			text = Clean(donePrefix+text, MaxFrameRunes)
 		}
 		frames = append(frames, Frame{Text: text, Attention: attention})
 	}
@@ -86,12 +98,9 @@ func Build(ctx Context) []Frame {
 	if ctx.SubagentsRunning > 0 {
 		add(SubagentRunningLabel(ctx.SubagentsRunning), false)
 	}
-	question := strings.TrimSpace(ctx.Question)
-	turnState := strings.ToLower(strings.TrimSpace(ctx.TurnState))
 	// While the provider is working, pin the current activity in the title so
 	// it stays visible instead of waiting for a rotation slot. Pending
 	// questions and failures keep priority and suppress it.
-	activity := strings.TrimSpace(ctx.Activity)
 	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
 		text := "▶ " + activity
 		if elapsed := strings.TrimSpace(ctx.ActivityElapsed); elapsed != "" {
@@ -163,12 +172,6 @@ func Build(ctx Context) []Frame {
 		}
 	case "closed":
 		add("■ 会话已结束", true)
-	case "completed":
-		// Keep the completion mark pinned after the turn ends until the next
-		// trigger (new prompt/activity, question, subagent, retry or failure).
-		if question == "" && activity == "" && ctx.SubagentsRunning == 0 && ctx.RetryAttempt == 0 {
-			add("✓ 完成", true)
-		}
 	}
 	if ctx.ContextPct != nil {
 		add(fmt.Sprintf("context %.0f%%", *ctx.ContextPct), false)

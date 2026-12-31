@@ -116,7 +116,7 @@ func (r *Rotator) SyncSubagents(count int, now time.Time) {
 		}
 		return
 	}
-	if changed || r.notice == "✓ 完成" {
+	if changed {
 		r.Notify(label, 2*DefaultRotateInterval, now)
 	}
 }

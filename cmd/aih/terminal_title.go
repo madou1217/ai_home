@@ -501,10 +501,10 @@ func applyTitleEventNotice(rotator *terminaltitle.Rotator, event *providerTitleE
 	case strings.Contains(kind, "clear"), strings.Contains(kind, "turn-started"):
 		rotator.ClearNotice()
 	case strings.Contains(kind, "completed"):
+		// The persistent ✓ prefix comes from Build's completed state; only a
+		// still-running subagent group needs an immediate notice.
 		if titleContext.SubagentsRunning > 0 {
 			rotator.Notify(terminaltitle.SubagentRunningLabel(titleContext.SubagentsRunning), 12*time.Second, now)
-		} else {
-			rotator.Notify("✓ 完成", 4*time.Second, now)
 		}
 	}
 }

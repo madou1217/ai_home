@@ -9,7 +9,8 @@ import {
   CodeOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import type { Account, ManagementAccountActivity, Provider } from '@/types';
+import type { Account, ManagementAccountActivity } from '@/types';
+import type { AccountProviderFilter } from '@/features/accounts/account-view-model';
 import AccountRefreshLogo from '@/features/accounts/AccountRefreshLogo';
 import AccountSubscriptionLines from '@/features/accounts/AccountSubscriptionLines';
 import { RotatingAccountTitle } from '@/features/accounts/RotatingAccountTitle';
@@ -52,7 +53,7 @@ function resolveCardTone(status: AccountBadgeStatus): CardTone {
 
 interface AccountCardGridProps {
   accounts: Account[];
-  provider: Provider;
+  provider: AccountProviderFilter;
   loading?: boolean;
   getActivity: (account: Account) => ManagementAccountActivity | null;
   onRefresh: (account: Account) => void;

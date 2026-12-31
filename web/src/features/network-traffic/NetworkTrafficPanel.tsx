@@ -166,7 +166,7 @@ export default function NetworkTrafficPanel() {
       .filter((a) => !provider || a.provider === provider)
       .map((a) => ({
         value: a.accountRef,
-        label: `${a.provider}${a.cliAccountId ? ` #${a.cliAccountId}` : ''} · ${a.email || shortAccountRef(a.accountRef)}`
+        label: `${a.provider}${a.displayId ? ` #${a.displayId}` : ''} · ${a.email || shortAccountRef(a.accountRef)}`
       })),
     [accounts, provider]
   );
@@ -175,7 +175,7 @@ export default function NetworkTrafficPanel() {
     if (!ref) return '—';
     const acc = accounts.get(ref);
     if (!acc) return shortAccountRef(ref);
-    return `${acc.provider}${acc.cliAccountId ? ` #${acc.cliAccountId}` : ''}`;
+    return `${acc.provider}${acc.displayId ? ` #${acc.displayId}` : ''}`;
   }, [accounts]);
 
   const relayCount = sumByCategory(summary, (k) => k === 'relay');

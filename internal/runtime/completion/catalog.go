@@ -320,10 +320,10 @@ func buildCommandCatalog() []commandNode {
 			n("stop", "停止").withOptions(f("--graceful", "平滑停止/重启")),
 			n("status", "查看状态").withOptions(jsonFlag),
 			n("serve", "前台运行"),
-			n("add", "保存并选中一个远程 Server").withOptions(f("--name", ""), f("--url", ""), f("--api-key", ""), f("--management-key", ""), jsonFlag),
+			n("add", "保存并选中一个远程 Server").withOptions(vf("--url", "Server HTTP(S) 地址", kindFree), vf("--endpoint", "--url 别名", kindFree), vf("--management-key", "管理凭据（优先使用 stdin）", kindFree), f("--management-key-stdin", "从非 TTY 标准输入读取管理凭据"), jsonFlag).withPositionals(p(kindFree)),
 			n("ls", "选择并查看已保存的 Server").withAliases("list").withOptions(jsonFlag),
-			n("use", "切换当前 Server").withPositionals(p(kindRemoteServer)),
-			n("remove", "移除已保存的 Server").withAliases("rm").withPositionals(p(kindRemoteServer)),
+			n("use", "切换当前 Server").withOptions(jsonFlag).withPositionals(p(kindRemoteServer)),
+			n("remove", "移除已保存的 Server").withAliases("rm").withOptions(jsonFlag).withPositionals(p(kindRemoteServer)),
 			n("config", "查看/设置服务端配置").withOptions(serverConfigOptionSpecs()...).withAlwaysOptions().withChildren(
 				n("show", "显示配置").withOptions(f("--show-secrets", ""), f("--one-line", ""), f("--qr", ""), f("--qr-url", ""), jsonFlag),
 				n("get", "读取单个配置项").withOptions(f("--show-secrets", ""), jsonFlag),

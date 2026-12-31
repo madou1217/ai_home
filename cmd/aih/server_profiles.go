@@ -20,6 +20,10 @@ func runServerProfiles(ctx context.Context, arguments []string, runtime commandR
 	default:
 		return false, nil
 	}
+	if hasHelpToken(arguments[2:]) {
+		showServerUsage(runtime)
+		return true, nil
+	}
 	home, err := resolveAIHome(runtime)
 	if err != nil {
 		return true, err

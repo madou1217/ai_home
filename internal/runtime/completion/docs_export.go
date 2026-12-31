@@ -299,8 +299,8 @@ var docExamples = map[string]docExample{
 		Example: "aih server status --json",
 	},
 	"aih server add": {
-		Usage:   "aih server add --name <name> --url <url>",
-		Example: "aih server add --name aws --url https://proxy.example.com",
+		Usage:   "aih server add [name] --url <url> --management-key-stdin [--json]",
+		Example: "aih server add windows --url https://aih.example.com --management-key-stdin < management-key.txt",
 	},
 	"aih server config set": {
 		Usage:   "aih server config set --port <n> --host <addr>",

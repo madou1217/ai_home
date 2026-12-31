@@ -14,9 +14,9 @@ func NativeEnvelope(provider string, raw json.RawMessage) ([]byte, error) {
 	}
 	switch provider {
 	case "codex":
-		auth := native["auth"]
-		if len(auth) == 0 {
-			auth = raw
+		auth, err := CodexAuthDocument(raw)
+		if err != nil {
+			return nil, err
 		}
 		return json.Marshal(map[string]json.RawMessage{"auth_json": auth})
 	case "claude":

@@ -226,3 +226,30 @@ Upgrade fields are forwarded without enabling uplink raw relay. Negotiated
 streams keep their original lifetime semantics. Original reports are immutable;
 this delta still needs original independent fixed-source re-review, not author
 self-closure, compilation or actual scheduling/interoperability acceptance.
+
+## Independent service/control findings and source remediation
+
+Actual fixed7a54 service/CAS/lifecycle review returned BLOCKED with three P2
+findings. Original report SHA256:
+e4e653457782c338a20db83e84da486f16766c0d12e14944e5ce12b6f0ae40d6.
+It is preserved; no runtime reproduction or test case was created.
+
+The source delta gives terminal control-RPC delivery a once-only, parent-lifetime
+checked nonblocking state transition under stateMu; EOF uses the same rule.
+The original IO/parser task now closes an actual readerDone receipt when its
+ReadLoop fully finishes, and process retirement/policy cleanup includes that
+receipt. Cleanup/Runtime exit notification is a separate observer role: the
+Runtime callback takes opMu, so waiting for that callback inside the same gate
+would be a self-deadlock. Native Cmd/pipes/policy/brokers stay on the original
+process owner; timeout does not substitute an IO completion receipt.
+
+Public status now preserves only parsed, nonzero-port, unzoned, non-mapped
+literal loopback endpoints, while retaining existing private-IP/CIDR filtering
+for other interface strings. This retains the actual native ephemeral/fixed port
+without exposing an upstream credential. Schema sanitization treats enum as
+semantic input: only exact127.0.0.1 and::1 literals bypass display-text address
+redaction. Arbitrary enums/prose/credential data keep the existing policy.
+Existing UI already renders the interface-address string; no new UI component
+or style is needed for this representation. Actual page/rendering and full
+control/retirement/runtime qualification remain unperformed. All three source
+findings require original independent fixed-delta re-review, not author closure.

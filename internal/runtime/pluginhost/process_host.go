@@ -48,6 +48,8 @@ type processPlugin struct {
 	cmd                                *exec.Cmd
 	stdin                              io.WriteCloser
 	reader                             *bufio.Reader
+	readerDone                         chan struct{}
+	readerStarted, readerUnexpected    bool
 	stderr                             *tailBuffer
 	writeSlot                          chan struct{}
 	retiring                           bool
@@ -78,14 +80,15 @@ type processPlugin struct {
 }
 
 type processPending struct {
-	replies     chan processReply
-	onCall      func(context.Context, string, json.RawMessage) (any, error)
-	ctx         context.Context
-	method      string
-	closed      bool
-	brokerCalls uint8
-	brokerEpoch uint64
-	brokerIDs   [2]string
+	replies           chan processReply
+	onCall            func(context.Context, string, json.RawMessage) (any, error)
+	ctx               context.Context
+	method            string
+	closed            bool
+	terminalDelivered bool
+	brokerCalls       uint8
+	brokerEpoch       uint64
+	brokerIDs         [2]string
 }
 
 type processReply struct {
@@ -212,7 +215,8 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	cmd, cleanup, err := newProcessSandboxCommand(spec, command, argv[1:], env)
 	proc := &processPlugin{
 		cmd: cmd, sandboxCleanup: cleanup, onRetirement: host.trackRetirement, instanceID: spec.InstanceID,
-		stderr: &tailBuffer{limit: 8192}, pending: map[string]*processPending{}, writeSlot: make(chan struct{}, 1),
+		readerDone: make(chan struct{}),
+		stderr:     &tailBuffer{limit: 8192}, pending: map[string]*processPending{}, writeSlot: make(chan struct{}, 1),
 	}
 	if err == nil && spec.bridgeAdmission != nil {
 		proc.bridge, err = newProcessBridgeController(proc, spec)
@@ -266,13 +270,11 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 	}
 	proc.started = true
 	proc.preStartPipes = nil // Successful Start transferred child ends to os/exec.
-	go func() {
-		if proc.readLoop() && host.onExit != nil {
-			// The generation is unique, including across failed preparations. Never
-			// wait for the publisher from inside stopOnce or with a process lock.
+	proc.startReader(func() {
+		if host.onExit != nil {
 			host.onExit(generation)
 		}
-	}()
+	})
 	prepareCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	childSpec := spec
@@ -627,7 +629,6 @@ func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, error) {
 
 // readLoop returns true on spontaneous EOF, false on explicit disposal.
 func (proc *processPlugin) readLoop() bool {
-	defer proc.stop()
 	for {
 		line, err := readBoundedLine(proc.reader, maxProcessLineBytes)
 		if len(line) > 0 {
@@ -637,17 +638,10 @@ func (proc *processPlugin) readLoop() bool {
 			proc.stateMu.Lock()
 			unexpected := !proc.closed
 			proc.closed = true
-			pending := make([]*processPending, 0, len(proc.pending))
 			for _, item := range proc.pending {
-				pending = append(pending, item)
+				deliverProcessReplyLocked(item, processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")})
 			}
 			proc.stateMu.Unlock()
-			for _, item := range pending {
-				select {
-				case item.replies <- processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")}:
-				default: // The final response was already delivered before EOF.
-				}
-			}
 			return unexpected
 		}
 	}
@@ -686,21 +680,16 @@ func (proc *processPlugin) handleLine(line []byte) {
 		}()
 		return
 	}
-	proc.stateMu.Lock()
-	pending := proc.pending[message.ID]
-	proc.stateMu.Unlock()
-	if pending == nil {
-		return
+	reply := processReply{value: message.Result}
+	if len(reply.value) == 0 {
+		reply.value = json.RawMessage("null")
 	}
 	if message.Error != nil {
-		pending.replies <- processReply{err: pluginerr.New(firstNonEmpty(message.Error.Code, "plugin_rpc_error"), message.Error.Message)}
-		return
+		reply.err = pluginerr.New(firstNonEmpty(message.Error.Code, "plugin_rpc_error"), message.Error.Message)
 	}
-	value := message.Result
-	if len(value) == 0 {
-		value = json.RawMessage("null")
-	}
-	pending.replies <- processReply{value: value}
+	proc.stateMu.Lock()
+	deliverProcessReplyLocked(proc.pending[message.ID], reply)
+	proc.stateMu.Unlock()
 }
 
 func (proc *processPlugin) writeResponse(id string, result any, callErr error) {
@@ -735,7 +724,6 @@ func (proc *processPlugin) InvokeReverse(ctx context.Context, generation int64, 
 
 // EOF and explicit disposal can race. Neither a closed transport nor a failed
 // handshake relieves us of reaping the child and the cmd's stderr pipe.
-func (proc *processPlugin) stop() { proc.stopOriginal(true) }
 
 // Async notifications may finish policy collection, but never recursively
 // re-dispatch a failed endpoint Close. Explicit Stop/Dispose may retry it once.
@@ -790,10 +778,11 @@ func (proc *processPlugin) stopOriginal(recollect bool) {
 	}
 	proc.stateMu.Lock()
 	waitKnown, pipeErr := proc.waitKnown, proc.pipeErr
+	readerPending := proc.readerStarted && !channelDone(proc.readerDone)
 	brokerPending := proc.brokerPendingLocked(false) || (proc.bridge != nil && proc.bridge.pendingLocked(true))
 	policyPending := !proc.sandboxCleaned
 	proc.stateMu.Unlock()
-	if waitKnown && pipeErr == nil && !brokerPending && policyPending && proc.sandboxCleanup != nil {
+	if waitKnown && pipeErr == nil && !readerPending && !brokerPending && policyPending && proc.sandboxCleanup != nil {
 		cleanupErr := proc.sandboxCleanup() // Failed removals keep their original owner.
 		proc.stateMu.Lock()
 		proc.cleanupErr = cleanupErr
@@ -808,8 +797,9 @@ func (proc *processPlugin) stopOriginal(recollect bool) {
 func (proc *processPlugin) currentRetirementPendingLocked() bool {
 	retiring := proc.retirementRequired || proc.closed
 	bridgePending := proc.bridge != nil && proc.bridge.pendingLocked(retiring)
+	readerPending := retiring && proc.readerStarted && !channelDone(proc.readerDone)
 	if retiring {
-		return !proc.waitKnown || proc.pipeErr != nil || proc.cleanupErr != nil ||
+		return !proc.waitKnown || readerPending || proc.pipeErr != nil || proc.cleanupErr != nil ||
 			(proc.sandboxCleanup != nil && !proc.sandboxCleaned) || proc.brokerPendingLocked(false) || bridgePending
 	}
 	return proc.pipeErr != nil || proc.cleanupErr != nil || proc.brokerPendingLocked(true) || bridgePending

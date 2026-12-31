@@ -506,7 +506,11 @@ func sanitizeNetworkConnectorStatus(status NetworkConnectorStatus) NetworkConnec
 	if status.Interface != nil {
 		v := *status.Interface
 		v.Name = sanitizeNetworkConnectorText(v.Name, 64)
-		if prefix, err := netip.ParsePrefix(v.Address); err == nil && prefix.Addr().IsPrivate() {
+		if endpoint, err := netip.ParseAddrPort(v.Address); err == nil && endpoint.Port() > 0 && endpoint.Addr().IsLoopback() && endpoint.Addr().Zone() == "" && !endpoint.Addr().Is4In6() {
+			// Explicit local, credential-free actual endpoint, including the
+			// native port. Not an arbitrary public/private upstream address.
+			v.Address = endpoint.String()
+		} else if prefix, err := netip.ParsePrefix(v.Address); err == nil && prefix.Addr().IsPrivate() {
 			v.Address = prefix.String()
 		} else if address, err := netip.ParseAddr(v.Address); err == nil && address.IsPrivate() {
 			v.Address = address.String()
@@ -550,6 +554,10 @@ func sanitizeNetworkConnectorSchemaValue(value any, propertyMap bool) any {
 		for key, nested := range current {
 			lower := strings.ToLower(strings.TrimSpace(key))
 			if !propertyMap && sensitiveNetworkConnectorSchemaKey(lower) {
+				continue
+			}
+			if !propertyMap && lower == "enum" {
+				result[key] = sanitizeNetworkConnectorEnum(nested)
 				continue
 			}
 			if lower == "properties" {
@@ -689,4 +697,23 @@ func safeNetworkConnectorError(err error) string {
 		return coded.Code
 	}
 	return "network_connector_unavailable"
+}
+
+// Enum members are semantic inputs, not display prose. Preserve only the two
+// exact non-secret loopback literals, retaining ordinary sensitive-data
+// redaction for all other semantic values and arbitrary prose strings.
+func sanitizeNetworkConnectorEnum(value any) any {
+	items, ok := value.([]any)
+	if !ok {
+		return sanitizeNetworkConnectorSchemaValue(value, false)
+	}
+	result := make([]any, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok && (text == "127.0.0.1" || text == "::1") {
+			result = append(result, text)
+		} else {
+			result = append(result, sanitizeNetworkConnectorSchemaValue(item, false))
+		}
+	}
+	return result
 }

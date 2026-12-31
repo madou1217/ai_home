@@ -813,6 +813,7 @@ func runSessionPicker(
 	if !ok || !term.IsTerminal(int(file.Fd())) {
 		return fmt.Errorf("%w: 交互选择需要真实终端", errInvalidCommand)
 	}
+	runtime.activity.handoff()
 	state := newPickerState(rows)
 	state.labels = labels
 	previous, err := term.MakeRaw(int(file.Fd()))

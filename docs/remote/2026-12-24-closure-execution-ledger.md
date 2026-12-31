@@ -1229,3 +1229,10 @@ K02五路径a6b79bfb0已main FF/push（原91077/5252050），保留peer77全部C
 ### 2026-12-31 C2真实私有bundle有限交付
 
 C2 source296477250/integration94d978287十路径+1092/-103已Main FF/push/remote核（85954/209bca0），保peer77/0bd及当前CLI脏hunks；C3未提交源码未混。build48257/4876470、actual47652/b718a50、七CLI0/0/0/0/1/1/0，125files/184dirs保护及目录时间差分别核对。Main实际有限独审SHA6954bc9a...5ba57，四物理inventory hash/identity/当前allocation、6backeds atseal/charged、63pins核实；不是SQLitejournalbacking/完整Q4/未来APFS保证/完整IMPORT或整个W7。旧16MiB Root未改，新20MiB scratch-policy不冒生产容量扩展。W9四路径类型修复仅SRCpass，真实新检查/页面待执行。资源队列已按release与source/预算条件授权，不等用户重批；仍四OPEN，无活跃48h，artifact清理/prune0。详见12-31检查点第20节。
+
+
+### 2026-12-31 11:49 CST 四路径修复已真实交付，页面与C3阻塞不洗白
+
+W9 sourcef0525ef95/integration7ca001e0d已Main FF/direct push/remote exact，四web路径+13/-10且peer内容与暂存语义保持；新整合官方lint/typecheck原0/0、outer56061/d1c0230，Main独审38c5fedb...bc21c2eb。固定私有生成输入21项64330B不等于完整generation/READY/UI通过。
+
+真实cold producer因owned RSS门停于18.254s，READY=null，native0仅guard退役；Main观察原PGID/端口已无，原失败保留。只维护1024个已独审24h冷pnpm注册表元数据，原81818/a1a87d0、独审73983b87...a84d9686；非测试产物/包store/模块/运行数据清理。C3新增JSON契约阻塞已最小修并获Arendt增量SOURCE_ONLY_PASS（ef01cde3...b97cfc0），R6 control亦获Dirac SOURCE_ONLY_PASS（24895ea6...850efc）；两者尚无新资格build/业务实际。仍四OPEN，无活跃48h、无旧scope重放，after-all证据清理/prune仍0。见[12-31检查点第21节](2026-12-31-remaining-goals-runtime-checkpoint.md)。

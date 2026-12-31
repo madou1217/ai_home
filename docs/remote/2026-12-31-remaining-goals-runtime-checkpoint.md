@@ -299,3 +299,21 @@ W7 C2 source **`296477250e5bf4ff78e143c687e0d47a9c3c95cc`**、integration **`94d
 - W9七诊断4路径修复已Main非author **SOURCE_ONLY_PASS**，报告SHA `2baa8de2edb6166cfbdbb0e869652bcf2568b64040808e5965a528695315e437`；尚无新候选官方检查或真实页面验收，旧0/2不能升格。新路由/实际accountRef筛选、displayId及model menu必须按真实页面与候选核对，不通过投影链接生成器写primary。
 
 当前协作执行队列为Curie已收/释放→Laplace序列gather构建及reviewed唯一Windowsgather→Gauss新4路径官方检查→Halley R4资格/业务准备。允许在既定独审与fresh资源门都满足后自行推进，不等待重复人类批准；队列不是全机配额或已执行证明。**W4/W7/W8/W9四包仍未完整闭环；没有活跃48h，旧Jan2推算失效。测试产物删除/移动、worktree/branch prune仍0，不新增测试用例，不恢复无本机能力的云端日程。**
+
+
+## 21. 2026-12-31 11:49 CST 已交付四路径源码修复，真实页面冷启动失败仍保留
+
+W9 source `f0525ef95863132e09701455a3eacb0a26cd3e14`、integration/Main `7ca001e0db2f1904a58cb205eadac4e4f9787272` 已实际 FF、direct push 并核远端 exact；只变四个 web 路径 +13/-10，peer login 源码、未跟踪文件及主索引暂存语义保持。修复账号卡片 provider-family 类型、模型菜单无效 spring 接线、AppDesk 误向实例 history 数组 push URL，以及流量标签 displayId/accountRef 分工；未新增测试用例。
+
+新整合树官方 `npm run lint` / `npm run typecheck` 原 native **0/0**、outer **56061/d1c023 actual0**，9.221s/22.258s、双 EOF/fsync/close，Main 非 author 实际独审 SHA `38c5fedb41936aedd918419f6643fb10e5f5569fa163d3c0fef6ba18bc21c2eb`。67 源/依赖 pins fresh 复核；本次记录的私有生成输入为21项/64330B，来自已停止的实际 producer，**不证明完整 Max generation 或 READY，更不是浏览器业务 PASS**。原旧 base0/0未挪用。
+
+真实 full-app cold producer 已单次执行，但18.254s内触发 `PRODUCER_OWNED_RSS_BOUND`：sample peak1895235584B，超过独立 producer+owner1.75GiB停止线（全任务2GiB门未抬）；READY=null。原 Node wait0是 guard 后的正常退役，不是编译或 UI 成功。Main独立观察原 PGID28742为空、实际端口53883无监听；原 outer 终态以 owner 原收据为准，不由 native0反推。原失败、日志及收取保留在 r17/w9 对应 `producer-actual/`，后续只准新 scope 的最小编译方式修正，不重放原件。
+
+为有限 UI 预算，只维护已独审的1024个24h冷 pnpm registry metadata，非包store/modules/source/runtime/index/凭据/测试产物；original81818/a1a87d actual0，精确 lsof、全11字段及 NOFOLLOW父链、每64消费者检查，skip0/errors[]。整机 free35178749952→35434520576B，净增255770624B是非独占观察，非未来容量保证；Dirac actual独审 SHA `73983b87f843af0b4a2c898f78e2c7c6f86cc23dc5fe2fcadb700950a84d9686`。其他 Go/npm 清单未执行；没有为凑准入扩大年龄或删测试证据。
+
+- **W4 OPEN：** R6 own-operation control source 已获 Dirac SOURCE_ONLY_PASS（SHA `24895ea60a0644f44e39526b2cdd62171897c925cd32ec1dd1c98f73dc850efc`），owner继续scoped commit/最新Main整合及首次资格build准备；gather五路径 latest-main整合获 Main exact-hunk source复核，但双target原35567697920B门未满足，不能把 source当Windows/gather实际通过。
+- **W7 OPEN：** C3九路径独审发现 PC1 JSON守卫16keys/拒绝number与 Plan30fields及W1数字ID不相容，`W7-C3-PRIVATE-CONTROL-JSON-B1`。Curie以独立私有控制 JSON守卫修复后，新十路径 revision已获 Arendt SOURCE_ONLY_PASS（SHA `ef01cde307c9b01e291acee00a7675495253e78710dbf48642b8a2c18b97cfc0`）；共享PC1未放宽，旧失败冻结保留。新候选build及七次正式CLI实际仍待资格，full IMPORT/journal/pager/I_PREP未签。
+- **W8 OPEN：** 无活跃48h。旧12662.038s已中止，不累计、不重放；旧2027-01-02到点推算无效。
+- **W9 OPEN：** 四路径源码和有限静态检查已交付；真实 Edge握手/实际候选页面、冷启动资源、服务/签名/全量生产门仍分开验收，不能用源码推送替代。
+
+仍是 W4/W7/W8/W9四包未完整闭环；原交接只有W1–W9，不补造W10–W12。`.test-artifacts/`删除/移动、worktree/branch清理仍0。无需重复人类批准，按已授权 source审查/实际资源/原句柄条件继续；不依赖AWS，不新建测试用例，不回退同伴代码。

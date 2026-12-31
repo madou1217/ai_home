@@ -53,6 +53,7 @@ func runLSAnimated(
 	if !ok || !term.IsTerminal(int(stdin.Fd())) || !terminalWriterIsTTY(runtime.stdout) {
 		return false, nil
 	}
+	runtime.activity.handoff()
 	previous, err := term.MakeRaw(int(stdin.Fd()))
 	if err != nil {
 		return false, nil

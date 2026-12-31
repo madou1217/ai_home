@@ -36,7 +36,7 @@ var providerManagementTitleVerbs = map[string]bool{
 }
 
 func shouldWriteCommandTitle(args []string) bool {
-	if len(args) == 0 {
+	if len(args) == 0 || commandHasMachineOutput(args) {
 		return false
 	}
 	first := strings.ToLower(strings.TrimSpace(args[0]))

@@ -37,7 +37,7 @@ func main() {
 
 // runMainArgs 执行完整的 CLI 入口预处理与分发并返回退出码，不直接调用 os.Exit。
 // 同时供 main() 与同进程内运行的 runTmuxPane 复用，避免 tmux 面板再次 fork 第二个 aih-go 进程。
-func runMainArgs(args []string) int {
+func runMainArgs(args []string) (exitCode int) {
 	if isNativeVersionArgs(args) {
 		if err := writeNativeCLIVersion(termtext.WrapWriter(os.Stdout)); err != nil {
 			_, _ = fmt.Fprintln(termtext.WrapWriter(os.Stderr), "aih:", err)
@@ -45,11 +45,15 @@ func runMainArgs(args []string) int {
 		}
 		return 0
 	}
+	runtime := defaultCommandRuntime()
+	runtime.activity = startCommandActivity(args, runtime)
+	defer func() { runtime.activity.finish(exitCode) }()
+	runtime = withCommandActivityHTTP(runtime)
 	// 旧 Node 入口会为动作命令注入管理密钥；Go 命令直接读同一份 config:server，
 	// 显式环境变量优先，保证迁移后的命令不需要额外的宿主包装。
 	// 补全入口是最热的 shell 路径，必须在任何数据库访问之前分流。
 	if isCompletionEntry(args) || (len(args) > 0 && args[0] == "uninstall") {
-		return execute(args, defaultCommandRuntime())
+		return execute(args, runtime)
 	}
 	// 外部注册表 MCP 的 stdio 前缀代理：与补全一样是热路径，不读数据库。
 	if len(args) > 0 && args[0] == "__mcp-prefixed" {
@@ -67,13 +71,7 @@ func runMainArgs(args []string) int {
 	if len(args) > 1 && args[0] == "agy" && args[1] == "session" {
 		adoptSudoUserHome(os.Getenv, os.Setenv)
 		ensureManagementKeyEnv()
-		if handled, err := runAGYCommand(context.Background(), args, defaultCommandRuntime()); handled {
-			if err != nil {
-				_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
-				return 1
-			}
-			return 0
-		}
+		return execute(args, runtime)
 	}
 	if code, handled := externalCommandEntry(args); handled {
 		return code
@@ -122,9 +120,9 @@ func runMainArgs(args []string) int {
 		}
 		return 2
 	} else if ok {
-		return execute(rewritten, defaultCommandRuntime())
+		return execute(rewritten, runtime)
 	}
-	return execute(args, defaultCommandRuntime())
+	return execute(args, runtime)
 }
 
 // isCompletionEntry 判断是否为补全协议的内部入口。这些入口必须在
@@ -258,16 +256,11 @@ func execute(args []string, runtime commandRuntime) int {
 		}
 		return 0
 	}
-	if handled, err := runDoctorCommand(context.Background(), args, runtime); handled {
-		if err != nil {
-			var silent silentExit
-			if errors.As(err, &silent) {
-				return silent.ExitCode()
-			}
-			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
-			return 1
-		}
-		return 0
+	if len(args) > 0 && args[0] == "doctor" {
+		return executeWithSignals(args, runtime, func(ctx context.Context, args []string, runtime commandRuntime) error {
+			_, err := runDoctorCommand(ctx, args, runtime)
+			return err
+		})
 	}
 	// server sync-codex、serve、env、profiles、config 与生命周期在 Go 处理；其余 server 子命令仍交回 Node。
 	if handled, err := runServerSyncCodex(context.Background(), args, runtime); handled {

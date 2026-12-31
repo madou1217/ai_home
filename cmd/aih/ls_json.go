@@ -11,6 +11,8 @@ import (
 // Node 版本没有 JSON 输出（--json 会被忽略或报错）；这是 Go 侧新增的脚本接口：
 // 只暴露公开账号事实，不包含凭据、Token 或内部投影键。
 type lsJSONDocument struct {
+	Source    *lsListOrigin    `json:"source,omitempty"`
+	Warnings  []string         `json:"warnings,omitempty"`
 	OK        bool             `json:"ok"`
 	Generated int64            `json:"generatedAt"`
 	Providers []lsJSONProvider `json:"providers"`
@@ -60,6 +62,7 @@ func writeLSJSON(output io.Writer, data *lsData) error {
 	if data == nil {
 		return writeJSONDocument(output, document)
 	}
+	document.Source, document.Warnings = data.Source, data.Warnings
 	providerIDs := lsProviderIDsWithCounts(data.ProviderOrder, data.ProviderCounts, data.ProviderScope)
 	byProvider := make(map[string][]*lsAccount)
 	underlying := make(map[string]int, len(data.Accounts))

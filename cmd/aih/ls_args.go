@@ -9,6 +9,7 @@ import (
 
 type lsArguments struct {
 	Help       bool
+	Server     string
 	JSON       bool
 	Scope      []string
 	FilterID   int64
@@ -20,6 +21,28 @@ func parseLSArguments(arguments []string) (lsArguments, error) {
 	for index := 0; index < len(arguments); index++ {
 		token := strings.TrimSpace(arguments[index])
 		if token == "" {
+			continue
+		}
+		if token == "--help" || token == "-h" || token == "help" {
+			parsed.Help = true
+			continue
+		}
+		if token == "--server" || strings.HasPrefix(token, "--server=") {
+			if parsed.Server != "" {
+				return parsed, fmt.Errorf("%w: --server 不能重复", errInvalidCommand)
+			}
+			value := strings.TrimPrefix(token, "--server=")
+			if token == "--server" {
+				index++
+				if index >= len(arguments) {
+					return parsed, fmt.Errorf("%w: --server 缺少 Server 名称或 ID", errInvalidCommand)
+				}
+				value = arguments[index]
+			}
+			parsed.Server = strings.TrimSpace(value)
+			if parsed.Server == "" || strings.HasPrefix(parsed.Server, "-") {
+				return parsed, fmt.Errorf("%w: --server 缺少 Server 名称或 ID", errInvalidCommand)
+			}
 			continue
 		}
 		if token == "--json" {
@@ -63,21 +86,22 @@ func parseLSArguments(arguments []string) (lsArguments, error) {
 		}
 		parsed.Positional = append(parsed.Positional, token)
 	}
-	if len(parsed.Positional) > 0 {
-		first := strings.TrimSpace(parsed.Positional[0])
-		if first == "--help" || first == "-h" || first == "help" {
-			parsed.Help = true
-			return parsed, nil
+	providers := make([]string, 0, len(parsed.Positional))
+	for _, token := range parsed.Positional {
+		if strings.HasPrefix(token, "-") {
+			return parsed, fmt.Errorf("%w: 未知 ls 参数 %s", errInvalidCommand, token)
 		}
-		if isNumericLSToken(first) {
-			value, err := strconv.ParseInt(first, 10, 64)
-			if err != nil || value <= 0 {
-				return parsed, fmt.Errorf("%w: 账号 ID 必须是正整数", errInvalidCommand)
+		if isNumericLSToken(token) {
+			value, err := strconv.ParseInt(token, 10, 64)
+			if err != nil || value <= 0 || parsed.FilterID > 0 {
+				return parsed, fmt.Errorf("%w: 只接受一个正整数账号 ID", errInvalidCommand)
 			}
 			parsed.FilterID = value
-			return parsed, nil
+		} else {
+			providers = append(providers, token)
 		}
 	}
+	parsed.Positional = providers
 	return parsed, nil
 }
 

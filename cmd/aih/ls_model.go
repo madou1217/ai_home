@@ -35,9 +35,11 @@ type lsAccount struct {
 	RemainingPct  *float64
 	QuotaStatus   string
 
-	Runtime        lsRuntimeStatus
-	RuntimeBlocked bool
-	Throttle       []string
+	Runtime           lsRuntimeStatus
+	RuntimeBlocked    bool
+	RuntimePending    bool
+	RuntimeReadFailed bool
+	Throttle          []string
 
 	IsMobile    bool
 	DuplicateOf int64
@@ -104,20 +106,27 @@ func buildLSAccounts(
 			// Node 侧不把它当 API Key mode，而显示 OpenCode API 与 Unknown。
 			account.APIKeyMode = false
 		}
-		account.IdentityVariants = buildLSIdentityVariants(raw, facts, account.APIKeyMode)
-		account.IdentityKey = lsIdentityKeyForProvider(raw, facts, account.IdentityVariants)
-		doc := parseLSUsageDocument(raw.Snapshot)
-		account.PlanType, account.PlanLabel = lsPlan(raw, facts, doc, account.APIKeyMode)
-		account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured, now)
-		account.Runtime = lsRuntimeStatusFor(raw, now)
-		account.RuntimeBlocked = account.Runtime.blocked()
-		account.Throttle = lsThrottleVariants(raw, account.Runtime, now)
+		populateLSAccount(account, facts, now)
 		account.IsMobile = raw.Provider == "codex" && mobileRef != "" && raw.AccountRef == mobileRef
-		account.Hidden = shouldHideLSAccount(*account)
 		accounts = append(accounts, account)
 	}
 	assignLSDuplicates(accounts)
 	return accounts
+}
+
+// populateLSAccount derives the same presentation from local or public remote
+// facts. Credential detection remains exclusively in the local reader.
+func populateLSAccount(account *lsAccount, facts lsIdentityFacts, now time.Time) {
+	raw := account.Account
+	account.IdentityVariants = buildLSIdentityVariants(raw, facts, account.APIKeyMode)
+	account.IdentityKey = lsIdentityKeyForProvider(raw, facts, account.IdentityVariants)
+	doc := parseLSUsageDocument(raw.Snapshot)
+	account.PlanType, account.PlanLabel = lsPlan(raw, facts, doc, account.APIKeyMode)
+	account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured, now)
+	account.Runtime = lsRuntimeStatusFor(raw, now)
+	account.RuntimeBlocked = account.Runtime.blocked()
+	account.Throttle = lsThrottleVariants(raw, account.Runtime, now)
+	account.Hidden = shouldHideLSAccount(*account)
 }
 
 func shouldHideLSAccount(account lsAccount) bool {

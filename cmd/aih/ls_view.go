@@ -141,6 +141,14 @@ func lsStatus(p pickerPalette, a *lsAccount, activity lsActivity, frame int) (st
 		return ofDimText(p, "○"), ofDimText(p, "已停用")
 	case !a.Configured:
 		return ofInk(p, "○", ofWarn), ofInk(p, "待登录", ofWarn)
+	case a.Runtime.normalized() == "unknown":
+		label := "未观测"
+		if a.RuntimePending {
+			label = "待同步"
+		} else if a.RuntimeReadFailed {
+			label = "状态未知"
+		}
+		return ofDimText(p, "○"), ofDimText(p, label)
 	case activity.InFlight > 0:
 		return ofSpinner(p, frame), ofInk(p, "请求中", ofPink)
 	}
@@ -162,7 +170,7 @@ func lsIdentityText(p pickerPalette, a *lsAccount, rotation int) string {
 		name := meaningfulLSName(a.Account.DisplayName, a.Account.Provider)
 		host := lsHost(a.BaseURL)
 		switch {
-		case name != "" && host != "":
+		case name != "" && host != "" && !strings.EqualFold(name, host):
 			primary, secondary = name, host
 		case host != "":
 			primary = host
@@ -276,7 +284,24 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	if errs > 0 {
 		stats = append(stats, ofStat{dot: ofBad, words: fmt.Sprintf("%d 需处理", errs), hot: true})
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row("")}
+	origin := "本机 · 只读"
+	if m.data.Source != nil {
+		origin = "Server · " + m.data.Source.Name + " · 只读"
+	}
+	if m.loadFailed {
+		if m.data.Source != nil {
+			origin = "离线 · " + m.data.Source.Name + " · 缓存"
+		} else {
+			origin = "读取失败 · 本机 · 缓存"
+		}
+	} else if len(m.data.Warnings) > 0 {
+		if m.data.Source != nil {
+			origin = "状态未同步 · " + m.data.Source.Name
+		} else {
+			origin = "状态未同步 · 本机"
+		}
+	}
+	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(ofDimText(p, ofCut(origin, s.avail)))}
 
 	inner := s.main - 4
 	layout := resolveLSView(inner)
@@ -455,6 +480,9 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int,
 		{ofInk(p, "✕", ofBad), "需处理", errs},
 		{ofDimText(p, "○"), "停用", disabled},
 	} {
+		if m.data.Source != nil && it.label == "请求中" {
+			continue
+		}
 		n := ofDimText(p, fmt.Sprint(it.n))
 		if it.n > 0 {
 			n = ofBold(p, fmt.Sprint(it.n))

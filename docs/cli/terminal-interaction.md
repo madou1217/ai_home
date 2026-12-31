@@ -24,6 +24,28 @@ zone suffix: `15:04` today, `01-02 15:04` on other dates. Countdown units are
 compact (`2h15m`, `3d4h`). An elapsed reset is marked as awaiting synchronization,
 not proof that fresh quota arrived. Narrow views wrap instead of dropping data.
 
+## Local and remote account lists
+
+`aih ls` retains the local, read-only SQL fast path. Use
+`aih ls --server "Windows - MeaDeo"` (or its stable profile ID / unique name
+substring) to render the same account-pool view from that saved Server.
+`aih codex ls --server windows`, `aih ls codex 1 --server windows`, `--scope`,
+`--json`, filters, status tabs, mouse navigation and pagination work together.
+`--server active` explicitly reads the active profile; omitting `--server` still
+means local. This flag never changes the active profile or default account.
+
+The remote source reads the existing public account-page projection and cached
+runtime states with bounded concurrency. It does not export credentials, read
+local account/usage/activity files, refresh upstream quota or mutate the remote
+Server. Remote refresh runs every 10 seconds; `r` rereads the persisted data.
+The source name remains visible in the view and is included as `source` in remote
+JSON; local JSON retains its existing keys. Runtime read failures are unknown,
+not healthy. An initial connection failure exits with an error, never local data.
+A failed later refresh retains the last snapshot with a visible failure marker.
+Remote numeric-account completion fails closed instead of suggesting local IDs.
+The current public API has no live request-activity stream: remote lists hide
+that status tab/counter instead of displaying a misleading local or zero value.
+
 ## Compatibility and escape hatches
 
 - `AIH_TUI=0`: use ordinary snapshots rather than full-screen views.

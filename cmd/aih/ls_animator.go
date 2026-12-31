@@ -103,7 +103,10 @@ func runLSAnimated(
 		refreshInFlight = true
 		go func() {
 			next, loadErr := load()
-			acts := readLSActivity(aiHomeDir)
+			var acts map[string]lsActivity
+			if aiHomeDir != "" {
+				acts = readLSActivity(aiHomeDir)
+			}
 			select {
 			case refreshCh <- lsLoadResult{data: next, activities: acts, loadedData: true, ok: loadErr == nil && next != nil}:
 			case <-ctx.Done():
@@ -138,7 +141,11 @@ func runLSAnimated(
 
 	ticker := time.NewTicker(lsTickInterval)
 	defer ticker.Stop()
-	refreshTicker := time.NewTicker(lsRefreshInterval)
+	refreshEvery := lsRefreshInterval
+	if data.Source != nil {
+		refreshEvery = 10 * time.Second
+	}
+	refreshTicker := time.NewTicker(refreshEvery)
 	defer refreshTicker.Stop()
 	actTicker := time.NewTicker(lsActivityInterval)
 	defer actTicker.Stop()
@@ -174,6 +181,7 @@ func runLSAnimated(
 		case res := <-refreshCh:
 			refreshInFlight = false
 			model.syncing = false
+			model.loadFailed = !res.ok
 			if res.ok && res.data != nil {
 				model.data = res.data
 				model.loadedAt = time.Now()

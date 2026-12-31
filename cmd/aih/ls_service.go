@@ -20,6 +20,7 @@ import (
 
 // lsOptions 是 `aih ls` / `aih <provider> ls` 的查询条件。
 type lsOptions struct {
+	Server           string
 	Providers        []string
 	FilterID         int64
 	ProviderExplicit bool
@@ -28,6 +29,8 @@ type lsOptions struct {
 
 // lsData 是一次列表构建的完整数据。
 type lsData struct {
+	Source             *lsListOrigin
+	Warnings           []string
 	Accounts           []*lsAccount
 	ProviderOrder      []string
 	ProviderScope      map[string]bool
@@ -76,7 +79,10 @@ func buildLSDataFromSnapshot(
 	aiHomeDir string,
 	now time.Time,
 ) (*lsData, error) {
-	accounts := buildLSAccounts(snapshot, readLSMobileRef(aiHomeDir), now)
+	return buildLSAccountData(buildLSAccounts(snapshot, readLSMobileRef(aiHomeDir), now), options, now)
+}
+
+func buildLSAccountData(accounts []*lsAccount, options lsOptions, now time.Time) (*lsData, error) {
 	// 国内站同一真实账号的两个客户端先折叠成一行，再按 scope 过滤；过滤后
 	// 主账号不在结果里时（例如 `aih workbuddycn ls`）再展开绑定行。
 	foldLSSharedAccounts(accounts)
@@ -258,7 +264,10 @@ func foldLSSharedAccounts(accounts []*lsAccount) {
 		if account == nil {
 			continue
 		}
-		key := accountscope.Shared(account.Account.Provider, account.Account.CredentialJSON)
+		key := account.SharedAccountKey
+		if key == "" {
+			key = accountscope.Shared(account.Account.Provider, account.Account.CredentialJSON)
+		}
 		if key == "" {
 			continue
 		}

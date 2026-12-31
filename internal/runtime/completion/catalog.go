@@ -143,7 +143,7 @@ func buildCommandCatalog() []commandNode {
 	}
 	return append([]commandNode{
 		n("ls", "列出所有工具、账号与状态（provider 位支持通配，也可 --scope）").withAliases("list").
-			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), jsonFlag).
+			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), vf("--server", "只读查看已保存 Server；默认本机", kindRemoteServer), jsonFlag).
 			withPositionals(p(kindProvider), p(kindAccount)),
 		n("resume", "跨 provider 选择一段会话并续聊（不记得 id 时用这个）").
 			withOptions(vf("--provider", "只看某个 Provider", kindProvider), vf("--account", "指定账号", kindAccount), f("--limit", "最多返回多少条"), jsonFlag).

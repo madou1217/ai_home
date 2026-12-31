@@ -29,7 +29,7 @@ func renderShellDoctorHUD(runtime commandRuntime, report shellsetup.DoctorReport
 	}
 	h.Lead(ofBold(h.p, "终端集成诊断") + "  " + ofPill(h.p, fmt.Sprintf("%d/%d 通过", passed, len(report.Checks)), ofPink))
 	h.Section("环境", "")
-	h.KVGrid([]cliKV{{"Shell", report.Shell}, {"配置文件", report.RcFile}, {"aih", report.AihBinPath}})
+	h.ReportFields([]cliKV{{"Shell", report.Shell}, {"配置文件", report.RcFile}, {"aih", report.AihBinPath}})
 	h.Section("检查项", "")
 	for _, check := range report.Checks {
 		mark, color := "✓", ofGood
@@ -38,7 +38,7 @@ func renderShellDoctorHUD(runtime commandRuntime, report shellsetup.DoctorReport
 		}
 		h.Row(ofInk(h.p, mark, color) + " " + ofBold(h.p, check.Name))
 		if check.Detail != "" {
-			h.Row("  " + ofDimText(h.p, check.Detail))
+			h.ReportText(check.Detail)
 		}
 	}
 	if !report.OK {
@@ -60,7 +60,7 @@ func renderProviderHistoryHUD(runtime commandRuntime, provider, scope string, ro
 	for _, row := range rows {
 		h.Row(ofBold(h.p, row.title))
 		h.Row(ofInk(h.p, row.id, ofPink))
-		h.Row(ofDimText(h.p, formatSessionTime(row.updatedAt)+" · "+ofTildePath(row.path)))
+		h.ReportText(formatSessionTime(row.updatedAt) + " · " + ofTildePath(row.path))
 	}
 	h.KeycapFooter([][2]string{{"aih " + provider + " resume <id>", "续接"}, {"--all-projects", "全部项目"}})
 	h.WriteTo(runtime.stdout)

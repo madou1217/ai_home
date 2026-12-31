@@ -63,6 +63,9 @@ func runUsageScan(ctx context.Context, home string, options usageOptions, runtim
 		_, _ = fmt.Fprintln(runtime.stdout, string(encoded))
 		return nil
 	}
+	if renderUsageScanHUD(runtime, result, options.dryRun) {
+		return nil
+	}
 	mode := ""
 	if options.dryRun {
 		mode = " (dry-run)"

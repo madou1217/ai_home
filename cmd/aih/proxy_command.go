@@ -523,7 +523,9 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			statusMu.Unlock()
 			publishStatus()
 			if active && !options.json && name != "" {
-				_, _ = fmt.Fprintf(runtime.stderr, "[aih] 按需激活代理出口：%s（空闲将自动释放内核）。\n", name)
+				if !renderProxyEntryHUD(runtime, options, current) {
+					_, _ = fmt.Fprintf(runtime.stderr, "[aih] 按需激活代理出口：%s（空闲将自动释放内核）。\n", name)
+				}
 			}
 		})
 		if idleTimeout := proxyLeaseIdleTimeout(); current.inPlace && idleTimeout > 0 {
@@ -675,6 +677,9 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 
 // writeServeEntrySummary 打印当前入口与一次性 export 行。
 func writeServeEntrySummary(runtime commandRuntime, options proxyServeOptions, lease *serveLease) {
+	if renderProxyEntryHUD(runtime, options, lease) {
+		return
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "[aih] HTTP 代理入口：%s\n", lease.httpURL)
 	if lease.socksURL != "" {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] SOCKS5 代理入口：%s\n", lease.socksURL)

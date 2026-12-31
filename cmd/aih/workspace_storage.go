@@ -15,6 +15,7 @@ func runWorkspaceStorage(args []string, runtime commandRuntime) error {
 	flags := flag.NewFlagSet("workspace storage", flag.ContinueOnError)
 	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
+	jsonOutput := flags.Bool("json", false, "emit JSON")
 	root := flags.String("root", "", "existing native authority directory")
 	state := flags.String("state-dir", "", "existing private state directory outside authority")
 	if err := flags.Parse(args); err != nil {
@@ -41,6 +42,9 @@ func runWorkspaceStorage(args []string, runtime commandRuntime) error {
 	profile, err := remotefs.InspectNativeStorage(r, s)
 	if err != nil {
 		return err
+	}
+	if !*jsonOutput && renderWorkspaceStorageHUD(runtime, profile) {
+		return nil
 	}
 	enc := json.NewEncoder(runtime.stdout)
 	enc.SetIndent("", "  ")

@@ -23,7 +23,7 @@ func runUninstallCommand(ctx context.Context, args []string, rt commandRuntime) 
 	flags := flag.NewFlagSet("aih uninstall", flag.ContinueOnError)
 	ofFlagUsage(flags, "")
 	flags.SetOutput(rt.stderr)
-	flags.Usage = func() { fmt.Fprint(rt.stdout, uninstallUsage) }
+	flags.Usage = func() { out, done := ofHelpOutput(rt.stdout); fmt.Fprint(out, uninstallUsage); done() }
 	yes := flags.Bool("yes", false, "确认卸载")
 	dry := flags.Bool("dry-run", false, "只预览")
 	asJSON := flags.Bool("json", false, "输出计划与完成项")
@@ -45,7 +45,7 @@ func runUninstallCommand(ctx context.Context, args []string, rt commandRuntime) 
 		if e := json.NewEncoder(rt.stdout).Encode(result); e != nil {
 			return e
 		}
-	} else {
+	} else if !renderUninstallHUD(rt, result) {
 		fmt.Fprintln(rt.stdout, result.Message)
 		for _, step := range result.Steps {
 			fmt.Fprintf(rt.stdout, "  [%s] %s\n", step.State, step.Detail)

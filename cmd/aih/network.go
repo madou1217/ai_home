@@ -36,9 +36,9 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
 		defer helpDone()
 		_, err := fmt.Fprintln(helpOut, `aih network — experimental Fabric administration (Darwin/Linux/Windows)
   clipboard-e2ee --help (explicit experimental E2EE foreground commands)
-  identity
-  peers
-  paths
+  identity [--json]
+  peers [--json]
+  paths [--json]
   pair-begin <base64-public-key>
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
   revoke <node-id> <epoch>
@@ -132,6 +132,11 @@ Never copy an identity database to another device.`)
 		}
 		return json.NewEncoder(r.stdout).Encode(map[string]any{"candidates": candidates, "trusted": false, "reachable": false})
 	}
+	jsonInventory := false
+	if (args[0] == "identity" || args[0] == "peers" || args[0] == "paths") && len(args) == 2 && args[1] == "--json" {
+		jsonInventory = true
+		args = args[:1]
+	}
 	// Reject malformed commands before creating local identity.
 	switch args[0] {
 	case "identity", "peers", "paths":
@@ -218,11 +223,17 @@ Never copy an identity database to another device.`)
 	out := json.NewEncoder(r.stdout)
 	switch args[0] {
 	case "identity":
+		if !jsonInventory && renderNetworkIdentityHUD(r, m.NodeID(), base64.StdEncoding.EncodeToString(m.PublicKey())) {
+			return nil
+		}
 		return out.Encode(map[string]any{"nodeId": m.NodeID(), "publicKey": base64.StdEncoding.EncodeToString(m.PublicKey())})
 	case "peers":
 		peers, err := store.ListPeers(ctx)
 		if err != nil {
 			return err
+		}
+		if !jsonInventory && renderNetworkPeersHUD(r, m.NodeID(), peers) {
+			return nil
 		}
 		return out.Encode(map[string]any{"nodeId": m.NodeID(), "peers": peers})
 	case "pair-begin":
@@ -385,7 +396,11 @@ Never copy an identity database to another device.`)
 	}
 	switch args[0] {
 	case "paths":
-		return out.Encode(map[string]any{"nodeId": m.NodeID(), "paths": reg.Snapshot()})
+		paths := reg.Snapshot()
+		if !jsonInventory && renderNetworkPathsHUD(r, m.NodeID(), paths) {
+			return nil
+		}
+		return out.Encode(map[string]any{"nodeId": m.NodeID(), "paths": paths})
 	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic", "path-add-rendezvous":
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().Is4In6() || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() {

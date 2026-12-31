@@ -13,7 +13,7 @@ The existing bridge artifact and Python implementation are unchanged.
 | `listen.hosts` | One or both literal loopback addresses `127.0.0.1`, `::1`; no wildcard, hostname or public bind. |
 | `listen.ports` | 1–16 distinct ports; `0` explicitly permits an OS-assigned port, not any fixed port. |
 | `upstream.endpoints` | Up to 16 exact `{scheme,host,port}` SOCKS endpoints; no credentials, URL paths or implicit ports. `socks5h` uses remote target DNS; `socks5` explicitly permits local target DNS. Upstream hostname resolution is covered only for the declared endpoint hostname. |
-| `upstream.managedRefs` | Empty or `proxy.serve.current`, reserved for the host's own local proxy-serve entry. Explicit consent covers its changing loopback port and credentials. Targets retain remote-DNS semantics even though the current producer emits a `socks5://` URL. This checkpoint does not provide that resolver. It grants no arbitrary external-file, profile, LAN discovery or service-start access. |
+| `upstream.managedRefs` | Empty or `proxy.serve.current`, reserved for the host's own local proxy-serve entry. Explicit consent covers its changing loopback port and credentials. Targets retain remote-DNS semantics even though the current producer emits a `socks5://` URL. The contract/configuration checkpoints alone do not provide that resolver; the later native-reader source candidate is described below. It grants no arbitrary external-file, profile, LAN discovery or service-start access. |
 | `targets.allTCP` | `true` explicitly covers all TCP addresses and ports, including loopback and LAN; `authorities` must then be empty. This is not inferred from HTTPS origins or a probe URL. |
 | `targets.authorities` | With `allTCP:false`, 1–64 exact hosts, each with 1–32 distinct nonzero ports. No wildcard or subnet syntax. |
 
@@ -54,8 +54,8 @@ The managed-entry wire decoder accepts bounded v1 producer data and requires
 an exact loopback endpoint. The actual current producer emits `socks5://`; the
 logical bridge ref explicitly preserves upstream/remote DNS rather than enabling
 local target resolution. PID/timestamp fields are format metadata only, never
-liveness or resource-collection evidence. There is still no safe native file
-resolver, rotation observation, dial, listener or publication/retirement backend.
+liveness or resource-collection evidence. At that configuration checkpoint there was no native file resolver, rotation
+observation, dial, listener or publication/retirement backend.
 
 The serving hook must remain after predecessor retirement and outside Runtime,
 host and state locks. `ProcessHost.publish` only marks publication/epoch; it
@@ -65,3 +65,32 @@ start there (not in prepare/activate), and acknowledge only a genuinely serving
 listener. Failure/revocation must keep original resources reachable and prevent
 READY; a fixed-port successor must not bind before the predecessor's original
 listener has been collected. These hooks have not been implemented here.
+
+## Native current-entry reader source candidate
+
+A following source candidate adds a Darwin/Linux-only fixed managed-entry read
+owner. It has not been compiled, run, wired to a serving generation or accepted
+as working business. Windows still requires a real private-ACL/reparse backend;
+Unix permission bits are not presented as that enforcement.
+
+Four global read owners include late/UNKNOWN operations. Each owns at most
+three original Root handles, one original directory File and one original entry
+File (or its pre-transfer raw FD), plus one 16KiB+1 arena. Reservation precedes
+allocation. The exact path is host home -> run -> proxy -> entry.json; there is
+no caller-selected path, watcher, last-good credential cache or retry queue.
+
+Check owner UID, non-writable directory chain, non-symlink original identities,
+private single-link regular entry, byte bound, post-read original and published
+identity/size/mtime, and revalidate the parent chain after reading. Root handles
+are retained. Actual entry open uses anchored kernel openat with NOFOLLOW,
+NONBLOCK and CLOEXEC. Local Go source inspection found that os.Root.OpenFile
+intentionally follows internal symlinks even when passed O_NOFOLLOW; it is not
+used as an atomic no-follow boundary here. No content is read before the opened
+file's identity/privacy check succeeds.
+
+Original native read/Close may outlive a caller's context. A timeout is UNKNOWN,
+not completion. Original File/raw-FD/Root Close results and done remain retained;
+failed Close never releases its finite slot or becomes success on a repeated
+observation. Actual use still requires the selected managed ref and a current
+published-owner callback. This reader is not itself that publication admission,
+SOCKS transport, listener, lifecycle or real user consent.

@@ -343,6 +343,8 @@ func displayTargetModel(target remoteexecution.ExecutionTarget) string {
 }
 
 func writeRemoteUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih remote target ls [selectors] [--json]  # 列出执行事实，不生成笛卡尔积候选")
 	_, _ = fmt.Fprintln(output, "  aih remote target resolve [selectors]")

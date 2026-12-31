@@ -25,6 +25,9 @@ import (
 )
 
 func showLimitsUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	lines := []string{
 		"用法:",
 		"  aih limits show [--json]",

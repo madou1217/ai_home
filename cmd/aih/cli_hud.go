@@ -47,12 +47,13 @@ type cliMetricCard struct {
 	Tone  cliTone
 }
 
+// 参考 OpenFactory 品牌光谱：紫罗兰 -> 粉 -> 深莓，翠绿作语义正色（旧名保留以兼容调用方）。
 var (
-	cliPrismCyan    = [3]int{0, 240, 255}
-	cliPrismViolet  = [3]int{168, 85, 247}
-	cliPrismMagenta = [3]int{244, 63, 94}
-	cliPrismEmerald = [3]int{16, 185, 129}
-	cliPrismSlate   = [3]int{78, 98, 126}
+	cliPrismCyan    = [3]int{176, 130, 255}
+	cliPrismViolet  = [3]int{240, 120, 190}
+	cliPrismMagenta = [3]int{160, 74, 128}
+	cliPrismEmerald = [3]int{127, 209, 160}
+	cliPrismSlate   = [3]int{88, 88, 104}
 )
 
 type cliHUD struct {
@@ -76,48 +77,37 @@ func newCLIHUD(runtime commandRuntime, title, meta string) (*cliHUD, bool) {
 		width: w,
 		inner: usageInnerWidth(w),
 	}
-	titleStyled := cliGradientText(p, title, cliPrismCyan, cliPrismViolet, true)
-	metaStyled := ""
-	if strings.TrimSpace(meta) != "" {
-		metaStyled = p.dim(meta)
-	}
-	h.lines = append(h.lines, cliPrismRule(p, w, "╭", "╮", titleStyled, metaStyled, cliPrismTop))
+	titlePlain := strings.TrimSpace(stripANSI(title))
+	metaPlain := strings.TrimSpace(stripANSI(meta))
+	h.lines = append(h.lines, ofTopMark(titlePlain, metaPlain))
 	return h, true
 }
 
 func (h *cliHUD) Section(title, meta string) {
-	t := ""
-	if strings.TrimSpace(title) != "" {
-		t = h.p.seg("◈ ", lsFgAccent(h.p), false) + h.p.seg(title, lsFgHeading(h.p), true)
-	}
-	m := ""
-	if strings.TrimSpace(meta) != "" {
-		m = h.p.dim(meta)
-	}
-	h.lines = append(h.lines, cliPrismRule(h.p, h.width, "├", "┤", t, m, cliPrismSection))
+	h.lines = append(h.lines, ofSectionMark(strings.TrimSpace(title), strings.TrimSpace(meta)))
+}
+
+// SectionTone 开一张带语义色调的卡片（warn / bad 用于需要人处理的分节）。
+func (h *cliHUD) SectionTone(title, meta string, tone ofTone) {
+	h.lines = append(h.lines, ofSectionMarkTone(strings.TrimSpace(title), strings.TrimSpace(meta), tone))
+}
+
+// Lead 是页头行（与卡片左边缘对齐，不入框），用于粗体标题与暗色副标题。
+func (h *cliHUD) Lead(content string) {
+	h.lines = append(h.lines, ofLeadMark(content))
 }
 
 func (h *cliHUD) Divider() {
-	h.lines = append(h.lines, cliPrismRule(h.p, h.width, "├", "┤", "", "", cliPrismSub))
+	h.lines = append(h.lines, ofMarkDivider)
 }
 
 func (h *cliHUD) Row(content string) {
-	h.lines = append(h.lines, cliPrismRow(h.p, h.width, content))
+	h.lines = append(h.lines, ofRowMark(content))
 }
 
-// ZebraRow 对奇数行叠加极其柔和的底色抬升（按当前终端真实底色派生），
-// 在右边框前显式还原默认背景，杜绝浅色终端黑块与错位。
+// ZebraRow 在 OpenFactory 版式里不再叠加底色条纹，行距与留白已足够区分。
 func (h *cliHUD) ZebraRow(index int, content string) {
-	if index%2 == 1 && h.p.depth == depthTruecolor {
-		bg := cliSubtleRowBG(h.p)
-		truncated := lsCell(content, h.inner)
-		if bg != "" {
-			// 在内容内部的 \x1b[49m / \x1b[0m 后补回行底色，或直接用柔和 bg 包裹整行内部
-			row := h.p.border() + bg + " " + cliKeepBG(truncated, bg) + " \x1b[49m" + h.p.border()
-			h.lines = append(h.lines, row)
-			return
-		}
-	}
+	_ = index
 	h.Row(content)
 }
 
@@ -416,15 +406,15 @@ func cliAccentBottomRule(p pickerPalette, width int, startRGB, endRGB [3]int) st
 func cliToneStyleFor(p pickerPalette, tone cliTone) (string, [3]int) {
 	switch tone {
 	case cliToneAccent:
-		return lsFgAccent(p), lsToneSky
+		return ofFG(p, ofRGB(p, ofPink)), ofPink
 	case cliToneOK:
-		return lsFgOK(p), lsToneOK
+		return ofFG(p, ofRGB(p, ofGood)), ofGood
 	case cliToneWarn:
-		return lsFgAmber(p), lsToneAmber
+		return ofFG(p, ofRGB(p, ofWarn)), ofWarn
 	case cliToneErr:
-		return lsFgRose(p), lsToneRose
+		return ofFG(p, ofRGB(p, ofBad)), ofBad
 	case cliToneViolet:
-		return lsFgViolet(p), lsToneViolet
+		return ofFG(p, ofRGB(p, cliPrismCyan)), cliPrismCyan
 	case cliToneSky:
 		return lsFgSky(p), lsToneSky
 	default:
@@ -432,123 +422,29 @@ func cliToneStyleFor(p pickerPalette, tone cliTone) (string, [3]int) {
 	}
 }
 
-// renderMetricDeckLines 渲染并排对称的迷你 KPI 瓦片矩阵（供 cliHUD / aih ls / aih ss 共用）。
+// renderMetricDeckLines 渲染一排 OpenFactory 数值卡片（供 cliHUD / aih usage 共用）。
 func renderMetricDeckLines(p pickerPalette, innerWidth int, cards []cliMetricCard) []string {
-	if len(cards) == 0 {
-		return nil
-	}
-	if innerWidth < 68 {
-		specs := make([]lsChipSpec, 0, len(cards))
-		for _, c := range cards {
-			val := c.Value
-			if c.Unit != "" {
-				val += " " + c.Unit
-			}
-			fg, bgTone := cliToneStyleFor(p, c.Tone)
-			specs = append(specs, lsChipSpec{label: strings.TrimSpace(c.Icon + " " + c.Label + " " + val), fg: fg, tone: bgTone})
-		}
-		return []string{lsPackChips(p, specs, innerWidth, "")}
-	}
-
-	cols := len(cards)
-	if cols > 4 {
-		cols = 4
-	}
-	for cols > 2 && (innerWidth-(cols-1)*2)/cols < 16 {
-		cols--
-	}
-	gap := 2
-	out := make([]string, 0, ((len(cards)+cols-1)/cols)*3)
-	for start := 0; start < len(cards); start += cols {
-		end := start + cols
-		if end > len(cards) {
-			end = len(cards)
-		}
-		batch := cards[start:end]
-		n := len(batch)
-		tileW := (innerWidth - (n-1)*gap) / n
-		if tileW < 12 {
-			specs := make([]lsChipSpec, 0, len(batch))
-			for _, c := range batch {
-				fg, bgTone := cliToneStyleFor(p, c.Tone)
-				specs = append(specs, lsChipSpec{label: strings.TrimSpace(c.Icon + " " + c.Label + " " + c.Value), fg: fg, tone: bgTone})
-			}
-			out = append(out, lsPackChips(p, specs, innerWidth, ""))
-			continue
-		}
-		rem := innerWidth - (n*tileW + (n-1)*gap)
-
-		topParts := make([]string, 0, n)
-		midParts := make([]string, 0, n)
-		botParts := make([]string, 0, n)
-		for idx, c := range batch {
-			w := tileW
-			if idx == n-1 && rem > 0 {
-				w += rem
-			}
-			innerW := maxInt(6, w-4)
-			fg, bgTone := cliToneStyleFor(p, c.Tone)
-			bdrSGR := fg
-			if p.depth == depthTruecolor {
-				bc := mixRGB(bgTone, p.bgBase(), 0.34)
-				if p.lightBG {
-					bc = mixRGB(bgTone, p.bgBase(), 0.28)
-				}
-				bdrSGR = fmt.Sprintf("\x1b[38;2;%d;%d;%dm", bc[0], bc[1], bc[2])
-			}
-			headLabel := strings.TrimSpace(c.Icon + " " + c.Label)
-			headStyled := p.seg(headLabel, fg, false)
-			headW := displayWidth(headLabel)
-			if headW > w-4 {
-				headStyled = lsTruncate(headStyled, w-4)
-				headW = displayWidth(stripANSI(headStyled))
-			}
-			topFill := maxInt(0, w-2-2-headW)
-			var topLine string
-			if w-2 >= headW+3 {
-				topLine = p.seg("╭─", bdrSGR, false) + " " + headStyled + " " + p.seg(strings.Repeat("─", maxInt(0, topFill-1))+"╮", bdrSGR, false)
-			} else {
-				topLine = p.seg("╭"+strings.Repeat("─", maxInt(0, w-2))+"╮", bdrSGR, false)
-			}
-
-			valText := p.seg(c.Value, lsFgHeading(p), true)
-			if strings.TrimSpace(c.Unit) != "" {
-				valText += " " + p.dim(c.Unit)
-			}
-			valCell := lsCell(valText, innerW)
-			if p.depth == depthTruecolor {
-				bg := p.pillTintBG(bgTone)
-				midParts = append(midParts, p.seg("│", bdrSGR, false)+bg+" "+cliKeepBG(valCell, bg)+" \x1b[49m"+p.seg("│", bdrSGR, false))
-			} else {
-				midParts = append(midParts, p.seg("│", bdrSGR, false)+" "+valCell+" "+p.seg("│", bdrSGR, false))
-			}
-			topParts = append(topParts, topLine)
-			botParts = append(botParts, p.seg("╰"+strings.Repeat("─", maxInt(0, w-2))+"╯", bdrSGR, false))
-		}
-		sep := strings.Repeat(" ", gap)
-		out = append(out, strings.Join(topParts, sep), strings.Join(midParts, sep), strings.Join(botParts, sep))
-	}
-	return out
+	return ofTiles(p, innerWidth, cards)
 }
 
-// MetricDeck 渲染并排对称的迷你 KPI 瓦片矩阵（宽屏 4 列 / 中屏 3 或 2 列 / 窄屏自动折叠为胶囊）。
+// MetricDeck 渲染并排的数值卡片（宽屏 4 列，窄屏自动折叠为标签）。
 func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 	if len(cards) == 0 {
 		return
 	}
-	if h.inner < 68 {
+	if h.inner < 52 {
 		specs := make([]lsChipSpec, 0, len(cards))
 		for _, c := range cards {
 			val := c.Value
 			if c.Unit != "" {
 				val += " " + c.Unit
 			}
-			specs = append(specs, h.ChipSpec(strings.TrimSpace(c.Icon+" "+c.Label+" "+val), c.Tone))
+			specs = append(specs, h.ChipSpec(strings.TrimSpace(c.Label+" "+val), c.Tone))
 		}
 		h.Chips(specs)
 		return
 	}
-	for _, line := range renderMetricDeckLines(h.p, h.inner, cards) {
+	for _, line := range ofTiles(h.p, h.inner, cards) {
 		h.Row(line)
 	}
 }
@@ -640,7 +536,7 @@ func (h *cliHUD) ChipSpec(text string, tone cliTone) lsChipSpec {
 	return lsChipSpec{label: text, fg: fg, tone: bgTone}
 }
 
-// cliHighResBar 使用 1/8 字符块精度（▏▎▍▌▋▊▉█）渲染 Truecolor 平滑渐变进度条。
+// cliHighResBar 渲染 OpenFactory 细线渐变条（━ 已用 / ─ 空轨道）。
 func cliHighResBar(p pickerPalette, ratio float64, cells int, fromRGB, toRGB [3]int) string {
 	if cells < 3 {
 		cells = 3
@@ -648,47 +544,7 @@ func cliHighResBar(p pickerPalette, ratio float64, cells int, fromRGB, toRGB [3]
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		ratio = 0
 	}
-	ratio = clamp01(ratio)
-	eighths := int(math.Round(ratio * float64(cells*8)))
-	if ratio > 0 && eighths == 0 {
-		eighths = 1
-	}
-	full := eighths / 8
-	rem := eighths % 8
-	partials := [8]rune{' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'}
-
-	colorAt := func(pos int) [3]int {
-		t := 0.5
-		if cells > 1 {
-			t = float64(pos) / float64(cells-1)
-		}
-		return p.adaptForeground(mixRGB(fromRGB, toRGB, t))
-	}
-
-	var b strings.Builder
-	for i := 0; i < full; i++ {
-		if p.depth == depthTruecolor {
-			c := colorAt(i)
-			b.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm█\x1b[39m", c[0], c[1], c[2]))
-		} else {
-			b.WriteString(p.seg("█", lsFgAccent(p), false))
-		}
-	}
-	drawn := full
-	if rem > 0 && full < cells {
-		if p.depth == depthTruecolor {
-			c := colorAt(full)
-			b.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm%c\x1b[39m", c[0], c[1], c[2], partials[rem]))
-		} else {
-			b.WriteString(p.seg(string(partials[rem]), lsFgAccent(p), false))
-		}
-		drawn++
-	}
-	if rest := cells - drawn; rest > 0 {
-		emptySGR := p.fgPrefix([3]int{92, 108, 128}, 240, 90)
-		b.WriteString(p.seg(strings.Repeat("·", rest), emptySGR, false))
-	}
-	return b.String()
+	return ofMeter(p, clamp01(ratio)*100, cells, fromRGB, toRGB)
 }
 
 // ThermalBar 渲染高精度 1/8 块 Truecolor 热力渐变条（高余量翠绿 -> 中余量琥珀 -> 低余量玫瑰红）。
@@ -708,6 +564,13 @@ func cliThermalBar(p pickerPalette, remainPct float64, cells int, fillGlyph, emp
 	}
 	if remainPct > 100 {
 		remainPct = 100
+	}
+	if fillGlyph == "█" {
+		from, to := ofHeat(remainPct, "")
+		if remainPct > 25 {
+			from, to = mixRGB(ofGood, p.bgBase(), 0.25), ofGood
+		}
+		return ofMeter(p, remainPct, cells, from, to)
 	}
 	if p.depth == depthTruecolor && fillGlyph == "█" {
 		okRGB := [3]int{16, 185, 129}
@@ -788,51 +651,12 @@ func cliThermalBar(p pickerPalette, remainPct float64, cells int, fillGlyph, emp
 	return b.String()
 }
 
-// KeycapFooter 渲染 OpenFactory 风格键帽底栏（自动按宽换行）。
+// KeycapFooter 渲染 OpenFactory 纯文字键位底栏（键名正文色、说明暗色）。
 func (h *cliHUD) KeycapFooter(pairs [][2]string) {
 	if len(pairs) == 0 {
 		return
 	}
-	h.Divider()
-	var parts []string
-	used := 0
-	flush := func() {
-		if len(parts) == 0 {
-			return
-		}
-		h.Row(strings.Join(parts, "  "))
-		parts = nil
-		used = 0
-	}
-	tones := []cliTone{cliToneAccent, cliToneViolet, cliToneOK, cliToneErr}
-	toneIdx := 0
-	for _, pair := range pairs {
-		key := strings.TrimSpace(pair[0])
-		label := strings.TrimSpace(pair[1])
-		if key == "" {
-			continue
-		}
-		fg, bgTone := h.toneStyle(tones[toneIdx%len(tones)])
-		toneIdx++
-		capStr := h.p.keycapTone(key, fg, bgTone, "")
-		item := capStr
-		w := displayWidth(key) + 2
-		if label != "" {
-			item += " " + h.p.dim(label)
-			w += 1 + displayWidth(label)
-		}
-		need := w
-		if len(parts) > 0 {
-			need += 2
-		}
-		if len(parts) > 0 && used+need > h.inner {
-			flush()
-			need = w
-		}
-		parts = append(parts, item)
-		used += need
-	}
-	flush()
+	h.lines = append(h.lines, ofFootMark(ofFootPairs(h.p, pairs, h.width-4)))
 }
 
 // Footer 兼容已有调用，自动将命令提示渲染为雕塑感键帽胶囊。
@@ -853,12 +677,13 @@ func (h *cliHUD) Footer(hints ...string) {
 func (h *cliHUD) Render() string {
 	out := make([]string, len(h.lines), len(h.lines)+1)
 	copy(out, h.lines)
-	out = append(out, cliPrismBottomRule(h.p, h.width))
-	return strings.Join(out, "\n") + "\n"
+	out = append(out, ofMarkBottom)
+	return ofLayout(h.p, h.width, out)
 }
 
-func (h *cliHUD) WriteTo(w io.Writer) {
-	_, _ = fmt.Fprint(w, h.Render())
+func (h *cliHUD) WriteTo(w io.Writer) (int64, error) {
+	n, err := io.WriteString(w, h.Render())
+	return int64(n), err
 }
 
 // cliPadRightCenter 辅助检查多字节字符安全宽度。

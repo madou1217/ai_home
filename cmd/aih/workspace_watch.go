@@ -211,6 +211,7 @@ func reopenWorkspaceWatchLease(ctx context.Context, client workspaceWatchClient,
 // explicit demand to rescan, not a synthesized Linux kernel inotify event.
 func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntime) (retErr error) {
 	fs := flag.NewFlagSet("workspace watch", flag.ContinueOnError)
+	ofFlagUsage(fs, "")
 	fs.SetOutput(runtime.stderr)
 	server := fs.String("server", "", "Server profile")
 	workspace := fs.String("workspace-id", "", "native workspace")

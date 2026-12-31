@@ -161,6 +161,8 @@ func providerLaunchLoginHook(
 }
 
 func writeProviderLoginUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintf(output, "用法:\n  aih %s login\n", providerID)
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "  用一次性运行目录启动官方 CLI 登录；浏览器授权完成后立即把凭据注册成账号。")

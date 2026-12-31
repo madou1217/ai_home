@@ -171,6 +171,8 @@ func accountUsageWindowLabel(seconds int64) string {
 
 // writeAccountUsageUsage 明确离线读取与真实 Provider 刷新的网络边界。
 func writeAccountUsageUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account usage show <account_ref|provider:id>")
 	_, _ = fmt.Fprintln(output, "  aih account usage refresh <account_ref|provider:id>")

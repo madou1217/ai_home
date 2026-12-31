@@ -219,7 +219,9 @@ func runShell(arguments []string, runtime commandRuntime) error {
 		action = options.positional[0]
 	}
 	if options.help || action == "" {
-		_, _ = fmt.Fprintln(runtime.stdout, shellHelp)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprintln(helpOut, shellHelp)
+		helpDone()
 		if options.help {
 			return nil
 		}
@@ -231,7 +233,9 @@ func runShell(arguments []string, runtime commandRuntime) error {
 	validActions := map[string]bool{"status": true, "plan": true, "apply": true, "remove": true, "snippet": true, "doctor": true}
 	if !validActions[action] {
 		_, _ = fmt.Fprintf(runtime.stdout, "\x1b[33m[aih] 未识别的动作 '%s'，以下是可用用法：\x1b[0m\n", action)
-		_, _ = fmt.Fprintln(runtime.stdout, shellHelp)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprintln(helpOut, shellHelp)
+		helpDone()
 		return cliExitCode{code: 1}
 	}
 

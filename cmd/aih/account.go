@@ -155,6 +155,8 @@ func runAccount(
 
 // writeAccountUsage 说明当前已实现的账号管理命令。
 func writeAccountUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account add <provider> --from-env                 # Provider 合同声明的静态凭据")
 	_, _ = fmt.Fprintln(output, "  aih account list [--limit N] [--after account_ref] # 分页列出公开账号信息")

@@ -13,6 +13,7 @@ import (
 // creation. It can be run inside WSL itself before enrolling the authority.
 func runWorkspaceStorage(args []string, runtime commandRuntime) error {
 	flags := flag.NewFlagSet("workspace storage", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
 	root := flags.String("root", "", "existing native authority directory")
 	state := flags.String("state-dir", "", "existing private state directory outside authority")

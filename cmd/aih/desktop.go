@@ -177,6 +177,8 @@ func runDesktop(ctx context.Context, arguments []string, runtime commandRuntime)
 }
 
 func writeDesktopUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法：")
 	_, _ = fmt.Fprintln(output, "  aih desktop status [--json]")
 	_, _ = fmt.Fprintln(output)
@@ -444,6 +446,9 @@ func buildDesktopDrift(apps []desktopStatusApp, shadows []desktopShadow, running
 }
 
 func writeDesktopTable(output io.Writer, status desktopStatus) {
+	if renderDesktopStatusHUD(output, status) {
+		return
+	}
 	rows := make([]desktopStatusApp, 0)
 	for _, app := range status.Apps {
 		if app.Installed {

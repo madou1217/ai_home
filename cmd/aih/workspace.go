@@ -583,6 +583,8 @@ func writeWorkspaceJSON(runtime commandRuntime, payload any) error {
 }
 
 func writeWorkspaceUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code> | --code-stdin] [--no-reconnect] [--no-command] [--ssh-link] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
 	_, _ = fmt.Fprintln(output, "  Linux Connector: aih workspace connect --ssh-link --server PROFILE --root DIR\n  Hub: aih workspace ssh-link --connection ID --server PROFILE --socket PRIVATE_CONTROL_SOCKET")

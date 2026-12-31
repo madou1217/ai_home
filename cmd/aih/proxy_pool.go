@@ -16,6 +16,7 @@ const proxyPoolUsage = "aih proxy pool [--pool-id 池ID] [--query 节点ID或关
 // remote manager, take a lease, change a selection or start the core here.
 func runProxyPool(ctx context.Context, args []string, runtime commandRuntime) error {
 	flags := flag.NewFlagSet("proxy pool", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(io.Discard)
 	pool := flags.String("pool-id", "", "按稳定池 ID 筛选")
 	query := flags.String("query", "", "按节点 ID、名称、协议或地址查询")

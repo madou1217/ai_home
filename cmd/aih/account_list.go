@@ -68,7 +68,10 @@ func runAccountList(
 	if err != nil {
 		return fmt.Errorf("读取 Server 账号列表失败: %w", err)
 	}
-	writeAccountListResult(runtime.stdout, newHostAccountListResult(result))
+	listed := newHostAccountListResult(result)
+	if !renderAccountListHUD(runtime, listed) {
+		writeAccountListResult(runtime.stdout, listed)
+	}
 	return nil
 }
 
@@ -108,6 +111,8 @@ func writeAccountListResult(output io.Writer, result aihaccount.ListResult) {
 
 // writeAccountListUsage 说明账号列表的性能和数据安全边界。
 func writeAccountListUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account list [--limit N] [--after account_ref]")
 	_, _ = fmt.Fprintln(output)

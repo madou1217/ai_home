@@ -66,6 +66,8 @@ func runMarkdown(ctx context.Context, args []string, runtime commandRuntime) err
 }
 
 func writeMarkdownUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法：")
 	_, _ = fmt.Fprintln(output, "  aih md [<文档.md> ...]")
 	_, _ = fmt.Fprintln(output, "  aih markdown [<文档.md> ...]")

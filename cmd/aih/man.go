@@ -31,6 +31,7 @@ func runMan(arguments []string, runtime commandRuntime) (bool, error) {
 		return false, nil
 	}
 	flags := flag.NewFlagSet("man", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(io.Discard)
 	out := flags.String("out", "", "输出文件路径")
 	noOpen := flags.Bool("no-open", false, "不打开浏览器")
@@ -38,12 +39,16 @@ func runMan(arguments []string, runtime commandRuntime) (bool, error) {
 	model := flags.String("model", "agy/gemini-4-neon-xhigh", "页脚展示的生成模型")
 	server := flags.String("server", "aws", "页脚展示的生成服务")
 	if err := flags.Parse(arguments[1:]); err != nil {
-		_, _ = fmt.Fprint(runtime.stdout, manUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprint(helpOut, manUsage)
+		helpDone()
 		return true, nil
 	}
 	for _, arg := range flags.Args() {
 		if arg == "help" || arg == "--help" || arg == "-h" {
-			_, _ = fmt.Fprint(runtime.stdout, manUsage)
+			helpOut, helpDone := ofHelpOutput(runtime.stdout)
+			_, _ = fmt.Fprint(helpOut, manUsage)
+			helpDone()
 			return true, nil
 		}
 	}

@@ -21,16 +21,29 @@ func harnessCapabilities() modelmetadata.FactsSource {
 
 // `aih harness` 的外部 harness 启动器；投影适配器在 harnessrun 包中实现。
 func runHarness(arguments []string, runtime commandRuntime) error {
-	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") {
+	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") && arguments[0] != "help" {
 		if handled, err := maybeRunInTmux(context.Background(), runtime, arguments[0], append([]string{"harness"}, arguments...)); handled {
 			return err
 		}
+	}
+	stdout := runtime.stdout
+	jsonFlag := false
+	for _, arg := range arguments {
+		if arg == "--json" {
+			jsonFlag = true
+			break
+		}
+	}
+	if !jsonFlag && (len(arguments) == 0 || isRootHelp(arguments[0]) || arguments[0] == "help") {
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		defer helpDone()
+		stdout = helpOut
 	}
 	code := harnessrun.Run(arguments, harnessrun.Runtime{
 		LookupEnv:    runtime.lookupEnv,
 		UserHomeDir:  runtime.userHomeDir,
 		Stdin:        runtime.stdin,
-		Stdout:       runtime.stdout,
+		Stdout:       stdout,
 		Stderr:       runtime.stderr,
 		Capabilities: harnessCapabilities(),
 	})

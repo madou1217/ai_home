@@ -93,6 +93,9 @@ func runProviderLifecycle(ctx context.Context, provider, action string, argument
 }
 
 func writeProviderLifecycleUsage(provider, action string, runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	_, _ = fmt.Fprintf(runtime.stdout, `用法: aih %s %s [--proxy[=<选择器|地区范围|HTTP(S) URL>]]
 
 安装/更新此 harness/provider CLI，不更新 AIH、模型或账号。

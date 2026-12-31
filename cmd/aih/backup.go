@@ -302,6 +302,8 @@ func parseBackupTokens(arguments []string) ([]string, map[string]string, error) 
 }
 
 func writeBackupUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "AIH Backup - 账号导出 / 导入 / 远程自动备份")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "用法:")

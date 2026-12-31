@@ -169,6 +169,8 @@ func nonEmptyEnvironment(
 //
 // 帮助文本与解析逻辑读同一份事实，避免出现「帮助里写了某变量、实际却读另一个」。
 func writeStaticCredentialEnvironmentHelp(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "Provider 官方环境变量:")
 	for _, providerID := range accountcontract.StaticCredentialProviders() {
 		definition, found := providerDefinition(providerID)

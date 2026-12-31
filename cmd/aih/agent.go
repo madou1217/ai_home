@@ -170,7 +170,9 @@ func runAgent(arguments []string, runtime commandRuntime) error {
 			}
 			return writeJSONDocument(runtime.stdout, response{OK: true, Adapters: describeAllAgentProviders(), Excluded: agentExcludedHarnesses})
 		}
-		writeAgentAdapters(runtime.stdout)
+		if !renderAgentAdaptersHUD(runtime) {
+			writeAgentAdapters(runtime.stdout)
+		}
 	case "capabilities":
 		if provider == "" {
 			return fmt.Errorf("用法: aih agent capabilities <provider>")
@@ -209,6 +211,8 @@ func runAgent(arguments []string, runtime commandRuntime) error {
 }
 
 func writeAgentUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "aih agent - 每个 TUI harness 的会话适配层")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "用法:")

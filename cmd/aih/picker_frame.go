@@ -525,8 +525,7 @@ func padStyledCells(s string, w int) string {
 }
 
 func buildPickerLines(state *pickerState, labels map[string]string, width int) []string {
-	lines, _ := buildPickerFrame(state, labels, width)
-	return lines
+	return buildSessionScreen(state, labels, width, 0)
 }
 
 func buildPickerFrame(state *pickerState, labels map[string]string, width int) ([]string, int) {

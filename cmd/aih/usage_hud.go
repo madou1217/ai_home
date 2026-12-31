@@ -33,32 +33,38 @@ func usageTerminalWidth(stdout io.Writer) int {
 	return width
 }
 
+// usageInnerWidth 是 OpenFactory 卡片内的可用宽度（两侧页边 2 + 卡片边框与内边距 2）。
 func usageInnerWidth(width int) int {
-	return maxInt(16, width-4)
+	return maxInt(16, width-8)
 }
 
+// usageRoundedRule 把旧的「线框分节」语义映射为 OpenFactory 结构标记，由 ofLayout 统一排版。
 func usageRoundedRule(p pickerPalette, width int, leftCorner, rightCorner, title, meta string) string {
-	mode := cliPrismSection
-	if leftCorner == "╭" {
-		mode = cliPrismTop
-	} else if leftCorner == "╰" {
-		mode = cliPrismBottom
-	} else if strings.TrimSpace(stripANSI(title)) == "" {
-		mode = cliPrismSub
+	_, _, _ = p, width, rightCorner
+	switch {
+	case leftCorner == "╭":
+		return ofTopMark(strings.TrimSpace(stripANSI(title)), strings.TrimSpace(stripANSI(meta)))
+	case leftCorner == "╰":
+		return ofMarkBottom
+	case strings.TrimSpace(stripANSI(title)) == "":
+		return ofMarkDivider
+	default:
+		return ofSectionMark(strings.TrimSpace(stripANSI(title)), meta)
 	}
-	return cliPrismRule(p, width, leftCorner, rightCorner, title, meta, mode)
 }
 
 func usageRoundedRow(p pickerPalette, width int, content string) string {
-	return cliPrismRow(p, width, content)
+	_, _ = p, width
+	return ofRowMark(content)
 }
 
 func usageRoundedBottom(p pickerPalette, width int) string {
-	return cliPrismBottomRule(p, width)
+	_, _ = p, width
+	return ofMarkBottom
 }
 
 func usagePropBar(p pickerPalette, ratio float64, cells int, fillFG string) string {
-	return usageGradientBar(p, ratio, cells, fillFG, [3]int{0, 240, 255})
+	return usageGradientBar(p, ratio, cells, fillFG, ofPink)
 }
 
 // usageGradientBar 在 Truecolor 终端渲染多段 RGB 渐变进度条（起色→主色→亮白高光尖端），
@@ -128,7 +134,7 @@ func usageProviderBaseRGB(provider string) [3]int {
 	case "workbuddy", "workbuddycn":
 		return [3]int{129, 140, 248}
 	default:
-		return [3]int{0, 240, 255}
+		return ofPink
 	}
 }
 
@@ -373,7 +379,7 @@ func renderUsageDashboardHUD(
 	lines = append(lines, footHUD.lines...)
 	lines = append(lines, usageRoundedBottom(p, width))
 
-	return strings.Join(lines, "\n") + "\n"
+	return ofLayout(p, width, lines)
 }
 
 func renderUsageTrendSection(p pickerPalette, width int, trend managementops.UsageTrend) []string {
@@ -438,11 +444,11 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 		heights[x] = h
 	}
 
-	// OpenFactory 风格垂直 Aurora 渐变：顶峰电青 -> 中部紫罗兰 -> 底部深靛蓝
+	// OpenFactory 品牌渐变：顶峰粉 -> 中部紫罗兰 -> 底部深莓
 	auroraStops := [3][3]int{
-		{0, 240, 255},
-		{168, 85, 247},
-		{99, 102, 241},
+		ofPink,
+		{176, 130, 255},
+		ofDeep,
 	}
 	rowColor := func(rowFromTop int) string {
 		if p.depth == depthTruecolor {
@@ -477,9 +483,9 @@ func renderUsageTrendSection(p pickerPalette, width int, trend managementops.Usa
 	}
 	peak := points[peakIdx]
 	peakDate := time.UnixMilli(peak.BucketStartMS).Format(timeFmt)
-	peakLabel := fmt.Sprintf("◈ 峰值 %s · %s", peakDate, formatTokenCount(peak.TotalTokens))
+	peakLabel := fmt.Sprintf("峰值 %s · %s", peakDate, formatTokenCount(peak.TotalTokens))
 	lines := []string{
-		usageRoundedRule(p, width, "├", "┤", p.seg("◈ ", lsFgAccent(p), false)+p.seg("消耗波形", lsFgHeading(p), true), p.dim(peakLabel)),
+		usageRoundedRule(p, width, "├", "┤", "消耗波形", p.dim(peakLabel)),
 	}
 
 	for r := 0; r < chartRows; r++ {
@@ -581,7 +587,7 @@ func renderUsageModelsHUD(
 	if len(models) == 0 {
 		lines = append(lines, usageRoundedRow(p, width, p.dim("无记录")))
 		lines = append(lines, usageRoundedBottom(p, width))
-		return strings.Join(lines, "\n") + "\n"
+		return ofLayout(p, width, lines)
 	}
 
 	var maxTok, sumTok int64
@@ -657,7 +663,7 @@ func renderUsageModelsHUD(
 	lines = append(lines, usageRoundedRule(p, width, "├", "┤", "", ""))
 	lines = append(lines, usageRoundedRow(p, width, p.dim(footer)))
 	lines = append(lines, usageRoundedBottom(p, width))
-	return strings.Join(lines, "\n") + "\n"
+	return ofLayout(p, width, lines)
 }
 
 func renderUsageSessionsHUD(
@@ -673,7 +679,7 @@ func renderUsageSessionsHUD(
 	if len(sessions) == 0 {
 		lines = append(lines, usageRoundedRow(p, width, p.dim("无记录")))
 		lines = append(lines, usageRoundedBottom(p, width))
-		return strings.Join(lines, "\n") + "\n"
+		return ofLayout(p, width, lines)
 	}
 
 	var maxTok, sumTok int64
@@ -740,7 +746,7 @@ func renderUsageSessionsHUD(
 	lines = append(lines, usageRoundedRule(p, width, "├", "┤", "", ""))
 	lines = append(lines, usageRoundedRow(p, width, p.dim(footer)))
 	lines = append(lines, usageRoundedBottom(p, width))
-	return strings.Join(lines, "\n") + "\n"
+	return ofLayout(p, width, lines)
 }
 
 func renderUsageSessionDetailHUD(
@@ -756,7 +762,7 @@ func renderUsageSessionDetailHUD(
 	if len(detail) == 0 {
 		lines = append(lines, usageRoundedRow(p, width, p.dim("无记录")))
 		lines = append(lines, usageRoundedBottom(p, width))
-		return strings.Join(lines, "\n") + "\n"
+		return ofLayout(p, width, lines)
 	}
 
 	var maxTok, sumTok int64
@@ -817,5 +823,5 @@ func renderUsageSessionDetailHUD(
 	lines = append(lines, usageRoundedRule(p, width, "├", "┤", "", ""))
 	lines = append(lines, usageRoundedRow(p, width, p.dim(footer)))
 	lines = append(lines, usageRoundedBottom(p, width))
-	return strings.Join(lines, "\n") + "\n"
+	return ofLayout(p, width, lines)
 }

@@ -41,6 +41,7 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 		return nil
 	case "inspect":
 		flags := flag.NewFlagSet("workspace wsl inspect", flag.ContinueOnError)
+		ofFlagUsage(flags, "")
 		flags.SetOutput(runtime.stderr)
 		distribution := flags.String("distribution", "", "exact installed distribution name")
 		root := flags.String("root", "", "Windows NTFS workspace root (optional)")
@@ -88,6 +89,8 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 }
 
 func writeWorkspaceWSLUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "  aih workspace wsl list")
 	_, _ = fmt.Fprintln(output, "  aih workspace wsl inspect --distribution NAME [--root DIR --state-dir DIR] [--json]  (starts a stopped distro for read-only preflight)")
 }

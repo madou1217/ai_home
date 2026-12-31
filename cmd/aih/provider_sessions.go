@@ -191,5 +191,7 @@ func formatSessionTime(ms int64) string {
 }
 
 func writeProviderSessionsUsage(output io.Writer, providerID string) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintf(output, "用法:\n  aih %s sessions|ss [<id>] [--all-projects]   # 上下选择，Enter 进入\n  aih %s sessions|ss --history [--limit N] [--all-projects]\n  --all: 全部项目历史（等同 --history --all-projects）\n", providerID, providerID)
 }

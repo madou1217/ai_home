@@ -59,6 +59,7 @@ process restart. Close the terminal explicitly when finished.
 		return runWorkspacePTYAttachment(ctx, args, runtime)
 	}
 	f := flag.NewFlagSet("workspace pty "+action, flag.ContinueOnError)
+	ofFlagUsage(f, "")
 	f.SetOutput(runtime.stderr)
 	server := f.String("server", "", "server profile")
 	workspace := f.String("workspace-id", "", "enrolled workspace")

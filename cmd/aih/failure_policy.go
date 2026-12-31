@@ -27,6 +27,9 @@ import (
 )
 
 func showFailurePolicyUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	lines := []string{
 		"用法:",
 		"  aih failure-policy list [--provider P] [--json]",
@@ -117,6 +120,9 @@ func failurePolicyList(runtime commandRuntime, args []string) error {
 			"signals": signals,
 		})
 	}
+	if renderFailurePolicyListHUD(runtime, document, signals) {
+		return nil
+	}
 	_, _ = fmt.Fprintln(runtime.stdout, "PROVIDER  STATUS/ERROR              SEMANTIC           ACTION           SOURCE               ID")
 	for _, signal := range signals {
 		policy, _ := document.Policy(signal.Semantic)
@@ -162,6 +168,9 @@ func failurePolicyExplain(runtime commandRuntime, args []string) error {
 		if *asJSON {
 			return json.NewEncoder(runtime.stdout).Encode(map[string]any{"ok": true, "matched": false})
 		}
+		if renderFailurePolicyExplainHUD(runtime, provider, status, failurecontract.Match{}, failurecontract.Policy{}, false) {
+			return nil
+		}
 		_, _ = fmt.Fprintln(runtime.stdout, "未命中任何信号（回落到 Provider 内置分类器）。")
 		return nil
 	}
@@ -174,6 +183,9 @@ func failurePolicyExplain(runtime commandRuntime, args []string) error {
 			"policy":    policy,
 			"effective": failurePolicyStateFields(),
 		})
+	}
+	if renderFailurePolicyExplainHUD(runtime, provider, status, match, policy, true) {
+		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "命中信号: %s (source=%s, provider=%s)\n", match.SignalID, match.Source, match.Provider)
 	_, _ = fmt.Fprintf(runtime.stdout, "语义:     %s  动作: %s\n", match.Semantic, policy.Action)

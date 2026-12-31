@@ -123,6 +123,9 @@ func nonEmptyToolkitError(res apps.ResidueCleanupResult) string {
 }
 
 func writeToolkitUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	_, _ = fmt.Fprint(runtime.stdout, `用法: aih toolkit source <app-id> [--method <来源> [--path <安装路径>]] [--json]
       aih toolkit cleanup-residue [--provider <id>] [--json]
 

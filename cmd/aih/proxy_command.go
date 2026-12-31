@@ -72,6 +72,9 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 }
 
 func writeProxyCommandUsage(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy serve [--selector auto|pool|ssh:<id>|节点ID|地区范围 us,sg / lax / exclude:cn] [--server URL | --ssh <connectionId> | --peer <connectionId> | --fabric <nodeId>] [--fabric-path <pathId>] [--allow-relay] [--no-socks] [--system --system-service <name>] [--system-dry-run] [--tun [--tun-dry-run]] [--json]")
 	_, _ = fmt.Fprintln(runtime.stdout, "")
 	_, _ = fmt.Fprintln(runtime.stdout, "通过远端 AIH Server 的代理租约，在当前主机建立 loopback HTTP 与 SOCKS5 代理入口。")
@@ -143,6 +146,7 @@ type proxyServeOptions struct {
 func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	options := proxyServeOptions{selector: "auto", sshRemote: proxytransport.DefaultRemoteAddress, listen: proxytransport.DefaultListenAddress, peerAih: "aih", renewInterval: time.Minute, tunMTU: 9000, tunStack: "system", tunDNS: "223.5.5.5", httpPort: 6152, socksPort: 6153, anonymous: true}
 	flags := flag.NewFlagSet("proxy serve", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(os.Stderr)
 	flags.StringVar(&options.selector, "selector", "auto", "代理选择器：auto、pool、ssh:<connectionId>、节点 ID，或地区范围 us,sg / lax / exclude:cn")
 	flags.StringVar(&options.server, "server", "", "远端 AIH Server 管理面地址；缺省读取 AIH_SERVER_BASE_URL")

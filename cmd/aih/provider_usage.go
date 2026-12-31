@@ -106,8 +106,27 @@ func runProviderUsage(
 	if err != nil {
 		return fmt.Errorf("读取 Server 账号额度失败: %w", err)
 	}
+	document, documentErr := client.GetUsageDocument(ctx, accountRef)
+	if terminalWriterIsTTY(runtime.stdout) {
+		var account *managementapi.AccountView
+		if accounts, listErr := listProviderAccounts(ctx, client, providerID); listErr == nil {
+			for i := range accounts {
+				if accounts[i].AccountRef == accountRef {
+					account = &accounts[i]
+					break
+				}
+			}
+		}
+		var doc *managementapi.UsageDocument
+		if documentErr == nil {
+			doc = &document
+		}
+		if renderProviderAccountUsageHUD(runtime, providerID, account, result, doc) {
+			return nil
+		}
+	}
 	writeAccountUsageResult(runtime.stdout, result)
-	if document, documentErr := client.GetUsageDocument(ctx, accountRef); documentErr == nil {
+	if documentErr == nil {
 		writeUsageDocumentDetails(runtime.stdout, document)
 	}
 	return nil
@@ -134,13 +153,11 @@ func runProviderUsageAll(
 	for _, state := range states {
 		displayNames[state.AccountRef] = state.DisplayName
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "%s usage（%d 个账号）:\n", providerID, len(accounts))
-	if len(accounts) == 0 {
-		return nil
-	}
+	items := make([]providerUsageItem, 0, len(accounts))
 	progress := newUsageProgress(runtime.stderr, len(accounts))
 	for _, account := range accounts {
 		progress.advance(account.CLIAccountID.Int64())
+		item := providerUsageItem{account: account, displayName: displayNames[account.AccountRef.String()]}
 		var result managementapi.UsageResult
 		if refresh {
 			result, err = client.RefreshUsage(ctx, account.AccountRef)
@@ -150,31 +167,37 @@ func runProviderUsageAll(
 		if err != nil {
 			// 与单账号刷新一致：失败时退回缓存快照并标注。
 			if cached, cachedErr := client.GetUsage(ctx, account.AccountRef); cachedErr == nil {
-				writeAccountUsageSummary(
-					runtime.stdout,
-					account,
-					displayNames[account.AccountRef.String()],
-					cached,
-				)
-				if cached.Stale() {
-					_, _ = fmt.Fprintf(runtime.stdout, "      （刷新失败，显示缓存快照）\n")
-				}
-				err = nil
-				continue
+				item.result, item.ok, item.cached = cached, true, cached.Stale()
+			} else {
+				item.err = err
 			}
-			_, _ = fmt.Fprintf(
-				runtime.stdout,
-				"  #%d  读取失败: %v\n",
-				account.CLIAccountID.Int64(),
-				err,
-			)
 			err = nil
-			continue
+		} else {
+			item.result, item.ok = result, true
 		}
-		writeAccountUsageSummary(runtime.stdout, account, displayNames[account.AccountRef.String()], result)
+		items = append(items, item)
 	}
 	progress.done()
+	if renderProviderUsageHUD(runtime, providerID, items) {
+		return nil
+	}
+	writeProviderUsagePlain(runtime.stdout, providerID, items)
 	return nil
+}
+
+// writeProviderUsagePlain 是非 TTY / NO_COLOR 的纯文本输出（脚本可解析，格式保持不变）。
+func writeProviderUsagePlain(output io.Writer, providerID string, items []providerUsageItem) {
+	_, _ = fmt.Fprintf(output, "%s usage（%d 个账号）:\n", providerID, len(items))
+	for _, item := range items {
+		if !item.ok {
+			_, _ = fmt.Fprintf(output, "  #%d  读取失败: %v\n", item.account.CLIAccountID.Int64(), item.err)
+			continue
+		}
+		writeAccountUsageSummary(output, item.account, item.displayName, item.result)
+		if item.cached {
+			_, _ = fmt.Fprintf(output, "      （刷新失败，显示缓存快照）\n")
+		}
+	}
 }
 
 // usageProgress 是 TTY 下的单行进度（stderr + ），非 TTY 完全静默。
@@ -192,7 +215,7 @@ func newUsageProgress(output io.Writer, total int) *usageProgress {
 	}
 	progress := &usageProgress{output: output, total: total, enabled: enabled}
 	if enabled {
-		_, _ = fmt.Fprintf(output, "\r[0/%d] 读取额度…", total)
+		_, _ = fmt.Fprintf(output, "\r\x1b[2K  ⠋ 读取额度 0/%d", total)
 	}
 	return progress
 }
@@ -202,7 +225,8 @@ func (progress *usageProgress) advance(accountID int64) {
 		return
 	}
 	progress.current++
-	_, _ = fmt.Fprintf(progress.output, "\r[%d/%d] #%d", progress.current, progress.total, accountID)
+	frame := runningSpinnerFrames[progress.current%len(runningSpinnerFrames)]
+	_, _ = fmt.Fprintf(progress.output, "\r\x1b[2K  %s 读取额度 %d/%d · #%d", frame, progress.current, progress.total, accountID)
 }
 
 func (progress *usageProgress) done() {
@@ -323,7 +347,11 @@ func formatUsagePct(value *float64) string {
 }
 
 func writeProviderUsageUsage(output io.Writer, providerID string) {
-	_, _ = fmt.Fprintf(output, "用法:\\n  aih %s usage <id> [--refresh]\\n", providerID)
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
+	_, _ = fmt.Fprintf(output, "用法:\n  aih %s usage [id] [--refresh]\n", providerID)
 	_, _ = fmt.Fprintln(output)
-	_, _ = fmt.Fprintln(output, "  --refresh  让 Go Server 立即重探该账号额度")
+	_, _ = fmt.Fprintln(output, "说明:")
+	_, _ = fmt.Fprintln(output, "  不带 id 列出全部账号；带 id 显示该账号的模型分组与计量明细。")
+	_, _ = fmt.Fprintln(output, "  --refresh  让 Go Server 立即重探额度（全部或指定账号）")
 }

@@ -67,6 +67,8 @@ func executeExport(ctx context.Context, providerID string, tokens []string, runt
 }
 
 func writeExportUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih export [账号ID...] [文件.json]   # 导出账号与明文凭据")
 	_, _ = fmt.Fprintln(output, "  aih export --help                  # 显示本帮助")

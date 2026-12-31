@@ -225,6 +225,8 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		_, _ = io.WriteString(runtime.stdout, "\x1b[?2004l"+ansiShow+ansiAltOff)
 	}
 	defer restore()
+	bg, bgOK, _ := queryTerminalBackground(file, runtime.stdout)
+	setPickerTerminalBackground(bg, bgOK)
 	_, _ = io.WriteString(runtime.stdout, ansiAltOn+"\x1b[?2004h"+ansiHide+ansiClear)
 
 	// 复用流式按键解码与括号粘贴隔离：修掉 8 字节分包导致的方向键误判退出、连键丢弃，
@@ -239,7 +241,6 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	defer refreshTicker.Stop()
 
 	render := func() {
-		_, _ = io.WriteString(runtime.stdout, ansiClear)
 		renderAppDesk(runtime.stdout, state)
 	}
 	render()
@@ -455,62 +456,230 @@ func runDeskKill(ctx context.Context, store *appsessions.Store, ids []string, re
 }
 
 func renderAppDesk(output io.Writer, state *appDeskState) {
-	proxyLine := renderProxyLine(state)
-	_, _ = fmt.Fprintf(output, "%s%s AIH APP DESK %s%s\r\n", ansiBold, ansiCyan, ansiReset, ansiDim+"  通过 aih app 启动的本机实例"+ansiReset)
-	_, _ = fmt.Fprintf(output, "  %s\r\n", proxyLine)
-	_, _ = fmt.Fprintf(output, "%s  ──────────────────────────────────────────────────────────────────────────────%s\r\n", ansiDim, ansiReset)
-	if len(state.instances) == 0 {
-		_, _ = fmt.Fprintf(output, "\r\n  %s还没有通过 aih app 启动的实例。%s\r\n", ansiDim, ansiReset)
-		_, _ = fmt.Fprintf(output, "  试试：%saih app \"Google Chrome\" --proxy%s\r\n", ansiCyan, ansiReset)
-	} else {
-		header := fmt.Sprintf("  %-3s %-24s %-16s %-26s %-10s %s", "", "APP", "PID", "PROXY / 地区", "STATE", "UPTIME")
-		_, _ = fmt.Fprintf(output, "%s%s%s\r\n", ansiDim, header, ansiReset)
-		for index, instance := range state.instances {
-			line := renderInstanceLine(instance, index == state.selected, state.marked[instance.ID])
-			_, _ = fmt.Fprintf(output, "%s\r\n", line)
-		}
-		if state.historyCount > 0 {
-			_, _ = fmt.Fprintf(output, "  %s已结束 %d 个，已移入历史（aih app --history 查看）%s\r\n", ansiDim, state.historyCount, ansiReset)
+	p := newPickerPalette()
+	width := 100
+	height := 30
+	if file, ok := output.(*os.File); ok {
+		if cols, rows, err := term.GetSize(int(file.Fd())); err == nil {
+			if cols > 0 {
+				width = cols
+			}
+			if rows > 0 {
+				height = rows
+			}
 		}
 	}
+	if width < 48 {
+		width = 48
+	}
+	if width > 132 {
+		width = 132
+	}
+	s := newOFScreen(p, width)
+	live := state.liveCount()
+	proxyStat := ofStat{dot: ofDim, words: "代理未运行"}
+	switch {
+	case state.proxyErr != "":
+	case state.proxy.Running && state.proxy.LeaseActive:
+		proxyStat = ofStat{dot: ofGood, words: "租约活跃"}
+	case state.proxy.Running:
+		proxyStat = ofStat{dot: ofWarn, words: "重连中", hot: true}
+	}
+	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 运行中", live)}, proxyStat}
+	lines := []string{
+		s.row(ofTopBar(p, s.avail, "应用看台", stats)),
+		s.row(""),
+	}
+
+	leadRight := ofDimText(p, "本机代理未运行")
+	if state.proxyErr == "" && state.proxy.Running {
+		exit := strings.TrimSpace(state.proxy.LeaseName)
+		if exit == "" {
+			exit = "—"
+		}
+		if state.proxy.Region != "" {
+			exit += " · " + state.proxy.Region
+		}
+		recovery := "重建"
+		if state.proxy.InPlace {
+			recovery = "原地"
+		}
+		tone := ofWarn
+		if state.proxy.LeaseActive {
+			tone = ofGood
+		}
+		leadRight = ofPill(p, exit+" · "+recovery, tone)
+	}
+	sub := "通过 aih app 启动的本机实例"
+	if state.historyCount > 0 {
+		sub += fmt.Sprintf(" · 历史 %d 条", state.historyCount)
+	}
+	lines = append(lines,
+		s.row(ofEnds(ofBold(p, "应用看台"), leadRight, s.avail)),
+		s.row(ofDimText(p, sub)),
+		s.row(""),
+	)
+
+	cardInner := s.avail - 4
+	cardLines := make([]string, 0, len(state.instances)+2)
+	cardTone := ofToneDim
+	if len(state.instances) == 0 {
+		cardLines = append(cardLines,
+			ofDimText(p, "还没有通过 aih app 启动的实例。"),
+			ofDimText(p, "试试：")+ofInk(p, "aih app \"Google Chrome\" --proxy", ofPink),
+		)
+	} else {
+		for index, instance := range state.instances {
+			if instance.Proxied && instance.ProxyHealth == "down" {
+				cardTone = ofToneWarn
+			}
+			cardLines = append(cardLines, renderOFInstanceLine(p, instance, index == state.selected, state.marked[instance.ID], cardInner))
+		}
+	}
+	cardTitle := fmt.Sprintf("实例, %d", len(state.instances))
+	if live > 0 {
+		cardTitle = fmt.Sprintf("运行中, %d", live)
+	}
+	for _, l := range ofCard(p, cardTitle, cardLines, s.avail, cardTone) {
+		lines = append(lines, s.row(l))
+	}
+
 	if state.detail {
 		if current := state.current(); current != nil {
-			_, _ = fmt.Fprintf(output, "\r\n%s  ── 详情 ─────────────────────────────────────────────────────────────────────%s\r\n", ansiDim, ansiReset)
-			_, _ = fmt.Fprintf(output, "  path      %s\r\n", current.Path)
+			lines = append(lines, s.row(""))
+			detailLines := []string{
+				ofDimText(p, "路径      ") + ofCut(ofTildePath(current.Path), maxInt(8, cardInner-10)),
+			}
 			if current.ProfileDir != "" {
-				_, _ = fmt.Fprintf(output, "  profile   %s\r\n", current.ProfileDir)
+				detailLines = append(detailLines, ofDimText(p, "配置      ")+ofCut(ofTildePath(current.ProfileDir), maxInt(8, cardInner-10)))
 			}
 			if current.Proxied {
-				_, _ = fmt.Fprintf(output, "  proxy     %s  (%s)\r\n", sanitizeProxyURL(current.ProxyURL), current.ProxyMode)
+				detailLines = append(detailLines, ofDimText(p, "代理      ")+ofCut(sanitizeProxyURL(current.ProxyURL)+" ("+current.ProxyMode+")", maxInt(8, cardInner-10)))
 				if current.ProxyRegion != "" {
-					_, _ = fmt.Fprintf(output, "  region    %s %s\r\n", proxyregion.Flag(current.ProxyCountry), current.ProxyRegion)
+					detailLines = append(detailLines, ofDimText(p, "地区      ")+proxyregion.Flag(current.ProxyCountry)+" "+current.ProxyRegion)
 				}
 				switch current.ProxyHealth {
 				case "down":
-					_, _ = fmt.Fprintf(output, "  %s代理已断开  %s%s\r\n", ansiAmber, current.ProxyHealthDetail, ansiReset)
+					detailLines = append(detailLines, ofInk(p, "⚠ 代理已断开  "+current.ProxyHealthDetail, ofWarn))
 				case "ok":
-					_, _ = fmt.Fprintf(output, "  %s代理端口可达%s\r\n", ansiDim, ansiReset)
+					detailLines = append(detailLines, ofInk(p, "● 代理端口可达", ofGood))
 				}
 			}
-			_, _ = fmt.Fprintf(output, "  started   %s\r\n", time.UnixMilli(current.StartedAtMs).Format("2006-01-02 15:04:05"))
+			detailLines = append(detailLines, ofDimText(p, "启动      ")+time.UnixMilli(current.StartedAtMs).Format("2006-01-02 15:04:05"))
 			if current.ExitedAtMs > 0 {
-				_, _ = fmt.Fprintf(output, "  exited    %s\r\n", time.UnixMilli(current.ExitedAtMs).Format("2006-01-02 15:04:05"))
+				detailLines = append(detailLines, ofDimText(p, "结束      ")+time.UnixMilli(current.ExitedAtMs).Format("2006-01-02 15:04:05"))
 			}
-			_, _ = fmt.Fprintf(output, "  id        %s\r\n", current.ID)
+			detailLines = append(detailLines, ofDimText(p, "ID        ")+current.ID)
 			if current.Adopted {
-				_, _ = fmt.Fprintf(output, "  adopted   复用已有实例（单实例应用）\r\n")
+				detailLines = append(detailLines, ofDimText(p, "模式      复用已有实例（单实例应用）"))
+			}
+			for _, l := range ofCard(p, "详情 · d 收起", detailLines, s.avail, ofTonePink) {
+				lines = append(lines, s.row(l))
 			}
 		}
 	}
-	_, _ = fmt.Fprintf(output, "%s  ──────────────────────────────────────────────────────────────────────────────%s\r\n", ansiDim, ansiReset)
-	_, _ = fmt.Fprintf(output, "  %s↑/↓ 选择  space 标记  r 续约  x 结束  X 全部结束  d 详情  q 退出%s\r\n", ansiDim, ansiReset)
+
 	if state.busy != "" {
-		frame := spinnerFrames[state.frame%len(spinnerFrames)]
 		label := map[string]string{"renew": "正在续约上游…", "kill": "正在结束进程…"}[state.busy]
-		_, _ = fmt.Fprintf(output, "  %s%s %s%s %s(%dms)%s\r\n", ansiCyan, frame, label, ansiReset, ansiDim, time.Since(state.busyStart).Milliseconds(), ansiReset)
+		lines = append(lines, s.row(""), s.row(ofSpinner(p, state.frame)+" "+label+" "+ofDimText(p, fmt.Sprintf("(%dms)", time.Since(state.busyStart).Milliseconds()))))
 	} else if state.toast != "" && time.Now().Before(state.toastUntil) {
-		_, _ = fmt.Fprintf(output, "  %s%s%s\r\n", state.toastTone, state.toast, ansiReset)
+		tone := ofGood
+		switch state.toastTone {
+		case ansiRed:
+			tone = ofBad
+		case ansiAmber:
+			tone = ofWarn
+		case ansiDim:
+			tone = ofDim
+		}
+		lines = append(lines, s.row(""), s.row(ofPill(p, state.toast, tone)))
 	}
+
+	keys := []ofKey{
+		{"↑↓", "选择"}, {"space", "标记"}, {"d", "详情"},
+		{"r", "续约"}, {"x", "结束"}, {"X", "全结束"}, {"q", "退出"},
+	}
+	lines = append(lines, s.row(""), s.row(ofFoot(p, keys, time.Now().Format("15:04"), s.avail)))
+	if height > 0 && len(lines) > height {
+		foot := lines[len(lines)-1]
+		lines = append(lines[:height-1], foot)
+	}
+	var b strings.Builder
+	b.WriteString("\x1b[?2026h")
+	for i, line := range lines {
+		fmt.Fprintf(&b, "\x1b[%d;1H", i+1)
+		b.WriteString(line)
+		b.WriteString("\x1b[K")
+	}
+	fmt.Fprintf(&b, "\x1b[%d;1H\x1b[J\x1b[?2026l", len(lines)+1)
+	_, _ = io.WriteString(output, b.String())
+}
+
+func renderOFInstanceLine(p pickerPalette, instance appsessions.Instance, selected, marked bool, width int) string {
+	gutter := "  "
+	if selected {
+		gutter = ofInk(p, "> ", ofPink)
+	}
+	mark := " "
+	if marked {
+		mark = ofInk(p, "◆", ofPink)
+	}
+	dot, dotRGB := "○", ofDim
+	switch instance.Status {
+	case appsessions.StatusRunning:
+		dot, dotRGB = "●", ofGood
+	case appsessions.StatusStarting:
+		dot, dotRGB = "◌", ofWarn
+	}
+	pid := "—"
+	if len(instance.PIDs) > 0 {
+		parts := make([]string, 0, len(instance.PIDs))
+		for _, value := range instance.PIDs {
+			parts = append(parts, fmt.Sprintf("%d", value))
+		}
+		pid = strings.Join(parts, ",")
+	}
+	proxyText := "直连"
+	proxyRGB := ofDim
+	if instance.ProxyMode == string(applaunch.ProxyModeSystem) {
+		proxyText = applaunch.ProxyModeSystem.Label()
+	}
+	if instance.Proxied {
+		proxyText = "6152"
+		if port := proxyPort(instance.ProxyURL); port != "" {
+			proxyText = port
+		}
+		if instance.ProxyRegion != "" {
+			if flag := proxyregion.Flag(instance.ProxyCountry); flag != "" {
+				proxyText += " · " + flag
+			} else {
+				proxyText += " ·"
+			}
+			proxyText += " " + instance.ProxyRegion
+		}
+		if instance.ProxyHealth == "down" {
+			proxyText = "⚠ " + proxyText
+			proxyRGB = ofWarn
+		} else {
+			proxyRGB = ofText
+		}
+	}
+	uptime := formatDeskDuration(time.Since(time.UnixMilli(instance.StartedAtMs)))
+	if !instance.Live && instance.ExitedAtMs > 0 {
+		uptime = "已退出 " + formatDeskDuration(time.UnixMilli(instance.ExitedAtMs).Sub(time.UnixMilli(instance.StartedAtMs)))
+	}
+	stateRGB := ofDim
+	if instance.Status == appsessions.StatusRunning {
+		stateRGB = ofGood
+	}
+	right := ofInk(p, instance.Status, stateRGB) + "  " + ofDimText(p, uptime)
+	left := gutter + mark + " " + ofInk(p, dot, dotRGB) + " " + ofBold(p, ofCut(instance.Name, maxInt(10, width/3)))
+	if width >= 66 {
+		left += "  " + ofDimText(p, ofCut(pid, 12)) + "  " + ofInk(p, ofCut(proxyText, 24), proxyRGB)
+	} else {
+		left += "  " + ofInk(p, ofCut(proxyText, 16), proxyRGB)
+	}
+	return ofPick(selected, ofEnds(left, right, width))
 }
 
 func renderProxyLine(state *appDeskState) string {
@@ -703,6 +872,9 @@ func renderAppHistory(output io.Writer, history []appsessions.Instance, asJSON b
 			"history": history,
 		}, "", "  ")
 		_, _ = fmt.Fprintln(output, string(payload))
+		return
+	}
+	if renderAppHistoryHUD(output, history) {
 		return
 	}
 	if len(history) == 0 {

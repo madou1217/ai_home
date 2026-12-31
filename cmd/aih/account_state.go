@@ -112,6 +112,8 @@ func writeAccountStateResult(
 
 // writeAccountStateUsage 说明启停命令必须和运行中 Server 共用一个账号事实。
 func writeAccountStateUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account enable <account_ref|provider:id>")
 	_, _ = fmt.Fprintln(output, "  aih account disable <account_ref|provider:id>")

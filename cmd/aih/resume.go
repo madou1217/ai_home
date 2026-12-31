@@ -366,6 +366,9 @@ func resumePreviewFromMessages(messages []json.RawMessage) string {
 }
 
 func writeResumeHelp(runtime commandRuntime) {
+	helpOut, helpDone := ofHelpOutput(runtime.stdout)
+	defer helpDone()
+	runtime.stdout = helpOut
 	_, _ = fmt.Fprintln(runtime.stdout, "aih resume — 跨 provider 选择一段会话并续聊")
 	_, _ = fmt.Fprintln(runtime.stdout)
 	_, _ = fmt.Fprintln(runtime.stdout, "用法：")

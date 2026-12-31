@@ -32,6 +32,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
+	ofFlagUsage(fs, "")
 	fs.SetOutput(runtime.stderr)
 	root := fs.String("root", "", "authority root")
 	state := fs.String("state-dir", "", "private journal directory")

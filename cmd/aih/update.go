@@ -122,6 +122,8 @@ func parseUpdateOptions(arguments []string) (updateOptions, error) {
 }
 
 func writeUpdateUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "AIH Update - Check for updates or update ai-home via npm")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "Usage: aih update [--check] [--dry-run] [--force]")

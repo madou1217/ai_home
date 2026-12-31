@@ -85,6 +85,8 @@ func accountTimeLabel(value time.Time) string {
 
 // writeAccountShowUsage 说明详情目标和无敏感读取边界。
 func writeAccountShowUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account show <account_ref|provider:id>")
 	_, _ = fmt.Fprintln(output)

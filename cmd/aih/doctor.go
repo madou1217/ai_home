@@ -36,9 +36,12 @@ func runDoctorCommand(ctx context.Context, arguments []string, runtime commandRu
 		return false, nil
 	}
 	fs := flag.NewFlagSet("aih doctor", flag.ContinueOnError)
+	ofFlagUsage(fs, "")
 	fs.SetOutput(runtime.stderr)
 	fs.Usage = func() {
-		_, _ = fmt.Fprint(runtime.stdout, doctorUsage)
+		helpOut, helpDone := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprint(helpOut, doctorUsage)
+		helpDone()
 	}
 	home := fs.String("home", readEnv(runtime.lookupEnv, "AIH_HOME_DIR"), "AIH data directory")
 	asJSON := fs.Bool("json", false, "output structured JSON report")

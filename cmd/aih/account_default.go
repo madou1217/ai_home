@@ -137,6 +137,8 @@ func invalidAccountDefaultCommand(output io.Writer) error {
 
 // writeAccountDefaultUsage 说明默认关系不参与 Gateway 公平征召。
 func writeAccountDefaultUsage(output io.Writer) {
+	output, helpDone := ofHelpOutput(output)
+	defer helpDone()
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih account default show <provider>")
 	_, _ = fmt.Fprintln(output, "  aih account default set <provider> <account_ref|provider:id>")

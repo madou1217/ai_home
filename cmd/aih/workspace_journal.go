@@ -24,6 +24,7 @@ func runWorkspaceJournal(ctx context.Context, args []string, runtime commandRunt
 	}
 	action := args[0]
 	f := flag.NewFlagSet("workspace recovery journal "+action, flag.ContinueOnError)
+	ofFlagUsage(f, "")
 	f.SetOutput(runtime.stderr)
 	root := f.String("root", "", "authority root")
 	state := f.String("state-dir", "", "private state")

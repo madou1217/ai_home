@@ -107,13 +107,15 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 		case strings.HasPrefix(arg, "--instance-slot="):
 			options.instanceSlot = strings.TrimPrefix(arg, "--instance-slot=")
 		case arg == "-h" || arg == "--help":
-			_, _ = fmt.Fprintln(runtime.stdout, "用法: aih app [<应用名或前缀>] [--proxy[=<选择器|地区范围>]] [--proxy-url <url>] [--list] [--history] [--status] [--refresh] [--json]")
-			_, _ = fmt.Fprintln(runtime.stdout, "  --proxy 裸旗标走本机 6152；带值启动独立临时入口：")
-			_, _ = fmt.Fprintln(runtime.stdout, "    地区范围 us,sg / jp / us,jp,exclude:cn；或节点 ID、节点名、auto、pool。")
-			_, _ = fmt.Fprintln(runtime.stdout, "  无参数：运行中的实例看台；--history 查看已结束的历史。")
-			_, _ = fmt.Fprintln(runtime.stdout, "  未指定网络时沿用该应用上次的设置；--no-remember 只用一次，不覆盖原设置。")
-			_, _ = fmt.Fprintln(runtime.stdout, "  --profile <应用名/别名/ID> 查看，--forget-profile <应用> 重置；严格隔离请从应用看台启动。")
-			_, _ = fmt.Fprintln(runtime.stdout, "    可用 --network-mode direct|cooperative|strict_proxy 与 --proxy/--proxy-url 编辑后保存。")
+			helpOut, helpDone := ofHelpOutput(runtime.stdout)
+			defer helpDone()
+			_, _ = fmt.Fprintln(helpOut, "用法: aih app [<应用名或前缀>] [--proxy[=<选择器|地区范围>]] [--proxy-url <url>] [--list] [--history] [--status] [--refresh] [--json]")
+			_, _ = fmt.Fprintln(helpOut, "  --proxy 裸旗标走本机 6152；带值启动独立临时入口：")
+			_, _ = fmt.Fprintln(helpOut, "    地区范围 us,sg / jp / us,jp,exclude:cn；或节点 ID、节点名、auto、pool。")
+			_, _ = fmt.Fprintln(helpOut, "  无参数：运行中的实例看台；--history 查看已结束的历史。")
+			_, _ = fmt.Fprintln(helpOut, "  未指定网络时沿用该应用上次的设置；--no-remember 只用一次，不覆盖原设置。")
+			_, _ = fmt.Fprintln(helpOut, "  --profile <应用名/别名/ID> 查看，--forget-profile <应用> 重置；严格隔离请从应用看台启动。")
+			_, _ = fmt.Fprintln(helpOut, "    可用 --network-mode direct|cooperative|strict_proxy 与 --proxy/--proxy-url 编辑后保存。")
 			return nil
 		case strings.HasPrefix(arg, "-"):
 			return fmt.Errorf("未知参数: %s", arg)
@@ -330,6 +332,9 @@ func printApps(runtime commandRuntime, result launcher.ListResult, asJSON bool) 
 			"apps":        result.Apps,
 		}, "", "  ")
 		_, _ = fmt.Fprintln(runtime.stdout, string(payload))
+		return
+	}
+	if renderAppListHUD(runtime, result) {
 		return
 	}
 	if len(result.Apps) == 0 {

@@ -33,6 +33,7 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 		return runInstallRollbackCommand(ctx, arguments[1:], runtime)
 	}
 	flags := flag.NewFlagSet("aih install", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
 	flags.Usage = func() {
 		_, _ = fmt.Fprint(runtime.stdout, installUsage)
@@ -119,6 +120,7 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 
 func runInstallRollbackCommand(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	flags := flag.NewFlagSet("aih install rollback", flag.ContinueOnError)
+	ofFlagUsage(flags, "")
 	flags.SetOutput(runtime.stderr)
 	home := flags.String("home", readEnv(runtime.lookupEnv, "AIH_HOME_DIR"), "AIH data directory")
 	hostHome := flags.String("host-home", readEnv(runtime.lookupEnv, "AIH_HOST_HOME"), "host user home")

@@ -869,6 +869,8 @@ func isClipHelp(arg string) bool {
 }
 
 func writeClipUsage(w io.Writer) {
+	w, helpDone := ofHelpOutput(w)
+	defer helpDone()
 	_, _ = fmt.Fprintln(w, "用法:")
 	_, _ = fmt.Fprintln(w, "  aih clip ls [--limit 20] [--kind text|link|image|file] [--json]")
 	_, _ = fmt.Fprintln(w, "  aih clip show <id|#序号> [--json] [--raw]")

@@ -16,10 +16,13 @@ invent provider-specific interactions.
 | `aih doctor` and other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. The report viewport starts only after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
 
-Account quota views show persisted reset timestamps, local timezone and relative
-reset time. Missing timestamps are explicitly marked as unavailable. A snapshot
-whose reset time has elapsed is not treated as proof that fresh quota arrived.
-Narrow views wrap reset details instead of silently dropping the timestamp.
+Account quota views share the `↻ <window> <time> · <remaining>` reset format.
+Only persisted, positive reset timestamps produce a row; missing data has no
+placeholder or blank row. Windows use their actual duration (`5h`, `week`, etc.),
+never internal `primary`/`secondary` bucket names. Times are local, without a
+zone suffix: `15:04` today, `01-02 15:04` on other dates. Countdown units are
+compact (`2h15m`, `3d4h`). An elapsed reset is marked as awaiting synchronization,
+not proof that fresh quota arrived. Narrow views wrap instead of dropping data.
 
 ## Compatibility and escape hatches
 

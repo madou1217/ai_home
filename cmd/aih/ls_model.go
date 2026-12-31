@@ -393,7 +393,7 @@ func lsWindowUsage(
 			if entry.WindowSeconds <= 0 {
 				continue
 			}
-			label := humanizeLSWindow(entry.Bucket, int(entry.WindowSeconds/60))
+			label := humanizeLSWindow("", int(entry.WindowSeconds/60))
 			if seen[label] {
 				continue
 			}
@@ -741,8 +741,11 @@ func humanizeLSBucket(bucket string) string {
 
 func humanizeLSWindow(window string, minutes int) string {
 	text := strings.TrimSpace(window)
-	if matched, ok := parseLSMinutes(text); ok {
-		minutes = matched
+	// Resolve actual durations, never infer a duration from primary/secondary.
+	if duration := lsWindowDuration(text, 0); duration > 0 {
+		minutes = int(duration / time.Minute)
+		text = ""
+	} else if minutes > 0 && (strings.EqualFold(text, "primary") || strings.EqualFold(text, "secondary")) {
 		text = ""
 	}
 	if text != "" {
@@ -750,6 +753,9 @@ func humanizeLSWindow(window string, minutes int) string {
 	}
 	if minutes <= 0 {
 		return "Balance"
+	}
+	if minutes == 7*1440 {
+		return "week"
 	}
 	if minutes%1440 == 0 {
 		return fmt.Sprintf("%ddays", minutes/1440)

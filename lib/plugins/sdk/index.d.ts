@@ -12,7 +12,7 @@ export interface ManifestBase {
   contributes: Contribution[]; requires?: { name: string; versionRange: string }[];
   provides?: { name: string; version: string }[];
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
-  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean };
+  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean; /** Current-user read-only metadata; no exec/signal/network rights. */ processSnapshot?:boolean };
 }
 /** Node plugins keep the original runtime convention; process plugins require a non-empty argv. */
 export interface NodeManifest extends ManifestBase { runtime?: 'node'; exec?: { argv: string[]; env?: string[] }; }

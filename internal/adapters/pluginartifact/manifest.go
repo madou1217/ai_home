@@ -317,6 +317,9 @@ func validatePermissions(manifest map[string]any) error {
 				"app.install 插件必须显式声明 permissions.installers=true")
 		}
 	}
+	if boolValue(object["processSnapshot"]) && manifest["runtime"] != "process" {
+		return pluginerr.New(codePermissionsRequired, "processSnapshot 仅适用于受限 process 宿主")
+	}
 	if boolValue(object["accountRequest"]) && !contributesActivity {
 		return pluginerr.New(codePermissionsRequired, "accountRequest 仅适用于账号活动插件")
 	}
@@ -376,6 +379,7 @@ type normalizedPermissions struct {
 	Installers          bool `json:"installers,omitempty"`
 	TranslationEndpoint bool `json:"translationEndpoint,omitempty"`
 	AccountRequest      bool `json:"accountRequest,omitempty"`
+	ProcessSnapshot     bool `json:"processSnapshot,omitempty"`
 }
 
 func normalizeManifest(input map[string]any) map[string]any {
@@ -415,6 +419,7 @@ func permissionDocument(value any) (normalizedPermissions, bool) {
 			Installers:          boolValue(typed["installers"]),
 			TranslationEndpoint: boolValue(typed["translationEndpoint"]),
 			AccountRequest:      boolValue(typed["accountRequest"]),
+			ProcessSnapshot:     boolValue(typed["processSnapshot"]),
 		}, true
 	}
 	return normalizedPermissions{}, false

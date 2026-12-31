@@ -119,6 +119,13 @@ func processSandboxPolicyFor(spec PluginSpec) (processSandboxPolicy, error) {
 	for name := range object {
 		switch name {
 		case "network", "filesystem", "secrets", "environment", "installers", "accountRequest", "translationEndpoint":
+		case "processSnapshot":
+			if _, ok := object[name].(bool); !ok {
+				return policy, pluginerr.New(codeProcessSandboxPolicy, "processSnapshot 不是 canonical boolean")
+			}
+			if processSnapshotDeclared(spec.Manifest) && !validProcessBrokerAdmission(spec) {
+				return policy, pluginerr.New("plugin_host_permission_denied", "processSnapshot 缺少原安装制品与真实确认绑定")
+			}
 		default:
 			return policy, pluginerr.New(codeProcessSandboxPolicy, "插件权限需要尚未接线的隔离 backend 或 host broker")
 		}

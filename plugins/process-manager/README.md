@@ -109,3 +109,17 @@ aih-ps tree
 - 通过 `ps` / Windows CIM 观察进程表。按系统映像名识别运行时：macOS 用 `proc_pidpath`，Linux 只读 `/proc/<pid>/exe` 符号链接，Windows 用 CIM `Name`。命令行不可见的 Windows 进程只读，不提供结束操作。采样不持久化。
 - `ppid` 会被 `launchd`/init 收养；父进程退出后就无法再从进程表恢复原始父子关系。
 - 根进程判定基于 aih 的二进制路径、`~/.ai_home` 运行时路径、`aih-tmux-` 和 AI Home 应用路径；不把普通 `.../projects/.../ai_home` 仓库路径误判成 aih 进程。
+
+## 0.3.5 托管只读迁移（Darwin，实际资格待验证）
+
+托管 process 模式通过 `host.process.snapshot` 请求宿主提供当前有效用户的进程元数据和有界脱敏命令行。新清单显式申请 `processSnapshot: true`；新制品须通过已有信任/完整性链，权限变化须由真实用户确认，不能沿用 0.3.4 空权限的同意记录。命令行脱敏不保证移除任意秘密值。
+
+托管 `tree/list/orphans/inspect`、实例 list/log/inspect 使用同一父调用绑定的只读快照；不得回退本地 ps、libproc、/proc、tmux 或 signal。`nodeCountSource: "ps.comm"` 是非原子的 OS comm 名观测，不是 executable attestation。托管行均 `canStop=false`，stop 明确返回未授权；旧文中的终止能力仅描述独立 CLI，不属于本托管读权限。
+
+独立 CLI 仍单独运行原生代码，不可拿它证明宿主隔离或 broker 业务成功。Windows/Linux、受限 process control、bridge、生产 App Sandbox/helper 仍未迁移。本片源实现不代表编译、OS 或业务验收已完成。
+
+宿主有界存储容量 8MiB、宿主预留 32MiB、collector 预留 128MiB；64MiB 仅原 `Cmd.Wait` 的 Maxrss 事后观测阈值，不是 live sampler 或硬峰值保证。超限/不支持/UNKNOWN 不伪造空成功，也不放宽权限或用 PID 观察代替原收取。
+
+托管非零 `sampleMs` 保留同一父 invoke 最多两次快照。请求的 sleep 只安排第二次调用；CPU counter 差值除以宿主两次 metrics 查询**实际单调时钟观测窗口中点之差**，不是请求的 sleep。窗口从真实 `/bin/ps` Start 边界到原 stdout 读完，`observedAt` 对应 metrics 开始而非响应编码。`cpuSample` 暴露两窗口/实际间隔和 `atomic:false`；ps 枚举与 counter 精度均非原子，PID/ppid/image 一致也不是进程身份认证。缺失/变化的行或 counter 倒退不伪造零样本，保留显式 `cpuSource: ps.pcpu_lifetime_average` 与 `cpuSampleStatus: unknown_*`；正常近似样本标记 `host_observed_window_midpoints_approx`。默认 `sampleMs:0` 仍只用一次快照/生命周期均值，不消耗第二次查询。
+
+原 collector 的 Wait/IO/close 未确认时，禁止进入下一原生查询阶段或发布成功快照。显式 Stop/Dispose 仅有界重收同一原 endpoint，串行 join 在飞收尾、不重复 Wait、不用新查询/PID补收；真正不可确认继续 UNKNOWN。已确认的非零/信号/报告失败保留为失败事实，不当成永久 owner 泄漏；全量原义务确认后全局容量只释放一次。

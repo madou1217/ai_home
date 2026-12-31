@@ -182,7 +182,8 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
           <Typography.Text strong>{plugin.pluginId}@{plugin.version}</Typography.Text>
           {details}
           {plugin.signature?.status !== 'signed' ? <Typography.Text type="warning">此制品未验证发布者签名，请确认来源可信。</Typography.Text> : null}
-          {permissions?.accountRequest === true ? <Typography.Text>账号请求：允许该插件通过宿主使用当前账号的认证请求能力。</Typography.Text> : null}
+          {permissions?.processSnapshot === true ? <Typography.Text>进程快照：允许宿主提供当前用户的进程元数据及有界脱敏命令行；不允许结束进程，也不保证完全去除任意秘密值。</Typography.Text> : null}
+            {permissions?.accountRequest === true ? <Typography.Text>账号请求：允许该插件通过宿主使用当前账号的认证请求能力。</Typography.Text> : null}
           <Typography.Text type="secondary">完整权限声明（不包含凭据值）</Typography.Text>
           <pre style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(permissions || {}, null, 2)}</pre>
           <Typography.Text type="secondary">确认后按所示权限启用当前版本。</Typography.Text>

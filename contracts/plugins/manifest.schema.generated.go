@@ -95,7 +95,8 @@ const ManifestSchemaJSON = `{
         },
         "installers": { "type": "boolean" },
         "translationEndpoint": { "type": "boolean" },
-        "accountRequest": { "type": "boolean" }
+        "accountRequest": { "type": "boolean" },
+        "processSnapshot": { "type": "boolean" }
       }
     },
     "service": {

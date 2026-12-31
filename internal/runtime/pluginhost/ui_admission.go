@@ -27,12 +27,16 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 	read, _ := fs["read"].([]any)
 	write, _ := fs["write"].([]any)
 	wantsState := spec.Runtime == "process" && (slices.Contains(read, any("state")) || slices.Contains(write, any("state")))
-	if !isUI && !wantsState {
+	wantsBroker := processSnapshotDeclared(spec.Manifest)
+	if !isUI && !wantsState && !wantsBroker {
 		return nil
 	}
 	record := findInstalledRecord(doc.installedMaps, spec.PluginID, spec.Version)
 	signature, _ := record["signature"].(map[string]any)
 	if !isUI && stringField(signature, "status") != "signed" {
+		if wantsBroker {
+			return pluginerr.New("plugin_signature_required", "processSnapshot 需要既有受信制品签名")
+		}
 		return nil
 	}
 	options := pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion, ProbeNodeVersion: probe}
@@ -41,7 +45,7 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 		return optInErr
 	}
 	if !optedIn {
-		if !wantsState || stringField(signature, "status") != "signed" {
+		if (!wantsState && !wantsBroker) || stringField(signature, "status") != "signed" {
 			return nil
 		}
 	}
@@ -49,7 +53,10 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 	if err != nil {
 		return err
 	}
-	if views.Publisher == "" || (!wantsState && len(views.Entries) == 0) {
+	if views.Publisher == "" || (!wantsState && !wantsBroker && len(views.Entries) == 0) {
+		if wantsBroker {
+			return pluginerr.New("plugin_host_permission_denied", "processSnapshot 未获得受信制品绑定")
+		}
 		return nil
 	}
 	inst := findInstanceRecord(doc.instances, spec.InstanceID)
@@ -57,6 +64,13 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 		return pluginerr.New(CodePermissionsUnacknowledged, "插件权限已变化，请重新确认")
 	}
 	spec.views = views
+	if wantsBroker {
+		spec.brokerAdmission = &processBrokerAdmission{
+			home: p.aiHomeDir, publisher: views, digest: spec.Digest,
+			instance: spec.InstanceID, plugin: spec.PluginID, version: spec.Version,
+			fingerprint: pluginartifact.PermissionFingerprint(spec.Manifest),
+		}
+	}
 	if !wantsState {
 		return nil
 	}

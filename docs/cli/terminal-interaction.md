@@ -13,6 +13,7 @@ invent provider-specific interactions.
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
 | Command overview, help, shared HUD reports, usage reports | Long reports share searchable navigation: `/` edits a literal query, Enter locates it, `n` / `N` cycles matches, Tab / Shift-Tab cycles sections. Header and location stay visible; arrows/wheel scroll, Left / Right pages, Home / End jumps. Bottom actions and the position rail have exact mouse targets. `q` closes the viewport and writes the full snapshot at the current physical width. Short reports remain non-blocking unless `AIH_PAGER=1`. |
+| Provider and Harness `models` views | Complete model IDs and published capability facts reflow at the physical width. The shared report supports search and keeps the selected match visible after resize, including IDs split over soft-wrapped rows. Missing optional capabilities do not produce placeholder columns. JSON and pipe formats are unchanged; reads use cached Server catalogs only. |
 | `aih doctor` | Live read-only workbench: real per-check progress and pass/warn/fail counts, Tab / Shift-Tab status filters, arrows/mouse selection, Enter details, `/` filtering, scrollable recommendations and diagnostics. `f` follows the current check; `r` reruns only after completion. q cancels unfinished work with exit 130; completed exits keep the full report in scrollback. |
 | Other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. Their report viewport starts after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
@@ -103,6 +104,8 @@ the last page retain a visible focus marker even when their final viewport
 shares rows with the preceding section. Empty searches are explicit; paste is
 accepted only as query text and cannot trigger shortcuts. Query size is bounded.
 Search is case-insensitive literal text, not a regular-expression interpreter.
+Soft-wrapped model IDs retain matching and highlight fragments when the window
+narrows; blank lines and card boundaries stop cross-row matching.
 
 Command overview rows retain full descriptions and aliases. Deferred HUD blocks
 rebuild command columns, metric tiles, chips, key/value grids and footers at the

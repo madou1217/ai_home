@@ -6,10 +6,9 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
-	"github.com/madou1217/ai_home/internal/runtime/harnessrun"
 )
 
-// cli_hud_views.go：doctor / server status / server profiles / models 的共享报告适配。
+// cli_hud_views.go：Server 状态与连接配置的共享报告适配。
 // 真实 TTY 支持无色导航；非 TTY 保留各命令的纯文本与 JSON 合同。命令总览独立在 root_help_view.go。
 
 func renderServerStatusHUD(
@@ -121,83 +120,6 @@ func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, 
 		{"aih server use <name>", "切换目标"},
 		{"aih server add <name> --url <url>", "新增"},
 		{"aih server ls --json", "JSON"},
-	})
-	h.WriteTo(runtime.stdout)
-	return true
-}
-
-func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool {
-	provider := result.Provider
-	if provider == "" {
-		provider = "pool"
-	}
-	scope := provider
-	if result.Harness != "" {
-		scope = result.Harness + " / " + provider
-	}
-	if result.AccountRef != "" {
-		scope += " / " + result.AccountRef
-	}
-	h, ok := newCLIHUD(runtime, "AI HOME · MODEL CATALOG", scope)
-	if !ok {
-		return false
-	}
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(fmt.Sprintf("◆ 模型 %d", len(result.Data)), cliToneAccent),
-		h.ChipSpec("◈ "+strings.ToUpper(provider), cliToneViolet),
-		h.ChipSpec("READONLY CACHE", cliToneNeutral),
-	})
-	if len(result.Data) == 0 {
-		h.Empty("当前没有可见模型。")
-		h.KeycapFooter([][2]string{{"aih <provider> models --json", "JSON"}})
-		h.WriteTo(runtime.stdout)
-		return true
-	}
-
-	h.Section("模型列表", fmt.Sprintf("%d 项", len(result.Data)))
-	showMod := h.inner >= 92
-	provW, modW, reasonW := 18, 0, 18
-	if showMod {
-		modW = 16
-	}
-	cols := 2
-	if showMod {
-		cols = 3
-	}
-	modelW := maxInt(16, h.inner-provW-modW-reasonW-cols*2)
-	head := lsCell(h.p.dim("MODEL"), modelW) + "  " + lsCell(h.p.dim("PROVIDERS"), provW)
-	if showMod {
-		head += "  " + lsCell(h.p.dim("MODALITIES"), modW)
-	}
-	head += "  " + lsCell(h.p.dim("REASONING"), reasonW)
-	h.Row(head)
-
-	for i, m := range result.Data {
-		provText := modelListLabel(m.Providers)
-		provFG := lsFgSky(h.p)
-		if len(m.Providers) == 1 {
-			provFG = lsProviderAccent(h.p, m.Providers[0])
-		}
-		row := lsCell(h.Paint(m.ID, cliToneNeutral, true), modelW) + "  " +
-			lsCell(h.p.seg(provText, provFG, false), provW)
-		if showMod {
-			mod := "-"
-			if m.Modalities != nil {
-				mod = modelListLabel(m.Modalities.Input) + "→" + modelListLabel(m.Modalities.Output)
-			}
-			row += "  " + lsCell(h.p.dim(mod), modW)
-		}
-		reason := modelListLabel(m.ReasoningEfforts)
-		if reason == "-" {
-			row += "  " + lsCell(h.p.dim(reason), reasonW)
-		} else {
-			row += "  " + lsCell(h.Paint(reason, cliToneViolet, false), reasonW)
-		}
-		h.ZebraRow(i, row)
-	}
-	h.KeycapFooter([][2]string{
-		{"aih <provider> models --json", "导出 JSON"},
-		{"aih ls", "账号池"},
 	})
 	h.WriteTo(runtime.stdout)
 	return true

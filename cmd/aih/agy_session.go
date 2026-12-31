@@ -131,12 +131,20 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		return false, nil
 	}
 	if len(args) < 3 || args[2] == "--help" || args[2] == "-h" {
-		_, _ = io.WriteString(runtime.stdout, agySessionUsage)
+		out, done := ofHelpOutput(runtime.stdout)
+		_, _ = io.WriteString(out, agySessionUsage)
+		done()
 		return true, nil
 	}
 	verb := strings.ToLower(strings.TrimSpace(args[2]))
 	rest := args[3:]
 	positionals, values, flags := parseAGYSessionArgs(rest)
+	if flags["help"] || containsArgument(rest, "-h") {
+		out, done := ofHelpOutput(runtime.stdout)
+		_, _ = io.WriteString(out, agySessionUsage)
+		done()
+		return true, nil
+	}
 	client, err := newAGYSessionClient(runtime)
 	if err != nil {
 		return true, err
@@ -158,6 +166,9 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		if jsonOut {
 			return true, writeJSONOutput(runtime, map[string]any{"sessions": result.Sessions})
 		}
+		if renderAGYSessionListHUD(runtime, result.Sessions) {
+			return true, nil
+		}
 		if len(result.Sessions) == 0 {
 			_, _ = fmt.Fprintln(runtime.stdout, "暂无 AGY 会话。用 aih agy session open 开启。")
 			return true, nil
@@ -175,6 +186,9 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		}
 		if jsonOut {
 			return true, writeJSONOutput(runtime, view)
+		}
+		if renderAGYSessionHUD(runtime, "会话详情", view, nil) {
+			return true, nil
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "会话 %s\n  标题: %s\n  状态: %s  存活: %v  轮数: %d\n  模型: %s  目录: %s\n  conversation: %s\n",
 			view.ID, view.Title, view.Status, view.Alive, view.TurnCount, view.Model, view.RemoteRoot, view.ConversationID)
@@ -198,7 +212,9 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		if jsonOut {
 			return true, writeJSONOutput(runtime, submitted)
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "已投递第 %d 轮\n", submitted.TurnID)
+		if !renderOperationHUD(runtime, "会话投递", "AGY", []cliKV{{"会话", sessionID}, {"轮次", fmt.Sprint(submitted.TurnID)}}, nil) {
+			_, _ = fmt.Fprintf(runtime.stdout, "已投递第 %d 轮\n", submitted.TurnID)
+		}
 		if flags["no-wait"] {
 			return true, nil
 		}
@@ -221,6 +237,12 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		}{Session: &view}); err != nil {
 			return true, err
 		}
+		if jsonOut {
+			return true, writeJSONOutput(runtime, view)
+		}
+		if renderAGYSessionHUD(runtime, "会话已恢复", view, nil) {
+			return true, nil
+		}
 		_, _ = fmt.Fprintf(runtime.stdout, "会话 %s 已恢复（存活=%v）\n", view.ID, view.Alive)
 		return true, nil
 	case "close":
@@ -230,6 +252,12 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		}
 		if err := client.do(ctx, http.MethodPost, "/v1/management/agy-sessions/"+url.PathEscape(sessionID)+"/close", nil, nil); err != nil {
 			return true, err
+		}
+		if jsonOut {
+			return true, writeJSONOutput(runtime, map[string]any{"id": sessionID, "closed": true})
+		}
+		if renderOperationHUD(runtime, "会话已关闭", "AGY", []cliKV{{"会话", sessionID}, {"记录", "保留，可 resume"}}, nil) {
+			return true, nil
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "会话 %s 已关闭（记录保留，可 resume）\n", sessionID)
 		return true, nil
@@ -266,6 +294,13 @@ func runAGYSessionOpen(
 	if jsonOut {
 		return writeJSONOutput(runtime, result.Session)
 	}
+	if renderAGYSessionHUD(runtime, "会话已开启", result.Session, []string{
+		"第一条需求已作为第 1 轮发出。",
+		fmt.Sprintf("aih agy session tail %s --follow", result.Session.ID),
+		fmt.Sprintf(`aih agy session say %s "..."`, result.Session.ID),
+	}) {
+		return nil
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "会话 %s 已开启（模型 %s，目录 %s）\n",
 		result.Session.ID, result.Session.Model, result.Session.RemoteRoot)
 	_, _ = fmt.Fprintf(runtime.stdout, "第一条需求已作为第 1 轮发出；用 aih agy session tail %s --follow 观察，或 aih agy session say %s \"...\" 继续对话。\n",
@@ -298,7 +333,7 @@ func streamAGYTurn(ctx context.Context, client *agySessionClient, sessionID stri
 			case "delta":
 				_, _ = io.WriteString(runtime.stdout, event.Text)
 			case "process":
-				if event.Tool != "" {
+				if event.Tool != "" && !renderAGYEventNotice(runtime.stderr, event) {
 					_, _ = fmt.Fprintf(runtime.stderr, "[tool] %s\n", event.Tool)
 				}
 			case "result":
@@ -336,6 +371,9 @@ func streamAGYEvents(ctx context.Context, client *agySessionClient, sessionID st
 				}
 				continue
 			}
+			if event.Kind != "delta" && renderAGYEventNotice(runtime.stdout, event) {
+				continue
+			}
 			switch event.Kind {
 			case "delta":
 				_, _ = io.WriteString(runtime.stdout, event.Text)
@@ -353,6 +391,9 @@ func streamAGYEvents(ctx context.Context, client *agySessionClient, sessionID st
 			cursor = result.Cursor
 		}
 		if !follow {
+			if !jsonOut && len(result.Events) == 0 {
+				renderOperationHUD(runtime, "AGY 会话事件", "暂无事件", []cliKV{{"会话", sessionID}, {"游标", fmt.Sprint(cursor)}}, []string{"当前游标之后没有可回放事件；使用 --follow 观察新增事件。"})
+			}
 			return nil
 		}
 		select {

@@ -31,6 +31,9 @@ func renderProxyEntryHUD(runtime commandRuntime, options proxyServeOptions, leas
 	h.Section("出口与租约", "")
 	h.ReportFields([]cliKV{{"选择器", options.selector}, {"出口节点", name}, {"地区", region}, {"租约", id}, {"状态", state}})
 	h.ReportText("按 Ctrl+C 结束并释放租约。")
+	if socksURL != "" {
+		h.ReportText("curl 遇到本机 Fake-IP 时可改用 socks5h://，由出口解析域名。")
+	}
 	h.WriteTo(runtime.stdout)
 	allProxy := httpURL
 	if socksURL != "" {

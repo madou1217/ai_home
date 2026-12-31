@@ -141,7 +141,7 @@ func buildCommandCatalog() []commandNode {
 		vf("--model", "模型", kindModel),
 		jsonFlag,
 	}
-	return []commandNode{
+	return append([]commandNode{
 		n("ls", "列出所有工具、账号与状态（provider 位支持通配，也可 --scope）").withAliases("list").
 			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), jsonFlag).
 			withPositionals(p(kindProvider), p(kindAccount)),
@@ -482,7 +482,7 @@ func buildCommandCatalog() []commandNode {
 		n("ssh-clipboard", "严格零客户端终端图片剪贴板探针").withOptions(jsonFlag, f("--paste-event", "用真实粘贴事件测试"), f("--timeout-ms", "超时毫秒数")).withChildren(n("probe", "诊断真实粘贴路径").withOptions(jsonFlag, f("--paste-event", ""), f("--timeout-ms", ""))),
 		n("clip-agent", "SSH RemoteForward 剪贴板图片提供方").withChildren(n("start", "启动本机剪贴板代理")),
 		n("help", "打印用法").withAliases("--help", "-h").withPositionals(p(kindProvider)),
-	}
+	}, operationalCommandNodes()...)
 }
 
 func buildHarnessNodes() []commandNode {

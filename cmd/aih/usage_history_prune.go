@@ -11,6 +11,14 @@ import (
 )
 
 func runUsageHistoryPrune(ctx context.Context, args []string, runtime commandRuntime) error {
+	for _, arg := range args {
+		if isRootHelp(arg) {
+			out, done := ofHelpOutput(runtime.stdout)
+			fmt.Fprintln(out, "用法: aih usage history-prune [--json]\n      aih usage history-prune --apply <generation> --confirm <token> [--json]\n默认仅预览；执行只移除显式确认的非活动恢复代。")
+			done()
+			return nil
+		}
+	}
 	jsonOutput := len(args) > 0 && args[len(args)-1] == "--json"
 	if jsonOutput {
 		args = args[:len(args)-1]

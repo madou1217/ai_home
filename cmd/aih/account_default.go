@@ -120,7 +120,9 @@ func runAccountDefaultClear(
 	if err := client.ClearProviderDefault(ctx, providerID); err != nil {
 		return fmt.Errorf("清除 Server 默认账号失败: %w", err)
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "%s 默认账号已清除。\n", providerID)
+	if !renderOperationHUD(runtime, "默认账号", "已清除", []cliKV{{"Provider", providerID}, {"AccountRef", "未设置"}}, nil) {
+		_, _ = fmt.Fprintf(runtime.stdout, "%s 默认账号已清除。\n", providerID)
+	}
 	return nil
 }
 

@@ -31,6 +31,9 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
 	if len(args) > 0 && args[0] == "clipboard-e2ee" {
 		return runNetworkClipboardE2EE(ctx, args[1:], r)
 	}
+	if len(args) == 2 && (args[0] == "identity" || args[0] == "peers" || args[0] == "paths") && isRootHelp(args[1]) {
+		return runNetwork(ctx, []string{args[1]}, r)
+	}
 	if len(args) == 0 || isRootHelp(args[0]) {
 		helpOut, helpDone := ofHelpOutput(r.stdout)
 		defer helpDone()

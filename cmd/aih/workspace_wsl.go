@@ -17,6 +17,12 @@ func runWorkspaceWSL(ctx context.Context, args []string, runtime commandRuntime)
 		writeWorkspaceWSLUsage(runtime.stdout)
 		return nil
 	}
+	for _, arg := range args[1:] {
+		if isRootHelp(arg) {
+			writeWorkspaceWSLUsage(runtime.stdout)
+			return nil
+		}
+	}
 	switch strings.ToLower(args[0]) {
 	case "list":
 		jsonOutput := len(args) == 2 && args[1] == "--json"

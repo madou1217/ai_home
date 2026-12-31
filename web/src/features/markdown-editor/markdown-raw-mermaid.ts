@@ -20,7 +20,7 @@ interface Point {
 
 const DIAGRAM_HEADER = /^\s*(?:(?:flowchart|graph)(?:\s+(?:TB|TD|BT|RL|LR))?\s*(?:;.*)?|sequenceDiagram|classDiagram(?:-v2)?(?:\s+.*)?|stateDiagram(?:-v2)?(?:\s+.*)?|erDiagram|journey|gantt|pie(?:\s+(?:showData|title\b.*))?|quadrantChart|requirementDiagram|gitGraph(?:\s+.*)?|mindmap|timeline(?:\s+title\b.*)?|C4\w+|sankey-beta|xychart-beta(?:\s+.*)?|block-beta|packet-beta|kanban|architecture-beta|radar-beta)\s*$/;
 const MERMAID_KEYWORD = /^(?:participant|actor|create|destroy|activate|deactivate|autonumber|loop|alt|else|opt|par|and|critical|option|break|rect|box|subgraph|direction|classDef|class|style|linkStyle|click|accTitle|accDescr|section|dateFormat|axisFormat|tickInterval|todayMarker|excludes|includes|title)\b|^(?:note|Note)\s+(?:over|left of|right of)\b|^end$/;
-const MERMAID_SYNTAX = /(?:-->|---|-\.->|-\.-|==>|==|-->>|->>|--x|--\)|->|<-|\|>|<\|)|[\[\]{}]|%%|::|:\s*\S/;
+const MERMAID_SYNTAX = /(?:-->|---|-\.->|-\.-|==>|==|-->>|->>|--x|--\)|->|<-|\|>|<\|)|[[\]{}]|%%|::|:\s*\S/;
 const BLOCK_BOUNDARY = /^\s{0,3}(?:#{1,6}\s|>|`{3,}|~{3,})/;
 const HORIZONTAL_RULE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 

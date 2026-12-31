@@ -26,7 +26,7 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 	fs, _ := perms["filesystem"].(map[string]any)
 	read, _ := fs["read"].([]any)
 	write, _ := fs["write"].([]any)
-	wantsState := spec.Runtime == "process" && slices.Contains(read, any("state")) && slices.Contains(write, any("state"))
+	wantsState := spec.Runtime == "process" && (slices.Contains(read, any("state")) || slices.Contains(write, any("state")))
 	if !isUI && !wantsState {
 		return nil
 	}

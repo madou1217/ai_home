@@ -74,6 +74,13 @@ func runAccountDefaultShow(
 	if err != nil {
 		var remote managementapi.RemoteError
 		if errors.As(err, &remote) && remote.StatusCode == 404 && remote.Code == "default_account_not_found" {
+			if providerID == "codex" {
+				note := "目标 Server 未指定原生默认账号；这不代表本机宿主未配置。查看本机原生 / 网关默认：aih codex default。"
+				if !renderOperationHUD(runtime, "原生默认账号", providerID, []cliKV{{"范围", "目标 Server"}, {"AccountRef", "未指定"}}, []string{note}) {
+					_, _ = fmt.Fprintln(runtime.stdout, note)
+				}
+				return cliExitCode{code: 1}
+			}
 			if renderOperationHUD(runtime, "默认账号", providerID, []cliKV{{"Provider", providerID}, {"AccountRef", "未设置"}, {"状态", remote.Code}}, []string{remote.Message}) {
 				return cliExitCode{code: 1}
 			}
@@ -158,6 +165,7 @@ func writeAccountDefaultUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "行为:")
 	_, _ = fmt.Fprintln(output, "  管理 Provider 默认启动账号，只影响未显式指定账号的启动选择。")
+	_, _ = fmt.Fprintln(output, "  此处只读原生账号关系；Codex 本机宿主的原生 / 网关模式请使用 aih codex default。")
 	_, _ = fmt.Fprintln(output, "  Gateway 账号池仍按模型公平征召，不读取该默认关系。")
 	_, _ = fmt.Fprintln(output, "  停用、缺少凭据或 Provider 不匹配的账号不能设为默认账号。")
 	_, _ = fmt.Fprintln(output, "  clear 幂等清除默认关系，不删除账号、模型、usage 或凭据。")

@@ -21,7 +21,7 @@ func TestRenderDefaultLeftShowsActivityBetweenSIDAndTitle(t *testing.T) {
 
 	base.Activity = "Bash · 检查文件 (11s)"
 	with := renderDefaultLeft(cfg, base)
-	if want := "codebuddy##6 │ sid 11112222 │ >_ 检查文件 (11s) │ Simple greeting"; with != want {
+	if want := "codebuddy##6 │ sid 11112222 │ ❯█ 检查文件 (11s) │ Simple greeting"; with != want {
 		t.Fatalf("with activity = %q, want %q", with, want)
 	}
 	if strings.Contains(with, "▶") {
@@ -80,7 +80,7 @@ func TestRenderDefaultLeftKeepsActivityElapsedWhenTruncating(t *testing.T) {
 		SessionTitle: "hi",
 		Activity:     "Bash · 检查文件 (11s)",
 	})
-	if !strings.Contains(short, ">_ 检查文件 (11s) │ hi") {
+	if !strings.Contains(short, "❯█ 检查文件 (11s) │ hi") {
 		t.Fatalf("short activity with elapsed changed: %q", short)
 	}
 }

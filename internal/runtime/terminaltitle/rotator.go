@@ -156,6 +156,10 @@ func (r *Rotator) decorateFrame(frame Frame) string {
 		if glyph := ThinkingFrame(r.spinner); glyph != "" {
 			return glyph + " " + text
 		}
+	case "shell":
+		if glyph := ShellFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
 	case "tool":
 		// Tool frames already carry their semantic icon from Build.
 		return text

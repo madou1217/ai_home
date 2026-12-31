@@ -29,15 +29,45 @@ func ThinkingFrame(index int) string {
 	return thinkingFrames[index%len(thinkingFrames)]
 }
 
+// The command/shell animation is a terminal prompt with a pulsing block
+// cursor, so a running command reads instantly as "terminal is executing" and
+// pulses on the same 120ms tick as the other working animations.
+var shellFrames = resolveShellFrames()
+
+func resolveShellFrames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{">#", ">+", ">-", ">."}
+	}
+	return []string{"❯█", "❯▓", "❯▒", "❯░"}
+}
+
+// ShellFrame returns the command-running animation glyph for an index.
+func ShellFrame(index int) string {
+	if len(shellFrames) == 0 {
+		return ""
+	}
+	if index < 0 {
+		index = -index
+	}
+	return shellFrames[index%len(shellFrames)]
+}
+
 // ActivityVisualKind normalizes a provider activity kind into the visual
-// family: "thinking" (animated), "tool" (semantic icon), or "working" (default
-// busy spinner). Empty kinds are inferred from the activity text so older
-// callers and tests remain provider-agnostic.
+// family: "thinking" (animated), "shell" (animated command prompt), "tool"
+// (semantic icon) or "working" (default busy spinner). Empty kinds are
+// inferred from the activity text so older callers and tests remain
+// provider-agnostic.
 func ActivityVisualKind(kind, text string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "thinking", "reasoning":
 		return "thinking"
+	case "shell":
+		return "shell"
 	case "tool":
+		name, _, _ := strings.Cut(strings.TrimSpace(text), " · ")
+		if isShellToolName(name) {
+			return "shell"
+		}
 		return "tool"
 	}
 	text = strings.TrimSpace(text)
@@ -49,6 +79,9 @@ func ActivityVisualKind(kind, text string) string {
 		return "thinking"
 	}
 	name, _, _ := strings.Cut(text, " · ")
+	if isShellToolName(name) {
+		return "shell"
+	}
 	if _, ok := toolIconForName(name); ok {
 		return "tool"
 	}
@@ -61,19 +94,28 @@ func ActivityVisualKind(kind, text string) string {
 }
 
 // ActivityText renders the activity label with its semantic icon applied.
-// Known tool names are replaced by their icon; thinking and default activity
-// text stays raw because its leading animated glyph is added by the rotator.
+// Known tool names are replaced by their icon; shell activity strips the tool
+// name and lets the rotator prepend its animated prompt cursor; thinking and
+// default activity text stays raw because its leading animated glyph is added
+// by the rotator.
 func ActivityText(kind, text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
-	if ActivityVisualKind(kind, text) != "tool" {
+	visual := ActivityVisualKind(kind, text)
+	if visual != "tool" && visual != "shell" {
 		return text
 	}
 	name, detail, hasDetail := strings.Cut(text, " · ")
 	name = strings.TrimSpace(name)
 	detail = strings.TrimSpace(detail)
+	if visual == "shell" {
+		if hasDetail && detail != "" {
+			return detail
+		}
+		return name
+	}
 	icon, ok := toolIconForName(name)
 	if !ok {
 		return "◇ " + text
@@ -94,6 +136,8 @@ func ActivityStatic(kind, text string) string {
 	switch ActivityVisualKind(kind, text) {
 	case "thinking":
 		return ThinkingFrame(0) + " " + ActivityText(kind, text)
+	case "shell":
+		return ShellFrame(0) + " " + ActivityText(kind, text)
 	case "tool":
 		return ActivityText(kind, text)
 	default:
@@ -101,13 +145,24 @@ func ActivityStatic(kind, text string) string {
 	}
 }
 
-// toolIconForName maps provider tool names to a compact terminal-safe glyph.
-// Only names with a clear semantic icon are replaced; unknown tools keep their
-// label after a generic diamond marker.
-func toolIconForName(name string) (icon string, ok bool) {
+func isShellToolName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "bash", "shell", "terminal", "repl", "exec_command", "run_command", "powershell", "pwsh", "cmd", "sh", "zsh":
-		return ">_", true
+		return true
+	}
+	return false
+}
+
+// toolIconForName maps provider tool names to a compact terminal-safe glyph.
+// Shell tools are animated separately; only remaining names with a clear
+// semantic icon are replaced, and unknown tools keep their label after a
+// generic diamond marker.
+func toolIconForName(name string) (icon string, ok bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if isShellToolName(name) {
+		return "", false
+	}
+	switch name {
 	case "read", "read_file", "view", "view_file", "view_image", "open_file":
 		return "▤", true
 	case "edit", "write", "write_file", "edit_file", "multiedit", "str_replace_editor", "apply_patch", "notebookedit", "patch":

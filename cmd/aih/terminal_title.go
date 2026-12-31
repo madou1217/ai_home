@@ -23,6 +23,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/regularnativefile"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
+	"github.com/madou1217/ai_home/internal/runtime/terminalhost"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/runtime/titlehost"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
@@ -86,6 +87,16 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 	if strings.TrimSpace(opts.HostHome) == "" {
 		opts.HostHome, _ = os.UserHomeDir()
 	}
+	project := ""
+	if path := strings.TrimSpace(opts.ProjectPath); path != "" {
+		project = filepath.Base(path)
+	}
+	announceTerminalCLIAgent(opts.Stdout, terminalhost.CLIAgentIdentity{
+		Provider:  opts.Provider,
+		SessionID: opts.Session,
+		CWD:       opts.ProjectPath,
+		Project:   project,
+	})
 	// This is a foreground launcher, so the calling tab is the active tab. Let
 	// hosts that pin manually renamed titles clear that pin before OSC updates
 	// start; no-op when the host has no working reset mechanism.

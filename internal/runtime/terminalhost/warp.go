@@ -2,7 +2,9 @@ package terminalhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -68,6 +70,40 @@ func (h *warpHost) Capabilities() Capabilities {
 		caps.ResetHint = "Warp manual tab rename pins the title; aih clears it through Warp Control while this tab is active."
 	}
 	return caps
+}
+
+// AnnounceCLIAgent tells Warp which CLI agent owns this pane through the
+// structured OSC 777 event protocol. Warp registers the agent session (and
+// thereby its brand icon and status) even when the typed command is a generic
+// aih ss reattach command.
+func (h *warpHost) AnnounceCLIAgent(out io.Writer, identity CLIAgentIdentity) bool {
+	if out == nil {
+		return false
+	}
+	agent, ok := WarpAgentForProvider(identity.Provider)
+	if !ok {
+		return false
+	}
+	payload, err := json.Marshal(struct {
+		V         int    `json:"v"`
+		Agent     string `json:"agent"`
+		Event     string `json:"event"`
+		SessionID string `json:"session_id,omitempty"`
+		CWD       string `json:"cwd,omitempty"`
+		Project   string `json:"project,omitempty"`
+	}{
+		V:         1,
+		Agent:     agent.EventName,
+		Event:     "session_start",
+		SessionID: strings.TrimSpace(identity.SessionID),
+		CWD:       strings.TrimSpace(identity.CWD),
+		Project:   strings.TrimSpace(identity.Project),
+	})
+	if err != nil {
+		return false
+	}
+	_, err = io.WriteString(out, "\x1b]777;notify;warp://cli-agent;"+string(payload)+"\x07")
+	return err == nil
 }
 
 func (h *warpHost) ResetManualTitle(ctx context.Context) error {

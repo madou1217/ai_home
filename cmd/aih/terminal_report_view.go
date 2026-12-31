@@ -52,7 +52,9 @@ func (m *terminalReportModel) frame(now time.Time) []string {
 		if at+i < len(body) {
 			line = body[at+i]
 			if !m.help && m.query != "" {
-				line = terminalHighlight(line, m.query, p)
+				for _, piece := range m.matchPieces[at+i] {
+					line = terminalHighlight(line, piece, p)
+				}
 				if len(m.matches) > 0 && at+i == m.matches[m.match] && strings.HasPrefix(line, "  ") {
 					line = ofInk(p, "› ", ofPink) + line[2:]
 				}

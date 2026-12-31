@@ -6,83 +6,10 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
-	"github.com/madou1217/ai_home/internal/runtime/doctor"
-	"github.com/madou1217/ai_home/internal/runtime/harnessrun"
 )
 
-// cli_hud_views.go：doctor / server status / server profiles / models 的共享报告适配。
+// cli_hud_views.go：Server 状态与连接配置的共享报告适配。
 // 真实 TTY 支持无色导航；非 TTY 保留各命令的纯文本与 JSON 合同。命令总览独立在 root_help_view.go。
-
-func renderDoctorHUD(runtime commandRuntime, report doctor.Report) bool {
-	meta := fmt.Sprintf("%s/%s · %s", report.Host.GOOS, report.Host.GOARCH, report.Host.GoVersion)
-	h, ok := newCLIHUD(runtime, "AI HOME · SYSTEM DOCTOR", meta)
-	if !ok {
-		return false
-	}
-
-	overallText := "HEALTHY"
-	overallTone := cliToneOK
-	overallIcon := "●"
-	if !report.Healthy || report.Summary.Fail > 0 {
-		overallText = "UNHEALTHY"
-		overallTone = cliToneErr
-		overallIcon = "✕"
-	} else if report.Summary.Warn > 0 {
-		overallText = "DEGRADED"
-		overallTone = cliToneWarn
-		overallIcon = "▲"
-	}
-
-	total := report.Summary.Pass + report.Summary.Warn + report.Summary.Fail
-	passPct := 0.0
-	if total > 0 {
-		passPct = float64(report.Summary.Pass) / float64(total) * 100.0
-	}
-	h.MetricDeck([]cliMetricCard{
-		{Icon: overallIcon, Label: "STATUS", Value: overallText, Tone: overallTone},
-		{Icon: "◈", Label: "SCORE", Value: fmt.Sprintf("%.0f%%", passPct), Unit: fmt.Sprintf("%d/%d", report.Summary.Pass, total), Tone: overallTone},
-		{Icon: "✓", Label: "PASS", Value: fmt.Sprint(report.Summary.Pass), Tone: cliToneOK},
-		{Icon: "▲", Label: "WARN/FAIL", Value: fmt.Sprintf("%d/%d", report.Summary.Warn, report.Summary.Fail), Tone: boolWarnTone(report.Summary.Warn > 0 || report.Summary.Fail > 0)},
-	})
-
-	gaugeW := minInt(48, maxInt(16, h.inner-24))
-	h.Row(h.p.dim("健康度  ") + h.ThermalBar(passPct, gaugeW) + "  " +
-		h.Paint(fmt.Sprintf("%.0f%%", passPct), overallTone, true))
-
-	h.Section("诊断明细", fmt.Sprintf("%d 项检查", len(report.Checks)))
-	idW := 24
-	if h.inner < 76 {
-		idW = 18
-	}
-	for i, check := range report.Checks {
-		var badge string
-		switch check.Status {
-		case doctor.StatusPass:
-			badge = h.Badge("PASS", cliToneOK)
-		case doctor.StatusWarn:
-			badge = h.Badge("WARN", cliToneWarn)
-		default:
-			badge = h.Badge("FAIL", cliToneErr)
-		}
-		line := lsCell(badge, 6) + "  " +
-			lsCell(h.Paint(check.ID, cliToneNeutral, true), idW) + "  " +
-			h.p.dim(lsCleanLine(check.Summary))
-		h.ZebraRow(i, line)
-		if check.Status != doctor.StatusPass && strings.TrimSpace(check.Remediation) != "" {
-			h.Row("        " + h.Paint("↳ fix: ", cliToneWarn, true) + h.p.dim(lsCleanLine(check.Remediation)))
-		}
-	}
-
-	h.Section("宿主环境", "")
-	h.KV("AIH_HOME", h.p.dim(report.Host.AIHomeDir), 10)
-	h.KeycapFooter([][2]string{
-		{"aih doctor --strict", "严格模式"},
-		{"aih doctor --json", "JSON 输出"},
-		{"aih server status", "服务状态"},
-	})
-	h.WriteTo(runtime.stdout)
-	return true
-}
 
 func renderServerStatusHUD(
 	runtime commandRuntime,
@@ -193,83 +120,6 @@ func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, 
 		{"aih server use <name>", "切换目标"},
 		{"aih server add <name> --url <url>", "新增"},
 		{"aih server ls --json", "JSON"},
-	})
-	h.WriteTo(runtime.stdout)
-	return true
-}
-
-func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool {
-	provider := result.Provider
-	if provider == "" {
-		provider = "pool"
-	}
-	scope := provider
-	if result.Harness != "" {
-		scope = result.Harness + " / " + provider
-	}
-	if result.AccountRef != "" {
-		scope += " / " + result.AccountRef
-	}
-	h, ok := newCLIHUD(runtime, "AI HOME · MODEL CATALOG", scope)
-	if !ok {
-		return false
-	}
-	h.Chips([]lsChipSpec{
-		h.ChipSpec(fmt.Sprintf("◆ 模型 %d", len(result.Data)), cliToneAccent),
-		h.ChipSpec("◈ "+strings.ToUpper(provider), cliToneViolet),
-		h.ChipSpec("READONLY CACHE", cliToneNeutral),
-	})
-	if len(result.Data) == 0 {
-		h.Empty("当前没有可见模型。")
-		h.KeycapFooter([][2]string{{"aih <provider> models --json", "JSON"}})
-		h.WriteTo(runtime.stdout)
-		return true
-	}
-
-	h.Section("模型列表", fmt.Sprintf("%d 项", len(result.Data)))
-	showMod := h.inner >= 92
-	provW, modW, reasonW := 18, 0, 18
-	if showMod {
-		modW = 16
-	}
-	cols := 2
-	if showMod {
-		cols = 3
-	}
-	modelW := maxInt(16, h.inner-provW-modW-reasonW-cols*2)
-	head := lsCell(h.p.dim("MODEL"), modelW) + "  " + lsCell(h.p.dim("PROVIDERS"), provW)
-	if showMod {
-		head += "  " + lsCell(h.p.dim("MODALITIES"), modW)
-	}
-	head += "  " + lsCell(h.p.dim("REASONING"), reasonW)
-	h.Row(head)
-
-	for i, m := range result.Data {
-		provText := modelListLabel(m.Providers)
-		provFG := lsFgSky(h.p)
-		if len(m.Providers) == 1 {
-			provFG = lsProviderAccent(h.p, m.Providers[0])
-		}
-		row := lsCell(h.Paint(m.ID, cliToneNeutral, true), modelW) + "  " +
-			lsCell(h.p.seg(provText, provFG, false), provW)
-		if showMod {
-			mod := "-"
-			if m.Modalities != nil {
-				mod = modelListLabel(m.Modalities.Input) + "→" + modelListLabel(m.Modalities.Output)
-			}
-			row += "  " + lsCell(h.p.dim(mod), modW)
-		}
-		reason := modelListLabel(m.ReasoningEfforts)
-		if reason == "-" {
-			row += "  " + lsCell(h.p.dim(reason), reasonW)
-		} else {
-			row += "  " + lsCell(h.Paint(reason, cliToneViolet, false), reasonW)
-		}
-		h.ZebraRow(i, row)
-	}
-	h.KeycapFooter([][2]string{
-		{"aih <provider> models --json", "导出 JSON"},
-		{"aih ls", "账号池"},
 	})
 	h.WriteTo(runtime.stdout)
 	return true

@@ -17,6 +17,7 @@ import (
 )
 
 func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, socket, name string) error {
+	handoffTerminalActivity()
 	titleEnabled := providerTerminalTitleEnabled(runtime)
 	if canExecTmuxClient(runtime, socket) && !titleEnabled {
 		return execTmuxClient(cmd)
@@ -53,6 +54,7 @@ func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRu
 }
 
 func runTmuxClient(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, registry *persistent.Registry, home, socket, name string, receipt *os.File) error {
+	handoffTerminalActivity()
 	var tmuxError bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = runtime.stdin, runtime.stdout, &tmuxError
 	var attachErr error

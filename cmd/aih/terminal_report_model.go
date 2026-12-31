@@ -11,6 +11,7 @@ type terminalReportSection struct {
 }
 
 type terminalReportModel struct {
+	matchPieces           map[int][]string
 	sectionCursor         int
 	paintOffset           int
 	helpOffset, helpTotal int
@@ -82,6 +83,10 @@ func (m *terminalReportModel) rebuild(width, height int) {
 	m.offset = m.clamp(m.offset)
 	m.motion.snap(m.offset)
 	m.findMatches(false)
+	if len(m.matches) > 0 && m.query != "" {
+		m.offset = m.clamp(m.matches[m.match])
+		m.motion.snap(m.offset)
+	}
 }
 
 func (m *terminalReportModel) clamp(offset int) int {
@@ -143,14 +148,7 @@ func (m *terminalReportModel) jumpSection(back bool, now time.Time) {
 }
 
 func (m *terminalReportModel) findMatches(jump bool) {
-	m.matches = nil
-	if m.query != "" {
-		for i, line := range m.plain {
-			if strings.Contains(strings.ToLower(line), strings.ToLower(m.query)) {
-				m.matches = append(m.matches, i)
-			}
-		}
-	}
+	m.matches, m.matchPieces = terminalReportSearch(m.plain, m.query)
 	m.match = minInt(maxInt(0, m.match), maxInt(0, len(m.matches)-1))
 	if jump && len(m.matches) > 0 {
 		m.sectionCursor = -1

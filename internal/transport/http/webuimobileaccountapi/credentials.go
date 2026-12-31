@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/adapters/accounts/portableaccount"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"path/filepath"
 )
@@ -73,14 +74,31 @@ func parseNativeAuth(document string) map[string]any {
 }
 
 // hasCodexOAuthTokens 与 Node hasCodexOAuthTokens 同口径：
-// 必须存在 tokens，至少一个 token 非空，且 OPENAI_API_KEY 必须为空。
+// 接受官方 artifact 与已验证的持久化 OAuth 形状；至少一个 token 非空，
+// 且任何已提供的 API Key 字段都必须为空，不能把 API Key 或混合模式绑定到 App。
 func hasCodexOAuthTokens(nativeAuth map[string]any) bool {
-	auth, _ := nativeAuth["auth"].(map[string]any)
-	if auth == nil {
+	raw, err := json.Marshal(nativeAuth)
+	if err != nil {
 		return false
 	}
-	if apiKey, _ := auth["OPENAI_API_KEY"].(string); strings.TrimSpace(apiKey) != "" {
+	defer clear(raw)
+	normalized, err := portableaccount.CodexAuthDocument(raw)
+	if err != nil {
 		return false
+	}
+	var auth map[string]any
+	if json.Unmarshal(normalized, &auth) != nil || auth == nil {
+		return false
+	}
+	defer clear(normalized)
+	for _, value := range []any{nativeAuth["api_key"], nativeAuth["OPENAI_API_KEY"], auth["OPENAI_API_KEY"]} {
+		if value == nil {
+			continue
+		}
+		apiKey, ok := value.(string)
+		if !ok || strings.TrimSpace(apiKey) != "" {
+			return false
+		}
 	}
 	tokens, _ := auth["tokens"].(map[string]any)
 	if tokens == nil {

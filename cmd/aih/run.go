@@ -370,8 +370,8 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if writeSessionVerbHelp(providerID, arguments, runtime) {
 		return nil
 	}
-	// aih codex set-mobile|unset-mobile：Codex App 账号绑定（服务端写 hook state）。
-	if len(arguments) >= 2 && (arguments[1] == "set-mobile" || arguments[1] == "unset-mobile") {
+	// aih codex mobile|set-mobile|unset-mobile：Codex App 账号绑定（服务端写 hook state）。
+	if len(arguments) >= 2 && (arguments[1] == "mobile" || arguments[1] == "set-mobile" || arguments[1] == "unset-mobile") {
 		return runProviderMobile(ctx, providerID, arguments[1:], runtime)
 	}
 	if providerID == "codex" && len(arguments) >= 2 && arguments[1] == "gateway-auth" {
@@ -887,6 +887,15 @@ func providerHasNativeCLI(providerID string) bool {
 func writeProviderUsage(output io.Writer, providerID string) {
 	output, helpDone := ofHelpOutput(output)
 	defer helpDone()
+	_, _ = fmt.Fprintln(output, "只读状态与历史:")
+	_, _ = fmt.Fprintf(output, "  aih %s default                # 目标 Server 默认账号\n", providerID)
+	_, _ = fmt.Fprintf(output, "  aih %s auto-switch status     # 全局自动换号状态\n", providerID)
+	_, _ = fmt.Fprintf(output, "  aih %s sessions --history     # 当前项目历史会话\n", providerID)
+	if providerID == "codex" {
+		_, _ = fmt.Fprintln(output, "  aih codex mobile [--json]  # 本机 Codex App 绑定")
+		_, _ = fmt.Fprintln(output, "  aih codex takeover <thread-id> [--force]  # 默认只检查占用")
+	}
+	_, _ = fmt.Fprintln(output)
 	if providerID == "claude" {
 		_, _ = fmt.Fprintln(output, "AIH Claude 用法:")
 		_, _ = fmt.Fprintf(output, "  aih %s models [accountID|accountRef] [--json]  # 只读目标 Server 模型目录\n", providerID)
@@ -955,7 +964,6 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" detect                          # 扫描本机已登录账号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" auto-switch on|off|status       # 全局自动换号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" set-default <id> | unset-default")
-		_, _ = fmt.Fprintln(output, "  aih "+providerID+" default  # 只读显示默认账号")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" delete <id[,id...|start-end]...> | deleteall")
 		_, _ = fmt.Fprintln(output, "  aih "+providerID+" terminal-icon [--install|--install-iterm2|--install-linux|--install-windows-terminal] [--all]")
 		_, _ = fmt.Fprintln(output)

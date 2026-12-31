@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -55,8 +54,9 @@ func executeImport(ctx context.Context, providerID string, arguments []string, r
 		if readErr != nil {
 			return readErr
 		}
-		var request backupaccounts.Request
-		if json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\ufeff")), &request) != nil {
+		request, decodeErr := backupaccounts.DecodeImportDocument([]byte(strings.TrimPrefix(string(raw), "\ufeff")))
+		clear(raw)
+		if decodeErr != nil {
 			return fmt.Errorf("invalid account document: %s", file)
 		}
 		if provider != "" {
@@ -83,13 +83,15 @@ func executeImport(ctx context.Context, providerID string, arguments []string, r
 	if dryRun {
 		mode = "dry-run"
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] import done (%s)\n", mode)
-	_, _ = fmt.Fprintf(runtime.stdout, "  total: %d\n", summary["total"])
-	_, _ = fmt.Fprintf(runtime.stdout, "  created: %d\n", summary["created"])
-	_, _ = fmt.Fprintf(runtime.stdout, "  updated: %d\n", summary["updated"])
-	_, _ = fmt.Fprintf(runtime.stdout, "  unchanged: %d\n", summary["unchanged"])
-	_, _ = fmt.Fprintf(runtime.stdout, "  invalid: %d\n", summary["invalid"])
-	_, _ = fmt.Fprintf(runtime.stdout, "  failed: %d\n", summary["failed"])
+	if !renderOperationHUD(runtime, "账号导入", mode, []cliKV{{"total", fmt.Sprint(summary["total"])}, {"created", fmt.Sprint(summary["created"])}, {"updated", fmt.Sprint(summary["updated"])}, {"unchanged", fmt.Sprint(summary["unchanged"])}, {"invalid", fmt.Sprint(summary["invalid"])}, {"failed", fmt.Sprint(summary["failed"])}}, nil) {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] import done (%s)\n", mode)
+		_, _ = fmt.Fprintf(runtime.stdout, "  total: %d\n", summary["total"])
+		_, _ = fmt.Fprintf(runtime.stdout, "  created: %d\n", summary["created"])
+		_, _ = fmt.Fprintf(runtime.stdout, "  updated: %d\n", summary["updated"])
+		_, _ = fmt.Fprintf(runtime.stdout, "  unchanged: %d\n", summary["unchanged"])
+		_, _ = fmt.Fprintf(runtime.stdout, "  invalid: %d\n", summary["invalid"])
+		_, _ = fmt.Fprintf(runtime.stdout, "  failed: %d\n", summary["failed"])
+	}
 	if failed {
 		return &cliExitError{code: 1}
 	}

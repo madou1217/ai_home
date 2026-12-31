@@ -57,6 +57,9 @@ func writeImportResult(
 	output io.Writer,
 	result accountImportResult,
 ) {
+	if renderAccountImportReportHUD(output, result) {
+		return
+	}
 	if result.created {
 		_, _ = fmt.Fprintf(output, "已导入 %s 官方登录态:\n", result.providerID)
 	} else {

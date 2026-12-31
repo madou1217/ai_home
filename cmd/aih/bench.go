@@ -44,7 +44,9 @@ func runBenchCommand(ctx context.Context, arguments []string, runtime commandRun
 		return false, nil
 	}
 	if len(arguments) < 2 || isRootHelp(arguments[1]) || arguments[1] == "help" {
-		_, _ = fmt.Fprint(runtime.stdout, benchUsage)
+		out, done := ofHelpOutput(runtime.stdout)
+		_, _ = fmt.Fprint(out, benchUsage)
+		done()
 		return true, nil
 	}
 	benchCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -76,13 +78,13 @@ type benchResourceInfo struct {
 }
 
 type benchSeqResult struct {
-	SizeBytes     int64   `json:"sizeBytes"`
-	WriteElapsed  float64 `json:"writeElapsedMs"`
-	WriteMiBPerS  float64 `json:"writeMiBPerSec"`
-	ReadElapsed   float64 `json:"readElapsedMs"`
-	ReadMiBPerS   float64 `json:"readMiBPerSec"`
-	SHA256        string  `json:"sha256"`
-	IntegrityOK   bool    `json:"integrityOk"`
+	SizeBytes    int64   `json:"sizeBytes"`
+	WriteElapsed float64 `json:"writeElapsedMs"`
+	WriteMiBPerS float64 `json:"writeMiBPerSec"`
+	ReadElapsed  float64 `json:"readElapsedMs"`
+	ReadMiBPerS  float64 `json:"readMiBPerSec"`
+	SHA256       string  `json:"sha256"`
+	IntegrityOK  bool    `json:"integrityOk"`
 }
 
 type benchConcurrentResult struct {
@@ -99,12 +101,12 @@ type benchConcurrentResult struct {
 }
 
 type benchFSReport struct {
-	OK        bool              `json:"ok"`
-	Timestamp string            `json:"timestamp"`
-	Dir       string            `json:"dir"`
-	Host      benchHostInfo     `json:"host"`
-	Config    map[string]any    `json:"config"`
-	Resources benchResourceInfo `json:"resources"`
+	OK        bool                      `json:"ok"`
+	Timestamp string                    `json:"timestamp"`
+	Dir       string                    `json:"dir"`
+	Host      benchHostInfo             `json:"host"`
+	Config    map[string]any            `json:"config"`
+	Resources benchResourceInfo         `json:"resources"`
 	StatCold  telemetry.LatencySnapshot `json:"statCold"`
 	StatHot   telemetry.LatencySnapshot `json:"statHot"`
 	DirEnum   struct {
@@ -120,6 +122,7 @@ type benchFSReport struct {
 
 func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	fs := flag.NewFlagSet("aih bench fs", flag.ContinueOnError)
+	ofFlagUsage(fs, "")
 	fs.SetOutput(runtime.stderr)
 	dir := fs.String("dir", "", "target directory to benchmark")
 	sizeMB := fs.Int("size-mb", 6, "sequential and aggregate concurrent payload size in MiB")
@@ -638,6 +641,7 @@ type benchNetReport struct {
 
 func runBenchNet(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	fs := flag.NewFlagSet("aih bench net", flag.ContinueOnError)
+	ofFlagUsage(fs, "")
 	fs.SetOutput(runtime.stderr)
 	listenAddr := fs.String("listen", "", "listen address (host:port) for benchmark server mode")
 	targetAddr := fs.String("target", "", "target address (host:port) for benchmark client mode")

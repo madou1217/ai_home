@@ -11,6 +11,14 @@ import (
 )
 
 func runUsageHistoryPrune(ctx context.Context, args []string, runtime commandRuntime) error {
+	for _, arg := range args {
+		if isRootHelp(arg) {
+			out, done := ofHelpOutput(runtime.stdout)
+			fmt.Fprintln(out, "用法: aih usage history-prune [--json]\n      aih usage history-prune --apply <generation> --confirm <token> [--json]\n默认仅预览；执行只移除显式确认的非活动恢复代。")
+			done()
+			return nil
+		}
+	}
 	jsonOutput := len(args) > 0 && args[len(args)-1] == "--json"
 	if jsonOutput {
 		args = args[:len(args)-1]
@@ -33,6 +41,9 @@ func runUsageHistoryPrune(ctx context.Context, args []string, runtime commandRun
 		if jsonOutput {
 			return json.NewEncoder(runtime.stdout).Encode(report)
 		}
+		if renderHistoryPrunePreviewHUD(runtime, report) {
+			return nil
+		}
 		fmt.Fprintln(runtime.stdout, "Preview only; original index and authoritative records are preserved.")
 		if len(report.Candidates) == 0 {
 			fmt.Fprintln(runtime.stdout, "No recovery generations.")
@@ -50,7 +61,7 @@ func runUsageHistoryPrune(ctx context.Context, args []string, runtime commandRun
 		if e := json.NewEncoder(runtime.stdout).Encode(report); err == nil {
 			err = e
 		}
-	} else {
+	} else if !renderOperationHUD(runtime, "历史代清理", "执行结果", []cliKV{{"恢复代", report.Generation}, {"移除文件", fmt.Sprint(report.RemovedFiles)}, {"逻辑字节", fmt.Sprint(report.LogicalBytes)}, {"完成", fmt.Sprint(report.Removed)}}, nil) {
 		fmt.Fprintf(runtime.stdout, "Generation: %s; removed files: %d; logical bytes: %d; complete: %t\n", report.Generation, report.RemovedFiles, report.LogicalBytes, report.Removed)
 	}
 	return err

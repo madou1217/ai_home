@@ -85,6 +85,17 @@ func runCodexDefaultCommand(ctx context.Context, arguments []string, runtime com
 	if jsonOutput {
 		return json.NewEncoder(runtime.stdout).Encode(codexDefaultResult{OK: true, Gateway: out.Gateway, AccountRef: out.AccountRef, CLIAccountID: out.CLIAccountID, ConfigPath: out.ConfigPath, RestartClient: restart, ForceQuit: force})
 	}
+	notes := append([]string{}, effects...)
+	if !restart {
+		notes = append(notes, "Codex 宿主配置已保存；已运行的 Desktop 客户端需要重启后加载。")
+	}
+	mode := "原生账号"
+	if out.Gateway {
+		mode = "AIH Server"
+	}
+	if renderOperationHUD(runtime, "Codex 默认账号", mode, []cliKV{{"账号别名", out.CLIAccountID}, {"AccountRef", out.AccountRef}, {"配置路径", out.ConfigPath}, {"重启客户端", fmt.Sprint(restart)}, {"强制退出", fmt.Sprint(force)}}, notes) {
+		return nil
+	}
 	if out.Gateway {
 		fmt.Fprintln(runtime.stdout, "[Success] Set AIH Server as the default provider for codex.")
 	} else {

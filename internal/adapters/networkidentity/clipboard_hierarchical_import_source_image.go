@@ -15,14 +15,17 @@ import (
 // These owners contain only NEW retained private copies. They never borrow a
 // live source writer, witness connection or callable mutation from the CLI.
 type hierarchicalImportImage struct {
-	home  *archiveDirectory
-	dir   *archiveDirectory
-	file  *os.File
-	after bool
+	home           *archiveDirectory
+	dir            *archiveDirectory
+	file           *os.File
+	after          bool
+	backing        *hierarchicalImportReservedFile
+	closeAttempted bool
+	closeErr       error
 }
 
 func (i *hierarchicalImportImage) validate() error {
-	if i == nil || i.home == nil || i.dir == nil || i.file == nil {
+	if i == nil || i.closeAttempted || i.home == nil || i.dir == nil || i.file == nil {
 		return ErrClipboardHierarchicalImportSource
 	}
 	return errors.Join(i.home.validate(), i.dir.validate(), validateHierarchicalImportFile(filepath.Join(i.dir.path, "identity.db"), i.file), backupPrivateHandle(i.dir.lease, true))
@@ -31,19 +34,25 @@ func (i *hierarchicalImportImage) close() error {
 	if i == nil {
 		return nil
 	}
+	if i.closeAttempted {
+		return i.closeErr
+	}
+	i.closeAttempted = true
 	var e error
 	if i.file != nil {
-		e = errors.Join(e, i.file.Close())
-		i.file = nil
+		if i.backing != nil {
+			e = errors.Join(e, i.backing.close())
+		} else {
+			e = errors.Join(e, i.file.Close())
+		}
 	}
 	if i.dir != nil {
 		e = errors.Join(e, i.dir.lease.Close())
-		i.dir = nil
 	}
 	if i.home != nil {
 		e = errors.Join(e, i.home.lease.Close())
-		i.home = nil
 	}
+	i.closeErr = e
 	return e
 }
 func (i *hierarchicalImportImage) checkpoint(ctx context.Context) (wire.BackupCheckpoint, error) {
@@ -53,79 +62,27 @@ func (i *hierarchicalImportImage) checkpoint(ctx context.Context) (wire.BackupCh
 	return checkpointWithImages(ctx, i.dir.path, i.dir.info, i.dir.lease, i.file, nil)
 }
 
-func cloneHierarchicalImportImage(ctx context.Context, path, sourceRoot string, source *os.File, before wire.BackupCheckpoint) (result *hierarchicalImportImage, err error) {
-	image := &hierarchicalImportImage{}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, image.close())
-			result = nil
-		}
-	}()
-	var e error
-	// Retain actual AIH homes: the normal CLI can later inspect each image
-	// with AIH_HOME_DIR=<prediction>/before|after, without a symlink, copy,
-	// custom test-only Store adapter or accidental empty-root creation.
-	image.home, e = hierarchicalStageCreateRoot(path)
-	if e != nil {
-		return nil, e
-	}
-	path = filepath.Join(path, "network-fabric")
-	image.dir, e = hierarchicalStageCreateRoot(path)
-	if e != nil {
-		return nil, e
-	}
-	// StageCreateRoot already owns the exclusive directory lease. Reuse it;
-	// opening a second flock lease on this same fresh root would refuse.
-	if e = copyBindingPreview(ctx, source, filepath.Join(path, "identity.db"), before.IdentityBytes); e != nil {
-		return nil, e
-	}
-	if before.MailboxPresent {
-		mailbox := filepath.Join(sourceRoot, "clipboard-mailbox.db")
-		info, e := os.Lstat(mailbox)
-		if e != nil {
-			return nil, e
-		}
-		f, e := openPrivateMetadataRead(mailbox, info)
-		if e != nil {
-			return nil, e
-		}
-		e = copyBindingPreview(ctx, f, filepath.Join(path, "clipboard-mailbox.db"), before.MailboxBytes)
-		e = errors.Join(e, f.Close())
-		if e != nil {
-			return nil, e
-		}
-	}
-	copied, e := checkpointWithLease(ctx, path, image.dir.info, image.dir.lease)
-	if e != nil || copied != before {
-		return nil, ErrClipboardHierarchicalImportSource
-	}
-	image.file, e = openFenceImage(path)
-	if e != nil {
-		return nil, e
-	}
-	if e = syncWitnessDirectory(path); e != nil {
-		return nil, e
-	}
-	if e = image.validate(); e != nil {
-		return nil, e
-	}
-	return image, nil
-}
-
 type hierarchicalImportPrediction struct {
-	dir           *archiveDirectory
-	before, after *hierarchicalImportImage
+	dir            *archiveDirectory
+	before, after  *hierarchicalImportImage
+	bundle         *hierarchicalImportBundle
+	closeAttempted bool
+	closeErr       error
 }
 
 func (p *hierarchicalImportPrediction) close() error {
 	if p == nil {
 		return nil
 	}
-	e := errors.Join(p.after.close(), p.before.close())
+	if p.closeAttempted {
+		return p.closeErr
+	}
+	p.closeAttempted = true
+	e := errors.Join(p.after.close(), p.before.close(), p.bundle.close())
 	if p.dir != nil {
 		e = errors.Join(e, p.dir.lease.Close())
-		p.dir = nil
 	}
+	p.closeErr = e
 	return e
 }
 
@@ -229,4 +186,18 @@ func equalHierarchicalImportMailbox(ctx context.Context, a, b *hierarchicalImpor
 		return ErrClipboardHierarchicalImportSource
 	}
 	return nil
+}
+
+// Create only fresh private homes/leases. Backing for ALL fixed files is
+// acquired by the bundle before any image bytes or private SQL are written.
+func prepareHierarchicalImportImage(path string) (image *hierarchicalImportImage, err error) {
+	image = &hierarchicalImportImage{}
+	// Keep the partial owner on error: the original caller closes it once and
+	// retains the created names; it must never delete/retry a failed capture.
+	image.home, err = hierarchicalStageCreateRoot(path)
+	if err != nil {
+		return image, err
+	}
+	image.dir, err = hierarchicalStageCreateRoot(filepath.Join(path, "network-fabric"))
+	return image, err
 }

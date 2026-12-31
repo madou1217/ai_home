@@ -13,22 +13,23 @@ import (
 )
 
 type ClipboardHierarchicalImportSourcePrediction struct {
-	State                               string                           `json:"state"`
-	OpID                                string                           `json:"opID"`
-	ProposedOpSeq                       int64                            `json:"proposedOpSeq,string"`
-	Before                              wire.BackupCheckpoint            `json:"before"`
-	After                               wire.BackupCheckpoint            `json:"after"`
-	SourceBinding                       hierarchicalImportArchiveBinding `json:"sourceBinding"`
-	SourceBindingSchemaRef              string                           `json:"sourceBindingSchemaRef"`
-	RetainedDataDigest                  string                           `json:"retainedDataDigest"`
-	Root                                ClipboardHierarchicalRef         `json:"root"`
-	PredictionDirectory                 string                           `json:"predictionDirectory"`
-	SourceUnchanged                     bool                             `json:"sourceUnchanged"`
-	OriginalTypedRowsAndSchemaPreserved bool                             `json:"originalTypedRowsAndSchemaPreserved"`
-	CurrentLegacySelectorRefusedS1      bool                             `json:"currentLegacySelectorRefusedS1"`
-	MailboxBytesUnchanged               bool                             `json:"mailboxBytesUnchanged"`
-	LiveSourceOrWitnessMutated          bool                             `json:"liveSourceOrWitnessMutated"`
-	ImportCommitted                     bool                             `json:"importCommitted"`
+	State                               string                            `json:"state"`
+	OpID                                string                            `json:"opID"`
+	ProposedOpSeq                       int64                             `json:"proposedOpSeq,string"`
+	Before                              wire.BackupCheckpoint             `json:"before"`
+	After                               wire.BackupCheckpoint             `json:"after"`
+	SourceBinding                       hierarchicalImportArchiveBinding  `json:"sourceBinding"`
+	SourceBindingSchemaRef              string                            `json:"sourceBindingSchemaRef"`
+	RetainedDataDigest                  string                            `json:"retainedDataDigest"`
+	Root                                ClipboardHierarchicalRef          `json:"root"`
+	PredictionDirectory                 string                            `json:"predictionDirectory"`
+	SourceUnchanged                     bool                              `json:"sourceUnchanged"`
+	OriginalTypedRowsAndSchemaPreserved bool                              `json:"originalTypedRowsAndSchemaPreserved"`
+	CurrentLegacySelectorRefusedS1      bool                              `json:"currentLegacySelectorRefusedS1"`
+	MailboxBytesUnchanged               bool                              `json:"mailboxBytesUnchanged"`
+	LiveSourceOrWitnessMutated          bool                              `json:"liveSourceOrWitnessMutated"`
+	ImportCommitted                     bool                              `json:"importCommitted"`
+	OwnedBundle                         *hierarchicalImportBundleEvidence `json:"ownedBundle"`
 }
 
 // The first IMPORT cannot reach I_PREP without an actual exact private A. This
@@ -48,7 +49,7 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 			result = ClipboardHierarchicalImportSourcePrediction{}
 		}
 	}()
-	complete := func(ctx context.Context, w *fenceWitness, head segmentAuthorityHead, selection hierarchicalStageSelection, value ClipboardHierarchicalRoot, verified ClipboardHierarchicalRootResult) error {
+	complete := func(ctx context.Context, w *fenceWitness, witnessBefore hierarchicalImportWitnessBefore, head segmentAuthorityHead, selection hierarchicalStageSelection, value ClipboardHierarchicalRoot, verified ClipboardHierarchicalRootResult) error {
 		if value.HistoryEpoch != 1 || value.Previous != nil || verified.Root.ObjectDigest != rootPin || w.record.State != "clean" {
 			return ErrClipboardHierarchicalImportSource
 		}
@@ -60,7 +61,7 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 			return ErrClipboardHierarchicalImportSource
 		}
 		// Private B/A + rollback journal + metadata share the already explicit task
-		// scratch budget. This is conservative accounting, NOT a Q4 reservation.
+		// scratch budget. Bundle file backing does not grant global Q4 admission.
 		outbox, e := hierarchicalRootDecimal(value.Totals.Counts[4])
 		if e != nil {
 			return e
@@ -70,16 +71,16 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 			return ErrClipboardHierarchicalLimit
 		}
 		members := selection.pair.memberCounts()
-		if policy.Caps.MaxScratchFiles < 2*streamingGenerationLevels+18 || policy.Caps.MaxTaskFDs < members[0]+members[1]+2*streamingGenerationLevels+60 {
+		if policy.Caps.MaxScratchFiles < 2*streamingGenerationLevels+24 || policy.Caps.MaxTaskFDs < members[0]+members[1]+2*streamingGenerationLevels+68 {
 			return ErrClipboardHierarchicalLimit
 		}
 		budget := policy.Caps.MaxScratchBytes - rootScratch
 		if budget < 1<<20 || before.IdentityBytes < 100 || before.IdentityBytes > compactionIdentityLimit || before.MailboxBytes < 0 || before.MailboxBytes > compactionCombinedLimit-before.IdentityBytes || before.IdentityBytes+before.MailboxBytes > (budget-(1<<20))/4 {
 			return ErrClipboardHierarchicalLimit
 		}
-		imageLimit := (budget - (1 << 20)) / 4
-		if imageLimit > compactionIdentityLimit {
-			imageLimit = compactionIdentityLimit
+		imageLimit, e := hierarchicalImportBundleImageLimit(witnessBefore, before, budget)
+		if e != nil {
+			return e
 		}
 		if e = diskspace.Require(filepath.Dir(predictionPath), budget, policy.Caps.MinFreeBytes); e != nil {
 			return e
@@ -93,11 +94,7 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 		if e != nil {
 			return e
 		}
-		prediction.before, e = cloneHierarchicalImportImage(ctx, filepath.Join(predictionPath, "before"), root, selection.source, before)
-		if e != nil {
-			return e
-		}
-		prediction.after, e = cloneHierarchicalImportImage(ctx, filepath.Join(predictionPath, "after"), root, selection.source, before)
+		e = captureHierarchicalImportBundle(ctx, prediction, root, opID, selection.source, w, witnessBefore, before, budget, imageLimit)
 		if e != nil {
 			return e
 		}
@@ -138,7 +135,11 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 		if e = checkHierarchicalRootResident(policy.Caps.MaxResidentBytes); e != nil {
 			return e
 		}
-		result = ClipboardHierarchicalImportSourcePrediction{State: "first-import-source-S1-predicted-on-private-images", OpID: opID, ProposedOpSeq: 1, Before: before, After: after, SourceBinding: target.Archive, SourceBindingSchemaRef: hierarchicalImportBindingSchemaRef(), RetainedDataDigest: hex.EncodeToString(logicalAfter[:]), Root: verified.Root, PredictionDirectory: predictionPath, OriginalTypedRowsAndSchemaPreserved: true, CurrentLegacySelectorRefusedS1: true, MailboxBytesUnchanged: true}
+		bundleEvidence, e := prediction.bundle.seal(ctx, w, before, after, target)
+		if e != nil {
+			return e
+		}
+		result = ClipboardHierarchicalImportSourcePrediction{OwnedBundle: bundleEvidence, State: "first-import-source-S1-predicted-on-private-images", OpID: opID, ProposedOpSeq: 1, Before: before, After: after, SourceBinding: target.Archive, SourceBindingSchemaRef: hierarchicalImportBindingSchemaRef(), RetainedDataDigest: hex.EncodeToString(logicalAfter[:]), Root: verified.Root, PredictionDirectory: predictionPath, OriginalTypedRowsAndSchemaPreserved: true, CurrentLegacySelectorRefusedS1: true, MailboxBytesUnchanged: true}
 		return nil
 	}
 	verified, e := prepareHierarchicalRootWithCompletion(ctx, root, required, expected, stagePin, originPin, rootPin, stagePaths, originPaths, rootPaths, approval, policy, complete)
@@ -154,7 +155,7 @@ func PredictClipboardHierarchicalImportSource(ctx context.Context, root, require
 	if e = prediction.dir.validate(); e != nil {
 		return ClipboardHierarchicalImportSourcePrediction{}, e
 	}
-	if e = hierarchicalStageWrite(ctx, prediction.dir.lease, nil, "source-prediction.json", raw); e != nil {
+	if e = prediction.bundle.writeResult(ctx, raw); e != nil {
 		return ClipboardHierarchicalImportSourcePrediction{}, e
 	}
 	if e = prediction.dir.lease.Sync(); e != nil {

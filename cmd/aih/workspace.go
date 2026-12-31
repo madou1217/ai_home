@@ -603,7 +603,7 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace native --help  (explicit AWS native AGY session)")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE [--isolated-pty]")
 	_, _ = fmt.Fprintln(output, "  Windows WSL2 RemoteExec/RemotePTY: connect --native --root DIR --state-dir PRIVATE_DIR --wsl-distribution Ubuntu --isolated-pty --code CODE")
-	_, _ = fmt.Fprintln(output, "  aih workspace storage --root DIR --state-dir PRIVATE_DIR  (local native storage preflight; WSL2/DrvFS detection)")
+	_, _ = fmt.Fprintln(output, "  aih workspace storage --root DIR --state-dir PRIVATE_DIR [--json]  (local native storage preflight; WSL2/DrvFS detection)")
 	writeWorkspaceWSLUsage(output)
 	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")

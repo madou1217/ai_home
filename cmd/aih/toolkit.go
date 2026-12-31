@@ -78,6 +78,9 @@ func runToolkitCleanupResidue(ctx context.Context, arguments []string, runtime c
 	if !res.OK {
 		return fmt.Errorf("%s", nonEmptyToolkitError(res))
 	}
+	if renderToolkitCleanupHUD(runtime, res) {
+		return nil
+	}
 	if len(res.RemovedShortcuts) == 0 && len(res.RemovedRegistry) == 0 {
 		_, _ = fmt.Fprintln(runtime.stdout, "[aih] 未发现需要清理的残留快捷方式或注册表项。")
 	} else {

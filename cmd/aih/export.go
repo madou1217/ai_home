@@ -55,11 +55,13 @@ func executeExport(ctx context.Context, providerID string, tokens []string, runt
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已导出 %d 个账号 → %s\n", result.Exported, result.Path)
-	for _, item := range result.Skipped {
-		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 跳过 %s %s：没有凭据\n", item.Provider, item.AccountRef)
+	if !renderExportReportHUD(runtime, result) {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已导出 %d 个账号 → %s\n", result.Exported, result.Path)
+		for _, item := range result.Skipped {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 跳过 %s %s：没有凭据\n", item.Provider, item.AccountRef)
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "[aih] 文件包含明文凭据，请妥善保管。")
 	}
-	_, _ = fmt.Fprintln(runtime.stdout, "[aih] 文件包含明文凭据，请妥善保管。")
 	if result.Exported == 0 {
 		return &cliExitError{code: 1}
 	}

@@ -185,3 +185,31 @@ original receipt references. A target rejection/static upstream/unchanged entry,
 expired scope, failed/UNKNOWN Close or exhausted15s shared deadline never
 retries. There is no third attempt and no simultaneous second upstream socket.
 This is still unexecuted source, not rotation or business acceptance evidence.
+
+## Independent HTTP framing blocker and bounded source remediation
+
+Actual fixed-source independent review of36d460c14 returned BLOCKED with
+BRIDGE-HTTP-001: the old ordinary HTTP path forwarded unframed post-header bytes
+and subsequent requests, so only the first request's proxy headers were removed.
+Original report SHA256:
+9c505bdcac44fea2bbb5e50ea849ed008fd4716a7667d388b20e59f180985ca5.
+It is retained unchanged. No reproduction or test payload was created/run.
+
+A follow-on source fix separates ordinary HTTP message bodies from TCP tunnels.
+For ordinary HTTP forward only the exact validated Content-Length, or bounded
+chunk metadata + streaming chunk payload + individually filtered bounded trailers.
+No initially buffered or later second request is forwarded. Proxy credential
+trailers are stripped too. Ordinary response streaming can start concurrently
+for100-continue and early responses, while its complete original goroutine is
+joined after the final cancellation/deadline action.
+
+CONNECT remains an authorized raw TCP tunnel. Plain HTTP Upgrade becomes raw
+only after the actual origin response is parsed, the status is101 and matching
+Upgrade/Connection headers are validated and forwarded. Bounded informational
+responses and buffered post101 bytes are preserved; unsuccessful/malformed
+negotiation cannot enable client-to-origin raw forwarding. New finite response
+header array64KiB and up/down buffered readers32KiB each raise listed storage to
+below11MiB at32clients + four read arenas, still inside the16MiB planning arena;
+this is not a hard Go/OS RSS guarantee. Actual compilation/runtime and independent
+fixed-remediation review remain required; this section does not self-close the
+independent blocker or qualify listener/control/platform/business behavior.

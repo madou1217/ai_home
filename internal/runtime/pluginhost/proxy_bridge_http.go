@@ -20,9 +20,12 @@ type processBridgeTarget struct {
 }
 
 type processBridgeRequest struct {
-	target       processBridgeTarget
-	connect      bool
-	header, body []byte // Slices of this original client's finite arrays.
+	target        processBridgeTarget
+	connect       bool
+	contentLength int64
+	chunked       bool
+	upgrade       string
+	header, body  []byte // Slices of this original client's finite arrays.
 }
 
 func bridgeTarget(host, port string, defaultPort int) (processBridgeTarget, error) {
@@ -131,20 +134,22 @@ func parseProcessBridgeRequest(raw, output []byte) (processBridgeRequest, error)
 					return request, errBridgeRequest
 				}
 			}
-			if _, err := strconv.ParseUint(value, 10, 64); err != nil {
+			length, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || length < 0 {
 				return request, errBridgeRequest
 			}
+			request.contentLength = length
 			seenLength = true
 		case "transfer-encoding":
 			if seenTransfer || seenLength || !strings.EqualFold(value, "chunked") {
 				return request, errBridgeRequest
 			}
-			seenTransfer = true
+			seenTransfer, request.chunked = true, true
 		case "upgrade":
-			if seenUpgrade || value == "" {
+			if seenUpgrade || !bridgeUpgradeProtocol(value) {
 				return request, errBridgeRequest
 			}
-			seenUpgrade = true
+			seenUpgrade, request.upgrade = true, value
 		case "connection":
 			for remaining := value; remaining != ""; {
 				token, rest, _ := strings.Cut(remaining, ",")
@@ -172,6 +177,18 @@ func parseProcessBridgeRequest(raw, output []byte) (processBridgeRequest, error)
 			if err != nil || host != request.target {
 				return request, errBridgeRequest
 			}
+		}
+		if name == "trailer" {
+			// Advertise only the same allowed trailers that the bounded body
+			// forwarder will actually emit. Never a proxy-credential trailer.
+			value, err := bridgeTrailerDeclaration(value)
+			if err != nil {
+				return request, err
+			}
+			if value == "" {
+				continue
+			}
+			line = []byte("Trailer: " + value)
 		}
 		if request.connect || name == "proxy-authorization" || name == "proxy-connection" || name == "connection" {
 			continue
@@ -226,4 +243,39 @@ func bridgeHTTPValue(value []byte) bool {
 		}
 	}
 	return true
+}
+
+func bridgeUpgradeProtocol(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	name, version, slash := strings.Cut(value, "/")
+	return bridgeHTTPToken(name) && (!slash || bridgeHTTPToken(version))
+}
+
+func bridgeTrailerAllowed(name string) bool {
+	switch strings.ToLower(name) {
+	case "proxy-authorization", "proxy-authenticate", "proxy-connection", "connection", "host", "content-length", "transfer-encoding", "trailer", "upgrade":
+		return false
+	}
+	return true
+}
+
+func bridgeTrailerDeclaration(value string) (string, error) {
+	var clean strings.Builder
+	for remaining := value; remaining != ""; {
+		name, rest, _ := strings.Cut(remaining, ",")
+		remaining = rest
+		name = strings.TrimSpace(name)
+		if !bridgeHTTPToken(name) {
+			return "", errBridgeRequest
+		}
+		if bridgeTrailerAllowed(name) {
+			if clean.Len() > 0 {
+				clean.WriteString(", ")
+			}
+			clean.WriteString(name)
+		}
+	}
+	return clean.String(), nil
 }

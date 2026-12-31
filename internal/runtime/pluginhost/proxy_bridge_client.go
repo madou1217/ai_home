@@ -37,6 +37,7 @@ type processBridgeClient struct {
 	phase           string
 	raw             [processBridgeHeaderLimit]byte
 	header          [processBridgeHeaderLimit]byte
+	responseHeader  [processBridgeHeaderLimit]byte
 	control         [768]byte
 	relay           [2][32768]byte
 	bytesUp         atomic.Uint64
@@ -204,6 +205,12 @@ func (a *processBridgeClient) serve() error {
 			return brokerError("plugin_proxy_bridge_upstream_failed")
 		}
 	}
+	if !request.connect {
+		if a.output.conn.SetDeadline(time.Time{}) != nil {
+			return brokerError("plugin_proxy_bridge_upstream_failed")
+		}
+		return a.serveOrdinaryHTTP(request)
+	}
 	if len(request.body) > 0 {
 		if a.output.conn.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil || writeBridgeBytes(a.output.conn, request.body) != nil {
 			return brokerError("plugin_proxy_bridge_upstream_failed")
@@ -241,7 +248,7 @@ func (a *processBridgeClient) failureResponse(status int) {
 	}
 }
 
-func (a *processBridgeClient) pump(source, destination net.Conn, buffer []byte, count *atomic.Uint64, done chan struct{}) {
+func (a *processBridgeClient) pump(source io.Reader, destination net.Conn, buffer []byte, count *atomic.Uint64, done chan struct{}) {
 	defer close(done)
 	for {
 		n, err := source.Read(buffer)

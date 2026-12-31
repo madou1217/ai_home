@@ -35,18 +35,24 @@ func SpinnerFrame(index int) string {
 // own attention frames instead of a spinner; a completed turn only keeps
 // working while live activity or subagents are still running.
 func Working(ctx Context) bool {
-	if strings.TrimSpace(ctx.Question) != "" {
+	return WorkingFields(ctx.Question, ctx.TurnState, ctx.Activity, ctx.SubagentsRunning)
+}
+
+// WorkingFields is the field-level form shared with statusline renderers that
+// do not build a full title Context.
+func WorkingFields(question, turnState, activity string, subagentsRunning int) bool {
+	if strings.TrimSpace(question) != "" {
 		return false
 	}
-	activity := strings.TrimSpace(ctx.Activity)
-	switch strings.ToLower(strings.TrimSpace(ctx.TurnState)) {
+	activity = strings.TrimSpace(activity)
+	switch strings.ToLower(strings.TrimSpace(turnState)) {
 	case "working":
 		return true
 	case "waiting", "failed", "interrupted", "closed":
 		return false
 	case "completed":
-		return activity != "" || ctx.SubagentsRunning > 0
+		return activity != "" || subagentsRunning > 0
 	default:
-		return activity != "" || ctx.SubagentsRunning > 0
+		return activity != "" || subagentsRunning > 0
 	}
 }

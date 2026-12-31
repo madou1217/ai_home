@@ -189,29 +189,46 @@ func ActivityText(kind, text string) string {
 	return icon + " " + name
 }
 
-// ActivityStatic renders the non-animated activity segment for statuslines and
-// other single-shot views, using the same semantic rules as the terminal title.
-func ActivityStatic(kind, text string) string {
+// ActivityAnimates reports whether the rendered activity segment changes
+// between animation frames. Tool activities carry a static semantic icon.
+func ActivityAnimates(kind, text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	return ActivityVisualKind(kind, text) != "tool"
+}
+
+// ActivityFrame renders the activity segment for an animation frame index using
+// the same visual rules as the terminal title. It is shared by the title
+// rotator and the tmux statusline so both animate in lockstep.
+func ActivityFrame(kind, text string, frame int) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
 	switch ActivityVisualKind(kind, text) {
 	case "thinking":
-		return ThinkingFrame(0) + " " + ActivityText(kind, text)
+		return ThinkingFrame(frame) + " " + ActivityText(kind, text)
 	case "waiting":
-		return WaitingFrame(0) + " " + ActivityText(kind, text)
+		return WaitingFrame(frame) + " " + ActivityText(kind, text)
 	case "streaming":
-		return StreamingFrame(0) + " " + ActivityText(kind, text)
+		return StreamingFrame(frame) + " " + ActivityText(kind, text)
 	case "compacting":
-		return CompactingFrame(0) + " " + ActivityText(kind, text)
+		return CompactingFrame(frame) + " " + ActivityText(kind, text)
 	case "shell":
-		return ShellFrame(0) + " " + ActivityText(kind, text)
+		return ShellFrame(frame) + " " + ActivityText(kind, text)
 	case "tool":
 		return ActivityText(kind, text)
 	default:
-		return SpinnerFrame(0) + " " + ActivityText(kind, text)
+		return SpinnerFrame(frame) + " " + ActivityText(kind, text)
 	}
+}
+
+// ActivityStatic renders the non-animated activity segment for one-shot views
+// such as templates, using the first animation frame.
+func ActivityStatic(kind, text string) string {
+	return ActivityFrame(kind, text, 0)
 }
 
 func isShellToolName(name string) bool {

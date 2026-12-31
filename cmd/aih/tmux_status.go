@@ -91,20 +91,21 @@ func runTmuxStatus(args []string) int {
 // caches (account id, usage, native title) carried in prev -> returned cache.
 func computeStatusStrings(ctx context.Context, home, socket, session, dbPath string, cfg tmuxstatus.Config, now time.Time, prev tmuxstatus.Cache) (string, string, tmuxstatus.Cache) {
 	data, cache := collectStatusData(ctx, home, socket, session, dbPath, now, prev)
-	left, right := "", ""
+	left, right := renderStatusData(ctx, cfg, data)
+	cache.ConfigKey = statusConfigKey(cfg)
+	cache.RenderedAtMs = now.UnixMilli()
+	cache.Left, cache.Right = left, right
+	return left, right, cache
+}
+
+func renderStatusData(ctx context.Context, cfg tmuxstatus.Config, data tmuxstatus.Data) (string, string) {
 	if cfg.Type == tmuxstatus.TypeCommand && strings.TrimSpace(cfg.Command) != "" {
 		cmdCtx, cmdCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 		cl, cr, cmdErr := tmuxstatus.RunCommand(cmdCtx, cfg.Command, data)
 		cmdCancel()
-		left, right = tmuxstatus.Render(cfg, data, cl, cr, cmdErr != nil)
-	} else {
-		left, right = tmuxstatus.Render(cfg, data, "", "", false)
+		return tmuxstatus.Render(cfg, data, cl, cr, cmdErr != nil)
 	}
-	cache.ConfigKey = statusConfigKey(cfg)
-	cache.RenderedAtMs = now.UnixMilli()
-	cache.Left = left
-	cache.Right = right
-	return left, right, cache
+	return tmuxstatus.Render(cfg, data, "", "", false)
 }
 
 // startTmuxPaneStatusTicker runs inside the resident aih __tmux-pane process, so
@@ -118,46 +119,30 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 		defer close(done)
 		interval := 3 * time.Second
 		var cache tmuxstatus.Cache
+		var data tmuxstatus.Data
+		var cfg tmuxstatus.Config
 		var lastLeft, lastRight, lastStyle string
 		var lastPlainLeft, lastPlainRight string
-		var lastEnabled, initialized bool
+		var lastEnabled, initialized, haveData bool
+		frame := 0
+		var animTicker *time.Ticker
+		var animC <-chan time.Time
+		stopAnim := func() {
+			if animTicker != nil {
+				animTicker.Stop()
+				animTicker = nil
+				animC = nil
+			}
+		}
+		startAnim := func() {
+			if animTicker == nil {
+				animTicker = time.NewTicker(terminaltitle.SpinnerInterval)
+				animC = animTicker.C
+			}
+		}
+		target := "=" + session + ":"
 
-		runTick := func() {
-			defer func() { _ = recover() }()
-			tickCtx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
-			defer cancel()
-			dbPath, err := appstate.DatabasePath(home)
-			if err != nil {
-				return
-			}
-			cfg, loadErr := tmuxstatus.Load(tickCtx, dbPath)
-			if loadErr != nil {
-				cfg = tmuxstatus.DefaultConfig()
-			}
-			sec := cfg.Interval
-			if sec < 1 {
-				sec = 3
-			}
-			if sec > 60 {
-				sec = 60
-			}
-			interval = time.Duration(sec) * time.Second
-			target := "=" + session + ":"
-
-			if !cfg.Enabled {
-				if !initialized || lastEnabled {
-					if pushTmuxStatusArgs(socket, []string{";", "set-option", "-t", target, "status", "off"}) {
-						lastEnabled = false
-						initialized = true
-						lastLeft, lastRight = "", ""
-						lastPlainLeft, lastPlainRight = "", ""
-					}
-				}
-				return
-			}
-
-			left, right, nextCache := computeStatusStrings(tickCtx, home, socket, session, dbPath, cfg, time.Now(), cache)
-			cache = nextCache
+		pushStatus := func(cfg tmuxstatus.Config, left, right string, persist bool) bool {
 			style := tmuxstatus.StatusStyle(cfg)
 			// While the user is selecting status text the mouse helper owns
 			// status-left/right; keep the raw mirror fresh and defer the visible
@@ -200,32 +185,127 @@ func startTmuxPaneStatusTicker(home, socket, session string) func() {
 				add("@aih_status_right", plainRight)
 			}
 			if len(push) == 0 {
-				return
+				return true
 			}
-			if pushTmuxStatusArgs(socket, push) {
-				if !selectionActive {
-					lastLeft, lastRight = left, right
-				}
-				lastStyle = style
-				lastPlainLeft, lastPlainRight = plainLeft, plainRight
-				lastEnabled, initialized = true, true
+			if !pushTmuxStatusArgs(socket, push) {
+				return false
+			}
+			if !selectionActive {
+				lastLeft, lastRight = left, right
+			}
+			lastStyle = style
+			lastPlainLeft, lastPlainRight = plainLeft, plainRight
+			lastEnabled, initialized = true, true
+			if persist {
+				cache.Left, cache.Right = left, right
 				_ = tmuxstatus.WriteCache(home, socket, session, cache)
 			}
+			return true
+		}
+
+		runDataTick := func() {
+			defer func() { _ = recover() }()
+			tickCtx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+			defer cancel()
+			dbPath, err := appstate.DatabasePath(home)
+			if err != nil {
+				return
+			}
+			loaded, loadErr := tmuxstatus.Load(tickCtx, dbPath)
+			if loadErr != nil {
+				loaded = tmuxstatus.DefaultConfig()
+			}
+			sec := loaded.Interval
+			if sec < 1 {
+				sec = 3
+			}
+			if sec > 60 {
+				sec = 60
+			}
+			interval = time.Duration(sec) * time.Second
+			if !loaded.Enabled {
+				stopAnim()
+				haveData = false
+				if !initialized || lastEnabled {
+					if pushTmuxStatusArgs(socket, []string{";", "set-option", "-t", target, "status", "off"}) {
+						lastEnabled = false
+						initialized = true
+						lastLeft, lastRight = "", ""
+						lastPlainLeft, lastPlainRight = "", ""
+					}
+				}
+				return
+			}
+			cfg = loaded
+			now := time.Now()
+			nextData, nextCache := collectStatusData(tickCtx, home, socket, session, dbPath, now, cache)
+			cache = nextCache
+			cache.ConfigKey = statusConfigKey(cfg)
+			cache.RenderedAtMs = now.UnixMilli()
+			if !nextData.Animating() {
+				frame = 0
+				stopAnim()
+			} else {
+				if !haveData || nextData.Activity != data.Activity || nextData.ActivityKind != data.ActivityKind {
+					frame = 0
+				}
+				if statusAnimationEnabled(cfg, nextData) {
+					startAnim()
+				} else {
+					stopAnim()
+				}
+			}
+			nextData.Frame = frame
+			left, right := renderStatusData(tickCtx, cfg, nextData)
+			cache.Left, cache.Right = left, right
+			data = nextData
+			haveData = true
+			_ = pushStatus(cfg, left, right, true)
+		}
+
+		runAnimTick := func() {
+			defer func() { _ = recover() }()
+			if !haveData || animTicker == nil {
+				return
+			}
+			frame++
+			data.Frame = frame
+			data.Now = time.Now()
+			left, right := tmuxstatus.Render(cfg, data, "", "", false)
+			_ = pushStatus(cfg, left, right, false)
 		}
 
 		for {
-			runTick()
-			select {
-			case <-stop:
-				return
-			case <-time.After(interval):
+			runDataTick()
+			timer := time.NewTimer(interval)
+			for {
+				select {
+				case <-stop:
+					timer.Stop()
+					stopAnim()
+					return
+				case <-animC:
+					runAnimTick()
+				case <-timer.C:
+					goto nextDataTick
+				}
 			}
+		nextDataTick:
 		}
 	}()
 	return func() {
 		close(stop)
 		<-done
 	}
+}
+
+func statusAnimationEnabled(cfg tmuxstatus.Config, data tmuxstatus.Data) bool {
+	if cfg.Type == tmuxstatus.TypeCommand && strings.TrimSpace(cfg.Command) != "" {
+		return false
+	}
+	// Detached sessions do not display the statusline; keep facts fresh on the
+	// normal interval, but skip 120ms tmux pushes until a client attaches.
+	return data.AttachedClients > 0 && data.Animating()
 }
 
 // tmuxStatusSelectionActive reports whether a fresh statusline selection is
@@ -283,7 +363,8 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		entry, entryFound, _ = registry.Get(ctx, socket, session)
 	}
 
-	paneTitle, paneCWD, panePID := queryStatusPaneInfo(ctx, socket, session)
+	paneTitle, paneCWD, panePID, attachedClients := queryStatusPaneInfo(ctx, socket, session)
+	data.AttachedClients = attachedClients
 	launchAccountRef := ""
 	if entryFound {
 		data.Provider = entry.Provider
@@ -422,6 +503,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 		data.ContextPct = statusNumberPtr(state.Statusline, "context_pct")
 	}
 	data.Tokens = stateTokens(state)
+	data.SubagentsRunning = statusSubagentsRunning(ctx, home, &cache, providerLower, data.NativeID, data.AccountRef, state, now)
 
 	data.Model = modelFromArgs(entryForwardArgs(entryFound, entry))
 	if data.Model == "" {
@@ -529,13 +611,51 @@ func resolveStatusTmuxPath() string {
 	return "tmux"
 }
 
-func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, string, int) {
+func statusSubagentsRunning(ctx context.Context, home string, cache *tmuxstatus.Cache, provider, nativeID, accountRef string, state sessionevents.SessionState, now time.Time) int {
+	hookCount := 0
+	nowMs := now.UnixMilli()
+	for _, ts := range state.ActiveSubagents {
+		if ts > 0 && (nowMs <= ts || nowMs-ts <= 15*60*1000) {
+			hookCount++
+		}
+	}
+	if nativeID == "" {
+		return hookCount
+	}
+	key := provider + "|" + nativeID + "|" + strings.TrimSpace(accountRef)
+	if cache.SubagentsKey == key && cache.SubagentsAtMs > 0 {
+		age := nowMs - cache.SubagentsAtMs
+		if age >= 0 && age < 15000 {
+			if hookCount > cache.SubagentsCount {
+				return hookCount
+			}
+			return cache.SubagentsCount
+		}
+	}
+	subCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	diskCount := sessionread.ActiveSubagentCount(subCtx, sessionread.Options{
+		AIHomeDir:   home,
+		HostHomeDir: statusHostHome(),
+		AccountRef:  accountRef,
+	}, provider, nativeID, now)
+	cancel()
+	count := diskCount
+	if hookCount > count {
+		count = hookCount
+	}
+	cache.SubagentsKey = key
+	cache.SubagentsAtMs = nowMs
+	cache.SubagentsCount = count
+	return count
+}
+
+func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, string, int, int) {
 	cmdCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
 	defer cancel()
-	command := exec.CommandContext(cmdCtx, resolveStatusTmuxPath(), "-L", socket, "list-panes", "-t", "="+session, "-F", "#{pane_title}\n#{pane_current_path}\n#{pane_pid}")
+	command := exec.CommandContext(cmdCtx, resolveStatusTmuxPath(), "-L", socket, "list-panes", "-t", "="+session, "-F", "#{pane_title}\n#{pane_current_path}\n#{pane_pid}\n#{session_attached}")
 	out, err := command.Output()
 	if err != nil {
-		return "", "", 0
+		return "", "", 0, 0
 	}
 	lines := strings.Split(string(out), "\n")
 	title := strings.TrimSpace(lines[0])
@@ -547,7 +667,11 @@ func queryStatusPaneInfo(ctx context.Context, socket, session string) (string, s
 	if len(lines) > 2 {
 		panePID, _ = strconv.Atoi(strings.TrimSpace(lines[2]))
 	}
-	return title, cwd, panePID
+	attached := 0
+	if len(lines) > 3 {
+		attached, _ = strconv.Atoi(strings.TrimSpace(lines[3]))
+	}
+	return title, cwd, panePID, attached
 }
 
 func lookupStatusNativeTitle(ctx context.Context, home, hostHome, provider, nativeID string, budget time.Duration) string {

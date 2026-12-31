@@ -80,10 +80,7 @@ func Build(ctx Context) []Frame {
 	activity := strings.TrimSpace(ctx.Activity)
 	// A completed turn keeps a success checkmark in front of every regular
 	// frame while the carousel keeps rotating, until the next trigger.
-	donePrefix := ""
-	if turnState == "completed" && question == "" && activity == "" && ctx.SubagentsRunning == 0 && ctx.RetryAttempt == 0 {
-		donePrefix = "✓ "
-	}
+	donePrefix := DonePrefix(question, turnState, activity, ctx.SubagentsRunning, ctx.RetryAttempt)
 	addWithKind := func(text string, attention bool, activityKind string) {
 		text = Clean(text, MaxFrameRunes)
 		if text == "" {
@@ -105,7 +102,7 @@ func Build(ctx Context) []Frame {
 	// While the provider is working, pin the current activity in the title so
 	// it stays visible instead of waiting for a rotation slot. Pending
 	// questions and failures keep priority and suppress it.
-	if activity != "" && question == "" && turnState != "waiting" && turnState != "failed" && turnState != "interrupted" && turnState != "closed" {
+	if ActivityVisible(question, turnState, activity) {
 		visualKind := ActivityVisualKind(ctx.ActivityKind, activity)
 		text := ActivityText(visualKind, activity)
 		addWithKind(text, true, visualKind)
@@ -182,6 +179,31 @@ func Build(ctx Context) []Frame {
 		add(fmt.Sprintf("%d tokens", ctx.Tokens), false)
 	}
 	return frames
+}
+
+// ActivityVisible reports whether an in-flight activity replaces regular frames
+// instead of an attention state (question, waiting, failure, interruption or a
+// closed session) taking priority.
+func ActivityVisible(question, turnState, activity string) bool {
+	if strings.TrimSpace(activity) == "" || strings.TrimSpace(question) != "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(turnState)) {
+	case "waiting", "failed", "interrupted", "closed":
+		return false
+	}
+	return true
+}
+
+// DonePrefix returns the persistent completion checkmark prefix for a turn that
+// finished with no pending question, activity, subagent or retry signal.
+func DonePrefix(question, turnState, activity string, subagentsRunning, retryAttempt int) string {
+	if strings.ToLower(strings.TrimSpace(turnState)) == "completed" &&
+		strings.TrimSpace(question) == "" && strings.TrimSpace(activity) == "" &&
+		subagentsRunning == 0 && retryAttempt == 0 {
+		return "✓ "
+	}
+	return ""
 }
 
 // SubagentRunningLabel is the shared label used for both the carousel frame

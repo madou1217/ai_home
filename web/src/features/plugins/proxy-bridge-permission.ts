@@ -42,7 +42,7 @@ export function proxyBridgePermissionLines(value: unknown): string[] | null {
       || (endpoint.scheme !== 'socks5h' && endpoint.scheme !== 'socks5')) return null;
     lines.push(`SOCKS 上游：${endpoint.scheme}://${authority(endpoint.host as string, endpoint.port as number)}；${endpoint.scheme === 'socks5h' ? '域名由上游解析' : '允许宿主在本机解析目标域名'}`);
   }
-  if (upstream.managedRefs.length) lines.push('受管上游 proxy.serve.current：允许跟随本机 AIH proxy serve 的回环端口和凭据轮换；不授权任意文件或其他代理配置。');
+  if (upstream.managedRefs.length) lines.push('受管上游 proxy.serve.current：允许跟随本机 AIH proxy serve 的回环端口和凭据轮换，目标域名由上游解析；不授权任意文件或其他代理配置。');
   if (targets.allTCP) {
     lines.push('TCP 目标：任意地址和端口，包含本机与局域网；不局限于 HTTPS 网站。');
   } else {

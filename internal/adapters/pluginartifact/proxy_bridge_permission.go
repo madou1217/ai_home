@@ -178,3 +178,93 @@ func canonicalBridgeHost(host string) bool {
 	}
 	return !numeric
 }
+
+// DeclaredProxyBridgePermission returns a detached declaration, never an
+// accepted/private host grant. Configuration and plugin RPCs cannot mint one.
+func DeclaredProxyBridgePermission(manifest map[string]any) (*ProxyBridgePermission, error) {
+	permissions, present := manifest["permissions"]
+	if !present || permissions == nil {
+		return nil, nil
+	}
+	var value any
+	switch p := permissions.(type) {
+	case normalizedPermissions:
+		if p.ProxyBridge == nil {
+			return nil, nil
+		}
+		value = p.ProxyBridge
+	case map[string]any:
+		var exists bool
+		value, exists = p["proxyBridge"]
+		if !exists {
+			return nil, nil
+		}
+	default:
+		return nil, proxyBridgePermissionError()
+	}
+	if manifest["runtime"] != "process" {
+		return nil, proxyBridgePermissionError()
+	}
+	return normalizeProxyBridgePermission(value)
+}
+
+// These matchers intersect a proposed configuration/target with the declared
+// ceiling. They perform no DNS, file access, native IO, or host authorization.
+func (p *ProxyBridgePermission) AllowsListen(host string, port int) bool {
+	if p == nil || (host != "127.0.0.1" && host != "::1") || port < 0 || port > 65535 {
+		return false
+	}
+	for _, h := range p.Listen.Hosts {
+		if h == host {
+			for _, v := range p.Listen.Ports {
+				if v == port {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (p *ProxyBridgePermission) AllowsUpstream(endpoint ProxyBridgeEndpoint) bool {
+	if p == nil || !canonicalBridgeHost(endpoint.Host) || endpoint.Port < 1 || endpoint.Port > 65535 {
+		return false
+	}
+	for _, allowed := range p.Upstream.Endpoints {
+		if allowed == endpoint {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *ProxyBridgePermission) AllowsManagedRef(ref string) bool {
+	if p == nil || ref != "proxy.serve.current" {
+		return false
+	}
+	for _, allowed := range p.Upstream.ManagedRefs {
+		if allowed == ref {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *ProxyBridgePermission) AllowsTarget(host string, port int) bool {
+	if p == nil || !canonicalBridgeHost(host) || port < 1 || port > 65535 {
+		return false
+	}
+	if p.Targets.AllTCP {
+		return true
+	}
+	for _, allowed := range p.Targets.Authorities {
+		if allowed.Host == host {
+			for _, v := range allowed.Ports {
+				if v == port {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

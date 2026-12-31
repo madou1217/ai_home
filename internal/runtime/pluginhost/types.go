@@ -22,6 +22,7 @@ import (
 type PluginSpec struct {
 	views              pluginartifact.VerifiedViews
 	brokerAdmission    *processBrokerAdmission // Private projection of verified artifact + actual consent.
+	bridgeAdmission    *processBridgeAdmission // Preparation-only scope, not a serving-generation owner.
 	StateDir           string                  `json:"stateDir,omitempty"`
 	InstanceID         string                  `json:"instanceId"`
 	PluginID           string                  `json:"-"`

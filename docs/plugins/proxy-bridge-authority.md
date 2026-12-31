@@ -13,7 +13,7 @@ The existing bridge artifact and Python implementation are unchanged.
 | `listen.hosts` | One or both literal loopback addresses `127.0.0.1`, `::1`; no wildcard, hostname or public bind. |
 | `listen.ports` | 1–16 distinct ports; `0` explicitly permits an OS-assigned port, not any fixed port. |
 | `upstream.endpoints` | Up to 16 exact `{scheme,host,port}` SOCKS endpoints; no credentials, URL paths or implicit ports. `socks5h` uses remote target DNS; `socks5` explicitly permits local target DNS. Upstream hostname resolution is covered only for the declared endpoint hostname. |
-| `upstream.managedRefs` | Empty or `proxy.serve.current`, reserved for the host's own local proxy-serve entry. Explicit consent covers its changing loopback port and credentials. This checkpoint does not provide that resolver. It grants no arbitrary external-file, profile, LAN discovery or service-start access. |
+| `upstream.managedRefs` | Empty or `proxy.serve.current`, reserved for the host's own local proxy-serve entry. Explicit consent covers its changing loopback port and credentials. Targets retain remote-DNS semantics even though the current producer emits a `socks5://` URL. This checkpoint does not provide that resolver. It grants no arbitrary external-file, profile, LAN discovery or service-start access. |
 | `targets.allTCP` | `true` explicitly covers all TCP addresses and ports, including loopback and LAN; `authorities` must then be empty. This is not inferred from HTTPS origins or a probe URL. |
 | `targets.authorities` | With `allTCP:false`, 1–64 exact hosts, each with 1–32 distinct nonzero ports. No wildcard or subnet syntax. |
 
@@ -39,3 +39,29 @@ Arbitrary `socksUrlFile` migration remains open; do not silently reinterpret an
 external path as the managed ref. Start/stop/restart/status/probe/autostart,
 CONNECT and absolute-form HTTP forwarding, generation publication/retirement,
 platform builds, real informed consent and business acceptance remain open.
+
+## Configuration/private preparation follow-on
+
+The control preparer now projects the existing verified signed artifact and
+actual accepted fingerprint into a private preparation object. It is not a
+serving-generation owner and the sandbox still refuses bridge startup.
+Configuration is intersected with the ceiling: exact loopback host/port, one
+static SOCKS URL or one declared managed ref, no ambiguous dual source, no
+unknown fields, no external-file aliasing and no silently truncated credentials.
+An empty upstream remains representable as unconfigured, not a successful start.
+
+The managed-entry wire decoder accepts bounded v1 producer data and requires
+an exact loopback endpoint. The actual current producer emits `socks5://`; the
+logical bridge ref explicitly preserves upstream/remote DNS rather than enabling
+local target resolution. PID/timestamp fields are format metadata only, never
+liveness or resource-collection evidence. There is still no safe native file
+resolver, rotation observation, dial, listener or publication/retirement backend.
+
+The serving hook must remain after predecessor retirement and outside Runtime,
+host and state locks. `ProcessHost.publish` only marks publication/epoch; it
+must not bind or wait. Runtime's lifecycle-v1 `published` phase already follows
+predecessor retirement and requires an actual `{ok:true}`. A bridge must opt in,
+start there (not in prepare/activate), and acknowledge only a genuinely serving
+listener. Failure/revocation must keep original resources reachable and prevent
+READY; a fixed-port successor must not bind before the predecessor's original
+listener has been collected. These hooks have not been implemented here.

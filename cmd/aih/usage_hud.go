@@ -251,7 +251,7 @@ func renderUsageDashboardHUD(
 		{Icon: "◈", Label: "CACHE HIT", Value: cacheVal, Tone: cliToneViolet},
 		{Icon: "$", Label: "COST", Value: formatUsageCost(stats.TotalCostUSD), Tone: cliToneOK},
 	})
-	lines = append(lines, deck.lines...)
+	lines = append(lines, deck.expandedLines()...)
 
 	// Token 组成堆叠条
 	lines = append(lines, usageRoundedRule(p, width, "├", "┤", p.seg("Token 组成", lsFgHeading(p), true), p.dim(formatTokenCount(stats.TotalTokens))))
@@ -376,7 +376,7 @@ func renderUsageDashboardHUD(
 		{"aih usage sessions", "会话明细"},
 		{"aih usage --json", "导出 JSON"},
 	})
-	lines = append(lines, footHUD.lines...)
+	lines = append(lines, footHUD.expandedLines()...)
 	lines = append(lines, usageRoundedBottom(p, width))
 
 	return ofLayout(p, width, lines)

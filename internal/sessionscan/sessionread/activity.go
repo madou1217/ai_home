@@ -39,6 +39,11 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 	if sid == "" || ValidateSessionRef(norm, sid, projectDirName) != nil {
 		return Activity{}
 	}
+	if norm == "agy" {
+		if activity := readAgyLiveActivity(ctx, opts, sid); activity.Active {
+			return activity
+		}
+	}
 	path := ResolveSessionFilePath(ctx, opts, norm, sid, projectDirName)
 	if path == "" {
 		return Activity{}
@@ -47,15 +52,16 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 }
 
 // WorkingFallbackActivity fills the gap for transcripts that only record
-// completed steps (AGY, and CodeBuddy before its first record lands): while the
+// completed steps (CodeBuddy before its first record lands): while the
 // provider hook state reports a working turn there is no transcript activity
-// to show yet, so surface a generic thinking frame anchored at since.
+// to show yet, so surface a generic thinking frame anchored at since. AGY is
+// deliberately excluded: its live step text comes from the conversation DB,
+// and a generic placeholder must not replace it.
 func WorkingFallbackActivity(provider, turnState string, since time.Time) Activity {
 	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
 		return Activity{}
 	}
-	norm := NormalizeProvider(provider)
-	if norm != "agy" && !IsCodebuddyFamilyProvider(norm) {
+	if !IsCodebuddyFamilyProvider(NormalizeProvider(provider)) {
 		return Activity{}
 	}
 	return Activity{Active: true, Kind: "thinking", Text: "思考中", Since: since}

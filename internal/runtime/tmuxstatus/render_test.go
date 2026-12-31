@@ -50,3 +50,28 @@ func TestRenderDefaultLeftTruncatesLongActivity(t *testing.T) {
 		t.Fatalf("activity should be capped at 48 cells: %q", got)
 	}
 }
+
+func TestRenderDefaultLeftKeepsActivityElapsedWhenTruncating(t *testing.T) {
+	cfg := Config{Theme: ThemePlain}
+	long := "Cross-referencing account identifiers and temporal markers reveals a critical conflict (2m05s)"
+	got := renderDefaultLeft(cfg, Data{
+		Provider:     "agy",
+		CLIID:        "2",
+		NativeID:     "55555555-aaaa-bbbb",
+		SessionTitle: "hi",
+		Activity:     long,
+	})
+	if !strings.Contains(got, "… (2m05s) │ hi") {
+		t.Fatalf("elapsed suffix should survive activity truncation: %q", got)
+	}
+	short := renderDefaultLeft(cfg, Data{
+		Provider:     "codebuddy",
+		CLIID:        "6",
+		NativeID:     "55555555-aaaa-bbbb",
+		SessionTitle: "hi",
+		Activity:     "Bash · 检查文件 (11s)",
+	})
+	if !strings.Contains(short, "▶ Bash · 检查文件 (11s) │ hi") {
+		t.Fatalf("short activity with elapsed changed: %q", short)
+	}
+}

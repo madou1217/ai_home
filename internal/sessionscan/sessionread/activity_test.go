@@ -281,8 +281,8 @@ func TestWorkingFallbackActivityMatrix(t *testing.T) {
 		turnState string
 		want      bool
 	}{
-		{"agy", "working", true},
-		{"AGY", "Working", true},
+		{"agy", "working", false},
+		{"AGY", "Working", false},
 		{"codebuddy", "working", true},
 		{"codebuddycn", "working", true},
 		{"workbuddy", "working", true},

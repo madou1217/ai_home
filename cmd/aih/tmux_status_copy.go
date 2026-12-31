@@ -71,7 +71,14 @@ func runTmuxStatusCopy(args []string) int {
 		side, startX = sidePart, parsed
 	}
 
-	plain, ok := query("show-options", "-t", sessionTarget, "-qv", "@aih_status_"+side)
+	// Prefer the live status option so selection always matches what the
+	// ticker currently displays; fall back to the plain-text mirror.
+	plain, ok := query("show-options", "-t", sessionTarget, "-qv", "status-"+side)
+	if ok && strings.TrimSpace(plain) != "" {
+		plain = tmuxstatus.PlainText(plain)
+	} else {
+		plain, ok = query("show-options", "-t", sessionTarget, "-qv", "@aih_status_"+side)
+	}
 	if !ok || strings.TrimSpace(plain) == "" {
 		return 0
 	}

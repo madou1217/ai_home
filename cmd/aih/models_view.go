@@ -9,7 +9,7 @@ import (
 
 // Cached catalog facts stay intact across resize: complete IDs first, optional
 // capability facts second. Missing upstream capabilities have no placeholder.
-func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool {
+func buildModelsHUD(runtime commandRuntime, result harnessrun.ModelsList, origin *serverReadOrigin) (*cliHUD, bool) {
 	provider := result.Provider
 	if provider == "" {
 		provider = "全部 Provider"
@@ -21,11 +21,17 @@ func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool 
 	if result.AccountRef != "" {
 		scope += " / " + result.AccountRef
 	}
+	if origin != nil {
+		scope += " · " + origin.Name
+	}
 	h, ok := newCLIHUD(runtime, "模型目录", scope)
 	if !ok {
-		return false
+		return nil, false
 	}
 	h.Lead(h.p.dim("Server 缓存 · 只读 · 不刷新上游，不启动原生 CLI"))
+	if origin != nil {
+		h.KV("Server", origin.Name+" · "+origin.ProfileID, 8)
+	}
 	if result.AccountRef != "" {
 		h.KV("作用域", h.p.dim(scope), 8)
 	}
@@ -70,7 +76,6 @@ func renderModelsHUD(runtime commandRuntime, result harnessrun.ModelsList) bool 
 			}
 		})
 	}
-	h.KeycapFooter([][2]string{{"/", "搜索模型与能力"}, {"aih <provider> models --json", "完整结构化目录"}})
-	_, _ = h.WriteTo(runtime.stdout)
-	return true
+	h.KeycapFooter([][2]string{{"/", "搜索模型与能力"}, {"--json", "完整结构化目录"}})
+	return h, true
 }

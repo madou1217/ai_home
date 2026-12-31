@@ -13,7 +13,7 @@ var gatewayActions = []namedSummary{
 
 // providerEntryActions 是每个 CLI Provider 都有的入口动作。
 var providerEntryActions = []namedSummary{
-	{Name: "models", Summary: "查看该 Provider 的账号模型目录（--json 可机读）"},
+	{Name: "models", Summary: "查看该 Provider 的账号模型目录（--server 远端 / --json 机读）"},
 }
 
 // sessionFlags 是 aih 自己的持久会话旗标（在 Provider 参数之前被摘走）。
@@ -141,6 +141,7 @@ var providerActionSubcommands = map[string][]string{
 // providerActionFlags 按动作名声明通用选项。
 var providerActionFlags = map[string][]string{
 	"ls":            {"--scope", "--server", "--json"},
+	"models":        {"--server", "--json"},
 	"relay":         {"--model", "-m"},
 	"usage":         {"--refresh", "--preflight", "-j"},
 	"install":       {"--proxy"},

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
@@ -25,34 +27,57 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 		return io.WriteString(runtime.stdout, snapshot)
 	}
 	defer terminal.close()
-	model := &terminalReportModel{render: render}
+	err = runTerminalReport(context.Background(), runtime, terminal, render, terminalReportOptions{})
+	terminal.close()
+	width, _ = terminalSize(runtime.stdout)
+	n, writeErr := io.WriteString(runtime.stdout, render(width))
+	if writeErr != nil {
+		return n, writeErr
+	}
+	if errors.Is(err, errTerminalInputClosed) {
+		err = nil
+	}
+	return n, err
+}
+
+type terminalReportOptions struct {
+	backLabel     string
+	interruptExit bool
+}
+
+// A borrowed report never opens/closes a screen, starts another reader, or
+// prints into scrollback. Its owner chooses when and whether to retain a snapshot.
+func runTerminalReport(ctx context.Context, runtime commandRuntime, terminal *terminalSession, render func(int) string, options terminalReportOptions) error {
+	width, height := terminalSize(runtime.stdout)
+	model := &terminalReportModel{render: render, backLabel: options.backLabel}
 	model.rebuild(width, height)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
-	finish := func() (int, error) {
-		terminal.close()
-		// Re-read the physical size at exit: resize and q can arrive in the same
-		// input batch, before the next animation/resize tick.
-		width, _ := terminalSize(runtime.stdout)
-		return io.WriteString(runtime.stdout, render(width))
-	}
 	draw := func() error { return terminal.screen.Draw(model.frame(time.Now()), model.width, model.height) }
 	if err := draw(); err != nil {
-		return 0, err
+		return err
 	}
 	for {
 		key := ""
 		select {
-		case <-signals:
-			return finish()
+		case <-ctx.Done():
+			return ctx.Err()
+		case sig := <-signals:
+			if options.interruptExit {
+				if sig == syscall.SIGTERM {
+					return lsExitCode(143)
+				}
+				return lsExitCode(130)
+			}
+			return nil
 		case <-terminal.signals:
-			return finish()
+			return errTerminalInputClosed
 		case ev, open := <-terminal.input:
 			if !open || ev.err != nil {
-				return finish()
+				return errTerminalInputClosed
 			}
 			if ev.pasted {
 				if !model.editing {
@@ -84,8 +109,14 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 				continue // no output or render work while the view is at rest
 			}
 		}
-		if key == "ctrl-c" || (key == "q" || key == "Q") && !model.editing {
-			return finish()
+		if key == "ctrl-c" {
+			if options.interruptExit {
+				return lsExitCode(130)
+			}
+			return nil
+		}
+		if key == "quit" || key == "back" || (key == "q" || key == "Q") && !model.editing {
+			return nil
 		}
 		if model.editing {
 			switch key {
@@ -120,7 +151,7 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 					model.query = ""
 					model.findMatches(false)
 				} else {
-					return finish()
+					return nil
 				}
 			case "/":
 				model.help, model.editing = false, true
@@ -153,13 +184,13 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 			}
 		}
 		if err := draw(); err != nil {
-			return 0, err
+			return err
 		}
 	}
 }
 
 func terminalReportActionKey(action string) string {
-	return map[string]string{"next-section": "tab", "search": "/", "help": "?", "quit": "ctrl-c", "next-page": "right", "prev-page": "left", "next-match": "n", "prev-match": "N", "clear": "ctrl-u", "commit-query": "enter", "cancel-query": "esc"}[action]
+	return map[string]string{"next-section": "tab", "search": "/", "help": "?", "quit": "quit", "back": "back", "interrupt": "ctrl-c", "next-page": "right", "prev-page": "left", "next-match": "n", "prev-match": "N", "clear": "ctrl-u", "commit-query": "enter", "cancel-query": "esc"}[action]
 }
 
 func reportLines(text string) []string {

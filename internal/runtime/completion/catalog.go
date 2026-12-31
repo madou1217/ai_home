@@ -432,7 +432,7 @@ func buildCommandCatalog() []commandNode {
 			n("ls", "列出 provider 与各自的账号数（支持通配）").withOptions(mf("--scope", "按 provider 过滤"), jsonFlag),
 			n("capabilities", "列出各 provider 的资源边界").withOptions(jsonFlag),
 			n("doctor", "本机可用性与受管资源状态").withOptions(jsonFlag),
-			n("models", "查看某个 Provider 的账号模型目录").withOptions(jsonFlag).withPositionals(p(kindProvider), p(kindAccountTarget)),
+			n("models", "查看某个 Provider 的账号模型目录").withOptions(vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlag).withPositionals(p(kindProvider), p(kindAccountTarget)),
 		),
 		n("native", "原生宿主投影（plugin）").withChildren(n("plugin", "Codex/Claude/OpenCode 原生插件投影").withChildren(
 			n("list", "列出原生插件"),
@@ -499,6 +499,7 @@ func buildHarnessNodes() []commandNode {
 	for _, item := range items {
 		nodes = append(nodes, n(item.Name, item.Summary).withOptions(harnessOptions...).withChildren(
 			n("models", "只读 harness 可选模型").withOptions(
+				vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer),
 				vf("--provider", "指定 Provider", kindProvider),
 				vf("--account", "账号", kindAccount),
 				jsonFlagOnly(),

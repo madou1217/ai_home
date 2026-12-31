@@ -319,8 +319,8 @@ var docExamples = map[string]docExample{
 		Example: "aih claim all --dry-run",
 	},
 	"aih harness pi models": {
-		Usage:   "aih harness pi models [--provider <p>] [--account <id>]",
-		Example: "aih harness pi models --provider codex",
+		Usage:   "aih harness pi models [--provider <p>] [--account <id|ref>] [--server [name|id|active]] [--json]",
+		Example: "aih harness pi models --provider codex --server windows",
 	},
 	"aih shell apply": {
 		Usage:   "aih shell apply [--shell zsh] [--completion --typo --wrapper]",
@@ -347,8 +347,8 @@ var docExamples = map[string]docExample{
 		Example: "aih backup run --full",
 	},
 	"aih provider models": {
-		Usage:   "aih provider models <provider> [account]",
-		Example: "aih provider models codex 41",
+		Usage:   "aih provider models <provider> [account] [--server [name|id|active]] [--json]",
+		Example: "aih provider models codex 4 --server windows",
 	},
 	"aih native plugin enable": {
 		Usage:   "aih native plugin enable <pluginId> [--provider <p>|--host <h>]",

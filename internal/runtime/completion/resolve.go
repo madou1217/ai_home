@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/internal/runtime/mcpselection"
 )
 
@@ -73,7 +74,7 @@ func isManagedValueFlag(flag string, prior []string) bool {
 	if head == "shell" && flag == "--shell" {
 		return true
 	}
-	if flag == "--server" && (head == "ls" || head == "list" || knownProvider(head) && (at(prior, 1) == "ls" || at(prior, 1) == "list")) {
+	if flag == "--server" && managesReadOnlyServerFlag(prior) {
 		return true
 	}
 	if head == "workspace" && flag == "--server" {
@@ -86,6 +87,22 @@ func isManagedValueFlag(flag string, prior []string) bool {
 		return true
 	}
 	return false
+}
+
+// Only AIH-owned read views accept this shortcut, not native Provider flags.
+func managesReadOnlyServerFlag(prior []string) bool {
+	head, action := at(prior, 0), at(prior, 1)
+	if head == "ls" || head == "list" {
+		return true
+	}
+	if knownProvider(head) && (action == "ls" || action == "list" || action == "models") {
+		return true
+	}
+	if head == "provider" && action == "models" || head == "harness" && at(prior, 2) == "models" {
+		return true
+	}
+	_, harness := harnesses.Get(head)
+	return harness && action == "models"
 }
 
 // normalizePriorValues 只归一化「已经敲下的词」，不碰当前词。
@@ -293,6 +310,23 @@ func resolveCompletion(words []string, context *resolverContext) []Candidate {
 		return target.items
 	}
 
+	if lastPrior == "--server" && managesReadOnlyServerFlag(prior) && !strings.HasPrefix(current, "-") {
+		emitTreeValues(target, context, nil, kindRemoteServer, nil, current)
+		target.add("active", "当前默认 Server（只读，不切换）", groupOther, "")
+		return target.items
+	}
+	// Never offer local account numbers as if they belonged to a saved Server.
+	if lastPrior == "--account" && managesReadOnlyServerFlag(prior) && containsString(prior, "--server") {
+		target.addHint("账号编号在所选 Server 解析；可用 aih <provider> ls --server <name> 查看")
+		return target.items
+	}
+	// Harness shorthands have the same models read view, not native flags.
+	if _, harness := harnesses.Get(head); harness && at(prior, 1) == "models" {
+		node := n("models", "只读模型目录").withOptions(
+			vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlagOnly(),
+		)
+		return resolveCommandTree(&node, prior[1:], current, context, target)
+	}
 	// Only resolve proxy choices in a value position, never past a native --.
 	if lastPrior == "--proxy" && managesProxyFlag(prior) && !strings.HasPrefix(current, "-") {
 		if !strings.Contains(current, "://") {

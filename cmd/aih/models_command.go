@@ -2,37 +2,41 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/core/providers"
-	"github.com/madou1217/ai_home/internal/adapters/accounts/managementapi"
 	"github.com/madou1217/ai_home/internal/runtime/harnessrun"
 )
 
 const modelsCommandUsage = `用法：
-  aih <provider> models [accountID|accountRef] [--json]
-  aih provider models <provider> [accountID|accountRef] [--json]
-  aih <harness> models [accountRef] [--json]
-  aih harness <id> models [--provider <p>] [--account <n|ref>] [--json]
+  aih <provider> models [accountID|accountRef] [--server [name|id|active]] [--json]
+  aih provider models <provider> [accountID|accountRef] [--server [name|id|active]] [--json]
+  aih <harness> models [accountRef] [--server [name|id|active]] [--json]
+  aih harness <id> models [--provider <p>] [--account <n|ref>] [--server [name|id|active]] [--json]
 
 只读目标 Server 已缓存的模型目录；不启动原生 CLI、不刷新 Provider、不修改配置。
 省略账号时查看 Provider 聚合目录或网关账号池；指定账号时只列有效模型，不混入全局别名。
 Harness 视图排除纯图片输出模型；支持的 Provider/Harness 以 AIH 注册表为准。
 数字账号必须带 Provider；accountRef 在目标 Server 解析归属，归属不匹配时明确报错。
-连接使用 AIH_SERVER_BASE_URL 和 AIH_SERVER_MANAGEMENT_KEY（沿用本机管理密钥读取）。
+默认连接使用 AIH_SERVER_BASE_URL 和 AIH_SERVER_MANAGEMENT_KEY（沿用本机管理密钥读取）。
+--server 按名称 / ID / 唯一名称子串选择已保存 Server；active 使用默认连接，不更改默认。
+无值 --server 交互选择本机 / Server，保留 Provider、Harness 与账号范围，q / Esc 返回。
+JSON / 非交互必须给出 Server；远端失败不会回退本机。远端 JSON 额外包含 server 来源。
+例：aih codex models --server windows
+    aih harness pi models --provider codex --account 4 --server "Windows - MeaDeo"
 `
 
 type modelsInvocation struct {
-	scope harnessrun.ModelsScope
-	json  bool
-	help  bool
-	form  string
+	server       string
+	selectServer bool
+	scope        harnessrun.ModelsScope
+	json         bool
+	help         bool
+	form         string
 }
 
 // runModelsCommand must run before native/harness launch routing. Only an
@@ -52,28 +56,17 @@ func runModelsCommand(ctx context.Context, arguments []string, runtime commandRu
 		done()
 		return true, nil
 	}
-	key := lookupOrDefault(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY", "")
-	if key == "" {
-		return true, fmt.Errorf("models 需要 AIH_SERVER_MANAGEMENT_KEY")
+	if invocation.selectServer {
+		if invocation.json || !terminalInteractive(runtime.stdin, runtime.stdout) {
+			return true, fmt.Errorf("--server 未指定名称；交互选择需要终端且不能使用 --json，请用 aih server ls --json 查看名称后指定 --server <name|id>")
+		}
+		home, err := resolveAIHomeDir(runtime)
+		if err != nil {
+			return true, err
+		}
+		return true, runServerViewBrowser(ctx, home, runtime, modelsServerBrowserView(runtime, invocation))
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	result, err := harnessrun.ListModels(ctx, runtime.managementAPI, managementapi.Config{
-		BaseURL:       resolveManagementBaseURL(runtime),
-		ManagementKey: key,
-	}, invocation.scope)
-	if err != nil {
-		return true, fmt.Errorf("读取 Server 模型目录失败: %w", err)
-	}
-	if invocation.json {
-		encoder := json.NewEncoder(runtime.stdout)
-		encoder.SetEscapeHTML(false)
-		return true, encoder.Encode(result)
-	}
-	if !renderModelsHUD(runtime, result) {
-		writeModelsList(runtime.stdout, result)
-	}
-	return true, nil
+	return true, runModelsView(ctx, runtime, invocation, nil)
 }
 
 func parseModelsInvocation(arguments []string) (modelsInvocation, bool, error) {
@@ -122,6 +115,23 @@ func parseModelsInvocation(arguments []string) (modelsInvocation, bool, error) {
 			invocation.help = true
 		case token == "--json":
 			invocation.json = true
+		case token == "--server" || strings.HasPrefix(token, "--server="):
+			if invocation.server != "" || invocation.selectServer {
+				return invocation, true, fmt.Errorf("--server 不能重复")
+			}
+			if token == "--server" && (index+1 >= len(rest) || strings.HasPrefix(strings.TrimSpace(rest[index+1]), "-")) {
+				invocation.selectServer = true
+				continue
+			}
+			value := strings.TrimPrefix(token, "--server=")
+			if token == "--server" {
+				index++
+				value = rest[index]
+			}
+			invocation.server = strings.TrimSpace(value)
+			if invocation.server == "" || strings.HasPrefix(invocation.server, "-") {
+				return invocation, true, fmt.Errorf("--server 缺少 Server 名称或 ID")
+			}
 		case invocation.form == "harness" && (token == "--provider" || token == "--account" || strings.HasPrefix(token, "--provider=") || strings.HasPrefix(token, "--account=")):
 			flag, value, inline := strings.Cut(token, "=")
 			if !inline {

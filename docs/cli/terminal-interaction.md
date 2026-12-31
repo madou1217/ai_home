@@ -14,7 +14,7 @@ invent provider-specific interactions.
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
 | Command overview, help, shared HUD reports, usage reports | Long reports share searchable navigation: `/` edits a literal query, Enter locates it, `n` / `N` cycles matches, Tab / Shift-Tab cycles sections. Header and location stay visible; arrows/wheel scroll, Left / Right pages, Home / End jumps. Bottom actions and the position rail have exact mouse targets. `q` closes the viewport and writes the full snapshot at the current physical width. Short reports remain non-blocking unless `AIH_PAGER=1`. |
-| Provider and Harness `models` views | Complete model IDs and published capability facts reflow at the physical width. The shared report supports search and keeps the selected match visible after resize, including IDs split over soft-wrapped rows. Missing optional capabilities do not produce placeholder columns. JSON and pipe formats are unchanged; reads use cached Server catalogs only. |
+| Provider and Harness `models` views | Complete model IDs and published capability facts reflow at the physical width. The shared report supports search and keeps the selected match visible after resize, including IDs split over soft-wrapped rows. Missing optional capabilities do not produce placeholder columns. Without `--server`, JSON/pipe formats remain unchanged. Saved-Server JSON additionally carries public `server` provenance; `source` retains its API-path meaning. All reads use cached Server catalogs only. |
 | `aih doctor` | Live read-only workbench: real per-check progress and pass/warn/fail counts, Tab / Shift-Tab status filters, arrows/mouse selection, Enter details, `/` filtering, scrollable recommendations and diagnostics. `f` follows the current check; `r` reruns only after completion. q cancels unfinished work with exit 130; completed exits keep the full report in scrollback. |
 | Other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. Their report viewport starts after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
@@ -174,3 +174,33 @@ Windows ConPTY observations, source and artifact hashes, and the final report.
 Source coverage is not the same as executing every business action. Destructive
 commands, real account/model launches and production deployment require their
 own business acceptance and are not inferred from rendering checks.
+
+## Consistent Server selection for model catalogs
+
+Use the same shortcut as account lists; the long `remote target` commands remain
+available, but are not necessary to inspect a cached model catalog:
+
+```sh
+aih codex models --server windows
+aih provider models agy --server "Windows - MeaDeo"
+aih harness pi models --provider codex --account 4 --server windows
+aih pi models --server windows
+aih codex models --server
+```
+
+Exact saved names, IDs, endpoints, unique name substrings and `active` share the
+account-list resolver. Ambiguous names fail explicitly; requested Server failure
+never falls back to local data. No profile activation, default/account mutation,
+upstream quota/model refresh or native CLI launch occurs.
+
+A bare `--server` opens the existing Server selector with Provider/Harness/account
+scope preserved. Enter/click opens models; q/Esc or the clickable `‹ Server`
+breadcrumb returns (Esc first closes help/search). Ctrl+C exits with 130. Loading
+is cancellable and animated, with one shared input/screen owner throughout.
+Model IDs and actual optional capabilities keep the existing literal search,
+match anchoring, mouse rail, bounded scroll motion and resize-safe reflow.
+Short direct reports still finish automatically unless `AIH_PAGER=1`; a report
+opened from the selector stays inspectable. JSON/pipes require a Server value;
+`NO_COLOR` keeps interaction, while `AIH_TUI=0`, `AIH_PAGER=0` or `TERM=dumb` use
+ordinary output. Completion supplies saved profiles, not local account numbers
+masquerading as a remote Server's accounts.

@@ -454,6 +454,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	}
 	// Read-only shorthand; never pass "default" to a native CLI as a prompt.
 	if len(arguments) >= 2 && arguments[1] == "default" && isRegisteredProvider(providerID) {
+		if providerID == "codex" {
+			return runCodexDefaultShow(ctx, arguments[2:], runtime)
+		}
 		if len(arguments) == 3 && isRootHelp(arguments[2]) {
 			helpOut, done := ofHelpOutput(runtime.stdout)
 			_, _ = fmt.Fprintf(helpOut, "用法: aih %s default\n只读显示目标 Server 的默认账号；等价于 aih account default show %s。\n", providerID, providerID)
@@ -889,7 +892,11 @@ func writeProviderUsage(output io.Writer, providerID string) {
 	output, helpDone := ofHelpOutput(output)
 	defer helpDone()
 	_, _ = fmt.Fprintln(output, "只读状态与历史:")
-	_, _ = fmt.Fprintf(output, "  aih %s default                # 目标 Server 默认账号\n", providerID)
+	if providerID == "codex" {
+		_, _ = fmt.Fprintln(output, "  aih codex default [--json]     # 本机宿主默认：原生账号 / AIH Server 网关")
+	} else {
+		_, _ = fmt.Fprintf(output, "  aih %s default                # 目标 Server 默认账号\n", providerID)
+	}
 	_, _ = fmt.Fprintf(output, "  aih %s auto-switch status     # 全局自动换号状态\n", providerID)
 	_, _ = fmt.Fprintf(output, "  aih %s sessions --history     # 当前项目历史会话\n", providerID)
 	if providerID == "codex" {

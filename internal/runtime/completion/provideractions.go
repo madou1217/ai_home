@@ -201,6 +201,9 @@ func listProviderActions(provider string) []namedSummary {
 				continue
 			}
 		}
+		if id == "codex" && action.Name == "default" {
+			action.Summary = "只读本机宿主默认：原生账号 / AIH Server 网关"
+		}
 		actions = append(actions, action)
 	}
 	actions = append(actions, providerActionExtras[id]...)
@@ -223,5 +226,15 @@ func listProviderActionFlags(action string) []string {
 	flags := make([]string, 0, 1+len(providerActionFlags[name]))
 	flags = append(flags, "--help")
 	flags = append(flags, providerActionFlags[name]...)
+	return flags
+}
+
+// Codex default inspects local host selection; its JSON flag is intentionally
+// not advertised for the other providers' remote account-relation shorthand.
+func listProviderActionFlagsForProvider(provider, action string) []string {
+	flags := listProviderActionFlags(action)
+	if normalizeProviderID(provider) == "codex" && action == "default" && !containsString(flags, "--json") {
+		flags = append(flags, "--json")
+	}
 	return flags
 }

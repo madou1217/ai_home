@@ -266,7 +266,7 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		}
 	}
 	if action == "install" || action == "update" {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
@@ -276,13 +276,13 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		for _, name := range actionSubcommands {
 			target.add(name, describeNestedSubcommand(name), groupSubcommand, "")
 		}
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
 	}
 	if hasActionSubcommands && len(prior) == 3 {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
@@ -319,7 +319,7 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	if accountPositionActions[action] && len(prior) == 2 {
 		includeProfile := (action == "set-default" || action == "sessions") && supportsAihServerProfile(head)
 		addAccounts(target, context, head, includeProfile)
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
@@ -327,7 +327,7 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	// 选定账号位之后（例如 `aih codex set-default 44 <TAB>`）继续补该动作自己的旗标，
 	// 不跌落到 Provider 启动会话旗标（-S/--model/--mcp）；relay 除外（relay 会启动会话）。
 	if accountPositionActions[action] && len(prior) >= 3 && action != "relay" {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			if !containsString(prior[2:], flag) {
 				target.add(flag, describeFlag(flag), groupFlag, "")
 			}
@@ -335,7 +335,7 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		return target.items
 	}
 	if action == "unset-default" && len(prior) >= 2 {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			if !containsString(prior[2:], flag) {
 				target.add(flag, describeFlag(flag), groupFlag, "")
 			}
@@ -344,7 +344,7 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 	}
 	if sessionPositionActions[action] && len(prior) == 2 {
 		addSessionIds(target, context, head, "", current)
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
@@ -372,21 +372,21 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		return target.items
 	}
 	if len(prior) == 2 {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 	}
 	// codex takeover 的参数是 thread id（原生会话 id），不是账号。
 	if head == "codex" && action == "takeover" && len(prior) == 2 {
 		addSessionIds(target, context, head, "", current)
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
 	}
 	// agy session 有自己的旗标面，不能被 Provider 启动旗标覆盖。
 	if head == "agy" && action == "session" && len(prior) >= 3 {
-		for _, flag := range listProviderActionFlags(action) {
+		for _, flag := range listProviderActionFlagsForProvider(head, action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items

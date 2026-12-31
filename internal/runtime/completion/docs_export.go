@@ -38,7 +38,7 @@ func DocumentationEntries() []DocEntry {
 				Group:       actionGroup,
 				Path:        "aih " + provider + " " + action.Name,
 				Description: action.Summary,
-				Flags:       listProviderActionFlags(action.Name),
+				Flags:       listProviderActionFlagsForProvider(provider, action.Name),
 			}
 			if sample, ok := docExamples[entry.Path]; ok {
 				entry.Usage, entry.Example = sample.Usage, sample.Example

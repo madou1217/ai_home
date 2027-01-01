@@ -30,11 +30,12 @@ import (
 const nativeSessionActiveWindow = 10 * time.Minute
 
 type nativeStateSession struct {
-	Provider    string
-	ID          string
-	CWD         string
-	LastEventAt int64
-	TurnState   string
+	Provider       string
+	ID             string
+	CWD            string
+	LastEventAt    int64
+	TurnState      string
+	TurnBoundaryAt int64
 }
 
 type nativeSelectedSession struct {
@@ -602,11 +603,12 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 		}
 		// Do not decode unrelated question, route and statusline payloads.
 		var state struct {
-			Version     int                          `json:"version"`
-			Session     sessionevents.StateSession   `json:"session"`
-			LastEventAt int64                        `json:"lastEventAt"`
-			TurnState   string                       `json:"turnState"`
-			LastEvent   *sessionevents.LastEventInfo `json:"lastEvent"`
+			Version       int                          `json:"version"`
+			Session       sessionevents.StateSession   `json:"session"`
+			LastEventAt   int64                        `json:"lastEventAt"`
+			TurnState     string                       `json:"turnState"`
+			TurnStartedAt int64                        `json:"turnStartedAt"`
+			LastEvent     *sessionevents.LastEventInfo `json:"lastEvent"`
 		}
 		if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
 			return
@@ -622,12 +624,18 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 			// compact/session-updated snapshot overwrite an active working turn.
 			turnState = ""
 		}
+		boundary := sessionevents.SessionState{
+			LastEventAt:   state.LastEventAt,
+			TurnStartedAt: state.TurnStartedAt,
+			LastEvent:     state.LastEvent,
+		}.TurnBoundaryAt()
 		sessions[index] = nativeStateSession{
-			Provider:    providerID,
-			ID:          sessionID,
-			CWD:         strings.TrimSpace(state.Session.ProjectPath),
-			LastEventAt: state.LastEventAt,
-			TurnState:   turnState,
+			Provider:       providerID,
+			ID:             sessionID,
+			CWD:            strings.TrimSpace(state.Session.ProjectPath),
+			LastEventAt:    state.LastEventAt,
+			TurnState:      turnState,
+			TurnBoundaryAt: boundary,
 		}
 	})
 	if ctx.Err() != nil {
@@ -684,7 +692,7 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 					AccountRef:  rows[index].AccountRef,
 				}, prov, id, "")
 				cancel()
-				if next, _ := sessionread.TerminalTurnState(state.TurnState, state.LastEventAt, activity); next != state.TurnState {
+				if next, _ := sessionread.TerminalTurnState(state.TurnState, state.TurnBoundaryAt, activity); next != state.TurnState {
 					state.TurnState = next
 				}
 			}

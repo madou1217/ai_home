@@ -10,7 +10,7 @@ import (
 // delivering Stop/StopFailure (for example Codex turns that end with an HTTP
 // failure): the title would otherwise spin forever after reattach.
 func reconcileTitleState(state sessionevents.SessionState, activity sessionread.Activity) sessionevents.SessionState {
-	next, message := sessionread.TerminalTurnState(state.TurnState, state.LastEventAt, activity)
+	next, message := sessionread.TerminalTurnState(state.TurnState, state.TurnBoundaryAt(), activity)
 	if next == state.TurnState {
 		return state
 	}

@@ -105,6 +105,15 @@ v1 因 exact lsof 输出非空而停止，删除 0；其 1802B 输出未保留�
 
 独立 `PASS_LIMITED_SOURCE_CHECKPOINT_LANDING_PLAN` 后，Main 从 `d5d0e2a8a` 安全 FF 至 **`65e76e893836ef5f3084efadcf7aa336a9d7c898`**，精确52paths；主 index 前后空，6个同伴 dirty 源码及未跟踪文件 SHA 不变。原 push exit0，远端 main SHA 以同目录 `remote-main-verification.main.json` 的真实结果为准；本节文档提交另核。
 
-仍 **W4/W7/W8/W9 OPEN**：没有 broker 正向实际应用字节/轮换/撤权完整业务，没有 retirement UNKNOWN 下候选 GC 分支真实验收；无 native Windows runtime/gather；无新活跃24/48h；OS backend/服务/签名/生产门未通过。第二台 AWS 当前地址仍未由本机记录确认，已证 live 一台不算两台。保留所有未完成证据，不批量清 `.test-artifacts/`；已合入 owner worktree 仍保留，未删 branch/worktree。原定义仅 W1–W9，未凭空新增 W10–W12。
+仍 **W4/W7/W8/W9 OPEN**：没有 broker 正向实际应用字节/轮换/撤权完整业务，没有 retirement UNKNOWN 下候选 GC 分支真实验收；尚无完整 native Windows 业务/backend/gather；无新活跃24/48h；OS backend/服务/签名/生产门未通过。第二台 AWS 当前地址仍未由本机记录确认，已证 live 一台不算两台。保留所有未完成证据，不批量清 `.test-artifacts/`；已合入 owner worktree 仍保留，未删 branch/worktree。原定义仅 W1–W9，未凭空新增 W10–W12。
 
 本节原件根：`.test-artifacts/closure-continuation-20270101/main/one-by-one-closure/`（各 target `BUILD_INFO.json` / 原收据、实际 CLI、Linux TEMP、Main landing/push/ref、独审与失败原件）。
+
+
+### 6.5 后续最小项：Windows 私有制品启动，不等同完整业务
+
+同一 `65e76e893836ef5f3084efadcf7aa336a9d7c898` 的 Windows PE 已在现有 DB Windows 连接的私有受保护 TEMP 中核对精确 SHA，实际输出 `1.0.0`，原生 SSH 命令 exit0。v1 自写监督计划被独审 BLOCKED，未执行；改为原生 exec 工具持有 SSH/SCP session、PowerShell 原生继承流。v2 在 PE 启动前因 `$HOME` 只读变量碰撞失败，原件保留；独审后的最小 v3 仅改 `$privateHome` 并保留旧脚本，同 scope 新动作恢复成功，未重放原 bootstrap。
+
+验收仅为 native SSH exit/output + 受保护私有 PE 版本执行；不声称单独公开 Windows child 原 Wait/pipe/handle 收据、不修复旧永久 Wait 缺口、不关闭 W4 gather 或 OS/backend 门。stderr 的 222B 原 OpenSSH 服务端升级/协商提示完整保留，未静音，不作生产安全通过。
+
+私有 TEMP 清理：独立限定源码审查后，仅精确4个已核SHA文件、empty home、empty root非递归清理，原生session18132 / terminal a052b7 exit0。cleanup stdout明确scopeRemoved；stderr保留OpenSSH提示及3条CLIXML模块初始化progress记录，经有界XML解析无Error流；初次本地parser拒绝额外progress的原失败保留，未重放远端cleanup。仅本次本地空carrier Home另行移除。所有本地原日志/制品/失败和独审原件保留；没有生产安装、服务重启或全局配置变更。§6.4 的 Windows 未完成项现在特指完整业务/backend/gather，而不是声称从未做过这个有限启动。W4/W7/W8/W9 仍 OPEN。原件 `one-by-one-closure/actual-windows-private/`。

@@ -67,3 +67,44 @@ Main 只在原隔离 owner 的 `internal/runtime/pluginhost/artifact_usage.go` �
 该一文件修正已显式 scoped commit **`e4b410fb8495889acd778a55ef72f6237f67801b`**，原 owner clean、51 committed blobs 与冻结 pins 全匹配、主 index bytes 未变。**仍未 main 落地或 push 源码；新 51-path source 未编译/运行，旧 Darwin 构建仅资格旧 5b37075，不能替代本次修复的真实验收。**
 
 11:25:52 CST 新物理样本空闲 `34409656320 B`，单目标准入仍为 `35030827008 B`，缺 `621170688 B`；原 ps wait0、Go 名进程样本为空但不等于未来 slot 准入。未启动新 compiler/runtime、未降低门槛、未清 peer 缓存/证据或停止应用。原文档交付 `2342429b3e239e626581c0d679291bdf2f325141` 已推送并由原 `ls-remote` 核同 SHA，仅含当时两份文档，不含桥接源码。四包 OPEN 等总边界不变。
+
+## 6. 2027-01-01 逐项收口：源码检查点已落 Main，非全目标放行
+
+按用户“一个一个收，打碎了”推进，本节替代 §5 中“尚未 main 落地、尚未新编译”的当前状态描述；历史原件不改写。
+
+### 6.1 资源维护与审查边界
+
+新候选严格保留原 Go cache 根、mtime/atime 双 24h、最多 4096 叶 / 1GiB、44 个编译器排除项及历史 consumed 名字/原 inode 排除规则。Main 非作者独审后实际 unlink **41 个冻结 hash-d 叶**，分配空间估计 **1,065,398,272 B**；原全机 free **34,969,686,016 → 36,035,203,072 B**，不是保证独占回收量。没有删除源码、测试证据、运行数据、worktree、分支或热缓存。
+
+v1 因 exact lsof 输出非空而停止，删除 0；其 1802B 输出未保留，不能追认当时具体占用者。另起 v2 原观察在持有本 owner 目录 FD 前完成 exact lsof（wait1、双流0），原规则不降低，失败原件保留。独立实际复核确认精确 41 叶及 journal 一致，但指出 **CACHE-ACTUAL-001：consumer 分类证明不足**；因此不能把整份维护称作“所有原 guard 已独立通过”，也未发现越名单删除、实际热缓存引用或误删。41 名字/身份自此已 consumed，不重放。
+
+### 6.2 最新源码与三平台真实构建
+
+隔离 owner 先合入 committed Main `f897ceef8`、`d5d0e2a8a`，保留所有同伴提交；原 51 pins 不变。真实 CLI 暴露了 `ValidateManifest` 的 typed permissions 与 trial-load 宿主 JSON-map 边界不一致。Main 仅在 `cmd/aih/plugin.go` 添加 12 行 JSON materialization，独立 **SOURCE_ONLY_PASS**，显式路径提交：
+
+`65e76e893836ef5f3084efadcf7aa336a9d7c898` — `fix(plugin-cli): materialize canonical manifest before trial load`
+
+新的 52-path 源码已在 Mac 串行构建，各原 compiler wait0、双 EOF/close 齐、全部 helper 收齐、原组无残留，自有 scratch 已移除；没有新增测试用例：
+
+| 实际目标 | SHA256 |
+|---|---|
+| Darwin arm64 | `7ea3cb2988ed1cae8d6254ce999f02d84a44d67e0d0e38cec079b79bd707935e` |
+| Linux amd64 | `357d65d287e0221f994bfecf21b0da189927aa695466e34f53b96ef1881c81ea` |
+| Windows amd64 | `b4f398fbeddc6eaaf6892717487c08299dc31549965f603e717c8f2c79436538` |
+
+编译入口 v2 的正常路径实证保留；后到的独审仍指出 terminal journal、helper 异常 ownership 和缺失产物判据的异常路径问题，不能拿正常构建通过替代异常安全通过。v3 补上共享 helper 账、final save 失败降级、独立 log close、NOFOLLOW/正大小/稳定 fstat/实际 hash 判据；最新三构建使用 v3，**compiler-entry 审查为明确 SELF_REVIEW fallback，不宣称独立 entry PASS**（原 native reviewer 新轮429）。源码52独立审查与该入口边界分开。
+
+### 6.3 已发生的真实运行及保留失败
+
+- 新 CLI 桥接清单校验 exit0。raw `--load` 对 bridge / processSnapshot 仍因缺实际受信制品与真实确认绑定 exit1；原 canonical 类型错误消失，**不是 broker 正向可用**。
+- 仓库现有 LibreTranslate 插件在真实一次性 Node 宿主内返回 `prepared`、CLI wait0；先前缺 `@deepseek-ai/cordis` 的失败保留。仅临时复用现有 main `node_modules` 链接，无复制/安装，验证后只移除本 owner 链接。未请求外部翻译、未自签或补造权限，宿主子进程原 Wait 没由 CLI 单独公开，不额外宣称。
+- 新 native `aih ssh` 在 `live.pem → ubuntu@13.55.35.250` 严格已有 host key 下真实读取 `/etc/os-release`，410B / SHA `cf72627ff81aef345d0a9f3807eb80f1035e0f80fe2932d12d94efc02fd68104`，原 transport wait0；使用正确 `AIH_HOME_DIR`，不恢复旧 Home 未改声明。
+- Linux 新制品仅上传私有0700 TEMP，远端核对上述 SHA。首次裸 `--version` 因缺安装包 metadata exit1，保留原件；随后在同一已核 dev/inode scope 补上本 exact source 的单个 `package.json`（非源码树复制），原应用 wait0 / 输出 `1.0.0`，双流收齐，私有目录实际移除。**仅 package-metadata-complete binary smoke，不是完整发行包、插件 backend 或生产部署验收**。AWS 未编译、未安装常驻服务。
+
+### 6.4 源码交付及剩余退出项
+
+独立 `PASS_LIMITED_SOURCE_CHECKPOINT_LANDING_PLAN` 后，Main 从 `d5d0e2a8a` 安全 FF 至 **`65e76e893836ef5f3084efadcf7aa336a9d7c898`**，精确52paths；主 index 前后空，6个同伴 dirty 源码及未跟踪文件 SHA 不变。原 push exit0，远端 main SHA 以同目录 `remote-main-verification.main.json` 的真实结果为准；本节文档提交另核。
+
+仍 **W4/W7/W8/W9 OPEN**：没有 broker 正向实际应用字节/轮换/撤权完整业务，没有 retirement UNKNOWN 下候选 GC 分支真实验收；无 native Windows runtime/gather；无新活跃24/48h；OS backend/服务/签名/生产门未通过。第二台 AWS 当前地址仍未由本机记录确认，已证 live 一台不算两台。保留所有未完成证据，不批量清 `.test-artifacts/`；已合入 owner worktree 仍保留，未删 branch/worktree。原定义仅 W1–W9，未凭空新增 W10–W12。
+
+本节原件根：`.test-artifacts/closure-continuation-20270101/main/one-by-one-closure/`（各 target `BUILD_INFO.json` / 原收据、实际 CLI、Linux TEMP、Main landing/push/ref、独审与失败原件）。

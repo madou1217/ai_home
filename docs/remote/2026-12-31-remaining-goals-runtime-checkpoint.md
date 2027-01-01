@@ -386,3 +386,11 @@ Main 新隔离树先整合已提交 Main `efe80b09b04ded9d550c22733a2c68c1df2d69
 21:06:36 CST fresh磁盘可用 `19321266176B`，单build门仍缺 `15709560832B`、双target门仍缺 `16246431744B`；ps原进程exit0仅是一次样本，5个Node行不判归属/不关用户peer进程，不是完整Go0或资源独占。严格冷Go缓存旧清单仅约65MiB，不填补这个缺口；未扩大年龄/删热peer缓存或历史证据凑门槛，未降低floor/scratch，0compiler/Nodechecker/browser/bridge业务执行。**实际资格仍不能准入。**
 
 最终独审、实际编译、新受信制品与真实范围同意、静态/受管应用字节、轮换/撤权/超时/原收据/rebind/recovery仍待实证；Windows私有ACL/reparse/全平台sandbox、任意外部文件导入迁移仍未实现或资格通过。仍W4/W7/W8/W9四包OPEN，W2历史限定，无活跃24/48h、不累计旧时间；`.test-artifacts/`及worktree/branch清理0，AWS不使用，不扫描/唤醒Mini。本节不能签全交接完成。
+
+## 26. 2027-01-01：新 AWS 信息与首次桥接资格构建
+
+用户已明确两台新 AWS，旧“AWS 不可用”不再作为当前基础设施结论。实际严格登录已确认 `live.pem -> ubuntu@13.55.35.250`，另一把 `aws.pem` 的当前目标尚未从本机记录核实，不将同一 IP/DNS 算两台。
+
+同一桥接 owner 合入 committed main `3f5c6b486` 后，固定 `5b37075f92e419a751baa74f7b925b88f3399819` 的 Darwin arm64 构建实际 exit0；原 wait、双 EOF/close 全收，产物 SHA256 `8039938b0c7eddcb6f1560e1bc46ab20e1d23b504e154343fc89d92aaedd1e25`。Windows 旧转运三个精确孤儿已按独审脚本完成新 handle 异常 containment，但旧原 wait 缺口永久 FAILED_UNCOLLECTED、不补原 release。Linux 下一次本机准入失败，compiler 0，floor/scratch 未降。W4/W7/W8/W9 四包仍 OPEN、无活跃 24/48h、清理0。
+
+完整范围及新原件见 [2027-01-01 检查点](2027-01-01-runtime-and-aws-checkpoint.md)。本追加不是全交接完成签收。

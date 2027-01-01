@@ -13,6 +13,12 @@ func (r *Runtime) ArtifactInUse(digest string) bool {
 	defer r.opMu.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// A discarded candidate may no longer have a pending/live snapshot while
+	// its original host still owns unconfirmed Dispose/Stop/cleanup receipts.
+	// Keep artifacts fail-closed until that same retirement gate is clear.
+	if r.retirementGateLocked() != nil {
+		return true
+	}
 	if r.pending != nil && r.pending.snapshot.ArtifactDigests[digest] {
 		return true
 	}

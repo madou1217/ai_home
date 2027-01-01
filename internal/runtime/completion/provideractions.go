@@ -8,6 +8,7 @@ import (
 
 // gatewayActions 是网关档入口：只有 Go 能规划网关启动的 Provider 才有。
 var gatewayActions = []namedSummary{
+	{Name: "pool", Summary: "经 AIH Server 网关账号池启动（BYOK；不支持的 Provider 会阻断并提示切账号模式）"},
 	{Name: "relay", Summary: "经 AIH Server 网关启动（可再跟固定账号 / 跨 Provider 账号）"},
 }
 
@@ -134,6 +135,7 @@ var providerActionSubcommands = map[string][]string{
 var providerActionFlags = map[string][]string{
 	"ls":            {"--scope", "--server", "--json"},
 	"models":        {"--server", "--json"},
+	"pool":          {"--model", "-m"},
 	"relay":         {"--model", "-m"},
 	"usage":         {"--refresh", "--preflight", "-j"},
 	"install":       {"--proxy"},
@@ -169,7 +171,7 @@ func listProviderActions(provider string) []namedSummary {
 	actions := make([]namedSummary, 0, 2+len(providerActions)+len(providerActionExtras[id]))
 	// relay/pool 需要客户端 Provider 在合同里声明 gateway_profile（实际可执行性
 	// 仍由宿主网关策略决定）；纯桌面端 Provider 只有打开 App 与账号管理。
-	if providerHasCLI(id) && supportsAihServerProfile(id) {
+	if providerSupportsGatewayAction(id) {
 		actions = append(actions, gatewayActions...)
 	}
 	actions = append(actions, providerEntryActions...)
@@ -205,11 +207,16 @@ func listProviderActions(provider string) []namedSummary {
 	return actions
 }
 
-// listRelayFlags 返回指定客户端 Provider 的 relay 专属旗标：
-// 只有 opencode relay 由 cmd/aih 自己消费 --effort；codex/claude relay 的额外旗标会原样
+func providerSupportsGatewayAction(provider string) bool {
+	id := normalizeProviderID(provider)
+	return providerHasCLI(id) && supportsAihServerProfile(id)
+}
+
+// listGatewayActionFlags 返回指定客户端 Provider 的 pool/relay 专属旗标：
+// 只有 opencode 的 relay/pool 由 cmd/aih 自己消费 --effort；codex/claude 的额外旗标会原样
 // 透传给官方 CLI，不能提示一个会被原生 CLI 拒绝的参数。
-func listRelayFlags(providerID string) []string {
-	flags := listProviderActionFlags("relay")
+func listGatewayActionFlags(providerID, action string) []string {
+	flags := listProviderActionFlags(action)
 	if strings.EqualFold(strings.TrimSpace(providerID), "opencode") {
 		flags = append(flags, "--effort")
 	}

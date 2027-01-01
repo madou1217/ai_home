@@ -63,7 +63,7 @@ func isManagedValueFlag(flag string, prior []string) bool {
 	case "--provider", "--scope", "--account", "--model", "-m", "--model-alias":
 		return true
 	case "--effort":
-		if head == "opencode" && lastIndexOf(prior, "relay") > 0 {
+		if opencodeGatewayAction(prior) {
 			return true
 		}
 		return head == "effort-binding" || head == "effort-bindings"
@@ -131,8 +131,16 @@ func normalizePriorValues(prior []string) []string {
 	return out
 }
 
+func opencodeGatewayAction(prior []string) bool {
+	return at(prior, 0) == "opencode" && (at(prior, 1) == "relay" || at(prior, 1) == "pool")
+}
+
 // resolveModelTarget 从「旗标之前的词」里定位 provider 与账号位。
 func resolveModelTarget(prior []string) (string, string) {
+	// pool 是网关账号池，没有固定账号位：模型候选来自网关可路由的全部模型。
+	if len(prior) > 1 && isProviderName(prior[0]) && prior[1] == "pool" {
+		return "", ""
+	}
 	// relay：模型必须由网关路由，与客户端 Provider 无关。没有固定账号时按账号池
 	// 出候选（全部 Provider 的账号模型）；固定账号为 provider:id 时收窄到该
 	// Provider，acct_… 引用则按账号取。
@@ -367,7 +375,7 @@ func resolveCompletion(words []string, context *resolverContext) []Candidate {
 		return target.items
 	case "--effort":
 		if head == "effort-binding" || head == "effort-bindings" ||
-			(head == "opencode" && lastIndexOf(prior, "relay") > 0 && !containsString(prior, "--")) {
+			(opencodeGatewayAction(prior) && !containsString(prior, "--")) {
 			addRelayEffortCandidates(target, current)
 			return target.items
 		}

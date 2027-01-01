@@ -72,10 +72,12 @@ func ReadActivity(ctx context.Context, opts Options, provider, sessionID, projec
 // and a generic placeholder must not replace it.
 // TerminalTurnState applies an explicit transcript turn boundary to a hook
 // turn state. It only overrides a stale "working" snapshot and only when the
-// terminal record is at least as new as the last hook event, so a freshly
-// started turn cannot be cleared by an older task_complete in the transcript.
-// The returned error message is non-empty for failed/interrupted turns.
-func TerminalTurnState(turnState string, lastEventAt int64, activity Activity) (string, string) {
+// terminal record is at least as new as the current turn's start, so a freshly
+// started turn cannot be cleared by an older task_complete in the transcript
+// while late render-only hook traffic (tool ticks, subagent activity) cannot
+// keep an ended turn spinning. The returned error message is non-empty for
+// failed/interrupted turns.
+func TerminalTurnState(turnState string, turnStartedAt int64, activity Activity) (string, string) {
 	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
 		return turnState, ""
 	}
@@ -83,7 +85,7 @@ func TerminalTurnState(turnState string, lastEventAt int64, activity Activity) (
 	if terminal == "" || activity.TerminalAt.IsZero() {
 		return turnState, ""
 	}
-	if lastEventAt > 0 && activity.TerminalAt.UnixMilli() < lastEventAt {
+	if turnStartedAt > 0 && activity.TerminalAt.UnixMilli() < turnStartedAt {
 		return turnState, ""
 	}
 	switch terminal {

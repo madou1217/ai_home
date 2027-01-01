@@ -88,24 +88,49 @@ func (m *serverBrowserModel) reload(ctx context.Context, home string) error {
 	return nil
 }
 
-// runServerBrowser is navigation only: no profile activation, health probe,
-// account mutation or upstream refresh. All child views borrow one terminal.
+// serverBrowserView keeps selection, input and screen ownership shared while
+// each read-only command supplies its scope and a focused borrowed-terminal view.
+type serverBrowserView struct {
+	scope, content, localEndpoint, example string
+	commandKeys                            bool
+	open                                   func(context.Context, serverBrowserEntry, *terminalSession) error
+}
+
 func runServerBrowser(ctx context.Context, home string, runtime commandRuntime, options lsOptions) error {
+	scope := "全部账号"
+	if len(options.Providers) > 0 {
+		scope = strings.Join(options.Providers, ", ")
+	}
+	if options.FilterID > 0 {
+		scope += fmt.Sprintf(" · #%d", options.FilterID)
+	}
+	return runServerViewBrowser(ctx, home, runtime, serverBrowserView{
+		scope: scope, content: "账号", localEndpoint: "本地账号库", example: "aih ls --server <name|id>",
+		open: func(ctx context.Context, entry serverBrowserEntry, terminal *terminalSession) error {
+			next := options
+			next.Server, next.SelectServer = entry.id, false
+			return runLSListOnTerminal(ctx, runtime, next, terminal)
+		},
+	})
+}
+
+// Navigation only: no activation, probe, mutation or refresh; one terminal owner.
+func runServerViewBrowser(ctx context.Context, home string, runtime commandRuntime, view serverBrowserView) error {
 	model := &serverBrowserModel{pageSize: 1}
 	if err := model.reload(ctx, home); err != nil {
 		return err
 	}
-	terminal, err := openTerminalSession(runtime)
+	terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: view.commandKeys})
 	if err != nil {
 		return err
 	}
 	if terminal == nil {
-		return errors.New("当前终端不支持交互选择，请使用 aih ls --server <name|id>")
+		return fmt.Errorf("当前终端不支持交互选择，请使用 %s", view.example)
 	}
 	defer terminal.close()
 	draw := func() error {
 		width, height := terminalSize(runtime.stdout)
-		return terminal.screen.Draw(buildServerBrowserFrame(model, options, width, height), width, height)
+		return terminal.screen.Draw(buildServerBrowserFrame(model, view, width, height), width, height)
 	}
 	if err := draw(); err != nil {
 		return err
@@ -222,9 +247,7 @@ func runServerBrowser(ctx context.Context, home string, runtime commandRuntime, 
 		if openSelected && model.selected < len(entries) {
 			entry := entries[model.selected]
 			model.editing, model.message = false, ""
-			next := options
-			next.Server, next.SelectServer = entry.id, false
-			err := runLSListOnTerminal(ctx, runtime, next, terminal)
+			err := view.open(ctx, entry, terminal)
 			if errors.Is(err, errTerminalInputClosed) {
 				return nil
 			}
@@ -249,12 +272,22 @@ func serverBrowserError(err error) string {
 	cause := "读取失败"
 	var remote managementapi.RemoteError
 	var network net.Error
+	var catalogHTTP interface{ HTTPStatusCode() int }
 	switch {
 	case errors.As(err, &remote):
 		if remote.StatusCode == 401 || remote.StatusCode == 403 {
 			cause = "管理认证失败"
 		} else {
 			cause = fmt.Sprintf("Server 返回 HTTP %d", remote.StatusCode)
+		}
+	case errors.As(err, &catalogHTTP):
+		switch catalogHTTP.HTTPStatusCode() {
+		case 401, 403:
+			cause = "管理认证失败"
+		case 404:
+			cause = "此 Server 不支持模型目录（HTTP 404）"
+		default:
+			cause = fmt.Sprintf("模型目录返回 HTTP %d", catalogHTTP.HTTPStatusCode())
 		}
 	case errors.As(err, &network):
 		cause = "连接失败"

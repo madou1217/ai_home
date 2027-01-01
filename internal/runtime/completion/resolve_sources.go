@@ -292,19 +292,36 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		}
 		return target.items
 	}
+	// pool 只表示网关账号池：不提供账号 / 跨 Provider 选择器，只补该动作旗标。
+	if action == "pool" && !providerSupportsGatewayAction(head) {
+		target.addHint("该 Provider 不支持 pool / BYOK 网关模式")
+		return target.items
+	}
+	if action == "pool" && providerSupportsGatewayAction(head) && len(prior) == 2 {
+		for _, flag := range listGatewayActionFlags(head, "pool") {
+			target.add(flag, describeFlag(flag), groupFlag, "")
+		}
+		return target.items
+	}
+	if action == "pool" && providerSupportsGatewayAction(head) && len(prior) >= 3 && strings.HasPrefix(current, "-") && !containsString(prior, "--") {
+		for _, flag := range listGatewayActionFlags(head, "pool") {
+			target.add(flag, describeFlag(flag), groupFlag, "")
+		}
+		return target.items
+	}
 	// relay 的第一个位置既可以是账号，也可以是跨 Provider 的目标 Provider；
 	// 选定 Provider 后再补它的账号。
 	if action == "relay" && len(prior) == 2 {
 		addAccounts(target, context, head, false)
 		addRelayProviders(target)
 		addRelayAccountSelectors(target, context, current)
-		for _, flag := range listRelayFlags(head) {
+		for _, flag := range listGatewayActionFlags(head, "relay") {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items
 	}
 	if action == "relay" && len(prior) >= 3 && strings.HasPrefix(current, "-") && !containsString(prior, "--") {
-		for _, flag := range listRelayFlags(head) {
+		for _, flag := range listGatewayActionFlags(head, "relay") {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}
 		return target.items

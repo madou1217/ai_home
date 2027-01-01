@@ -10,15 +10,10 @@ import (
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/managementapi"
-	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 )
 
-// lsListOrigin contains public provenance only, never a Management Key.
-type lsListOrigin struct {
-	Kind      string `json:"kind"`
-	ProfileID string `json:"profileId"`
-	Name      string `json:"name"`
-}
+// Account JSON retains its established source shape.
+type lsListOrigin = serverReadOrigin
 
 type lsListSource struct {
 	origin  *lsListOrigin
@@ -37,39 +32,11 @@ func newLSListSource(ctx context.Context, runtime commandRuntime, options lsOpti
 	if options.Server == "" {
 		return source, nil
 	}
-	store, err := webuicontrolplaneapi.ListProfiles(ctx, home)
-	if err != nil {
-		return nil, fmt.Errorf("读取已保存 Server 失败: %w", err)
-	}
-	requested := options.Server
-	if strings.EqualFold(requested, "active") {
-		requested = ""
-	} else if findServerProfile(store, requested) == nil {
-		// A short name is convenient, but ambiguous names never select a server.
-		matches := []string{}
-		for _, profile := range profileList(store) {
-			if strings.Contains(strings.ToLower(textValueFromMap(profile, "name")), strings.ToLower(requested)) {
-				matches = append(matches, textValueFromMap(profile, "id"))
-			}
-		}
-		if len(matches) > 1 {
-			return nil, errors.New("Server 名称匹配多个连接，请用 aih server ls 查看完整名称或 ID")
-		}
-		if len(matches) == 1 {
-			requested = matches[0]
-		}
-	}
-	profile, id, err := selectRemoteProfile(store, requested)
+	connection, err := resolveSavedServerRead(ctx, runtime, home, options.Server)
 	if err != nil {
 		return nil, err
 	}
-	source.client, err = managementapi.New(runtime.managementAPI, managementapi.Config{
-		BaseURL: textValueFromMap(profile, "endpoint"), ManagementKey: textValueFromMap(profile, "managementKey"),
-	})
-	if err != nil {
-		return nil, errors.New("所选 Server 缺少有效的管理连接，请检查 aih server ls")
-	}
-	source.origin = &lsListOrigin{Kind: "server", ProfileID: id, Name: lsCleanLine(textValueFromMap(profile, "name"))}
+	source.client, source.origin = connection.client, connection.origin
 	return source, nil
 }
 

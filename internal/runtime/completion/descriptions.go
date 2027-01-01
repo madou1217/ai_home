@@ -43,6 +43,7 @@ var flagSummaries = map[string]string{
 	"--reply-to":            "回复指定消息",
 	"--restart-client":      "设置后重启客户端",
 	"--scope":               "按 provider 过滤（支持 * 与 ? 通配）",
+	"--server":              "目标 Server；列表 / 模型可省略名称交互选择",
 	"--session-id":          "限定某个会话",
 	"--shell":               "目标 shell（zsh / bash / fish / powershell / sh）",
 	"--timeout-ms":          "超时毫秒数",

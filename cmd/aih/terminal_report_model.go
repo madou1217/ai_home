@@ -16,6 +16,7 @@ type terminalReportModel struct {
 	paintOffset           int
 	helpOffset, helpTotal int
 	header, query         string
+	backLabel             string
 	lines, plain          []string
 	sections              []terminalReportSection
 	matches               []int

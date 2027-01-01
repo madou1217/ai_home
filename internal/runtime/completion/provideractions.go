@@ -8,12 +8,13 @@ import (
 
 // gatewayActions 是网关档入口：只有 Go 能规划网关启动的 Provider 才有。
 var gatewayActions = []namedSummary{
+	{Name: "pool", Summary: "经 AIH Server 网关账号池启动（BYOK；不支持的 Provider 会阻断并提示切账号模式）"},
 	{Name: "relay", Summary: "经 AIH Server 网关启动（可再跟固定账号 / 跨 Provider 账号）"},
 }
 
 // providerEntryActions 是每个 CLI Provider 都有的入口动作。
 var providerEntryActions = []namedSummary{
-	{Name: "models", Summary: "查看该 Provider 的账号模型目录（--json 可机读）"},
+	{Name: "models", Summary: "查看该 Provider 的账号模型目录（--server 远端 / --json 机读）"},
 }
 
 // sessionFlags 是 aih 自己的持久会话旗标（在 Provider 参数之前被摘走）。
@@ -52,18 +53,10 @@ var bareLaunchPreviewFlags = []namedSummary{
 	{Name: "--preview-selection", Summary: "等同 --dry-run（不启动会话）"},
 }
 
-// providerSupportsBareLaunchPreview 对齐裸启动选号分流：Codex / Claude / Gemini
-// 的裸启动仍交给网关池，不算本地自动选号预演。
+// providerSupportsBareLaunchPreview 对齐裸启动选号分流：所有 CLI Provider 的
+// 裸启动都走账号模式自动选号，因此都支持预演。
 func providerSupportsBareLaunchPreview(provider string) bool {
-	id := normalizeProviderID(provider)
-	if !providerHasCLI(id) {
-		return false
-	}
-	switch id {
-	case "codex", "claude", "gemini":
-		return false
-	}
-	return true
+	return providerHasCLI(normalizeProviderID(provider))
 }
 
 // providerSessionFlags 是某个 Provider 启动位的旗标面：通用会话旗标 +
@@ -141,6 +134,8 @@ var providerActionSubcommands = map[string][]string{
 // providerActionFlags 按动作名声明通用选项。
 var providerActionFlags = map[string][]string{
 	"ls":            {"--scope", "--server", "--json"},
+	"models":        {"--server", "--json"},
+	"pool":          {"--model", "-m"},
 	"relay":         {"--model", "-m"},
 	"usage":         {"--refresh", "--preflight", "-j"},
 	"install":       {"--proxy"},
@@ -174,8 +169,9 @@ var providerActionFlags = map[string][]string{
 func listProviderActions(provider string) []namedSummary {
 	id := normalizeProviderID(provider)
 	actions := make([]namedSummary, 0, 2+len(providerActions)+len(providerActionExtras[id]))
-	// relay 需要原生 CLI；纯桌面端 Provider 只有打开 App 与账号管理。
-	if providerHasCLI(id) && providerSupportsGatewayRelay(id) {
+	// relay/pool 需要客户端 Provider 在合同里声明 gateway_profile（实际可执行性
+	// 仍由宿主网关策略决定）；纯桌面端 Provider 只有打开 App 与账号管理。
+	if providerSupportsGatewayAction(id) {
 		actions = append(actions, gatewayActions...)
 	}
 	actions = append(actions, providerEntryActions...)
@@ -211,11 +207,16 @@ func listProviderActions(provider string) []namedSummary {
 	return actions
 }
 
-// listRelayFlags 返回指定客户端 Provider 的 relay 专属旗标：
-// 只有 opencode relay 由 cmd/aih 自己消费 --effort；codex/claude relay 的额外旗标会原样
+func providerSupportsGatewayAction(provider string) bool {
+	id := normalizeProviderID(provider)
+	return providerHasCLI(id) && supportsAihServerProfile(id)
+}
+
+// listGatewayActionFlags 返回指定客户端 Provider 的 pool/relay 专属旗标：
+// 只有 opencode 的 relay/pool 由 cmd/aih 自己消费 --effort；codex/claude 的额外旗标会原样
 // 透传给官方 CLI，不能提示一个会被原生 CLI 拒绝的参数。
-func listRelayFlags(providerID string) []string {
-	flags := listProviderActionFlags("relay")
+func listGatewayActionFlags(providerID, action string) []string {
+	flags := listProviderActionFlags(action)
 	if strings.EqualFold(strings.TrimSpace(providerID), "opencode") {
 		flags = append(flags, "--effort")
 	}

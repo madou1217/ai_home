@@ -2,10 +2,9 @@ package main
 
 import (
 	"fmt"
-	"strings"
 )
 
-func buildServerBrowserFrame(m *serverBrowserModel, options lsOptions, width, height int) []string {
+func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, width, height int) []string {
 	p := newPickerPalette()
 	inner := maxInt(1, width-5)
 	row := func(text string) string { return "  " + ofPad(ofCut(text, inner), inner) }
@@ -22,18 +21,12 @@ func buildServerBrowserFrame(m *serverBrowserModel, options lsOptions, width, he
 	m.pageSize = maxInt(1, (height-headerRows-footerRows)/stride)
 	start := m.selected / m.pageSize * m.pageSize
 	end := minInt(len(entries), start+m.pageSize)
-	scope := "全部账号"
-	if len(options.Providers) > 0 {
-		scope = strings.Join(options.Providers, ", ")
-	}
-	if options.FilterID > 0 {
-		scope += fmt.Sprintf(" · #%d", options.FilterID)
-	}
+
 	lines := []string{
 		row(ofTopBar(p, inner, "Server", nil)),
-		row(ofDimText(p, "选择 → 查看账号 → 返回 · 不更改默认 Server")),
+		row(ofDimText(p, "选择 → 查看"+view.content+" → 返回 · 不更改默认 Server")),
 		"",
-		row(ofEnds(ofBold(p, "选择 Server"), ofDimText(p, scope), inner)),
+		row(ofEnds(ofBold(p, "选择 Server"), ofDimText(p, view.scope), inner)),
 	}
 	query := ofDimText(p, "↑↓ / Tab 选择 · Enter / 点击查看")
 	if m.editing {
@@ -65,6 +58,9 @@ func buildServerBrowserFrame(m *serverBrowserModel, options lsOptions, width, he
 		}
 		first := ofEnds(mark+name, ofDimText(p, meta), inner-2)
 		detail := lsCleanLine(entry.endpoint)
+		if entry.local {
+			detail = view.localEndpoint
+		}
 		if !entry.local && !entry.keyConfigured {
 			detail += " · 未配置管理密钥"
 		}

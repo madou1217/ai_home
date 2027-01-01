@@ -17,7 +17,7 @@ func navigatorEntryAction(entry *navigatorEntry) navigatorAction {
 	switch entry.key {
 	case "help":
 		return navigatorAction{args: []string{"--help"}, label: "命令总览"}
-	case "ls", "doctor", "usage", "usage stats", "usage models", "usage sessions", "summary", "server status", "server config show", "provider ls", "clip ls":
+	case "models", "ls", "doctor", "usage", "usage stats", "usage models", "usage sessions", "summary", "server status", "server config show", "provider ls", "clip ls":
 		return navigatorAction{args: append([]string(nil), entry.tokens...), label: "只读视图"}
 	case "server ls", "ss", "app":
 		return navigatorAction{args: append([]string(nil), entry.tokens...), label: "交互视图"}
@@ -34,6 +34,6 @@ func navigatorEntryAction(entry *navigatorEntry) navigatorAction {
 }
 
 var navigatorCommonPaths = []string{
-	"ls", "server ls", "doctor", "ss", "app", "usage stats", "usage models",
+	"ls", "models", "server ls", "doctor", "ss", "app", "usage stats", "usage models",
 	"codex ls", "agy ls", "clip ls", "server status", "harness pi models",
 }

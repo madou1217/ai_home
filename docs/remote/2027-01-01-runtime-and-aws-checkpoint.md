@@ -57,3 +57,13 @@
 - 旧 SOURCE 审查/异常脚本各 revision：`.test-artifacts/closure-continuation-20261231-r17/main/bridge-policy-owner-20261231/`；旧报告均保留。
 
 桥接源码 checkpoint 仍在原 owner 分支，**尚未 main 落地/push、未安装启用**。本页记录有限实证，不是全交接完成签收；文档提交/远端核验另以本轮 Git 原收据为准。
+
+## 5. 同轮后续：清理保护的源码缺口已修，不扩大旧构建资格
+
+完整固定源码独审在旧 `5b37075` 发现 `FULL-SOURCE-001`：候选 ticket 被消费后，原 Dispose/retirement 仍 UNKNOWN；既有 `ArtifactInUse` 只查 pending/live snapshots，可能放行删除候选专属制品。结论来自源码调用链，**没有声称实际发生过误删**。旧 BLOCKED 报告保留。
+
+Main 只在原隔离 owner 的 `internal/runtime/pluginhost/artifact_usage.go` 增加 `+6/-0`：沿用 `opMu.TryLock → r.mu.Lock`，查询既有本地 `retirementGateLocked`；原收尾未确认即保持“仍在使用”。不发 RPC、不等待原资源完成、不清除 UNKNOWN。扩展的 51-path 冻结清单证明原 50 blobs 不变。独立有限补审为 **SOURCE_ONLY_PASS / FULL-SOURCE-001 CLOSED_SOURCE_ONLY**，报告 SHA256 `606c43156042975735f1832ce3b85977edc30a40b66c93e59688b8410b4d45d2`。
+
+该一文件修正已显式 scoped commit **`e4b410fb8495889acd778a55ef72f6237f67801b`**，原 owner clean、51 committed blobs 与冻结 pins 全匹配、主 index bytes 未变。**仍未 main 落地或 push 源码；新 51-path source 未编译/运行，旧 Darwin 构建仅资格旧 5b37075，不能替代本次修复的真实验收。**
+
+11:25:52 CST 新物理样本空闲 `34409656320 B`，单目标准入仍为 `35030827008 B`，缺 `621170688 B`；原 ps wait0、Go 名进程样本为空但不等于未来 slot 准入。未启动新 compiler/runtime、未降低门槛、未清 peer 缓存/证据或停止应用。原文档交付 `2342429b3e239e626581c0d679291bdf2f325141` 已推送并由原 `ls-remote` 核同 SHA，仅含当时两份文档，不含桥接源码。四包 OPEN 等总边界不变。

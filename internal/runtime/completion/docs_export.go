@@ -191,6 +191,10 @@ var docExamples = map[string]docExample{
 		Usage:   "aih ls [provider] [account] [--server [name|id|active]] [--scope <glob>] [--json]",
 		Example: "aih ls codex --server windows",
 	},
+	"aih models": {
+		Usage:   "aih models [provider] [account] [--provider <p>] [--account <id|ref>] [--server [name|id|active]] [--json]",
+		Example: "aih models codex --server windows",
+	},
 	"aih server ls": {
 		Usage:   "aih server ls [--json]",
 		Example: "aih server ls",

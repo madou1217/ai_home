@@ -13,6 +13,8 @@ import (
 )
 
 const modelsCommandUsage = `用法：
+  aih models [provider] [accountID|accountRef] [--server [name|id|active]] [--json]
+  aih models [--provider <p>] [--account <n|ref>] [--server [name|id|active]] [--json]
   aih <provider> models [accountID|accountRef] [--server [name|id|active]] [--json]
   aih provider models <provider> [accountID|accountRef] [--server [name|id|active]] [--json]
   aih <harness> models [accountRef] [--server [name|id|active]] [--json]
@@ -25,8 +27,11 @@ Harness 视图排除纯图片输出模型；支持的 Provider/Harness 以 AIH �
 默认连接使用 AIH_SERVER_BASE_URL 和 AIH_SERVER_MANAGEMENT_KEY（沿用本机管理密钥读取）。
 --server 按名称 / ID / 唯一名称子串选择已保存 Server；active 使用默认连接，不更改默认。
 无值 --server 交互选择本机 / Server，保留 Provider、Harness 与账号范围，q / Esc 返回。
+交互模型工作台：↑↓ 选择，Enter 详情，/ 搜索，Tab 按已提供能力筛选，y / Ctrl+Y 复制 ID。
+详情与帮助先返回列表；不启动模型，不修改默认模型。
 JSON / 非交互必须给出 Server；远端失败不会回退本机。远端 JSON 额外包含 server 来源。
-例：aih codex models --server windows
+例：aih models codex --server windows
+    aih models --server
     aih harness pi models --provider codex --account 4 --server "Windows - MeaDeo"
 `
 
@@ -71,11 +76,13 @@ func runModelsCommand(ctx context.Context, arguments []string, runtime commandRu
 
 func parseModelsInvocation(arguments []string) (modelsInvocation, bool, error) {
 	invocation := modelsInvocation{}
-	if len(arguments) < 2 {
+	if len(arguments) == 0 || len(arguments) < 2 && arguments[0] != "models" {
 		return invocation, false, nil
 	}
 	var rest []string
 	switch {
+	case arguments[0] == "models":
+		invocation.form, rest = "root", arguments[1:]
 	case arguments[0] == "provider" && arguments[1] == "models":
 		invocation.form = "provider"
 		if len(arguments) < 3 {
@@ -132,7 +139,7 @@ func parseModelsInvocation(arguments []string) (modelsInvocation, bool, error) {
 			if invocation.server == "" || strings.HasPrefix(invocation.server, "-") {
 				return invocation, true, fmt.Errorf("--server 缺少 Server 名称或 ID")
 			}
-		case invocation.form == "harness" && (token == "--provider" || token == "--account" || strings.HasPrefix(token, "--provider=") || strings.HasPrefix(token, "--account=")):
+		case (invocation.form == "harness" || invocation.form == "root") && (token == "--provider" || token == "--account" || strings.HasPrefix(token, "--provider=") || strings.HasPrefix(token, "--account=")):
 			flag, value, inline := strings.Cut(token, "=")
 			if !inline {
 				if index+1 >= len(rest) || strings.HasPrefix(rest[index+1], "-") {
@@ -152,6 +159,8 @@ func parseModelsInvocation(arguments []string) (modelsInvocation, bool, error) {
 				return invocation, true, fmt.Errorf("%s 不能重复", flag)
 			}
 			*destination = value
+		case invocation.form == "root" && !strings.HasPrefix(token, "-") && invocation.scope.Provider == "" && isRegisteredProvider(token):
+			invocation.scope.Provider = token
 		case !strings.HasPrefix(token, "-") && invocation.form != "harness" && invocation.scope.Account == "":
 			invocation.scope.Account = token
 		default:

@@ -92,6 +92,7 @@ func (m *serverBrowserModel) reload(ctx context.Context, home string) error {
 // each read-only command supplies its scope and a focused borrowed-terminal view.
 type serverBrowserView struct {
 	scope, content, localEndpoint, example string
+	commandKeys                            bool
 	open                                   func(context.Context, serverBrowserEntry, *terminalSession) error
 }
 
@@ -119,7 +120,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 	if err := model.reload(ctx, home); err != nil {
 		return err
 	}
-	terminal, err := openTerminalSession(runtime)
+	terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: view.commandKeys})
 	if err != nil {
 		return err
 	}

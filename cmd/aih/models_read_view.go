@@ -24,7 +24,7 @@ func modelsServerBrowserView(runtime commandRuntime, invocation modelsInvocation
 		scope += " · " + invocation.scope.Account
 	}
 	return serverBrowserView{
-		scope: scope, content: "模型", localEndpoint: "当前管理连接 · 缓存目录", example: "aih codex models --server <name|id>",
+		commandKeys: true, scope: scope, content: "模型", localEndpoint: "当前管理连接 · 缓存目录", example: "aih codex models --server <name|id>",
 		open: func(ctx context.Context, entry serverBrowserEntry, terminal *terminalSession) error {
 			next := invocation
 			next.server, next.selectServer = entry.id, false
@@ -73,7 +73,7 @@ func runModelsView(ctx context.Context, runtime commandRuntime, invocation model
 	back := terminal != nil
 	interactive := !invocation.json && terminalInteractive(runtime.stdin, runtime.stdout) && lookupOrDefault(runtime.lookupEnv, "AIH_PAGER", "") != "0"
 	if interactive && terminal == nil {
-		terminal, err = openTerminalSession(runtime)
+		terminal, err = openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: true})
 		if err != nil {
 			return err
 		}
@@ -133,11 +133,7 @@ func runModelsView(ctx context.Context, runtime commandRuntime, invocation model
 		_, err = io.WriteString(runtime.stdout, render(width))
 		return err
 	}
-	options := terminalReportOptions{interruptExit: true}
-	if back {
-		options.backLabel = "Server"
-	}
-	err = runTerminalReport(ctx, runtime, terminal, render, options)
+	err = runModelsBrowser(ctx, runtime, terminal, result, origin, back)
 	if back {
 		return err
 	}

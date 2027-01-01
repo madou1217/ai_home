@@ -14,7 +14,7 @@ invent provider-specific interactions.
 | `aih app` | Tab toggles list/details; arrows select; Left / Right pages; Home / End jump; click a row to select, wheel to move. Space marks. No click terminates an application. `x` requires a second matching key against the same instance IDs; `X` then `y` is limited to the originally confirmed running IDs, with a confirmation deadline. Paste cancels confirmations. |
 | `aih ss`, `aih sessions` | Tab / Shift-Tab cycles projects; in filter input Tab still completes text. Click a row/project to select, wheel to move, Enter explicitly attaches. Help/detail overlays scroll with arrows and page keys. Exiting the radar does not close sessions. |
 | Command overview, help, shared HUD reports, usage reports | Long reports share searchable navigation: `/` edits a literal query, Enter locates it, `n` / `N` cycles matches, Tab / Shift-Tab cycles sections. Header and location stay visible; arrows/wheel scroll, Left / Right pages, Home / End jumps. Bottom actions and the position rail have exact mouse targets. `q` closes the viewport and writes the full snapshot at the current physical width. Short reports remain non-blocking unless `AIH_PAGER=1`. |
-| Provider and Harness `models` views | Complete model IDs and published capability facts reflow at the physical width. The shared report supports search and keeps the selected match visible after resize, including IDs split over soft-wrapped rows. Missing optional capabilities do not produce placeholder columns. Without `--server`, JSON/pipe formats remain unchanged. Saved-Server JSON additionally carries public `server` provenance; `source` retains its API-path meaning. All reads use cached Server catalogs only. |
+| Root / Provider / Harness `models` views | Selectable read-only workbench: arrows/wheel choose, Enter opens full scrollable details, `/` searches literal IDs and actual facts, Tab cycles only published-capability filters, y/Ctrl+Y explicitly copies the selected full ID. Wide screens show list/details together; narrow screens wrap IDs and open full-width details. q/Esc closes overlays first; a Server breadcrumb returns to selection. JSON/plain output and complete exit snapshots retain the catalog contract. |
 | `aih doctor` | Live read-only workbench: real per-check progress and pass/warn/fail counts, Tab / Shift-Tab status filters, arrows/mouse selection, Enter details, `/` filtering, scrollable recommendations and diagnostics. `f` follows the current check; `r` reruns only after completion. q cancels unfinished work with exit 130; completed exits keep the full report in scrollback. |
 | Other finite actions | Start, real stages, elapsed waiting and completion feedback remain visible. No made-up percentages. Their report viewport starts after work is finished. |
 | Native launches, protocol streams, JSON, pipes | Native terminal ownership and machine-output contracts are preserved. No pager or mouse modes are injected into JSON or pipes. |
@@ -204,3 +204,40 @@ opened from the selector stays inspectable. JSON/pipes require a Server value;
 `NO_COLOR` keeps interaction, while `AIH_TUI=0`, `AIH_PAGER=0` or `TERM=dumb` use
 ordinary output. Completion supplies saved profiles, not local account numbers
 masquerading as a remote Server's accounts.
+
+## Model workbench and direct catalog entry
+
+`aih models` opens the current management connection's cached catalog. The
+parallel forms below have the same scope and source semantics; existing Provider
+and Harness forms remain valid:
+
+```sh
+aih models codex
+aih models codex 4 --server windows
+aih models --provider codex --account 4 --server "Windows - MeaDeo"
+aih models --server
+```
+
+No Provider means the actual cached pool, not a guessed default Provider.
+Numeric accounts still require Provider; an accountRef can resolve at the target.
+Provider/account arguments cannot be silently repeated. Root `models` is a
+reviewed read-only entry in the searchable command navigator, not a native launch.
+
+The workbench selects models without changing any default. Enter inspects data;
+y/Ctrl+Y copies exactly the selected public ID through the local system clipboard
+command, asynchronously and with a timeout. Clipboard contents are not pasted
+into another terminal and no model is launched. Control-character IDs are not
+copied. No selection/query becomes a shell command or a remote clipboard request.
+
+Capability tabs are derived solely from the result: image input, image output,
+and reasoning tiers appear only when at least one model has those published
+facts. Search and capability filtering compose; a selection remains by ID when
+possible. Paste is a literal query, not keystrokes/actions. A row click selects;
+a deliberate double click opens details. The sidebar and full-width detail pane
+show complete IDs, actual capabilities, ownership and account references only
+when present. Arrows/page/Home/End and mouse-wheel scroll details/help; Esc/q
+returns to the list without losing search or selection. Normal list navigation
+uses bounded motion; reduced-motion snaps; resting views emit no redraw bytes.
+
+The old complete catalog HUD remains the final snapshot and ordinary-output path;
+JSON is unchanged. Short direct reports remain nonblocking unless `AIH_PAGER=1`.

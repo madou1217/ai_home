@@ -92,7 +92,7 @@ func isManagedValueFlag(flag string, prior []string) bool {
 // Only AIH-owned read views accept this shortcut, not native Provider flags.
 func managesReadOnlyServerFlag(prior []string) bool {
 	head, action := at(prior, 0), at(prior, 1)
-	if head == "ls" || head == "list" {
+	if head == "ls" || head == "list" || head == "models" {
 		return true
 	}
 	if knownProvider(head) && (action == "ls" || action == "list" || action == "models") {

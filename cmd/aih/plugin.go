@@ -331,6 +331,18 @@ func pluginValidate(ctx context.Context, args []string, runtime commandRuntime) 
 
 // pluginValidateLoad 在一次性 Go 插件宿主里试加载候选，宿主用完即停。
 func pluginValidateLoad(ctx context.Context, directory string, manifest map[string]any) (map[string]any, error) {
+	// Validation retains typed permission documents for stable fingerprints. The
+	// host consumes the same JSON-shaped manifest as the installed control path.
+	// Preserve that boundary without granting the candidate any broker admission.
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, pluginerr.New("plugin_candidate_rejected", "无法编码已校验的插件清单")
+	}
+	var hostManifest map[string]any
+	if err := json.Unmarshal(encoded, &hostManifest); err != nil || hostManifest == nil {
+		return nil, pluginerr.New("plugin_candidate_rejected", "无法构造宿主插件清单")
+	}
+	manifest = hostManifest
 	tempDir, err := os.MkdirTemp("", "aihv-")
 	if err != nil {
 		return nil, pluginerr.New("plugin_candidate_rejected", "无法创建临时宿主目录")

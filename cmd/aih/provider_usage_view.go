@@ -81,7 +81,7 @@ func groupUsageEntries(entries []usagecore.Entry) []usageGroup {
 		case credit:
 			label = "Credits"
 		case e.WindowSeconds() > 0:
-			label = usageWindowName(e.WindowSeconds()) + "窗口"
+			label = usageWindowName(e.WindowSeconds())
 		}
 		g := usageGroup{
 			family: family,
@@ -137,40 +137,15 @@ func usageFamilyOf(e usagecore.Entry, name string) (string, string) {
 	return brand, rest
 }
 
-// usageWindowName：窗口长度的中文短名。
+// usageWindowName shares the account list's business window labels.
 func usageWindowName(seconds int64) string {
-	switch {
-	case seconds <= 0:
-		return ""
-	case seconds%(7*86400) == 0 && seconds/(7*86400) == 1:
-		return "每周"
-	case seconds%86400 == 0 && seconds >= 28*86400 && seconds <= 31*86400:
-		return "每月"
-	case seconds%86400 == 0:
-		return fmt.Sprintf("%d 天", seconds/86400)
-	case seconds%3600 == 0:
-		return fmt.Sprintf("%d 小时", seconds/3600)
-	default:
-		return fmt.Sprintf("%d 分钟", seconds/60)
-	}
-}
-
-// usageUntil：重置时间的相对说明。
-func usageUntil(at time.Time, now time.Time) string {
-	if at.IsZero() {
+	if seconds <= 0 {
 		return ""
 	}
-	d := at.Sub(now)
-	switch {
-	case d <= 0:
-		return "已重置"
-	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟后重置", int(d.Minutes())+1)
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d 小时后重置", int(d.Hours()))
-	default:
-		return fmt.Sprintf("%d 天后重置", int(d.Hours()/24))
+	if seconds%60 != 0 {
+		return fmt.Sprintf("%ds", seconds)
 	}
+	return humanizeLSWindow("", int(seconds/60))
 }
 
 // usageAgo：快照时间的相对说明。
@@ -218,21 +193,11 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 	if width < 64 {
 		countW = 0
 	}
-	resetW := 0
-	switch {
-	case width >= 90:
-		resetW = 22
-	case width >= 72:
-		resetW = 12
-	}
 	pctW := 6
-	// sign+空格 2，各列之间 2 空格：标签、数量、额度条、百分比、重置。
+	// sign+空格 2，各列之间 2 空格：标签、数量、额度条、百分比。
 	meterW := width - 2 - (labelW + 2) - pctW - 2
 	if countW > 0 {
 		meterW -= countW + 2
-	}
-	if resetW > 0 {
-		meterW -= resetW + 2
 	}
 	if meterW < 6 {
 		meterW = 6
@@ -243,7 +208,7 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 		count = ofDimText(p, fmt.Sprintf("%d 个模型", len(g.models)))
 	case len(g.models) == 1:
 		count = ofDimText(p, g.models[0])
-	case g.label != g.bucket && g.bucket != "":
+	case g.window <= 0 && g.label != g.bucket && g.bucket != "":
 		count = ofDimText(p, g.bucket)
 	}
 	meter := ofRaw(p, strings.Repeat("─", meterW), ofLineRGB(p))
@@ -258,18 +223,10 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 		line += ofPad(ofCut(count, countW), countW) + "  "
 	}
 	line += meter + "  " + pct
-	if resetW > 0 {
-		info := usageUntil(g.reset, now)
-		if w := usageWindowName(g.window); w != "" && len(g.models) > 0 && resetW >= 20 {
-			if info != "" {
-				info = w + " · " + info
-			} else {
-				info = w
-			}
-		}
-		line += "  " + ofLeft(ofDimText(p, ofCut(info, resetW)), resetW)
-	}
 	rows := []string{line}
+	if reset := quotaResetText(usageWindowName(g.window), g.reset, now); reset != "" {
+		rows = append(rows, ofWrappedRowMark(ofDimText(p, reset), "  "))
+	}
 	if len(g.models) > 1 {
 		names := strings.Join(g.models, " · ")
 		indent := "  "
@@ -284,27 +241,13 @@ func usageGroupRows(p pickerPalette, g usageGroup, provider string, width int, n
 
 // usageWrapNames 把模型名按宽度折成多行暗色小字（单账号详情用，不截断）。
 func usageWrapNames(p pickerPalette, names []string, width int, indent string) []string {
-	var out []string
-	cur := ""
-	for _, n := range names {
-		next := n
-		if cur != "" {
-			next = cur + " · " + n
-		}
-		if cur != "" && displayWidth(next) > width {
-			out = append(out, indent+ofDimText(p, cur))
-			cur = n
-			continue
-		}
-		cur = next
+	lines := terminalWrap(strings.Join(names, " · "), maxInt(1, width-ofSize(indent)))
+	for i, line := range lines {
+		lines[i] = indent + ofDimText(p, line)
 	}
-	if cur != "" {
-		out = append(out, indent+ofDimText(p, ofCut(cur, width)))
-	}
-	return out
+	return lines
 }
 
-// usageAccountTitle：卡片标题「#id  身份  套餐」与右侧元信息「剩余 x%」。
 func usageAccountTitle(p pickerPalette, item providerUsageItem) (string, string, ofTone) {
 	snapshot := item.result.Snapshot()
 	title := fmt.Sprintf("#%d  %s", item.account.CLIAccountID.Int64(), item.identity())

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,7 @@ type SessionState struct {
 	Revision        int64            `json:"revision"`
 	LastEventAt     int64            `json:"lastEventAt"`
 	TurnState       string           `json:"turnState"`
+	TurnStartedAt   int64            `json:"turnStartedAt,omitempty"`
 	ActiveSubagents map[string]int64 `json:"activeSubagents,omitempty"`
 	Question        *StateQuestion   `json:"question"`
 	Error           *StateError      `json:"error"`
@@ -403,54 +405,72 @@ func initialSessionState(session StateSession) *SessionState {
 func applyStateTransition(previous *SessionState, event StateEvent, maxRecentEvents int) *SessionState {
 	next := cloneSessionState(previous)
 	payload := event.Payload
+	// Subagent threads reuse the parent session_id for hook delivery (Codex
+	// carries the worker id in agent_id). Their tool ticks must not drive the
+	// parent turn state or revive a turn that already ended.
+	subagentOrigin := isSubagentOriginEvent(event)
 
-	switch event.Type {
-	case "session-opened":
-		next.TurnState = "idle"
-	case "session-closed":
-		next.TurnState = "closed"
-		next.Question = nil
-	case "turn-started":
-		next.TurnState = "working"
-		next.Error = nil
-		next.Question = nil
-	case "turn-updated":
-		next.TurnState = "working"
-	case "turn-completed":
-		next.TurnState = "completed"
-		next.Question = nil
-		next.Error = nil
-	case "turn-failed":
-		next.TurnState = "failed"
-		next.Error = normalizeStateError(payload)
-		next.Question = nil
-	case "turn-interrupted":
-		next.TurnState = "interrupted"
-		next.Error = normalizeStateError(payload)
-		if next.Error == nil {
-			next.Error = &StateError{Message: "interrupted"}
-		}
-		next.Question = nil
-	case "question-opened":
-		next.TurnState = "waiting"
-		incoming := normalizeStateQuestion(payload)
-		isNotice, _ := payload["notice"].(bool)
-		if previous.TurnState == "waiting" && previous.Question != nil && isNotice {
-			next.Question = cloneQuestion(previous.Question)
-		} else {
-			next.Question = incoming
-		}
-	case "question-cleared":
-		next.Question = nil
-		if previous.TurnState == "waiting" {
+	if !subagentOrigin {
+		switch event.Type {
+		case "session-opened":
+			next.TurnState = "idle"
+			next.TurnStartedAt = 0
+		case "session-closed":
+			next.TurnState = "closed"
+			next.TurnStartedAt = 0
+			next.Question = nil
+		case "turn-started":
 			next.TurnState = "working"
+			if event.At > 0 {
+				next.TurnStartedAt = event.At
+			}
+			next.Error = nil
+			next.Question = nil
+		case "turn-updated":
+			next.TurnState = "working"
+			if next.TurnStartedAt == 0 && event.At > 0 &&
+				(previous.TurnState == "" || strings.EqualFold(previous.TurnState, "idle")) {
+				next.TurnStartedAt = event.At
+			}
+		case "turn-completed":
+			next.TurnState = "completed"
+			next.TurnStartedAt = 0
+			next.Question = nil
+			next.Error = nil
+		case "turn-failed":
+			next.TurnState = "failed"
+			next.TurnStartedAt = 0
+			next.Error = normalizeStateError(payload)
+			next.Question = nil
+		case "turn-interrupted":
+			next.TurnState = "interrupted"
+			next.TurnStartedAt = 0
+			next.Error = normalizeStateError(payload)
+			if next.Error == nil {
+				next.Error = &StateError{Message: "interrupted"}
+			}
+			next.Question = nil
+		case "question-opened":
+			next.TurnState = "waiting"
+			incoming := normalizeStateQuestion(payload)
+			isNotice, _ := payload["notice"].(bool)
+			if previous.TurnState == "waiting" && previous.Question != nil && isNotice {
+				next.Question = cloneQuestion(previous.Question)
+			} else {
+				next.Question = incoming
+			}
+		case "question-cleared":
+			next.Question = nil
+			if previous.TurnState == "waiting" {
+				next.TurnState = "working"
+			}
+		case "retry-updated":
+			next.Retry = deepCloneMap(payload)
+		case "statusline-updated":
+			next.Statusline = deepCloneMap(payload)
+		case "route-updated":
+			next.Route = deepCloneMap(payload)
 		}
-	case "retry-updated":
-		next.Retry = deepCloneMap(payload)
-	case "statusline-updated":
-		next.Statusline = deepCloneMap(payload)
-	case "route-updated":
-		next.Route = deepCloneMap(payload)
 	}
 
 	applySubagentStateTransition(next, event)
@@ -459,15 +479,19 @@ func applyStateTransition(previous *SessionState, event StateEvent, maxRecentEve
 		next.Revision = event.Revision
 	}
 	if previous.LastEvent == nil {
+		lifecycle := false
 		switch event.Type {
 		case "session-opened", "session-closed", "turn-started", "turn-updated",
 			"turn-completed", "turn-failed", "turn-interrupted",
 			"question-opened", "question-cleared":
-		default:
+			lifecycle = true
+		}
+		if !lifecycle || subagentOrigin {
 			// A non-lifecycle event (e.g. SessionStart source=compact mapped to
 			// session-updated) opening a fresh state file must not manufacture
 			// an "idle" turn state that can outrank an active "working" snapshot.
 			next.TurnState = ""
+			next.TurnStartedAt = 0
 		}
 	}
 	if event.At > next.LastEventAt {
@@ -498,6 +522,26 @@ const (
 	subagentStateTTLMs  int64 = 15 * 60 * 1000
 	maxTrackedSubagents       = 32
 )
+
+// isSubagentOriginEvent reports whether a hook event was emitted by a
+// subagent/worker thread instead of the main session. Codex subagent hooks
+// reuse the parent session_id while carrying agent_id/agent_type in the
+// payload, so their tool ticks must not drive the parent's turn state.
+func isSubagentOriginEvent(event StateEvent) bool {
+	switch strings.ToLower(strings.TrimSpace(event.EventName)) {
+	case "subagentstart", "subagentstop":
+		return true
+	}
+	if event.Payload == nil {
+		return false
+	}
+	for _, field := range []string{"agent_id", "agentId"} {
+		if bounded(anyToText(event.Payload[field]), 128) != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // applySubagentStateTransition tracks hook-reported subagent lifecycles without
 // letting subordinate completions overwrite the main session's turn state,
@@ -694,6 +738,101 @@ func StateFilePath(aiHomeDir string, session StateSession) string {
 		return ""
 	}
 	return filepath.Join(home, "run", stateDirName, sha256Hex(key)+".json")
+}
+
+// WorkingSince returns the start of the step currently in flight for a working
+// turn. Providers that report per-step invocations (AGY's PreInvocation) carry
+// the step start in the recent-event ring; otherwise the latest event time is
+// the best anchor available.
+func WorkingSince(state SessionState) time.Time {
+	for i := len(state.RecentEventIds) - 1; i >= 0; i-- {
+		parts := strings.Split(strings.TrimSpace(state.RecentEventIds[i]), ":")
+		if len(parts) < 3 || parts[len(parts)-2] != "PreInvocation" {
+			continue
+		}
+		if ms, err := strconv.ParseInt(parts[len(parts)-1], 10, 64); err == nil && ms > 0 {
+			return time.UnixMilli(ms)
+		}
+	}
+	if state.LastEventAt > 0 {
+		return time.UnixMilli(state.LastEventAt)
+	}
+	return time.Time{}
+}
+
+// TurnBoundaryAt returns the timestamp of the current turn's start. Transcript
+// reconciliation compares a terminal record against this boundary so later
+// render-only hook traffic (tool ticks, subagent activity) cannot keep a stale
+// "working" snapshot alive. Snapshots written before turnStartedAt existed fall
+// back to a last event that is itself a turn start.
+func (state SessionState) TurnBoundaryAt() int64 {
+	if state.TurnStartedAt > 0 {
+		return state.TurnStartedAt
+	}
+	if state.LastEvent != nil && strings.EqualFold(strings.TrimSpace(state.LastEvent.Type), "turn-started") {
+		if state.LastEvent.At > 0 {
+			return state.LastEvent.At
+		}
+		return state.LastEventAt
+	}
+	return 0
+}
+
+// PersistReconciledTurnState writes a read-time transcript reconciliation back
+// to the persisted snapshot when the on-disk record is still the working
+// snapshot that was reconciled. Other readers (statusline tickers, WebUI
+// inventory) then observe the same terminal state without re-running transcript
+// analysis. Returns false when the snapshot moved on or could not be written.
+func PersistReconciledTurnState(aiHomeDir string, reconciled SessionState) bool {
+	home := strings.TrimSpace(aiHomeDir)
+	if home == "" || strings.TrimSpace(reconciled.Session.SessionID) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(reconciled.TurnState), "working") ||
+		strings.TrimSpace(reconciled.TurnState) == "" {
+		return false
+	}
+	path := StateFilePath(home, reconciled.Session)
+	if path == "" {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var current SessionState
+	if json.Unmarshal(raw, &current) != nil || current.Version != StateVersion {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(current.TurnState), "working") {
+		return false
+	}
+	if normalizeStateSession(current.Session) != normalizeStateSession(reconciled.Session) {
+		return false
+	}
+	if current.LastEventAt != reconciled.LastEventAt || !sameLastEventInfo(current.LastEvent, reconciled.LastEvent) {
+		return false
+	}
+	current.TurnState = reconciled.TurnState
+	if reconciled.Error != nil {
+		errCopy := *reconciled.Error
+		current.Error = &errCopy
+	} else {
+		current.Error = nil
+	}
+	current.Revision++
+	encoded, err := json.Marshal(&current)
+	if err != nil {
+		return false
+	}
+	return writeFileAtomic(path, append(encoded, byte(10))) == nil
+}
+
+func sameLastEventInfo(left, right *LastEventInfo) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.EventID == right.EventID && left.At == right.At && left.Type == right.Type
 }
 
 // IsNonTurnIdleSnapshot reports whether an "idle" turnState was synthesized by a

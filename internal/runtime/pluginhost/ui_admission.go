@@ -15,6 +15,7 @@ import (
 // Authorize from the installed record, not an identifier supplied by the
 // browser. Revisit the trust root on recovery as well as explicit activation.
 func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpec, probe func() string) error {
+	spec.bridgeAdmission = nil // A failed re-prepare must not retain a previous preparation scope.
 	isUI := false
 	for _, entry := range mapSlice(spec.Manifest, "contributes") {
 		if stringField(entry, "capability") == "ui" {
@@ -26,13 +27,19 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 	fs, _ := perms["filesystem"].(map[string]any)
 	read, _ := fs["read"].([]any)
 	write, _ := fs["write"].([]any)
-	wantsState := spec.Runtime == "process" && slices.Contains(read, any("state")) && slices.Contains(write, any("state"))
-	if !isUI && !wantsState {
+	wantsState := spec.Runtime == "process" && (slices.Contains(read, any("state")) || slices.Contains(write, any("state")))
+	wantsSnapshot := processSnapshotDeclared(spec.Manifest)
+	wantsBridge := processBridgeDeclared(spec.Manifest)
+	wantsBroker := wantsSnapshot || wantsBridge
+	if !isUI && !wantsState && !wantsBroker {
 		return nil
 	}
 	record := findInstalledRecord(doc.installedMaps, spec.PluginID, spec.Version)
 	signature, _ := record["signature"].(map[string]any)
 	if !isUI && stringField(signature, "status") != "signed" {
+		if wantsBroker {
+			return pluginerr.New("plugin_signature_required", "宿主能力代理需要既有受信制品签名")
+		}
 		return nil
 	}
 	options := pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion, ProbeNodeVersion: probe}
@@ -41,7 +48,7 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 		return optInErr
 	}
 	if !optedIn {
-		if !wantsState || stringField(signature, "status") != "signed" {
+		if (!wantsState && !wantsBroker) || stringField(signature, "status") != "signed" {
 			return nil
 		}
 	}
@@ -49,14 +56,34 @@ func (p *ControlPreparer) prepareViewInstance(doc rawControlDoc, spec *PluginSpe
 	if err != nil {
 		return err
 	}
-	if views.Publisher == "" || (!wantsState && len(views.Entries) == 0) {
+	if views.Publisher == "" || (!wantsState && !wantsBroker && len(views.Entries) == 0) {
+		if wantsBroker {
+			return pluginerr.New("plugin_host_permission_denied", "宿主能力代理未获得受信制品绑定")
+		}
 		return nil
 	}
 	inst := findInstanceRecord(doc.instances, spec.InstanceID)
-	if hasDeclaredPermissions(spec.Manifest) && (inst["permissionsAcceptedAt"] == nil || stringField(inst, "permissionsAcceptedFingerprint") != pluginartifact.PermissionFingerprint(spec.Manifest)) {
+	if (wantsBridge || hasDeclaredPermissions(spec.Manifest)) && (inst["permissionsAcceptedAt"] == nil || stringField(inst, "permissionsAcceptedFingerprint") != pluginartifact.PermissionFingerprint(spec.Manifest)) {
 		return pluginerr.New(CodePermissionsUnacknowledged, "插件权限已变化，请重新确认")
 	}
 	spec.views = views
+	if wantsSnapshot {
+		spec.brokerAdmission = &processBrokerAdmission{
+			home: p.aiHomeDir, publisher: views, digest: spec.Digest,
+			instance: spec.InstanceID, plugin: spec.PluginID, version: spec.Version,
+			fingerprint: pluginartifact.PermissionFingerprint(spec.Manifest),
+		}
+	}
+	if wantsBridge {
+		artifact := processBrokerAdmission{
+			home: p.aiHomeDir, publisher: views, digest: spec.Digest,
+			instance: spec.InstanceID, plugin: spec.PluginID, version: spec.Version,
+			fingerprint: pluginartifact.PermissionFingerprint(spec.Manifest),
+		}
+		if err := prepareProcessBridgeAdmission(spec, artifact, stringField(inst, "permissionsAcceptedFingerprint")); err != nil {
+			return err
+		}
+	}
 	if !wantsState {
 		return nil
 	}

@@ -26,10 +26,12 @@ type HybridHost struct {
 	// Runtime.opMu serializes the lifecycle. Calls and status reads may race
 	// preparation and retirement; every prepared or draining JS generation owns
 	// a share of the supervisor until Dispose, not just the latest publication.
-	mu              sync.RWMutex
-	nodeGenerations map[int64]bool
-	cleanupPending  map[int64]bool
-	log             func(string)
+	mu               sync.RWMutex
+	nodeGenerations  map[int64]bool
+	cleanupPending   map[int64]bool
+	nodeStopReturned bool
+	nodeStopErr      error
+	log              func(string)
 }
 
 func NewHybridHost(node HostClient, process *ProcessHost) *HybridHost {
@@ -55,15 +57,52 @@ func (host *HybridHost) Start(ctx context.Context) error {
 }
 
 func (host *HybridHost) Stop(ctx context.Context) error {
-	host.mu.Lock()
-	clear(host.nodeGenerations)
-	clear(host.cleanupPending)
-	host.mu.Unlock()
-	var err error
-	if host.node != nil && (host.node.Running() || host.node.PID() > 0) {
-		err = host.node.Stop(ctx)
+	// Even a disconnected/PID0 node may still own an unconfirmed original
+	// wait. Never skip that original object or clear its maps on wrapper nil.
+	nodeErr := host.stopNode(ctx)
+	return errors.Join(nodeErr, host.process.Stop(ctx))
+}
+
+func (host *HybridHost) stopNode(ctx context.Context) error {
+	if host.node == nil {
+		return nil
 	}
-	return errors.Join(err, host.process.Stop(ctx))
+	err := host.node.Stop(ctx)
+	confirmed := runtimeStopResultConfirmed(host.node, err)
+	host.mu.Lock()
+	host.nodeStopReturned, host.nodeStopErr = true, err
+	if confirmed {
+		clear(host.nodeGenerations)
+		clear(host.cleanupPending) // Only the original whole-node stop discharges all.
+	}
+	host.mu.Unlock()
+	if !confirmed {
+		return errors.Join(pluginerr.New(codeRuntimeRetirementUnknown, "原 JS 宿主 wait/IO 收取尚未确认"), err)
+	}
+	return err
+}
+
+func (host *HybridHost) nodeStopReceipt() bool {
+	if host.node == nil {
+		return true
+	}
+	switch host.node.(type) {
+	case *ProcessHost, *HybridHost, *Supervisor:
+		return runtimeHostStopConfirmed(host.node) // Fresh original receipt, never cached nil.
+	default:
+		host.mu.RLock()
+		defer host.mu.RUnlock()
+		return host.nodeStopReturned && host.nodeStopErr == nil
+	}
+}
+
+func (host *HybridHost) nodeRetirementPendingError() error {
+	host.mu.RLock()
+	defer host.mu.RUnlock()
+	if len(host.cleanupPending) != 0 {
+		return pluginerr.New(codeRuntimeRetirementUnknown, "原 JS 代次 cleanup 尚未确认")
+	}
+	return nil
 }
 
 func (host *HybridHost) usesNode(generation int64) bool {
@@ -76,16 +115,24 @@ func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins [
 	if generation <= 0 {
 		return HostPrepareResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
 	}
-	if len(host.cleanupPending) > 0 {
-		// Only the publisher touches cleanupPending (Runtime.opMu). A transient
-		// failure never grants ownership of a live generation to the retry.
-		for gen := range host.cleanupPending {
-			if _, err := host.disposeNode(gen); err == nil {
-				delete(host.cleanupPending, gen)
-			}
+	host.mu.RLock()
+	var pending []int64
+	for gen := range host.cleanupPending {
+		pending = append(pending, gen)
+	}
+	host.mu.RUnlock()
+	slices.Sort(pending)
+	for _, gen := range pending {
+		// Runtime.opMu serializes this with retirement attempts. Recollect the
+		// same original node obligation, not a fresh host or live generation.
+		if _, err := host.Dispose(ctx, gen); err != nil {
+			return HostPrepareResult{}, err
 		}
 	}
-	if host.usesNode(generation) || host.process.hasGeneration(generation) || host.cleanupPending[generation] {
+	if err := host.nodeRetirementPendingError(); err != nil {
+		return HostPrepareResult{}, err
+	}
+	if host.usesNode(generation) || host.process.hasGeneration(generation) {
 		return HostPrepareResult{}, pluginerr.New("plugin_generation_duplicate", "插件代次已存在")
 	}
 	nodePlugins := make([]PluginSpec, 0, len(plugins))
@@ -110,7 +157,13 @@ func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins [
 	}
 	if runNode {
 		prepWG.Go(func() {
-			if len(host.nodeGenerations) == 0 {
+			host.mu.Lock()
+			startNode := len(host.nodeGenerations) == 0
+			if startNode {
+				host.nodeStopReturned, host.nodeStopErr = false, nil
+			}
+			host.mu.Unlock()
+			if startNode {
 				if nodeErr = host.node.Start(ctx); nodeErr != nil {
 					return
 				}
@@ -210,43 +263,88 @@ func (host *HybridHost) Dispose(ctx context.Context, generation int64) (HostDisp
 	if generation <= 0 {
 		return HostDisposeResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
 	}
-	result, err := host.process.Dispose(ctx, generation)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	result, processErr := host.process.Dispose(ctx, generation)
 	host.mu.Lock()
-	usesNode := host.nodeGenerations[generation]
-	delete(host.nodeGenerations, generation)
+	usesNode := host.nodeGenerations[generation] || host.cleanupPending[generation]
+	if usesNode {
+		// Transfer before deleting the serving membership. Retries must see
+		// this obligation even after usesNode(generation) becomes false.
+		host.cleanupPending[generation] = true
+		delete(host.nodeGenerations, generation)
+	}
 	last := len(host.nodeGenerations) == 0
 	host.mu.Unlock()
 	if !usesNode {
-		return result, err
+		return result, processErr
 	}
-	// Shutdown drains the remaining JS candidates, including any whose
-	// earlier disposal could not be acknowledged by a shared host.
+	var nodeErr error
 	if last {
-		clear(host.cleanupPending)
-		cleanup, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
-		defer cancel()
-		return result, errors.Join(err, host.node.Stop(cleanup))
+		cleanup, cancel := context.WithTimeout(ctx, defaultShutdownTimeout)
+		nodeErr = host.stopNode(cleanup)
+		cancel()
+	} else {
+		_, nodeErr = host.disposeNode(ctx, generation)
 	}
-	disposed, nodeErr := host.disposeNode(generation)
-	if nodeErr != nil {
-		host.cleanupPending[generation] = true
+	host.mu.RLock()
+	pending := host.cleanupPending[generation]
+	host.mu.RUnlock()
+	if pending {
+		result.State = "unknown"
+		result.Errors = append(result.Errors, HostErrorRecord{Phase: "retire", Code: codeRuntimeRetirementUnknown, Message: "原 JS 代次 cleanup 尚未确认"})
 	}
-	return disposed, errors.Join(err, nodeErr)
+	return result, errors.Join(processErr, nodeErr)
 }
 
-func (host *HybridHost) disposeNode(generation int64) (HostDisposeResult, error) {
-	cleanup, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+func (host *HybridHost) disposeNode(ctx context.Context, generation int64) (HostDisposeResult, error) {
+	cleanup, cancel := context.WithTimeout(ctx, defaultShutdownTimeout)
 	defer cancel()
+	// Supervisor.Dispose can return disposed/nil without an RPC when its
+	// client is unavailable. Bind the original client+launch around that call;
+	// such a fallback is not an acknowledgement unless the original node's
+	// actual wait/IO receipt independently confirms that it has retired.
+	supervisor, concrete := host.node.(*Supervisor)
+	var originalLaunch <-chan struct{}
+	clientStillOriginal := func() bool { return true }
+	if concrete {
+		supervisor.mu.Lock()
+		client, launch := supervisor.client, supervisor.exitCh
+		supervisor.mu.Unlock()
+		originalLaunch = launch
+		clientStillOriginal = func() bool {
+			supervisor.mu.Lock()
+			same := client != nil && launch != nil && supervisor.client == client && supervisor.exitCh == launch
+			supervisor.mu.Unlock()
+			return same && !client.Closed()
+		}
+	}
 	disposed, err := host.node.Dispose(cleanup, generation)
-	if err == nil && (disposed.Generation != generation || disposed.State != "disposed") {
-		err = pluginerr.New(CodeRuntimeUnavailable, "JS 插件回收未确认")
+	confirmed := err == nil && disposed.Generation == generation && disposed.State == "disposed"
+	if concrete {
+		confirmed = confirmed && clientStillOriginal()
+		if supervisor.currentLaunch() == originalLaunch && runtimeHostStopConfirmed(supervisor) {
+			// This is a local disposal result based on a genuine original node
+			// retirement receipt, not a fabricated RPC acknowledgement or wait.
+			confirmed = true
+			disposed = HostDisposeResult{Generation: generation, State: "disposed"}
+		}
+	}
+	if confirmed {
+		host.mu.Lock()
+		delete(host.cleanupPending, generation)
+		host.mu.Unlock()
+	} else {
+		disposed = HostDisposeResult{Generation: generation, State: "unknown"}
+		err = errors.Join(pluginerr.New(codeRuntimeRetirementUnknown, "原 JS 代次回收未确认"), err)
 	}
 	if err != nil {
 		host.mu.RLock()
 		log := host.log
 		host.mu.RUnlock()
 		if log != nil {
-			log(fmt.Sprintf("JS plugin generation %d cleanup pending: %s", generation, errorCodeOr(err, CodeRuntimeUnavailable)))
+			log(fmt.Sprintf("JS plugin generation %d cleanup result: %s", generation, errorCodeOr(err, CodeRuntimeUnavailable)))
 		}
 	}
 	return disposed, err

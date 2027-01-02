@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/terminalhost"
 )
 
 const (
@@ -315,26 +316,6 @@ type WarpEntry struct {
 	AgentName string
 }
 
-// warpAgentNames 与 Node WARP_AGENT_NAME_BY_PROVIDER 一致。
-var warpAgentNames = map[string]string{
-	"codex":       "codex",
-	"claude":      "claude",
-	"gemini":      "gemini",
-	"agy":         "antigravity",
-	"opencode":    "opencode",
-	"grok":        "grok",
-	"qoder":       "qoder",
-	"qodercn":     "qoder",
-	"kimi":        "kimi",
-	"kiro":        "kiro",
-	"zcode":       "zcode",
-	"codebuddy":   "codebuddy",
-	"codebuddycn": "codebuddy",
-	"workbuddy":   "workbuddy",
-	"workbuddycn": "workbuddy",
-	"cline":       "cline",
-}
-
 // BuildWarpEntries 生成 Warp agent 命令映射。
 func BuildWarpEntries(items []Provider, aihCommand string) []WarpEntry {
 	if strings.TrimSpace(aihCommand) == "" {
@@ -342,14 +323,14 @@ func BuildWarpEntries(items []Provider, aihCommand string) []WarpEntry {
 	}
 	entries := make([]WarpEntry, 0, len(items))
 	for _, provider := range items {
-		agentName, ok := warpAgentNames[provider.ID]
+		agent, ok := terminalhost.WarpAgentForProvider(provider.ID)
 		if !ok {
 			continue
 		}
 		entries = append(entries, WarpEntry{
 			Provider:  provider.ID,
 			Pattern:   "^" + escapeRegex(aihCommand) + "\\s+" + provider.ID + "(?:\\s|$).*",
-			AgentName: agentName,
+			AgentName: agent.SettingsName,
 		})
 	}
 	return entries
@@ -370,9 +351,6 @@ func escapeRegex(value string) string {
 // UpdateWarpSettingsContent 把 agent 命令映射写入 settings.toml 的固定段。
 // 与 Node 同语义：已有同名 key 先删再追加，其余行保持原样。
 func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
-	if len(entries) == 0 {
-		return content
-	}
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := []string{}
 	if normalized != "" {
@@ -389,6 +367,9 @@ func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
 	}
 	start, end := findTomlSection(lines, warpCommandSection)
 	if start < 0 {
+		if len(entries) == 0 {
+			return content
+		}
 		next := append([]string(nil), lines...)
 		if len(next) > 0 && strings.TrimSpace(next[len(next)-1]) != "" {
 			next = append(next, "")
@@ -399,7 +380,8 @@ func UpdateWarpSettingsContent(content string, entries []WarpEntry) string {
 	}
 	body := make([]string, 0, end-start)
 	for _, line := range lines[start+1 : end] {
-		if entryKeys[tomlKey(line)] {
+		key := tomlKey(line)
+		if entryKeys[key] || strings.HasPrefix(key, "^aih\\s+") {
 			continue
 		}
 		body = append(body, line)

@@ -317,3 +317,80 @@ W9 source `f0525ef95863132e09701455a3eacb0a26cd3e14`、integration/Main `7ca001e
 - **W9 OPEN：** 四路径源码和有限静态检查已交付；真实 Edge握手/实际候选页面、冷启动资源、服务/签名/全量生产门仍分开验收，不能用源码推送替代。
 
 仍是 W4/W7/W8/W9四包未完整闭环；原交接只有W1–W9，不补造W10–W12。`.test-artifacts/`删除/移动、worktree/branch清理仍0。无需重复人类批准，按已授权 source审查/实际资源/原句柄条件继续；不依赖AWS，不新建测试用例，不回退同伴代码。
+
+
+## 22. 2026-12-31 14:47 CST H03 已审源码 checkpoint，尚未资格构建或落 Main
+
+本轮实际完成 H03 process sandbox / 父 Runtime 收尾 ownership 的源码修复和独立审查，而不是把资源不足等同全目标停工。Gauss 隔离树提交 `597d4f5c01696b47e089179a4edcc527425e6329`，parent `e3a15f53ccfeba11557f7885c297b0728880f226`，tree `121b17497c29f5feebb2d3ff7201572f52d99d2f`；严格9路径、4个新文件，+1598/-201。Main 直接核对提交9源码 blobs 与 R3 manifest 一致，无非 owned 文件或测试产物混入，owner clean/index空。该 commit **仍仅在原 owner 临时分支，未落 Main、未 push，不是当前产品生效或运行通过**；未资格验证前不清其 worktree/branch。
+
+- R1 的 B1–B4 在 R2 源码上关闭，但 Dirac R2 仍 BLOCKED：Stop nil-error 可绕过原 wait 确认，Dispose nil-error 可跳过 Hybrid 原 node cleanupPending。原件全部保留。
+- R3 仅相对 R2 修改 `runtime_retirement.go`、`hybrid_host.go`，+175/-59，其余7源 byte不变。内建 host 的 nil 不替代原 wait/IO/cleanup 事实；pending generation 重收到同一原 node，绑定原 client/launch，断连的 disposed/nil fallback 不冒充 ACK；原 attempt/done 跨观察超时保留，外部 RPC 不持 r.mu，UNKNOWN 继续上浮状态和 admission gate。
+- Dirac 实际 R3 **SOURCE_ONLY_PASS**，blockers=[]；报告22217B，SHA256 `fcda4af0df7b96c381fa85e5eff2b218e2f20e219d40a3089389e708517a1156`，绑定 manifest `5873720e163298a00e586f2614f39d0cba67eafa60b8775d97761f4d50ad544f`。9 source/22 readonly依赖、fullpatch/delta已核；只允许 source checkpoint，Main_landing_allowed=false。
+- owner delivery SHA256 `97fab53741afc4bfab30fff0faea9d79056aadd942412b33b9eb77041701bd59`；原 Git wait均0、stdout/stderr EOF/close已收，handles=[]。本子阶段 build/type/OS/业务验收、新测试、清理均0。源码 Seatbelt 构造不是内核/完整 App Sandbox/签名 helper 或生产 PASS；canonical broker、两个真实插件的受限迁移、Windows/Linux及完整 H03/R18/W9仍 OPEN。
+
+14:47:26 CST Main 实际 df 可用 `27689189376B`，距既定单 build `35030827008B` 门仍缺 `7341637632B`，距两 target gather `35567697920B` 门仍缺 `7878508544B`。这是非独占磁盘观察，不是完整 Go0、未来容量或 slot 预留；不降低 floor/scratch 门，不关闭用户/同伴应用，不清 peer 缓存或测试证据。真正资格前仍按既定串行 owner/资源队列重新核最新 committed Main、source/依赖 pins、原 reviews、fresh Go0及严格预算，不把旧 release 或 source PASS 作为运行准入。
+
+| 未完整闭环包 | 当前仍缺的真实退出条件 |
+|---|---|
+| W4 | 新资格产物和 reviewed Windows gather actual；同一 operation direct→relay→direct、三节点、撤销等仍未全部验收 |
+| W7 | C3 新资格 build + 七次真实 CLI；完整 IMPORT/journal/pager/I_PREP/live authority 仍未实现/验收，不能由 Plan 或 collector SOURCE_ONLY_PASS 替代 |
+| W8 | 无活跃24/48h；旧 R7中止时间不累计，旧2027-01-02 ETA无效，需真持续时长及完整故障/性能矩阵 |
+| W9 | H03源码checkpoint之外的实际 OS/生产安全、真实 full-app READY/Edge/auth、服务/开机、签名/发布门仍OPEN |
+
+仍是 W4/W7/W8/W9四包未完整闭环；W2只保留历史限定证据，不报本轮全平台生产复验。原交接只有 W1–W9，不补造 W10–W12。AWS已退役，不新建无本机能力云端循环，不扫描/唤醒可选 Mini。`.test-artifacts/` 删除/移动、worktree/branch prune均0，不修改同伴代码或其已有测试文件。完整原件见 r17/w9/h03-process-sandbox-core-revision3-5da181b0-fbed-4444-9b8e-c2b78a4d76be.gauss/，本追加不是全交接完成签收。
+
+
+## 23. 2026-12-31 18:28 CST processSnapshot 已审源码 checkpoint；中断后的真实角色接替
+
+已实际提交受限 `processSnapshot` broker / process-manager 0.3.5 托管只读业务源码 `fbb9e46ad70639bceedd3d16a6b0745a4348cd4a`，parent `597d4f5c01696b47e089179a4edcc527425e6329`；精确20路径、4个新模块，+1697/-74，提交tree与已审R4全部20 source pins一致，隔离树clean/index空。**两个源码checkpoint均仍仅在临时owner分支，未Main落地或push；没有编译、OS隔离或业务运行结果。** 权限字段/确认UI/broker接线的源码存在，不等于取得真实新权限同意或启用新制品。
+
+原Dirac的R1报告实际BLOCKED四项；R2已source关闭原异步owner状态、UNKNOWN继续查询/成功、原cleanup再收三项，并修正真实单调窗口CPU采样；R3唯一剩余是实际consumer总8display槽被新增字段挤占。R4仅Python实例投影恢复原8display字段/值，将有界CPU来源、近似/混合/未知回退与真实summary计数放入1条compact warning，发布前512字节/200条界检查。旧R1–R3和失败均保留，未删除非零采样或提高宿主上限。
+
+用户中断后，原R4 Dirac turn `01a2cb9e-95f2-7833-ad17-b9cf5637ddd9` 实际为 interrupted/notLoaded，无review文件；原native对Dirac与Gauss均返回 agent not found，未通过queue/resume绕过。Main按已有workflow的 `native_review` 接替最终有限复核，未改作者Gauss的20候选源码：实核20 source/33 deps/3 consumer pins，内存重建固定base+R3patch+R4delta与现源逐byte一致，AST确认仅instances_list变化、原3route+8display key/value表达式保持。Main作者独立的实际 SOURCE_ONLY_PASS 报告 SHA `11891719caf487cabffcc2dceed2a9017518f64e418c9a26799e28063d129839`，不是Dirac或人工签名。随后仅接管checkpoint提交，未改变实现/权限。原Main HEAD/ref/index/status及peer源码bytes/metadata在该提交窗口精确保持。
+
+实际delivery SHA `8d133dec949dd89f97a52e85952ce5e86584d32fd4c669bb866f3a5e92cc91ff`，原Git children wait/双EOF/close已收，无Main在途command sessions；完整证据在 `r17/w9/h03-process-snapshot-source-revision4-7d47fe71-7b89-4ea8-a0b0-425efe84ea6d.gauss/` 的 `main-native-source-review-*` 与 `main-checkpoint-owner-transfer-*`。**Source-only PASS/commit 不签 actual permission consent、runtime ticket、编译、生产或 whole H03/W9 PASS。**
+
+18:28:47 CST实际磁盘可用 `21286195200B`；单build原门 `35030827008B` 仍缺 `13744631808B`，两target gather原门 `35567697920B` 仍缺 `14281502720B`。ps原0、Go名进程样本为空，但不作完整Go0/独占/未来准入。未降低floor/scratch预算、未停用户/peer应用、未清peer缓存/证据凑门槛。
+
+**整目标仍W4/W7/W8/W9四包OPEN，W2只保留历史限定证据；无活跃24/48h，旧Jan2 ETA无效。** 新源码尚需fresh committed Main/依赖闭包与真实资源准入后的资格构建、真实新制品确认和受限托管业务。stop/control、bridge常驻listener/SOCKS/外部文件的generation-owned broker、Windows/Linux、签名helper/生产OS隔离仍OPEN，不把拒绝这些操作视作业务完成。`.test-artifacts/` 删除/移动和worktree/branch prune仍0；AWS仍退役，不新增测试、不回退同伴代码。本追加不是全交接完成签收。
+
+
+## 24. 2026-12-31 20:16 CST 桥接权限/配置源码实际推进；未把自审或拒绝当业务闭环
+
+Main 新隔离树先整合已提交 Main `efe80b09b04ded9d550c22733a2c68c1df2d69b6`，再实际完成两个显式路径 source checkpoint：`3a194e825705fba104ae270d18be018643d80267`（14路径，+547/-9）补齐 process-only `proxyBridge` 合同/schema/Go与JS规范化/权限指纹/确认展示；`12807dd33f0830c66fa3baf70c2abf0a67f4816c`（7路径，+370/-7）补上既有实际已确认指纹和受信制品私有投影、配置范围交集、受管入口16KiB有界数据解码。两段均源码自审后提交，owner clean；**未Main落地/未push、未编译/运行或真实页面检查，未取得任何新权限同意。** 原Gauss工作树、冻结source报告及bridge.py/plugin.json不改写。
+
+原Confucius配置侧任务已失败无报告；按用户指定新建的 `gpt-6.1-sol/xhigh` Darwin实际也为503 `The account network route is unavailable`，不是在途等待。未复活/绕过原agent，也未伪称可用模型或独立PASS。本轮Main是新实现作者，明确按 `self_review` 降级；不是上一段作者独立native_review、Dirac、Arendt或人类批准。基于现有继续授权只交付source checkpoint，不用于Main源码发布/运行批准。
+
+权限明确区分回环监听端口（0为显式临时端口）、静态SOCKS端点、固定逻辑 `proxy.serve.current`、指定TCP目标和显式任意TCP（含本机/局域网），不从HTTPS/probe URL/配置/connector confirmed推导网络权。配置拒越界/双上游/未知字段/凭据截断与外部文件自动映射；空上游只表示未配置。实际producer用 `socks5://`，受管桥接ref明确保留远端DNS；只改解码/展示语义，未声称安全文件resolver已存在。`proxyBridge` sandbox仍明确拒绝执行，不因配置存在而放宽原生网络隔离。
+
+已静态核对publication：旧代retire后才 lifecycle-v1 published，原hook不在宿主锁内做Listen/Dial/Close/Wait；后续须桥接真正opt-in、原listener全收后再bind并真实ACK。**安全固定文件读取/轮换、generation-owned listener/SOCKS/relay/原资源收据、start/stop/restart/status/probe/autostart、完整真实迁移与所有平台/生产门均OPEN。** 不把权限合同、私有准备对象、有界JSON解码或拒绝旧插件当作可用业务。
+
+本轮只做既有源码检查/格式与镜像字节核对：`git diff --check`、Go `gofmt` 语法格式、两schema镜像逐byte一致。无新增/修改测试用例；未运行Go编译、Node checker、UI producer或浏览器。Go/JS执行态指纹与host语义一致性仍待验证。完整candidate/pins/patch/self-review/commit收据在 `.test-artifacts/closure-continuation-20261231-r17/main/bridge-policy-owner-20261231/`（含 `configuration-slice/`）。隔离树 `/var/folders/nj/0mx5gymd41x8f64xcfm635440000gn/T/aih-main-w9-bridge-policy-7sa33pa8/source` 保留至实际整合Main，不能删除其仅分支存在的提交。
+
+20:16:32 CST磁盘可用 `15076360192B`；单build门35030827008B仍缺 `19954466816B`，两target门35567697920B仍缺 `20491337728B`。仅物理样本，非Go0/独占或未来准入；floor/scratch不降，不停同伴/用户应用、不清cache或证据凑门。仍W4/W7/W8/W9四包OPEN、W2仅历史限定，无活跃24/48h；W10–W12不补造。测试产物/工作树/分支清理0，不用AWS、不扫描/唤醒Mini。本节不是全交接完成签收。
+
+
+## 25. 2026-12-31 21:07 CST 桥接实际实现继续推进；原监听/转发/代次/CAS已接线但未运行签收
+
+本轮没有停留在权限合同。Main在同一隔离owner实际完成四个显式路径源码提交：
+
+- `7c65f2ab0daee81d27e05daf276f9a9c578ad24c`（4路径+322/-3）：Darwin/Linux固定受管入口原读取owner，4全局slot、16KiB+1arena、原Root/File/rawFD及Close结果保留。核本机Go源码发现Root.OpenFile即使传NOFOLLOW也会跟随root内symlink，因此真正entry使用原directoryFD的kernel openat(NO_FOLLOW/NONBLOCK/CLOEXEC)，身份/私有regular/nlink/前后size/mtime/parentchain均检查。
+- `36d460c14a4344f32a5a4589a18edcb7576fae3c`（6路径+709）：目标感知HTTP CONNECT/绝对地址HTTP/SOCKS认证与远端DNS、双向原流/半关闭、有限32client及迟到dial/原Close/relay/cancelcallback收取；没有直连fallback或短寿命隧道替代。
+- `84aff30a671e9d806fc15c922fddb8d99ee25530`（13路径+1123/-796）：4原service监听/Accept/overload原Close、真实trust撤销monitor、lifecycle-v1 published/retiring与父Runtime pending接线，实际network.connector start/stop/restart/status/probe，以及既有InstanceOperator/pluginstatestore CAS持久配置与autostart。配置不设置acceptPermissions:true；原generation lease先幂等释放再替换，避免自己阻塞退休；状态提交/激活失败不冒充回滚成功。Python1.2.0已改为纯lifecycle，不再开socket/thread/读上游文件，也不接收上游配置/凭据。
+- `5a6283621ae9cc6205d8c9dd1d14721bd39482fb`（3路径+103/-35）：仅真实受管上游故障且原第一次read/socket收完、入口确实变化后，才允许共享15s内的一次新dial；target拒绝/static/不变入口/UNKNOWN/过期不重试，旧失败与原句柄不丢，无第三次。
+
+以上均是**实现作者Main的明确self_review源码checkpoint，尚未编译/type/OS/真实页面或应用流量验收、未安装或确认新制品权限、未Main落源码或push源码**。正常拒绝、listener存在、SOCKS CONNECT探测都不作为应用/TLS/整体PASS。独立固定prior reader+client审查已按用户指定gpt-6.1-sol/xhigh发起，native agent `01a2cc2f-dd57-79b2-a7ce-7ae43a1f6bfa`；截至本节最近实际观测为inProgress、无最终review核验，不能把请求已发出算通过，也不是最终moving服务候选审查。此前失败任务不复活、不绕过。
+
+新owner clean，已无冲突merge committed Main `7f1eae57de20e8a8b014b6f874c6b94025046065`；整合commit `ae3f6e23c4f7ebf02c04ece29433d6dab47b114e`，相对Main完整依赖48路径+6331/-987，其他Main blobs保留。原Gauss冻结树和报告不动，不混入主工作区未提交CLI/login/test文件。原source与每次staged/committed pins、self-review、patch和真实Git收据见r17/main/bridge-policy-owner-20261231/下四个新slice及integration-latest-committed-main/（整合收据SHA `a1571a1bb27e4e6439a97289a455d0e0dc28c001531e96ff9605641294e2fdd0`）。没有新写/修改测试用例；新增验证只为gofmt语法格式、git diff检查、Python AST/JSON语法等静态事实。
+
+21:06:36 CST fresh磁盘可用 `19321266176B`，单build门仍缺 `15709560832B`、双target门仍缺 `16246431744B`；ps原进程exit0仅是一次样本，5个Node行不判归属/不关用户peer进程，不是完整Go0或资源独占。严格冷Go缓存旧清单仅约65MiB，不填补这个缺口；未扩大年龄/删热peer缓存或历史证据凑门槛，未降低floor/scratch，0compiler/Nodechecker/browser/bridge业务执行。**实际资格仍不能准入。**
+
+最终独审、实际编译、新受信制品与真实范围同意、静态/受管应用字节、轮换/撤权/超时/原收据/rebind/recovery仍待实证；Windows私有ACL/reparse/全平台sandbox、任意外部文件导入迁移仍未实现或资格通过。仍W4/W7/W8/W9四包OPEN，W2历史限定，无活跃24/48h、不累计旧时间；`.test-artifacts/`及worktree/branch清理0，AWS不使用，不扫描/唤醒Mini。本节不能签全交接完成。
+
+## 26. 2027-01-01：新 AWS 信息与首次桥接资格构建
+
+用户已明确两台新 AWS，旧“AWS 不可用”不再作为当前基础设施结论。实际严格登录已确认 `live.pem -> ubuntu@13.55.35.250`，另一把 `aws.pem` 的当前目标尚未从本机记录核实，不将同一 IP/DNS 算两台。
+
+同一桥接 owner 合入 committed main `3f5c6b486` 后，固定 `5b37075f92e419a751baa74f7b925b88f3399819` 的 Darwin arm64 构建实际 exit0；原 wait、双 EOF/close 全收，产物 SHA256 `8039938b0c7eddcb6f1560e1bc46ab20e1d23b504e154343fc89d92aaedd1e25`。Windows 旧转运三个精确孤儿已按独审脚本完成新 handle 异常 containment，但旧原 wait 缺口永久 FAILED_UNCOLLECTED、不补原 release。Linux 下一次本机准入失败，compiler 0，floor/scratch 未降。W4/W7/W8/W9 四包仍 OPEN、无活跃 24/48h、清理0。
+
+完整范围及新原件见 [2027-01-01 检查点](2027-01-01-runtime-and-aws-checkpoint.md)。本追加不是全交接完成签收。

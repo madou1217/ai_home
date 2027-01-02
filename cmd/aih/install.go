@@ -102,9 +102,18 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 			Version:     result.Receipt.ReleaseVersion,
 			GeneratedAt: time.Now().Format("2006-01-02 15:04"),
 		}
+		entries := completion.DocumentationEntries()
+		notes := completion.DocumentationGroupNotes()
 		pagePath := filepath.Join(result.Receipt.Home, "man", "aih.html")
-		if pageErr := manual.Write(completion.DocumentationEntries(), completion.DocumentationGroupNotes(), meta, pagePath); pageErr != nil {
+		if pageErr := manual.Write(entries, notes, meta, pagePath); pageErr != nil {
 			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 命令手册生成失败（%v），可稍后运行 aih man\n", pageErr)
+		}
+		if strings.TrimSpace(result.Receipt.Launcher) != "" {
+			if manPath, manErr := installUserManPage(runtime, entries, notes, meta, filepath.Dir(result.Receipt.Launcher)); manErr != nil {
+				_, _ = fmt.Fprintf(runtime.stderr, "[aih] man 手册页生成失败（%v），可稍后运行 aih man\n", manErr)
+			} else if manPath != "" {
+				_, _ = fmt.Fprintf(runtime.stderr, "[aih] 终端手册已安装：man aih（%s）\n", manPath)
+			}
 		}
 	}
 	if *asJSON {

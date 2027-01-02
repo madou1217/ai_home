@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
 import re
@@ -27,7 +28,7 @@ from datetime import datetime
 
 PLUGIN_ID = "aih.process-manager"
 CONTRIBUTION_ID = "aih.process-manager.command"
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 
 DEFAULT_SAMPLE_MS = 300
 DEFAULT_MAX_DEPTH = 24
@@ -48,6 +49,8 @@ TOKEN_SHAPE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}
 QUERY_TOKEN = re.compile(r"(?i)\b(access_token|refresh_token|id_token)=([^&\s]+)")
 
 CONFIG = {}
+HOST_RPC = None  # Only the actual hosted stdio mode sets this.
+HOST_SNAPSHOT = None
 
 ACTIONS = ("tree", "list", "orphans", "inspect", "describe", "stop")
 
@@ -213,6 +216,22 @@ def process_image_reader():
 
 
 def collect_processes() -> list[dict]:
+    global HOST_SNAPSHOT
+    if HOST_RPC is not None:
+        HOST_SNAPSHOT = HOST_RPC.snapshot()
+        rows = []
+        for item in HOST_SNAPSHOT["processes"]:
+            if not isinstance(item, dict):
+                raise RuntimeError("plugin_host_process_query_failed")
+            rows.append({
+                "pid": int(item["pid"]), "ppid": int(item["ppid"]),
+                "image": str(item.get("image") or ""),
+                "pcpu": float(item["pcpu"]), "rssKb": int(item["rssKb"]),
+                "etime": str(item["etime"]), "args": str(item["argsRedacted"]),
+                "cpuTimeSeconds": float(item["cpuTimeSeconds"]),
+                "cpuSource": "ps.pcpu_lifetime_average", "cpuSampleStatus": "not_requested",
+            })
+        return rows
     if platform.system() == "Windows":
         return collect_windows()
     argv = [ps_binary(), "-axo", "pid=,ppid=,pcpu=,rss=,etime=,args="]
@@ -264,9 +283,69 @@ def read_cpu_times() -> dict[int, float]:
     return times
 
 
+def host_sample_window(snapshot: dict) -> tuple[int, int]:
+    """Actual metric-query bounds from the same original host/parent pipe."""
+    window = snapshot.get("metricsWindow") if isinstance(snapshot, dict) else None
+    if not isinstance(window, dict) or window.get("clock") != "original-parent-host-monotonic":
+        raise RuntimeError("plugin_host_process_sample_unknown")
+    start, end = window.get("startNs"), window.get("endNs")
+    if (type(start) is not int or type(end) is not int
+            or not 0 <= start < end <= 2**63 - 1):
+        raise RuntimeError("plugin_host_process_sample_unknown")
+    return start, end
+
+
+def cpu_metadata(process: dict) -> dict:
+    if HOST_RPC is None:
+        return {}
+    return {"cpuSource": process["cpuSource"], "cpuSampleStatus": process["cpuSampleStatus"]}
+
+
 def sample_cpu(processes: list[dict], interval_ms: int) -> None:
-    """Compute instantaneous CPU by sampling cumulative CPU time twice."""
+    """Approximate sampled CPU; hosted denominator uses actual query windows."""
     if interval_ms <= 0 or platform.system() == "Windows":
+        return
+    if HOST_RPC is not None:
+        first_start, first_end = host_sample_window(HOST_SNAPSHOT)
+        # Requested sleep only schedules the second of this parent's two calls.
+        # It is NOT the elapsed denominator and cannot attest atomic PID identity.
+        time.sleep(interval_ms / 1000.0)
+        after = {item["pid"]: item for item in collect_processes()}
+        second_start, second_end = host_sample_window(HOST_SNAPSHOT)
+        elapsed_twice_ns = second_start + second_end - first_start - first_end
+        seconds = elapsed_twice_ns / 2_000_000_000.0
+        if second_start < first_end or not math.isfinite(seconds) or seconds <= 0:
+            raise RuntimeError("plugin_host_process_sample_unknown")
+        fallback = 0
+        for item in processes:
+            following = after.get(item["pid"])
+            reason = "process_missing_or_changed"
+            if (following is not None and following["ppid"] == item["ppid"]
+                    and following["image"] == item["image"]):
+                start, end = item["cpuTimeSeconds"], following["cpuTimeSeconds"]
+                if math.isfinite(start) and math.isfinite(end) and 0 <= start <= end:
+                    value = (end - start) / seconds * 100.0
+                    if math.isfinite(value):
+                        item["cpuNow"] = round(value, 1)
+                        item["cpuSource"] = "host_observed_window_midpoints_approx"
+                        item["cpuSampleStatus"] = "approximate_non_atomic"
+                        continue
+                reason = "counter_invalid_or_decreased"
+            # An absent/reused PID or counter reset is not zero sampled CPU.
+            # Display the first snapshot's explicit lifetime-average fallback.
+            item["cpuSampleStatus"] = "unknown_" + reason
+            fallback += 1
+        HOST_SNAPSHOT["cpuSample"] = {
+            "source": "host_observed_window_midpoints_approx",
+            "clock": "original-parent-host-monotonic",
+            "firstWindowNs": [first_start, first_end],
+            "secondWindowNs": [second_start, second_end],
+            "observedIntervalSeconds": seconds,
+            "atomic": False, "fallbackToLifetimeAverage": fallback,
+        }
+        HOST_SNAPSHOT["warnings"].append("cpu_sample_non_atomic_window_midpoints_not_pid_identity_attestation")
+        if fallback:
+            HOST_SNAPSHOT["warnings"].append("cpu_sample_unknown_rows_use_labelled_lifetime_average")
         return
     before = read_cpu_times()
     time.sleep(interval_ms / 1000.0)
@@ -442,6 +521,7 @@ def flatten_tree(roots: list[dict], max_depth: int, max_nodes: int) -> tuple[lis
             "role": node["role"],
             "cpu": round(node["cpu"], 1),
             "cpuAvg": round(node["cpuAvg"], 1),
+            **cpu_metadata(node),
             "rssBytes": node["rssBytes"],
             "rss": human_bytes(node["rssBytes"]),
             "etime": node["etime"],
@@ -488,6 +568,7 @@ def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> l
                 "ppid": process["ppid"],
                 "role": process.get("role") or role_of(process),
                 "cpu": round(float(process.get("cpuNow", process["pcpu"])), 1),
+                **cpu_metadata(process),
                 "rssBytes": int(process["rssKb"]) * 1024,
                 "rss": human_bytes(int(process["rssKb"]) * 1024),
                 "etime": process["etime"],
@@ -496,6 +577,43 @@ def collect_orphans(processes: list[dict], reachable: set[int], limit: int) -> l
         )
     items.sort(key=lambda item: (-item["rssBytes"], item["pid"]))
     return items[:limit] if limit > 0 else []
+
+
+def aggregate_cpu_metadata(rows: list[dict]) -> dict:
+    """Describe precisely the rows whose CPU values build_summary sums."""
+    if HOST_RPC is None:
+        return {}
+    sampled = sum(row.get("cpuSource") == "host_observed_window_midpoints_approx"
+                  and row.get("cpuSampleStatus") == "approximate_non_atomic" for row in rows)
+    fallback_statuses = ("unknown_process_missing_or_changed", "unknown_counter_invalid_or_decreased")
+    lifetime_statuses = ("not_requested", *fallback_statuses)
+    lifetime = sum(row.get("cpuSource") == "ps.pcpu_lifetime_average"
+                   and row.get("cpuSampleStatus") in lifetime_statuses for row in rows)
+    fallback = sum(row.get("cpuSource") == "ps.pcpu_lifetime_average"
+                   and row.get("cpuSampleStatus") in fallback_statuses for row in rows)
+    unknown = len(rows) - sampled - lifetime
+    if not rows:
+        source, status = "none", "empty"
+    elif unknown:
+        source, status = "mixed_or_unknown", "unknown_source"
+    elif fallback:
+        source = "mixed_sampled_and_lifetime_average" if sampled else "ps.pcpu_lifetime_average"
+        status = ("mixed_unknown_with_lifetime_fallback" if sampled or lifetime > fallback
+                  else "unknown_with_lifetime_fallback")
+    elif sampled == len(rows):
+        source, status = "host_observed_window_midpoints_approx", "approximate_non_atomic"
+    elif lifetime == len(rows):
+        source, status = "ps.pcpu_lifetime_average", "lifetime_average"
+    else:
+        source, status = "mixed_sampled_and_lifetime_average", "mixed_non_atomic"
+    sample = (HOST_SNAPSHOT or {}).get("cpuSample") or {}
+    return {
+        "cpuSource": source, "cpuSampleStatus": status,
+        "cpuSampledRows": sampled, "cpuLifetimeAverageRows": lifetime,
+        "cpuFallbackRows": fallback, "cpuUnknownRows": unknown,
+        "cpuObservedIntervalSeconds": sample.get("observedIntervalSeconds", 0.0),
+        "cpuSampleClock": sample.get("clock", "not_sampled"),
+    }
 
 
 def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], orphans: list[dict], dropped: int) -> dict:
@@ -509,11 +627,12 @@ def build_summary(processes: list[dict], rows: list[dict], roots: list[dict], or
         "totalProcesses": len(processes),
         "aihProcesses": len(rows),
         "roots": len(roots),
-        "nodeCountSource": "executable",
+        "nodeCountSource": "ps.comm" if HOST_RPC is not None else "executable",
         "nodeProcesses": sum(image in NODE_IMAGES for image in tree_images),
         "unidentifiedProcesses": sum(not image for image in tree_images),
         "cpu": round(sum(row["cpu"] for row in rows), 1),
         "cpuAvg": round(sum(row["cpuAvg"] for row in rows), 1),
+        **aggregate_cpu_metadata(rows),
         "rssBytes": sum(row["rssBytes"] for row in rows),
         "rss": human_bytes(sum(row["rssBytes"] for row in rows)),
         "systemMemoryBytes": physical_memory_bytes(),
@@ -569,10 +688,12 @@ def describe() -> dict:
             "  list       同一批进程的扁平表",
             "  orphans    树外引用 .ai_home 路径的 ppid=1 进程（来源未确认）",
             "  inspect    查看单进程与其父链（需要 pid）",
-            "  stop       结束一个进程及其后代（需要 confirmed；保护进程拒绝）",
+            ("  stop       托管只读模式未授权结束进程" if HOST_RPC is not None else
+             "  stop       结束一个进程及其后代（需要 confirmed；保护进程拒绝）"),
             "  describe   本说明",
             "",
-            "边界：tree/list/orphans/inspect 只读；stop 只允许非保护进程。",
+            ("边界：托管模式仅有当前用户进程快照读权；所有结束操作均未授权。" if HOST_RPC is not None else
+             "边界：tree/list/orphans/inspect 只读；stop 只允许非保护进程。"),
         ]
     )
     return {
@@ -595,6 +716,11 @@ def describe() -> dict:
 
 
 def execute_stop(options: dict) -> dict:
+    if HOST_RPC is not None:
+        return {"schemaVersion": 1, "ok": False, "action": "stop", "changed": False,
+                "error": "plugin_host_permission_denied",
+                "message": "本托管版本仅有进程快照读权，未授权结束进程",
+                "text": "本托管版本仅有进程快照读权，未授权结束进程"}
     pid = clamp_int(options.get("pid"), 1, 2**31 - 1, 0)
     if pid <= 1:
         return {
@@ -668,9 +794,39 @@ def execute(action: str, options: dict | None = None, *, summary_only: bool = Fa
         orphans = collect_orphans(processes, reachable, orphan_limit)
         summary = build_summary(processes, rows, roots, orphans, dropped)
         generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        warnings = []
+        if HOST_RPC is not None:
+            # Fixed typed codes only: at most five native/sample codes, one
+            # aggregate status and two aggregate qualifiers; no raw row/argv.
+            snapshot_warnings = (HOST_SNAPSHOT or {}).get("warnings") or []
+            warnings = [code for code in (
+                "non_atomic_ps_comm_not_executable_attestation", "pcpu_is_lifetime_average",
+                "cpu_counters_quantized_non_atomic_window",
+                "cpu_sample_non_atomic_window_midpoints_not_pid_identity_attestation",
+                "cpu_sample_unknown_rows_use_labelled_lifetime_average",
+            ) if code in snapshot_warnings and (
+                code != "cpu_sample_unknown_rows_use_labelled_lifetime_average" or summary["cpuFallbackRows"]
+            )]  # A fallback outside these summed rows is not an aggregate fallback.
+            warnings.append("cpu_aggregate_" + summary["cpuSampleStatus"])
+            if summary["cpuFallbackRows"]:
+                warnings.append("cpu_aggregate_contains_unknown_lifetime_fallback")
+            if dropped:
+                warnings.append("cpu_aggregate_truncated_rows")
         if summary_only:
-            # app.instances needs counts, never actionable nodes or tmux state.
-            return {"ok": True, "summary": summary, "generatedAt": generated_at}
+            # app.instances gets bounded aggregate semantics, never process rows.
+            projection = {"ok": True, "summary": summary, "generatedAt": generated_at,
+                          "warnings": warnings}
+            if HOST_RPC is not None:
+                projection["cpuSample"] = {
+                    "scope": "summary_rows", "source": summary["cpuSource"],
+                    "status": summary["cpuSampleStatus"], "atomic": False,
+                    "clock": summary["cpuSampleClock"],
+                    "observedIntervalSeconds": summary["cpuObservedIntervalSeconds"],
+                    "sampledRows": summary["cpuSampledRows"],
+                    "lifetimeAverageRows": summary["cpuLifetimeAverageRows"],
+                    "fallbackRows": summary["cpuFallbackRows"], "unknownRows": summary["cpuUnknownRows"],
+                }
+            return projection
         result = {
             "schemaVersion": 1,
             "ok": True,
@@ -679,16 +835,19 @@ def execute(action: str, options: dict | None = None, *, summary_only: bool = Fa
             "version": VERSION,
             "generatedAt": generated_at,
             "platform": platform.system(),
-            "host": socket.gethostname(),
+            "host": "" if HOST_RPC is not None else socket.gethostname(),
             "summary": summary,
             "roots": root_rows,
             "rows": rows,
             "orphans": orphans,
-            "warnings": [],
+            "warnings": warnings,
         }
+        if HOST_RPC is not None and "cpuSample" in HOST_SNAPSHOT:
+            result["cpuSample"] = HOST_SNAPSHOT["cpuSample"]
         if dropped:
             result["warnings"].append(f"进程树已截断，省略 {dropped} 个后代")
-        protected = compute_protected(result, processes)
+        protected = ({row["pid"]: "host-read-only" for row in rows}
+                     if HOST_RPC is not None else compute_protected(result, processes))
 
         # flatten_tree keeps the same node objects in rows and roots.
         for row in rows:
@@ -728,6 +887,7 @@ def execute(action: str, options: dict | None = None, *, summary_only: bool = Fa
                 "role": process["role"],
                 "cpu": round(process["cpu"], 1),
                 "cpuAvg": round(process["cpuAvg"], 1),
+                **cpu_metadata(process),
                 "rssBytes": process["rssBytes"],
                 "rss": human_bytes(process["rssBytes"]),
                 "etime": process["etime"],
@@ -985,6 +1145,8 @@ def mark_protected(node: dict, reason: str, protected: dict[int, str]) -> None:
 
 
 def compute_protected(result: dict, processes: list[dict]) -> dict[int, str]:
+    if HOST_RPC is not None:
+        return {item["pid"]: "host-read-only" for item in processes}
     protected: dict[int, str] = {}
     by_pid = {process["pid"]: process for process in processes}
     for row in result.get("rows") or []:
@@ -1045,6 +1207,8 @@ def parse_instance_pid(instance_id: str) -> int:
 
 
 def stop_process_tree(pid: int, result: dict, processes: list[dict]) -> tuple[bool, str]:
+    if HOST_RPC is not None:
+        return False, "plugin_host_permission_denied"
     if pid <= 1:
         return False, "不能结束 pid 1"
     by_pid = {process["pid"]: process for process in processes}
@@ -1096,6 +1260,30 @@ def instances_list(options: dict | None = None) -> dict:
     if not result.get("ok"):
         return {"instances": [], "actions": [], "warnings": [result.get("message", "进程扫描失败")]}
     summary = result["summary"]
+    # runtimeIdentity has EIGHT display slots TOTAL, separate from kind/view/
+    # contributionId. Keep all eight original summary fields unchanged; CPU
+    # provenance uses one bounded existing warnings entry, not extra identities.
+    warnings = result["warnings"]
+    if HOST_RPC is not None:
+        interval = (str(summary["cpuObservedIntervalSeconds"])
+                    if summary["cpuSampleClock"] != "not_sampled" else "not_sampled")
+        cpu_summary = (
+            "process_cpu_summary_v1 scope=summary_rows "
+            f"source={summary['cpuSource']} status={summary['cpuSampleStatus']} "
+            f"sampledRows={summary['cpuSampledRows']} lifetimeRows={summary['cpuLifetimeAverageRows']} "
+            f"fallbackRows={summary['cpuFallbackRows']} unknownRows={summary['cpuUnknownRows']} "
+            "fallbackSubset=lifetimeRows "
+            f"observed_dt_s={interval} clock={summary['cpuSampleClock']} "
+            "nonAtomic=true pidAttestation=false"
+        )
+        # Actual app_instances.go consumer: 200 warnings, 512 BYTES per text.
+        # execute supplies at most8 fixed typed warnings; this adds one (<=9).
+        # Check before publishing; never depend on sanitizer truncation. The
+        # numbers are exact summary-row counts, not whole-snapshot fallbacks.
+        if len(warnings) >= 200 or len(cpu_summary.encode("utf-8")) > 512:
+            return {"instances": [], "actions": [],
+                    "warnings": ["plugin_host_cpu_summary_projection_invalid"]}
+        warnings = [*warnings, cpu_summary]
     return {
         "instances": [
             {
@@ -1121,6 +1309,7 @@ def instances_list(options: dict | None = None) -> dict:
             }
         ],
         "actions": [],
+        "warnings": warnings,
     }
 
 
@@ -1135,6 +1324,9 @@ def instances_operate(
     if action == "refresh":
         return {"ok": True, "changed": False, "message": "已刷新"}
     if action == "stop":
+        if HOST_RPC is not None:
+            return {"ok": False, "changed": False, "message": "未授权结束进程",
+                    "error": "plugin_host_permission_denied"}
         if not confirmed:
             return {"ok": False, "changed": False, "message": "结束进程需要确认"}
         pid = parse_instance_pid(instance_id)
@@ -1197,16 +1389,17 @@ def respond(request_id, result=None, error=None) -> None:
 
 
 def rpc_loop() -> None:
-    log("process runtime started")
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
+    global HOST_RPC
+    from host_rpc import HostRPC, HostRPCError
+    HOST_RPC = HostRPC()
+    log("read-only broker process runtime started")
+    while HOST_RPC.active:
         request_id = ""
         try:
-            request = json.loads(line)
+            request = HOST_RPC.next_request()
             request_id = request.get("id", "")
             method = request.get("method", "")
+            HOST_RPC.begin(request_id)
             params = request.get("params") or {}
             if method == "prepare":
                 plugins = params.get("plugins") or []
@@ -1275,9 +1468,16 @@ def rpc_loop() -> None:
                 return
             else:
                 respond(request_id, error={"code": "plugin_rpc_method_unknown", "message": "unknown method"})
-        except Exception as exc:
-            log("request failed: " + type(exc).__name__ + ": " + str(exc))
-            respond(request_id, error={"code": "process_manager_error", "message": str(exc)})
+        except EOFError:
+            return
+        except HostRPCError as exc:
+            if request_id:
+                respond(request_id, error={"code": exc.code, "message": "受限宿主快照未完成"})
+        except Exception:
+            if request_id:
+                respond(request_id, error={"code": "process_manager_error", "message": "进程快照解析失败"})
+        finally:
+            HOST_RPC.end()
 
 
 def build_parser() -> argparse.ArgumentParser:

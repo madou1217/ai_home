@@ -82,7 +82,7 @@ func TestBuiltinCatalogMatchesNodeFingerprint(t *testing.T) {
 		count    int
 		want     string
 	}{
-		{providerClaude, 81, "c74d189581638de965be9d8774c256afca3b8634eab9c5b9442da5013c5b7810"},
+		{providerClaude, 81, "3da80898d97e5396e7b4857b25c799a41ec5a727d63b7da8a758ac05a9c03467"},
 		{providerCodex, 45, "ed8f05bdd5fe2ec0f0eadc4ab6c2cf6c3ea48b1eef75896d7ea1008a69c5e49a"},
 		{providerOpenCode, 20, "3985d3fb108bed7f2a72fb9d97abc31a2e0a99674e9409eb4f428d9b45aacb95"},
 		{providerAgy, 30, "ee787fa2390b3926d70bf5cc2f070dcbe4928c45029d83637b655f51bf85a335"},

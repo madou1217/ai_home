@@ -12,14 +12,16 @@ import (
 
 // GatewayStrategy 的启动语义：
 //
-//	aih codebuddy relay                 -> 网关账号池 + AIH 全量模型目录
+//	aih codebuddy pool                  -> 网关账号池 + AIH 全量模型目录（BYOK）
+//	aih codebuddy relay                 -> 同上（兼容旧语法）
 //	aih codebuddy relay 2               -> 网关 + 钉选 CodeBuddy 账号 #2
 //	aih codebuddy relay claude 3        -> 网关 + 钉选 Claude 账号 #3（跨 Provider harness）
 //
 // 与 `aih codebuddy <id>`（Native Direct，账号凭据直连）严格分离：网关档使用独立的
 // CODEBUDDY_CONFIG_DIR，只包含本投影维护的 models.json，不读取、不投影任何 CodeBuddy
-// 账号凭据；CodeBuddy 自身仍会读宿主 HOME 下的 .info，但自定义模型请求按官方行为
-// 不携带平台身份头。
+// 账号凭据。BYOK 模式不依赖宿主 CodeBuddy 登录态：注入本地占位 auth token 跳过
+// 官方 CLI 的登录首屏（否则交互式 TUI 会停在登录方式选择），并关闭内置模型目录，
+// 让模型请求只经 models.json 的 ${AIH_GATEWAY_API_KEY} 发往 AIH Server。
 
 const (
 	gatewayModelsProjectionTimeout = 12 * time.Second
@@ -30,6 +32,11 @@ const (
 	gatewayCustomHeadersEnv        = "CODEBUDDY_CUSTOM_HEADERS"
 	gatewayAPIKeyEnv               = "AIH_GATEWAY_API_KEY"
 	gatewayAPIKeyDisabledEnv       = "CODEBUDDY_API_KEY_DISABLED"
+	gatewayAuthTokenEnv            = "CODEBUDDY_AUTH_TOKEN"
+	gatewayDisableBuiltinModelsEnv = "CODEBUDDY_DISABLE_BUILTIN_MODELS"
+	// gatewayPlaceholderAuthToken 是非秘密占位值：只用于通过官方 CLI 的本地
+	// 登录门，官方平台接口会用匿名/占位身份拒绝它，不会携带任何真实凭据。
+	gatewayPlaceholderAuthToken = "aih-byok-local"
 )
 
 var (
@@ -111,11 +118,13 @@ func (strategy *GatewayStrategy) Build(
 	}
 
 	values := map[string]string{
-		gatewayConfigDirEnv:      strategy.configDir,
-		gatewayAPIKeyEnv:         endpoint.RevealClientKey(),
-		gatewayAPIKeyDisabledEnv: "1",
-		gatewayCustomHeadersEnv:  gatewayHeaders(target),
-		disableAutoUpdaterEnv:    "1",
+		gatewayConfigDirEnv:            strategy.configDir,
+		gatewayAPIKeyEnv:               endpoint.RevealClientKey(),
+		gatewayAPIKeyDisabledEnv:       "1",
+		gatewayAuthTokenEnv:            gatewayPlaceholderAuthToken,
+		gatewayDisableBuiltinModelsEnv: "1",
+		gatewayCustomHeadersEnv:        gatewayHeaders(target),
+		disableAutoUpdaterEnv:          "1",
 	}
 	if model := strings.TrimSpace(defaultModel); model != "" {
 		values[gatewayModelEnv] = customLocalModelID(model)
@@ -150,6 +159,8 @@ func gatewayNeverInheritKeys() []string {
 		gatewayCustomHeadersEnv,
 		gatewayAPIKeyEnv,
 		gatewayAPIKeyDisabledEnv,
+		gatewayAuthTokenEnv,
+		gatewayDisableBuiltinModelsEnv,
 	)
 }
 

@@ -26,6 +26,11 @@ func commandActivityPolicy(arguments []string) (label string, startupOnly bool) 
 	if root == "help" || root == "version" || root == "exec" || root == "collab" || root == "ssh-clipboard" || root == "clip-agent" {
 		return "", false
 	}
+	// Session pickers and direct attaches own the terminal (alternate screen or
+	// tmux client); emitting lifecycle lines here corrupts the attached screen.
+	if root == "ss" || root == "sessions" {
+		return "", false
+	}
 	known := false
 	provider := false
 	for _, entry := range completion.RootHelpEntries() {

@@ -226,6 +226,16 @@ func walkCommandTree(root *commandNode, words []string) treeState {
 // resolveCommandTree 是唯一的命令树遍历入口。
 func resolveCommandTree(root *commandNode, words []string, current string, context *resolverContext, target *collector) []Candidate {
 	state := walkCommandTree(root, words)
+	// Root models accepts either Provider/account positionals or their flags.
+	// Do not suggest a second Provider after --provider was already consumed.
+	if state.node.Name == "models" && state.provider != "" && len(state.node.Positionals) > 0 && state.node.Positionals[0].Kind == kindProvider {
+		if state.positional == 0 {
+			state.positional = 1
+		}
+		if state.account != "" && state.positional == 1 {
+			state.positional = 2
+		}
+	}
 	if state.escaped {
 		return target.items
 	}
@@ -300,6 +310,11 @@ func optionSummary(option *optionSpec) string {
 }
 
 func emitTreeValues(target *collector, context *resolverContext, state *treeState, kind valueKind, values []string, current string) {
+	// Numeric aliases/accountRefs belong to the selected Server. This covers
+	// positional models accounts as well as --account; local IDs are not remote facts.
+	if state != nil && state.server != "" && (state.node.Name == "ls" || state.node.Name == "models") && (kind == kindAccount || kind == kindAccountTarget) {
+		return
+	}
 	switch kind {
 	case kindEnum:
 		for _, value := range values {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/rivo/uniseg"
 	"io"
 	"os"
 	"os/exec"
@@ -36,10 +37,15 @@ const (
 // pickerState 是选择器的纯状态：选中项、详情开关与提示行。
 // 交互循环只负责读键、恢复终端与执行动作，渲染/移动都可以单测。
 type pickerState struct {
-	rows     []persistent.SessionRow
-	selected int
-	detail   bool
-	toast    string
+	scrollOffset int
+	manualScroll bool
+	hits         []ssHit
+	bodyRows     map[int]int
+	pageSize     int
+	rows         []persistent.SessionRow
+	selected     int
+	detail       bool
+	toast        string
 	// animationFrame 驱动运行中 Braille 转圈。
 	animationFrame int
 	activeProject  string
@@ -628,6 +634,26 @@ func (state *pickerState) handleKey(key string) pickerAction {
 			state.expanded[strings.TrimSpace(row.NativeID)] = !state.expanded[strings.TrimSpace(row.NativeID)]
 		}
 		return pickerNone
+	case "tab":
+		state.cycleProject(1)
+		return pickerNone
+	case "shift-tab":
+		state.cycleProject(-1)
+		return pickerNone
+	case "pgup", "left":
+		state.move(-maxInt(1, state.pageSize))
+		return pickerNone
+	case "pgdown", "right":
+		state.move(maxInt(1, state.pageSize))
+		return pickerNone
+	case "home":
+		state.selected = 0
+		state.syncActiveProject()
+		return pickerNone
+	case "end":
+		state.selected = maxInt(0, len(state.visibleRows())-1)
+		state.syncActiveProject()
+		return pickerNone
 	case "d":
 		state.detail = !state.detail
 		return pickerNone
@@ -674,61 +700,11 @@ func pickerResumeCommandEnriched(ctx context.Context, runtime commandRuntime, ro
 
 // truncateDisplay 按终端显示宽度截断（中文按两列），末尾补 …。
 func truncateDisplay(text string, width int) string {
-	value := strings.Join(strings.Fields(text), " ")
-	if width <= 0 || value == "" {
-		return ""
-	}
-	if displayWidth(value) <= width {
-		return value
-	}
-	if width == 1 {
-		return "…"
-	}
-	var builder strings.Builder
-	used := 0
-	for _, char := range value {
-		next := displayRuneWidth(char)
-		if used+next > width-1 {
-			break
-		}
-		builder.WriteRune(char)
-		used += next
-	}
-	return builder.String() + "…"
+	return terminalClip(strings.Join(strings.Fields(text), " "), width, "")
 }
 
-// truncateDisplayPreservingANSI 只用于已经带颜色的整行：ANSI 转义序列
-// 不占显示宽度，截断时原样保留。
 func truncateDisplayPreservingANSI(text string, width int) string {
-	if displayWidth(stripANSI(text)) <= width {
-		return text
-	}
-	var builder strings.Builder
-	used := 0
-	for index := 0; index < len(text); {
-		if text[index] == 0x1b && index+1 < len(text) && text[index+1] == '[' {
-			end := index + 2
-			for end < len(text) && !(text[end] >= 'A' && text[end] <= 'Z') && !(text[end] >= 'a' && text[end] <= 'z') {
-				end++
-			}
-			if end < len(text) {
-				end++
-			}
-			builder.WriteString(text[index:end])
-			index = end
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(text[index:])
-		next := displayRuneWidth(r)
-		if used+next > width-1 {
-			break
-		}
-		builder.WriteString(text[index : index+size])
-		used += next
-		index += size
-	}
-	builder.WriteString("…\x1b[0m")
-	return builder.String()
+	return terminalClip(text, width, "\x1b[0m")
 }
 
 func padDisplay(text string, width int) string {
@@ -739,59 +715,21 @@ func padDisplay(text string, width int) string {
 	return text + strings.Repeat(" ", padding)
 }
 
-func displayWidth(text string) int {
-	width := 0
-	for _, char := range stripANSI(text) {
-		width += displayRuneWidth(char)
-	}
-	return width
-}
+func displayWidth(text string) int { return uniseg.StringWidth(stripANSI(text)) }
 
-func displayRuneWidth(char rune) int {
-	switch {
-	case char < 0x1100:
-		return 1
-	case char <= 0x115f:
-		return 2
-	case char == 0x2329 || char == 0x232a:
-		return 2
-	case char >= 0x2e80 && char <= 0xa4cf && char != 0x303f:
-		return 2
-	case char >= 0xac00 && char <= 0xd7a3:
-		return 2
-	case char >= 0xf900 && char <= 0xfaff:
-		return 2
-	case char >= 0xfe30 && char <= 0xfe6f:
-		return 2
-	case char >= 0xff00 && char <= 0xff60:
-		return 2
-	case char >= 0xffe0 && char <= 0xffe6:
-		return 2
-	default:
-		return 1
-	}
-}
+func displayRuneWidth(char rune) int { return uniseg.StringWidth(string(char)) }
 
 func stripANSI(text string) string {
-	if !strings.Contains(text, "\x1b[") {
-		return text
-	}
-	var builder strings.Builder
-	for index := 0; index < len(text); {
-		if text[index] == 0x1b && index+1 < len(text) && text[index+1] == '[' {
-			index += 2
-			for index < len(text) && !(text[index] >= 'A' && text[index] <= 'Z') && !(text[index] >= 'a' && text[index] <= 'z') {
-				index++
-			}
-			if index < len(text) {
-				index++
-			}
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == 0x1b {
+			i = ansiSequenceEnd(text, i)
 			continue
 		}
-		builder.WriteByte(text[index])
-		index++
+		out.WriteByte(text[i])
+		i++
 	}
-	return builder.String()
+	return out.String()
 }
 
 // pickerSessions 是选择器需要的存储端口（便于单测注入）。
@@ -810,7 +748,7 @@ func runSessionPicker(
 	labels map[string]string,
 ) error {
 	file, ok := runtime.stdin.(*os.File)
-	if !ok || !term.IsTerminal(int(file.Fd())) {
+	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return fmt.Errorf("%w: 交互选择需要真实终端", errInvalidCommand)
 	}
 	runtime.activity.handoff()
@@ -826,47 +764,23 @@ func runSessionPicker(
 	bgRGB, bgOK, earlyKeys := queryTerminalBackground(file, runtime.stdout)
 	setPickerTerminalBackground(bgRGB, bgOK)
 
+	screen := openTerminalScreen(runtime.stdout)
 	inputCh, stopInput := startPickerInputInitial(file, earlyKeys)
 	var cleanupOnce sync.Once
-	handingOver := false
 	cleanupTerminal := func() {
 		cleanupOnce.Do(func() {
 			// 先停掉读键协程并等它退出，再把 termios 还给外层 shell/子会话，
 			// 杜绝旧实现中后台 file.Read 滞留阻塞、偷走 attach 子会话按键的问题。
 			stopInput()
+			screen.Close()
 			restore()
-			_, _ = io.WriteString(runtime.stdout, "\x1b[0m\x1b[?2004l\x1b[?25h")
-			if !handingOver {
-				_, _ = io.WriteString(runtime.stdout, "\r\n")
-			}
 		})
 	}
 	defer cleanupTerminal()
-	_, _ = io.WriteString(runtime.stdout, "\x1b[?2004h\x1b[?25l")
 
 	width, height := terminalSize(runtime.stdout)
-	previousLines := []string(nil)
 	draw := func() {
-		lines := buildSessionScreen(state, labels, width, height)
-		var body strings.Builder
-		if previousLines == nil {
-			// 仅首帧与终端尺寸变化时清一次屏；周期刷新永不整屏清屏。
-			body.WriteString("\x1b[2J\x1b[H")
-		}
-		for index, line := range lines {
-			if index < len(previousLines) && previousLines[index] == line {
-				continue
-			}
-			fmt.Fprintf(&body, "\x1b[%d;1H%s\x1b[K", index+1, line)
-		}
-		if len(lines) < len(previousLines) {
-			fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(lines)+1)
-		}
-		if body.Len() > 0 {
-			// DECSET 2026 同步更新包裹整批增量写入：多行变化一次成形，不闪屏。
-			_, _ = io.WriteString(runtime.stdout, "\x1b[?2026h"+body.String()+"\x1b[?2026l")
-		}
-		previousLines = append(previousLines[:0], lines...)
+		_ = screen.Draw(buildSessionScreen(state, labels, width, height), width, height)
 	}
 
 	animationTicker := time.NewTicker(120 * time.Millisecond)
@@ -928,9 +842,19 @@ func runSessionPicker(
 				draw()
 				continue
 			}
+			if ev.mouse != nil {
+				state.handleMouse(*ev.mouse)
+				draw()
+				continue
+			}
 			if ev.key == "" {
 				continue
 			}
+			if (state.help || state.detail) && !state.filtering && state.scrollOverlay(ev.key) {
+				draw()
+				continue
+			}
+			state.manualScroll = false
 			selectedKey := ""
 			if current := state.current(); current != nil {
 				selectedKey = sessionRowKey(*current)
@@ -944,9 +868,7 @@ func runSessionPicker(
 				if row == nil {
 					continue
 				}
-				handingOver = true
 				cleanupTerminal()
-				_, _ = io.WriteString(runtime.stdout, "\x1b[2J\x1b[H")
 				if row.NativeOnly {
 					return launchNativeSession(ctx, *row, runtime)
 				}
@@ -1008,15 +930,14 @@ func runSessionPicker(
 			newWidth, newHeight := terminalSize(runtime.stdout)
 			if newWidth != width || newHeight != height {
 				width, height = newWidth, newHeight
-				previousLines = nil
 				draw()
 				continue
 			}
 			confirmExpired := state.expireConfirm(time.Now())
-			if hasAnimatedSessionRows(state.rows) {
+			if terminalMotionEnabled() && (hasAnimatedSessionRows(state.rows) || state.loading) {
 				state.animationFrame++
 			}
-			if confirmExpired || hasAnimatedSessionRows(state.rows) {
+			if confirmExpired || terminalMotionEnabled() && (hasAnimatedSessionRows(state.rows) || state.loading) {
 				draw()
 			}
 		case <-refreshTicker.C:

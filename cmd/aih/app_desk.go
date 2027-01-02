@@ -46,12 +46,18 @@ type appDeskState struct {
 	// historyCount keeps ended launches out of the live list while still
 	// telling the user they exist (aih app --history / WebUI history).
 	historyCount int
+	loading      bool
 	proxy        proxycontrol.Status
 	proxyErr     string
 
-	selected int
-	marked   map[string]bool
-	detail   bool
+	screen                     *terminalScreen
+	offset, pageSize, rowStart int
+	confirmIDs                 []string
+	confirmAllIDs              []string
+	confirmAt                  time.Time
+	selected                   int
+	marked                     map[string]bool
+	detail                     bool
 
 	toast      string
 	toastUntil time.Time
@@ -77,10 +83,10 @@ type deskActionResult struct {
 func runAppDashboard(ctx context.Context, runtime commandRuntime, aiHome string, plain bool) error {
 	store := appsessions.New(aiHome)
 	file, ok := runtime.stdin.(*os.File)
-	interactive := !plain && ok && term.IsTerminal(int(file.Fd()))
+	interactive := !plain && ok && terminalInteractive(file, runtime.stdout)
 	state := &appDeskState{marked: map[string]bool{}}
-	state.refresh(ctx, store, aiHome)
 	if !interactive {
+		state.refresh(ctx, store, aiHome)
 		renderAppDeskPlain(runtime.stdout, state)
 		return nil
 	}
@@ -222,19 +228,41 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		return err
 	}
 	restore := func() {
+		if state.screen != nil {
+			state.screen.Close()
+		}
 		_ = term.Restore(int(file.Fd()), previous)
-		_, _ = io.WriteString(runtime.stdout, "\x1b[?2004l"+ansiShow+ansiAltOff)
 	}
 	defer restore()
-	bg, bgOK, _ := queryTerminalBackground(file, runtime.stdout)
+	bg, bgOK, earlyKeys := queryTerminalBackground(file, runtime.stdout)
 	setPickerTerminalBackground(bg, bgOK)
-	_, _ = io.WriteString(runtime.stdout, ansiAltOn+"\x1b[?2004h"+ansiHide+ansiClear)
+	state.screen = openTerminalScreen(runtime.stdout)
 
 	// 复用流式按键解码与括号粘贴隔离：修掉 8 字节分包导致的方向键误判退出、连键丢弃，
 	// 并防止粘贴文本里的 x/y/q 被当成破坏性快捷键。
-	inputCh, stopInput := startPickerInput(file)
+	inputCh, stopInput := startPickerInputInitial(file, earlyKeys)
 	defer stopInput()
 
+	refreshResults := make(chan *appDeskState, 1)
+	refreshInFlight := false
+	requestRefresh := func() {
+		if refreshInFlight {
+			return
+		}
+		refreshInFlight = true
+		state.loading = true
+		next := *state
+		next.toast = ""
+		go func() {
+			refreshCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			next.refresh(refreshCtx, store, aiHome)
+			select {
+			case refreshResults <- &next:
+			case <-ctx.Done():
+			}
+		}()
+	}
 	results := make(chan deskActionResult, 4)
 	frameTicker := time.NewTicker(120 * time.Millisecond)
 	defer frameTicker.Stop()
@@ -245,11 +273,16 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		renderAppDesk(runtime.stdout, state)
 	}
 	render()
+	requestRefresh()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case next := <-refreshResults:
+			refreshInFlight = false
+			state.applyRefresh(next)
+			render()
 		case result := <-results:
 			state.busy = ""
 			switch result.kind {
@@ -288,13 +321,15 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					}
 				}
 			}
-			state.refresh(ctx, store, aiHome)
+			requestRefresh()
 			render()
 		case <-frameTicker.C:
-			state.frame++
+			if terminalMotionEnabled() {
+				state.frame++
+			}
 			render()
 		case <-refreshTicker.C:
-			state.refresh(ctx, store, aiHome)
+			requestRefresh()
 			render()
 		case ev, open := <-inputCh:
 			if !open {
@@ -304,12 +339,21 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				return ev.err
 			}
 			if ev.pasted {
+				state.confirmIDs = nil
+				state.confirmAllIDs = nil
 				if state.confirmAll {
 					state.confirmAll = false
 					state.flash("已取消全部结束（粘贴输入已忽略）", ansiAmber)
 				} else {
 					state.flash("粘贴内容已忽略（防止误触快捷键）", ansiAmber)
 				}
+				render()
+				continue
+			}
+			if ev.mouse != nil {
+				state.confirmAll = false
+				state.confirmIDs = nil
+				state.handleMouse(*ev.mouse)
 				render()
 				continue
 			}
@@ -320,11 +364,12 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if state.confirmAll {
 				state.confirmAll = false
 				if key == "y" {
-					ids := make([]string, 0, len(state.instances))
-					for _, instance := range state.instances {
-						if instance.Live {
-							ids = append(ids, instance.ID)
-						}
+					ids := append([]string(nil), state.confirmAllIDs...)
+					state.confirmAllIDs = nil
+					if time.Since(state.confirmAt) > pickerConfirmTTL || time.Since(state.confirmAt) < pickerConfirmMinGap {
+						state.flash("确认已失效，请重新按 X", ansiAmber)
+						render()
+						continue
 					}
 					if len(ids) == 0 {
 						state.flash("没有正在运行的实例", ansiAmber)
@@ -340,7 +385,11 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				continue
 			}
 			if key == "other" {
+				state.confirmIDs = nil
 				continue
+			}
+			if key != "x" {
+				state.confirmIDs = nil
 			}
 			switch key {
 			case "q", "esc", "ctrl-c":
@@ -357,8 +406,16 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 						state.marked[current.ID] = true
 					}
 				}
-			case "d":
+			case "d", "tab", "shift-tab", "enter":
 				state.detail = !state.detail
+			case "pgup", "left":
+				state.move(-maxInt(1, state.pageSize))
+			case "pgdown", "right":
+				state.move(maxInt(1, state.pageSize))
+			case "home":
+				state.selected = 0
+			case "end":
+				state.selected = maxInt(0, len(state.instances)-1)
 			case "r":
 				if state.busy != "" {
 					break
@@ -379,6 +436,16 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					state.flash("没有选中的应用", ansiAmber)
 					break
 				}
+				if strings.Join(ids, "\x00") != strings.Join(state.confirmIDs, "\x00") || time.Since(state.confirmAt) > pickerConfirmTTL {
+					state.confirmIDs = append([]string(nil), ids...)
+					state.confirmAt = time.Now()
+					state.flash("再按 x 确认结束所选实例（其他键取消）", ansiAmber)
+					break
+				}
+				if time.Since(state.confirmAt) < pickerConfirmMinGap {
+					break
+				}
+				state.confirmIDs = nil
 				state.busy = "kill"
 				state.busyStart = time.Now()
 				go runDeskKill(ctx, store, ids, results)
@@ -390,6 +457,13 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					state.flash("没有正在运行的实例", ansiAmber)
 					break
 				}
+				state.confirmAllIDs = nil
+				for _, instance := range state.instances {
+					if instance.Live {
+						state.confirmAllIDs = append(state.confirmAllIDs, instance.ID)
+					}
+				}
+				state.confirmAt = time.Now()
 				state.confirmAll = true
 				state.flash(fmt.Sprintf("再按 y 确认结束全部 %d 个运行实例（其他键取消）", state.liveCount()), ansiRed)
 			}
@@ -454,236 +528,6 @@ func runDeskRenew(ctx context.Context, home string, rows []appsessions.Instance,
 func runDeskKill(ctx context.Context, store *appsessions.Store, ids []string, results chan<- deskActionResult) {
 	result, err := store.Kill(ctx, ids)
 	results <- deskActionResult{kind: "kill", results: result, err: err}
-}
-
-func renderAppDesk(output io.Writer, state *appDeskState) {
-	p := newPickerPalette()
-	width := 100
-	height := 30
-	if file, ok := output.(*os.File); ok {
-		if cols, rows, err := term.GetSize(int(file.Fd())); err == nil {
-			if cols > 0 {
-				width = cols
-			}
-			if rows > 0 {
-				height = rows
-			}
-		}
-	}
-	if width < 48 {
-		width = 48
-	}
-	if width > 132 {
-		width = 132
-	}
-	s := newOFScreen(p, width)
-	live := state.liveCount()
-	proxyStat := ofStat{dot: ofDim, words: "代理未运行"}
-	switch {
-	case state.proxyErr != "":
-	case state.proxy.Running && state.proxy.LeaseActive:
-		proxyStat = ofStat{dot: ofGood, words: "租约活跃"}
-	case state.proxy.Running:
-		proxyStat = ofStat{dot: ofWarn, words: "重连中", hot: true}
-	}
-	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 运行中", live)}, proxyStat}
-	lines := []string{
-		s.row(ofTopBar(p, s.avail, "应用看台", stats)),
-		s.row(""),
-	}
-
-	leadRight := ofDimText(p, "本机代理未运行")
-	if state.proxyErr == "" && state.proxy.Running {
-		exit := strings.TrimSpace(state.proxy.LeaseName)
-		if exit == "" {
-			exit = "—"
-		}
-		if state.proxy.Region != "" {
-			exit += " · " + state.proxy.Region
-		}
-		recovery := "重建"
-		if state.proxy.InPlace {
-			recovery = "原地"
-		}
-		tone := ofWarn
-		if state.proxy.LeaseActive {
-			tone = ofGood
-		}
-		leadRight = ofPill(p, exit+" · "+recovery, tone)
-	}
-	sub := "通过 aih app 启动的本机实例"
-	if state.historyCount > 0 {
-		sub += fmt.Sprintf(" · 历史 %d 条", state.historyCount)
-	}
-	lines = append(lines,
-		s.row(ofEnds(ofBold(p, "应用看台"), leadRight, s.avail)),
-		s.row(ofDimText(p, sub)),
-		s.row(""),
-	)
-
-	cardInner := s.avail - 4
-	cardLines := make([]string, 0, len(state.instances)+2)
-	cardTone := ofToneDim
-	if len(state.instances) == 0 {
-		cardLines = append(cardLines,
-			ofDimText(p, "还没有通过 aih app 启动的实例。"),
-			ofDimText(p, "试试：")+ofInk(p, "aih app \"Google Chrome\" --proxy", ofPink),
-		)
-	} else {
-		for index, instance := range state.instances {
-			if instance.Proxied && instance.ProxyHealth == "down" {
-				cardTone = ofToneWarn
-			}
-			cardLines = append(cardLines, renderOFInstanceLine(p, instance, index == state.selected, state.marked[instance.ID], cardInner))
-		}
-	}
-	cardTitle := fmt.Sprintf("实例, %d", len(state.instances))
-	if live > 0 {
-		cardTitle = fmt.Sprintf("运行中, %d", live)
-	}
-	for _, l := range ofCard(p, cardTitle, cardLines, s.avail, cardTone) {
-		lines = append(lines, s.row(l))
-	}
-
-	if state.detail {
-		if current := state.current(); current != nil {
-			lines = append(lines, s.row(""))
-			detailLines := []string{
-				ofDimText(p, "路径      ") + ofCut(ofTildePath(current.Path), maxInt(8, cardInner-10)),
-			}
-			if current.ProfileDir != "" {
-				detailLines = append(detailLines, ofDimText(p, "配置      ")+ofCut(ofTildePath(current.ProfileDir), maxInt(8, cardInner-10)))
-			}
-			if current.Proxied {
-				detailLines = append(detailLines, ofDimText(p, "代理      ")+ofCut(sanitizeProxyURL(current.ProxyURL)+" ("+current.ProxyMode+")", maxInt(8, cardInner-10)))
-				if current.ProxyRegion != "" {
-					detailLines = append(detailLines, ofDimText(p, "地区      ")+proxyregion.Flag(current.ProxyCountry)+" "+current.ProxyRegion)
-				}
-				switch current.ProxyHealth {
-				case "down":
-					detailLines = append(detailLines, ofInk(p, "⚠ 代理已断开  "+current.ProxyHealthDetail, ofWarn))
-				case "ok":
-					detailLines = append(detailLines, ofInk(p, "● 代理端口可达", ofGood))
-				}
-			}
-			detailLines = append(detailLines, ofDimText(p, "启动      ")+time.UnixMilli(current.StartedAtMs).Format("2006-01-02 15:04:05"))
-			if current.ExitedAtMs > 0 {
-				detailLines = append(detailLines, ofDimText(p, "结束      ")+time.UnixMilli(current.ExitedAtMs).Format("2006-01-02 15:04:05"))
-			}
-			detailLines = append(detailLines, ofDimText(p, "ID        ")+current.ID)
-			if current.Adopted {
-				detailLines = append(detailLines, ofDimText(p, "模式      复用已有实例（单实例应用）"))
-			}
-			for _, l := range ofCard(p, "详情 · d 收起", detailLines, s.avail, ofTonePink) {
-				lines = append(lines, s.row(l))
-			}
-		}
-	}
-
-	if state.busy != "" {
-		label := map[string]string{"renew": "正在续约上游…", "kill": "正在结束进程…"}[state.busy]
-		lines = append(lines, s.row(""), s.row(ofSpinner(p, state.frame)+" "+label+" "+ofDimText(p, fmt.Sprintf("(%dms)", time.Since(state.busyStart).Milliseconds()))))
-	} else if state.toast != "" && time.Now().Before(state.toastUntil) {
-		tone := ofGood
-		switch state.toastTone {
-		case ansiRed:
-			tone = ofBad
-		case ansiAmber:
-			tone = ofWarn
-		case ansiDim:
-			tone = ofDim
-		}
-		lines = append(lines, s.row(""), s.row(ofPill(p, state.toast, tone)))
-	}
-
-	keys := []ofKey{
-		{"↑↓", "选择"}, {"space", "标记"}, {"d", "详情"},
-		{"r", "续约"}, {"x", "结束"}, {"X", "全结束"}, {"q", "退出"},
-	}
-	lines = append(lines, s.row(""), s.row(ofFoot(p, keys, time.Now().Format("15:04"), s.avail)))
-	if height > 0 && len(lines) > height {
-		foot := lines[len(lines)-1]
-		lines = append(lines[:height-1], foot)
-	}
-	var b strings.Builder
-	b.WriteString("\x1b[?2026h")
-	for i, line := range lines {
-		fmt.Fprintf(&b, "\x1b[%d;1H", i+1)
-		b.WriteString(line)
-		b.WriteString("\x1b[K")
-	}
-	if len(lines) < height {
-		fmt.Fprintf(&b, "\x1b[%d;1H\x1b[J", len(lines)+1)
-	}
-	b.WriteString("\x1b[?2026l")
-	_, _ = io.WriteString(output, b.String())
-}
-
-func renderOFInstanceLine(p pickerPalette, instance appsessions.Instance, selected, marked bool, width int) string {
-	gutter := "  "
-	if selected {
-		gutter = ofInk(p, "> ", ofPink)
-	}
-	mark := " "
-	if marked {
-		mark = ofInk(p, "◆", ofPink)
-	}
-	dot, dotRGB := "○", ofDim
-	switch instance.Status {
-	case appsessions.StatusRunning:
-		dot, dotRGB = "●", ofGood
-	case appsessions.StatusStarting:
-		dot, dotRGB = "◌", ofWarn
-	}
-	pid := "—"
-	if len(instance.PIDs) > 0 {
-		parts := make([]string, 0, len(instance.PIDs))
-		for _, value := range instance.PIDs {
-			parts = append(parts, fmt.Sprintf("%d", value))
-		}
-		pid = strings.Join(parts, ",")
-	}
-	proxyText := "直连"
-	proxyRGB := ofDim
-	if instance.ProxyMode == string(applaunch.ProxyModeSystem) {
-		proxyText = applaunch.ProxyModeSystem.Label()
-	}
-	if instance.Proxied {
-		proxyText = "6152"
-		if port := proxyPort(instance.ProxyURL); port != "" {
-			proxyText = port
-		}
-		if instance.ProxyRegion != "" {
-			if flag := proxyregion.Flag(instance.ProxyCountry); flag != "" {
-				proxyText += " · " + flag
-			} else {
-				proxyText += " ·"
-			}
-			proxyText += " " + instance.ProxyRegion
-		}
-		if instance.ProxyHealth == "down" {
-			proxyText = "⚠ " + proxyText
-			proxyRGB = ofWarn
-		} else {
-			proxyRGB = ofText
-		}
-	}
-	uptime := formatDeskDuration(time.Since(time.UnixMilli(instance.StartedAtMs)))
-	if !instance.Live && instance.ExitedAtMs > 0 {
-		uptime = "已退出 " + formatDeskDuration(time.UnixMilli(instance.ExitedAtMs).Sub(time.UnixMilli(instance.StartedAtMs)))
-	}
-	stateRGB := ofDim
-	if instance.Status == appsessions.StatusRunning {
-		stateRGB = ofGood
-	}
-	right := ofInk(p, instance.Status, stateRGB) + "  " + ofDimText(p, uptime)
-	left := gutter + mark + " " + ofInk(p, dot, dotRGB) + " " + ofBold(p, ofCut(instance.Name, maxInt(10, width/3)))
-	if width >= 66 {
-		left += "  " + ofDimText(p, ofCut(pid, 12)) + "  " + ofInk(p, ofCut(proxyText, 24), proxyRGB)
-	} else {
-		left += "  " + ofInk(p, ofCut(proxyText, 16), proxyRGB)
-	}
-	return ofPick(selected, ofEnds(left, right, width))
 }
 
 func renderProxyLine(state *appDeskState) string {

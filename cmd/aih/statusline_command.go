@@ -17,7 +17,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/tmuxstatus"
 )
 
-const statuslineUsage = "用法：\n  aih statusline show [--json]                       查看当前生效配置（默认子命令）\n  aih statusline on | off                            开启/关闭会话底部状态栏（实时作用于活跃会话）\n  aih statusline preset default|plain                切换内置配色 / 无色纯文本预设\n  aih statusline interval <1..60>                    刷新间隔秒数（默认 3）\n  aih statusline template [--left <模板>] [--right <模板>]   自定义左/右模板（--left \"\" 恢复默认左）\n  aih statusline command <命令...>                    使用外部 statusLine 命令（Claude Code statusLine 协议）\n  aih statusline reset                               恢复出厂默认（内置精美布局，3s 刷新）\n\n模板变量（写入时字面 # 与 #{} 自动转义，可直接写 provider#{cli_id}）：\n  {provider} {provider_label} {cli_id} {account_id} {account_ref} {account_provider} {plan}\n  {session_id} {native_id} {session_id_short} {session_title} {title} {project} {cwd}\n  {model} {context_pct} {tokens} {usage} {state} {state_badge} {question}\n  {duration} {time} {gateway} {tmux_session} {tmux_socket}\n模板里可直接使用 tmux 颜色标签（如 #[fg=#89b4fa,bold]）或 ANSI 颜色。\n\n命令模式（与 provider/harness 的 statusLine 一致）：\n  stdin 收到 JSON：session_id、cwd、current_dir、workspace.current_dir、model.{id,display_name}，\n                  以及 aih.{provider,cli_id,account_ref,native_session_id,session_title,context_pct,...}。\n  stdout 支持：单行（放左侧，右侧用默认/模板右栏）、两行（第一行左、第二行右），\n              或 JSON {\"left\":\"...\",\"right\":\"...\"}；ANSI 颜色自动转成 tmux 颜色。\n  直接复用现有脚本示例：\n    aih statusline command ~/.codebuddy/statusline-command.sh\n"
+const statuslineUsage = "用法：\n  aih statusline show [--json]                       查看当前生效配置（默认子命令）\n  aih statusline on | off                            开启/关闭会话底部状态栏（实时作用于活跃会话）\n  aih statusline preset default|plain                切换内置配色 / 无色纯文本预设\n  aih statusline interval <1..60>                    刷新间隔秒数（默认 3）\n  aih statusline template [--left <模板>] [--right <模板>]   自定义左/右模板（--left \"\" 恢复默认左）\n  aih statusline command <命令...>                    使用外部 statusLine 命令（Claude Code statusLine 协议）\n  aih statusline reset                               恢复出厂默认（内置精美布局，3s 刷新）\n\n模板变量（写入时字面 # 与 #{} 自动转义，可直接写 provider#{cli_id}）：\n  {provider} {provider_label} {cli_id} {account_id} {account_ref} {account_provider} {plan}\n  {session_id} {native_id} {session_id_short} {session_title} {title} {project} {cwd}\n  {model} {context_pct} {tokens} {usage} {state} {state_badge} {activity} {question}\n  {duration} {time} {gateway} {tmux_session} {tmux_socket}\n模板里可直接使用 tmux 颜色标签（如 #[fg=#89b4fa,bold]）或 ANSI 颜色。\n\n命令模式（与 provider/harness 的 statusLine 一致）：\n  stdin 收到 JSON：session_id、cwd、current_dir、workspace.current_dir、model.{id,display_name}，\n                  以及 aih.{provider,cli_id,account_ref,native_session_id,session_title,context_pct,...}。\n  stdout 支持：单行（放左侧，右侧用默认/模板右栏）、两行（第一行左、第二行右），\n              或 JSON {\"left\":\"...\",\"right\":\"...\"}；ANSI 颜色自动转成 tmux 颜色。\n  直接复用现有脚本示例：\n    aih statusline command ~/.codebuddy/statusline-command.sh\n"
 
 // runStatuslineCommand handles the 'aih statusline ...' command from execute().
 func runStatuslineCommand(ctx context.Context, arguments []string, runtime commandRuntime) (bool, error) {
@@ -309,6 +309,9 @@ func applyStatuslineToLiveSessions(ctx context.Context, aiHomeDir string, cfg tm
 		}
 		optionArgs := tmuxstatus.SessionOptionArgs(cfg, entry.Session, windowLabel)
 		if cfg.Enabled {
+			if exe, exeErr := os.Executable(); exeErr == nil {
+				optionArgs = append(optionArgs, tmuxstatus.CopyBindingArgs(entry.Socket, exe, tmuxPath)...)
+			}
 			dbPath, dbErr := appstate.DatabasePath(aiHomeDir)
 			if dbErr == nil {
 				cCtx, cCancel := context.WithTimeout(ctx, 1200*time.Millisecond)

@@ -167,6 +167,7 @@ func launchGrammarDocEntries() []DocEntry {
 	return []DocEntry{
 		{Group: "启动语法", Path: "aih <provider>", Description: "裸启动：按健康度自动选号（Native Direct）", Usage: "aih codex", Example: "aih codex"},
 		{Group: "启动语法", Path: "aih <provider> <cliID> [原生参数...]", Description: "指定账号启动（伪 HOME 投影）"},
+		{Group: "启动语法", Path: "aih <provider> pool [原生参数...]", Description: "网关账号池（BYOK）：经 AIH Server；不支持的 Provider 会阻断并提示切换账号模式"},
 		{Group: "启动语法", Path: "aih <provider> relay [<cliID>] [原生参数...]", Description: "网关档：经 AIH Server，固定账号不换号"},
 		{Group: "启动语法", Path: "aih <client> relay <provider> <cliID> [原生参数...]", Description: "跨 Provider：Codex/Claude 客户端跑别的 Provider 账号"},
 		{Group: "启动语法", Path: "aih <cliID> [原生参数...]", Description: "裸数字：编号只在一个 Provider 内唯一时才解释"},
@@ -187,8 +188,16 @@ type docExample struct {
 // docExamples 覆盖高频命令；未登记的命令不编造示例。
 var docExamples = map[string]docExample{
 	"aih ls": {
-		Usage:   "aih ls [provider] [account] [--scope <glob>] [--json]",
-		Example: "aih ls codex",
+		Usage:   "aih ls [provider] [account] [--server [name|id|active]] [--scope <glob>] [--json]",
+		Example: "aih ls codex --server windows",
+	},
+	"aih models": {
+		Usage:   "aih models [provider] [account] [--provider <p>] [--account <id|ref>] [--server [name|id|active]] [--json]",
+		Example: "aih models codex --server windows",
+	},
+	"aih server ls": {
+		Usage:   "aih server ls [--json]",
+		Example: "aih server ls",
 	},
 	"aih resume": {
 		Usage:   "aih resume [sessionID] [--provider <p>] [--account <id>]",
@@ -295,8 +304,8 @@ var docExamples = map[string]docExample{
 		Example: "aih server status --json",
 	},
 	"aih server add": {
-		Usage:   "aih server add --name <name> --url <url>",
-		Example: "aih server add --name aws --url https://proxy.example.com",
+		Usage:   "aih server add [name] --url <url> --management-key-stdin [--json]",
+		Example: "aih server add windows --url https://aih.example.com --management-key-stdin < management-key.txt",
 	},
 	"aih server config set": {
 		Usage:   "aih server config set --port <n> --host <addr>",
@@ -315,8 +324,8 @@ var docExamples = map[string]docExample{
 		Example: "aih claim all --dry-run",
 	},
 	"aih harness pi models": {
-		Usage:   "aih harness pi models [--provider <p>] [--account <id>]",
-		Example: "aih harness pi models --provider codex",
+		Usage:   "aih harness pi models [--provider <p>] [--account <id|ref>] [--server [name|id|active]] [--json]",
+		Example: "aih harness pi models --provider codex --server windows",
 	},
 	"aih shell apply": {
 		Usage:   "aih shell apply [--shell zsh] [--completion --typo --wrapper]",
@@ -343,8 +352,8 @@ var docExamples = map[string]docExample{
 		Example: "aih backup run --full",
 	},
 	"aih provider models": {
-		Usage:   "aih provider models <provider> [account]",
-		Example: "aih provider models codex 41",
+		Usage:   "aih provider models <provider> [account] [--server [name|id|active]] [--json]",
+		Example: "aih provider models codex 4 --server windows",
 	},
 	"aih native plugin enable": {
 		Usage:   "aih native plugin enable <pluginId> [--provider <p>|--host <h>]",

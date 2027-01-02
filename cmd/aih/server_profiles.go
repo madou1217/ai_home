@@ -20,6 +20,10 @@ func runServerProfiles(ctx context.Context, arguments []string, runtime commandR
 	default:
 		return false, nil
 	}
+	if hasHelpToken(arguments[2:]) {
+		showServerUsage(runtime)
+		return true, nil
+	}
 	home, err := resolveAIHome(runtime)
 	if err != nil {
 		return true, err
@@ -143,6 +147,9 @@ func listServerProfiles(ctx context.Context, home string, args []string, runtime
 			views = append(views, sanitizeServerProfile(profile, active))
 		}
 		return writeProfileJSON(runtime, map[string]any{"ok": true, "activeProfileId": active, "profiles": views})
+	}
+	if isInteractiveLS(runtime) {
+		return runServerBrowser(ctx, home, runtime, lsOptions{})
 	}
 	if renderServerProfilesHUD(runtime, profiles, active) {
 		return nil

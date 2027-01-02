@@ -43,9 +43,18 @@ func notifyProcesses(snapshot GenerationSnapshot, method string) error {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			raw, err := proc.call(ctx, method, map[string]any{"generation": snapshot.Generation})
+			var err error
+			if proc.bridge != nil && method == "retiring" {
+				err = proc.bridge.lifecycle(ctx, method) // Original native drain before plugin ACK.
+			}
+			var raw json.RawMessage
+			if err == nil {
+				raw, err = proc.call(ctx, method, map[string]any{"generation": snapshot.Generation})
+			}
 			if err == nil && lifecycleAccepted(raw) {
-				return
+				if proc.bridge == nil || method != "published" || proc.bridge.lifecycle(ctx, method) == nil {
+					return
+				}
 			}
 			proc.stop()
 			failed <- struct{}{}

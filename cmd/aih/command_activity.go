@@ -14,6 +14,20 @@ import (
 	"golang.org/x/term"
 )
 
+// Some legacy help/report adapters only receive a Writer, not the runtime.
+// Screen ownership must still stop this process's heartbeat before painting.
+var terminalActivityOwner struct {
+	sync.Mutex
+	current *commandActivity
+}
+
+func handoffTerminalActivity() {
+	terminalActivityOwner.Lock()
+	activity := terminalActivityOwner.current
+	terminalActivityOwner.Unlock()
+	activity.handoff()
+}
+
 type commandActivity struct {
 	mu       sync.Mutex
 	output   io.Writer
@@ -23,6 +37,7 @@ type commandActivity struct {
 	changed  time.Time
 	width    int
 	palette  pickerPalette
+	live     bool
 	detached bool
 	requests int
 	stop     chan struct{}
@@ -41,7 +56,10 @@ func startCommandActivity(arguments []string, runtime commandRuntime) *commandAc
 		started: now, changed: now, width: commandActivityWidth(runtime.stderr),
 		palette: newPickerPalette(), stop: make(chan struct{}), stopped: make(chan struct{}),
 	}
-	activity.line("…", label+" · 正在准备", ofDim)
+	terminalActivityOwner.Lock()
+	terminalActivityOwner.current = activity
+	terminalActivityOwner.Unlock()
+	activity.liveStatus("…", label+" · 正在准备", ofDim)
 	go activity.watch()
 	if startupOnly {
 		activity.handoff()
@@ -64,7 +82,7 @@ func (activity *commandActivity) watch() {
 				if activity.requests > 0 {
 					phase = "等待 Server 响应"
 				}
-				activity.line("…", phase+" · 已用时 "+activity.elapsed()+" · Ctrl+C 中断", ofDim)
+				activity.liveStatus("…", phase+" · 已用时 "+activity.elapsed()+" · Ctrl+C 中断", ofDim)
 				activity.changed = now
 			}
 			activity.mu.Unlock()
@@ -72,12 +90,31 @@ func (activity *commandActivity) watch() {
 	}
 }
 
-// line writes a complete, width-bounded line instead of cursor control codes.
-// A heartbeat therefore cannot erase a prompt, result row, or child output.
+// line commits one complete, width-bounded result row.
 func (activity *commandActivity) line(mark, message string, color [3]int) {
+	activity.write(mark, message, color, false)
+}
+
+// liveStatus updates one transient status line in place. Terminal-owning child
+// processes call handoff first, so a heartbeat never appends scrollback lines
+// while a picker, tmux client or native TUI owns the terminal.
+func (activity *commandActivity) liveStatus(mark, message string, color [3]int) {
+	activity.write(mark, message, color, true)
+}
+
+func (activity *commandActivity) write(mark, message string, color [3]int, live bool) {
 	width := maxInt(1, activity.width-2)
 	text := mark + " " + strings.TrimSpace(stripANSI(message))
-	_, _ = fmt.Fprintln(activity.output, "  "+ofInk(activity.palette, stripANSI(ofCut(text, width)), color))
+	rendered := "  " + ofInk(activity.palette, stripANSI(ofCut(text, width)), color)
+	if activity.live {
+		_, _ = fmt.Fprint(activity.output, "\r\x1b[2K")
+	}
+	if live {
+		_, _ = fmt.Fprint(activity.output, rendered)
+	} else {
+		_, _ = fmt.Fprintln(activity.output, rendered)
+	}
+	activity.live = live
 }
 
 func commandActivityWidth(output io.Writer) int {
@@ -131,6 +168,10 @@ func (activity *commandActivity) handoff() {
 		return
 	}
 	activity.mu.Lock()
+	if activity.live {
+		_, _ = fmt.Fprint(activity.output, "\r\x1b[2K")
+		activity.live = false
+	}
 	activity.detached = true
 	activity.mu.Unlock()
 	activity.stopOnce.Do(func() { close(activity.stop) })
@@ -141,6 +182,13 @@ func (activity *commandActivity) finish(code int) {
 	if activity == nil {
 		return
 	}
+	defer func() {
+		terminalActivityOwner.Lock()
+		if terminalActivityOwner.current == activity {
+			terminalActivityOwner.current = nil
+		}
+		terminalActivityOwner.Unlock()
+	}()
 	activity.stopOnce.Do(func() { close(activity.stop) })
 	<-activity.stopped
 	activity.mu.Lock()

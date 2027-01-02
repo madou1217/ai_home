@@ -31,6 +31,7 @@ aih ss              # 交互式会话雷达（1-9 跳组 · ? 速查）
 aih usage           # 2×4 Braille 点阵波形 + 成本分布
 aih doctor          # 宿主 / DB / 网络健康体检
 aih man             # 离线交互式命令手册（641 条，与 TAB 同源）
+man aih             # 同源 roff 手册页（aih man / aih install 自动安装）
 ```
 
 <details>

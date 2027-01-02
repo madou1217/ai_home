@@ -16,6 +16,7 @@ const (
 	ofMarkDivider = "\x02D"
 	ofMarkBottom  = "\x02B"
 	ofMarkRow     = "\x02R"
+	ofMarkWrap    = "\x02W"
 	ofMarkFoot    = "\x02F"
 	ofMarkLead    = "\x02L"
 	ofMarkTone    = "\x03"
@@ -25,8 +26,15 @@ const (
 func ofTopMark(title, meta string) string     { return ofMarkTop + title + ofMarkSep + meta }
 func ofSectionMark(title, meta string) string { return ofMarkSection + title + ofMarkSep + meta }
 func ofRowMark(content string) string         { return ofMarkRow + content }
-func ofFootMark(content string) string        { return ofMarkFoot + content }
-func ofLeadMark(content string) string        { return ofMarkLead + content }
+
+// ofWrappedRowMark opts a row into lossless wrapping at the final viewport
+// width, including after resize. Indentation is repeated on continuation rows.
+func ofWrappedRowMark(content, indent string) string {
+	return ofMarkWrap + indent + ofMarkSep + content
+}
+
+func ofFootMark(content string) string { return ofMarkFoot + content }
+func ofLeadMark(content string) string { return ofMarkLead + content }
 
 // ofSectionMarkTone：带语义色调的分节（需要人处理 / 被选中时卡片边框着色）。
 func ofSectionMarkTone(title, meta string, tone ofTone) string {
@@ -137,7 +145,7 @@ func ofLayout(p pickerPalette, width int, lines []string) string {
 		case strings.HasPrefix(line, ofMarkTop):
 			flush()
 			title, meta := ofSplitMark(strings.TrimPrefix(line, ofMarkTop))
-			left := ofInk(p, "■", ofPink) + " " + ofBold(p, "AI Home")
+			left := cliGradientText(p, "◆ AI HOME", ofPink, ofDeep, true)
 			if page := ofPageName(title); page != "" {
 				left += " " + ofDimText(p, page)
 			}
@@ -164,11 +172,25 @@ func ofLayout(p pickerPalette, width int, lines []string) string {
 			flush()
 		case strings.HasPrefix(line, ofMarkRow):
 			content := strings.TrimPrefix(line, ofMarkRow)
+			rows := []string{content}
+			if strings.HasPrefix(content, ofMarkWrap) {
+				indent, text, _ := strings.Cut(strings.TrimPrefix(content, ofMarkWrap), ofMarkSep)
+				room := s.avail - 2
+				if card != nil {
+					room = s.avail - 4
+				}
+				rows = terminalWrap(text, maxInt(1, room-ofSize(indent)))
+				for i := range rows {
+					rows[i] = indent + rows[i]
+				}
+			}
 			if card != nil {
-				card.rows = append(card.rows, content)
+				card.rows = append(card.rows, rows...)
 				continue
 			}
-			out = append(out, s.row("  "+content))
+			for _, row := range rows {
+				out = append(out, s.row("  "+row))
+			}
 		case strings.HasPrefix(line, ofMarkLead):
 			flush()
 			out = append(out, s.row(strings.TrimPrefix(line, ofMarkLead)))

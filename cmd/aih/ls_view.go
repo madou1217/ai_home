@@ -27,6 +27,36 @@ func lsWindowsOf(a *lsAccount) lsWindowPair {
 		text = strings.Join(a.UsageVariants, " · ")
 	}
 	var pair lsWindowPair
+	// Prefer structured windows. Parsing a rotated human summary can conflate
+	// model pools or silently put a short window under the long-window heading.
+	takeWindow := func(label string, seconds int64, pct *float64) {
+		if pct == nil {
+			return
+		}
+		slot := &pair.long
+		if seconds > 0 && seconds <= 24*3600 || strings.HasSuffix(strings.ToLower(label), "h") {
+			slot = &pair.short
+		}
+		if *slot == nil || *pct < **slot {
+			value := *pct
+			*slot = &value
+		}
+	}
+	doc := parseLSUsageDocument(a.Account.Snapshot)
+	for _, group := range doc.QuotaGroups {
+		for _, bucket := range group.Buckets {
+			takeWindow(bucket.Window, 0, bucket.RemainingPct)
+		}
+	}
+	for _, entry := range a.Account.Usage {
+		if entry.RemainingBPS != nil && entry.WindowSeconds > 0 {
+			value := float64(*entry.RemainingBPS) / 100
+			takeWindow(entry.Bucket, entry.WindowSeconds, &value)
+		}
+	}
+	if pair.short != nil || pair.long != nil {
+		return pair
+	}
 	take := func(slot **float64, v float64) {
 		if *slot == nil || v < **slot {
 			value := v
@@ -111,6 +141,14 @@ func lsStatus(p pickerPalette, a *lsAccount, activity lsActivity, frame int) (st
 		return ofDimText(p, "○"), ofDimText(p, "已停用")
 	case !a.Configured:
 		return ofInk(p, "○", ofWarn), ofInk(p, "待登录", ofWarn)
+	case a.Runtime.normalized() == "unknown":
+		label := "未观测"
+		if a.RuntimePending {
+			label = "待同步"
+		} else if a.RuntimeReadFailed {
+			label = "状态未知"
+		}
+		return ofDimText(p, "○"), ofDimText(p, label)
 	case activity.InFlight > 0:
 		return ofSpinner(p, frame), ofInk(p, "请求中", ofPink)
 	}
@@ -132,7 +170,7 @@ func lsIdentityText(p pickerPalette, a *lsAccount, rotation int) string {
 		name := meaningfulLSName(a.Account.DisplayName, a.Account.Provider)
 		host := lsHost(a.BaseURL)
 		switch {
-		case name != "" && host != "":
+		case name != "" && host != "" && !strings.EqualFold(name, host):
 			primary, secondary = name, host
 		case host != "":
 			primary = host
@@ -205,17 +243,31 @@ func lsViewRow(p pickerPalette, l lsViewLayout, a *lsAccount, activity lsActivit
 	return ofEnds(row, end, inner)
 }
 
-func lsViewHelp(p pickerPalette, width int) []string {
+func lsViewHelp(p pickerPalette, width int, back, remote bool) []string {
 	keys := []pickerKeyLabel{
-		{"↑ ↓", "逐行滚动"}, {"pgup pgdn", "翻页"}, {"home end", "到顶 / 到底"}, {"/", "筛选账号、套餐、状态"},
+		{"Tab / Shift Tab", "切换状态页"}, {"鼠标", "点击状态、Provider，滚轮滚动"}, {"← →", "翻页"}, {"↑ ↓", "逐行滚动"}, {"pgup pgdn", "翻页"}, {"home end", "到顶 / 到底"}, {"/", "筛选账号、套餐、状态"},
 		{"enter", "保留筛选并退出输入"}, {"esc", "清空筛选，或退出"}, {"ctrl u", "清空筛选词"}, {"r", "立即刷新"},
 		{"?", "打开 / 关闭本页"}, {"q", "退出"},
 	}
+	if back {
+		for i := range keys {
+			switch keys[i].key {
+			case "esc":
+				keys[i].label = "清空筛选，或返回 Server"
+			case "q":
+				keys[i].label = "返回 Server"
+			}
+		}
+	}
 	lines := make([]string, 0, len(keys)+3)
 	for _, k := range keys {
-		lines = append(lines, ofPad(ofInk(p, k.key, ofText), 14)+ofDimText(p, k.label))
+		lines = append(lines, ofPad(ofInk(p, k.key, ofText), 18)+ofDimText(p, k.label))
 	}
-	lines = append(lines, "", ofDimText(p, "首帧只读本地账号索引，凭据与额度在后台补算，不阻塞首屏。"))
+	note := "首帧只读本地账号索引，凭据与额度在后台补算。"
+	if remote {
+		note = "只读 Server 快照；r 重读缓存，不触发上游刷新。"
+	}
+	lines = append(lines, "", ofDimText(p, note))
 	return ofCard(p, "键位", lines, width, ofTonePink)
 }
 
@@ -232,7 +284,8 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	}
 	p := newPickerPalette()
 	s := newOFScreen(p, width)
-	groups := collectLSGroups(m.data, m.query)
+	m.hits = nil
+	groups := m.filteredGroups()
 	ok, active, throttled, errs, disabled, total := lsCountSummary(m)
 
 	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 可用", ok)}}
@@ -245,7 +298,30 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	if errs > 0 {
 		stats = append(stats, ofStat{dot: ofBad, words: fmt.Sprintf("%d 需处理", errs), hot: true})
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row("")}
+	origin := "本机 · 只读"
+	if m.data.Source != nil {
+		origin = "Server · " + m.data.Source.Name + " · 只读"
+	}
+	if m.loadFailed {
+		if m.data.Source != nil {
+			origin = "离线 · " + m.data.Source.Name + " · 缓存"
+		} else {
+			origin = "读取失败 · 本机 · 缓存"
+		}
+	} else if len(m.data.Warnings) > 0 {
+		if m.data.Source != nil {
+			origin = "状态未同步 · " + m.data.Source.Name
+		} else {
+			origin = "状态未同步 · 本机"
+		}
+	}
+	breadcrumb := ofDimText(p, ofCut(origin, s.avail))
+	if m.returnToServers {
+		back := ofInk(p, "‹ Server", ofPink)
+		breadcrumb = back + "  " + ofDimText(p, ofCut(strings.TrimPrefix(origin, "Server · "), maxInt(1, s.avail-ofSize(back)-2)))
+		m.hits = append(m.hits, lsHit{x: 3, y: 2, width: ofSize(back), action: "back-servers"})
+	}
+	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(breadcrumb)}
 
 	inner := s.main - 4
 	layout := resolveLSView(inner)
@@ -278,11 +354,16 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		sub += fmt.Sprintf(" · %d 停用", disabled)
 	}
 	if m.syncing {
-		sub += " · 额度同步中 …"
+		sub += " · " + ofSpinner(p, m.animFrame) + " 同步中"
 	} else if !m.loadedAt.IsZero() {
 		sub += " · 同步 " + m.loadedAt.Format("15:04:05")
 	}
-	third := ""
+	third := m.tabsLine(p, s.main, 3+s.side+func() int {
+		if s.side > 0 {
+			return 2
+		}
+		return 0
+	}(), 5)
 	switch {
 	case m.editing:
 		query := truncateInputTail(m.query, maxInt(4, s.main-30))
@@ -304,7 +385,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	// 主体：每个 Provider 一张卡片。
 	body := make([]string, 0, 64)
 	if m.help {
-		body = append(body, lsViewHelp(p, s.main)...)
+		body = append(body, lsViewHelp(p, s.main, m.returnToServers, m.data.Source != nil)...)
 	} else if len(groups) == 0 {
 		msg := "当前范围暂无账号"
 		if strings.TrimSpace(m.query) != "" {
@@ -331,6 +412,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 				tone = ofToneWarn
 			}
 			lines = append(lines, lsViewRow(p, layout, a, activity, lsRotationFor(a, m.rotationStart, now), m.animFrame, inner))
+			lines = append(lines, lsResetRows(p, a, inner, now)...)
 		}
 		if len(lines) == 0 {
 			lines = append(lines, ofDimText(p, "该分组暂无可见账号"))
@@ -343,24 +425,30 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		body = append(body, ofCard(p, title, lines, s.main, tone)...)
 	}
 
-	keys := []ofKey{{"↑↓", "滚动"}, {"pgup pgdn", "翻页"}, {"/", "筛选"}, {"r", "刷新"}, {"?", "键位"}, {"q", "退出"}}
+	keys := []ofKey{{"Tab", "状态"}, {"↑↓", "滚动"}, {"←→", "翻页"}, {"/", "筛选"}, {"r", "刷新"}, {"?", "键位"}, {"q", "退出"}}
 	switch {
 	case m.help:
 		keys = []ofKey{{"esc", "返回"}, {"?", "关闭"}, {"q", "退出"}}
 	case m.editing:
 		keys = []ofKey{{"enter", "保留筛选"}, {"ctrl u", "清空"}, {"esc", "清空并退出"}}
 	}
+	if m.returnToServers && !m.editing {
+		keys[len(keys)-1] = ofKey{"q / Esc", "返回 Server"}
+	}
+
 	mid := height - len(top) - 2
 	room := maxInt(1, mid-len(head))
 	window, offset := ofWindow(body, room, m.offset, -1, -1)
 	m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
 	right := now.Format("15:04")
 	if len(body) > room {
-		right = fmt.Sprintf("行 %d-%d / %d", offset+1, offset+len(window), len(body))
+		right = lsPageLabel(offset, room, len(body))
+		x := 3 + s.avail - ofSize(right)
+		m.hits = append(m.hits, lsHit{x: x, y: height, width: 2, action: "prev-page"}, lsHit{x: x + ofSize(right) - 2, y: height, width: 2, action: "next-page"})
 	}
 	foot := []string{s.row(""), s.row(ofFoot(p, keys, right, s.avail))}
 
-	s.sideLines = lsSideLines(p, m, groups, s.side, ok, active, throttled, errs, disabled)
+	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, ok, active, throttled, errs, disabled)
 	mainLines := append(append([]string(nil), head...), window...)
 	out := append(append([]string(nil), top...), s.compose(mainLines, mid, ofBrandSignature(p, ""))...)
 	out = append(out, foot...)
@@ -394,14 +482,19 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int,
 		case avail < len(g.accounts):
 			styled = ofInk(p, count, ofWarn)
 		}
-		lines = append(lines, ofEnds(" "+ofNamed(p, g.provider, "", false), styled, width))
+		name := " " + ofNamed(p, g.provider, "", false)
+		if m.provider == g.provider {
+			name = ofPill(p, ofBrandOf(g.provider).name, ofPink)
+		}
+		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, provider: g.provider, action: "provider"})
+		lines = append(lines, ofEnds(name, styled, width))
 	}
 	lines = append(lines, "", ofHeading(p, "状态", "", width, false))
 	activeSign := ofInk(p, "◈", ofPink)
 	if active > 0 {
 		activeSign = ofSpinner(p, m.animFrame)
 	}
-	for _, it := range []struct {
+	for index, it := range []struct {
 		sign, label string
 		n           int
 	}{
@@ -411,11 +504,19 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int,
 		{ofInk(p, "✕", ofBad), "需处理", errs},
 		{ofDimText(p, "○"), "停用", disabled},
 	} {
+		if m.data.Source != nil && it.label == "请求中" {
+			continue
+		}
 		n := ofDimText(p, fmt.Sprint(it.n))
 		if it.n > 0 {
 			n = ofBold(p, fmt.Sprint(it.n))
 		}
-		lines = append(lines, ofEnds(" "+it.sign+" "+it.label, n, width))
+		label := " " + it.sign + " " + it.label
+		if m.tab == index+1 {
+			label = ofPill(p, it.label, ofPink)
+		}
+		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, tab: index + 1, action: "tab"})
+		lines = append(lines, ofEnds(label, n, width))
 	}
 	return lines
 }

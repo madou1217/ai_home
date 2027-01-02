@@ -143,8 +143,12 @@ func buildCommandCatalog() []commandNode {
 	}
 	return append([]commandNode{
 		n("ls", "列出所有工具、账号与状态（provider 位支持通配，也可 --scope）").withAliases("list").
-			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), jsonFlag).
+			withOptions(mf("--scope", "按 provider 过滤（支持 * 与 ? 通配）"), vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlag).
 			withPositionals(p(kindProvider), p(kindAccount)),
+		n("models", "浏览模型目录、能力与账号范围；支持 Server 选择").withOptions(
+			vf("--provider", "指定 Provider", kindProvider), vf("--account", "账号编号或 accountRef", kindAccount),
+			vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlag,
+		).withPositionals(p(kindProvider), p(kindAccount)),
 		n("resume", "跨 provider 选择一段会话并续聊（不记得 id 时用这个）").
 			withOptions(vf("--provider", "只看某个 Provider", kindProvider), vf("--account", "指定账号", kindAccount), f("--limit", "最多返回多少条"), jsonFlag).
 			withPositionals(p(kindResume)),
@@ -160,7 +164,7 @@ func buildCommandCatalog() []commandNode {
 			n("recalculate-costs", "用当前定价重算历史成本").plusOptions(usageOptions...),
 		).withOptions(usageOptions...),
 		n("summary", "模型用量总览（等价 aih usage stats）").plusOptions(usageOptions...),
-		n("man", "在浏览器打开离线命令手册（命令 + 说明，可搜索）").withOptions(
+		n("man", "在浏览器打开离线命令手册（命令 + 说明 + 搜索），并更新 man aih 手册页").withOptions(
 			vf("--out", "输出文件路径", kindFile),
 			f("--no-open", "只生成文件，不打开浏览器"),
 			jsonFlag,
@@ -320,10 +324,10 @@ func buildCommandCatalog() []commandNode {
 			n("stop", "停止").withOptions(f("--graceful", "平滑停止/重启")),
 			n("status", "查看状态").withOptions(jsonFlag),
 			n("serve", "前台运行"),
-			n("add", "保存并选中一个远程 Server").withOptions(f("--name", ""), f("--url", ""), f("--api-key", ""), f("--management-key", ""), jsonFlag),
-			n("ls", "列出已保存的 Server").withAliases("list").withOptions(jsonFlag),
-			n("use", "切换当前 Server").withPositionals(p(kindRemoteServer)),
-			n("remove", "移除已保存的 Server").withAliases("rm").withPositionals(p(kindRemoteServer)),
+			n("add", "保存并选中一个远程 Server").withOptions(vf("--url", "Server HTTP(S) 地址", kindFree), vf("--endpoint", "--url 别名", kindFree), vf("--management-key", "管理凭据（优先使用 stdin）", kindFree), f("--management-key-stdin", "从非 TTY 标准输入读取管理凭据"), jsonFlag).withPositionals(p(kindFree)),
+			n("ls", "选择并查看已保存的 Server").withAliases("list").withOptions(jsonFlag),
+			n("use", "切换当前 Server").withOptions(jsonFlag).withPositionals(p(kindRemoteServer)),
+			n("remove", "移除已保存的 Server").withAliases("rm").withOptions(jsonFlag).withPositionals(p(kindRemoteServer)),
 			n("config", "查看/设置服务端配置").withOptions(serverConfigOptionSpecs()...).withAlwaysOptions().withChildren(
 				n("show", "显示配置").withOptions(f("--show-secrets", ""), f("--one-line", ""), f("--qr", ""), f("--qr-url", ""), jsonFlag),
 				n("get", "读取单个配置项").withOptions(f("--show-secrets", ""), jsonFlag),
@@ -432,7 +436,7 @@ func buildCommandCatalog() []commandNode {
 			n("ls", "列出 provider 与各自的账号数（支持通配）").withOptions(mf("--scope", "按 provider 过滤"), jsonFlag),
 			n("capabilities", "列出各 provider 的资源边界").withOptions(jsonFlag),
 			n("doctor", "本机可用性与受管资源状态").withOptions(jsonFlag),
-			n("models", "查看某个 Provider 的账号模型目录").withOptions(jsonFlag).withPositionals(p(kindProvider), p(kindAccountTarget)),
+			n("models", "查看某个 Provider 的账号模型目录").withOptions(vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer), jsonFlag).withPositionals(p(kindProvider), p(kindAccountTarget)),
 		),
 		n("native", "原生宿主投影（plugin）").withChildren(n("plugin", "Codex/Claude/OpenCode 原生插件投影").withChildren(
 			n("list", "列出原生插件"),
@@ -499,6 +503,7 @@ func buildHarnessNodes() []commandNode {
 	for _, item := range items {
 		nodes = append(nodes, n(item.Name, item.Summary).withOptions(harnessOptions...).withChildren(
 			n("models", "只读 harness 可选模型").withOptions(
+				vf("--server", "只读查看 Server；不带名称时交互选择", kindRemoteServer),
 				vf("--provider", "指定 Provider", kindProvider),
 				vf("--account", "账号", kindAccount),
 				jsonFlagOnly(),

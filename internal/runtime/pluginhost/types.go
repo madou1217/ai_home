@@ -21,13 +21,15 @@ import (
 // PluginSpec 描述一次候选代次里待加载的单个插件实例规格。
 type PluginSpec struct {
 	views              pluginartifact.VerifiedViews
-	StateDir           string `json:"stateDir,omitempty"`
-	InstanceID         string `json:"instanceId"`
-	PluginID           string `json:"-"`
-	Version            string `json:"-"`
-	Digest             string `json:"-"`
-	BundledTranslation string `json:"-"`
-	EntryPath          string `json:"entryPath"`
+	brokerAdmission    *processBrokerAdmission // Private projection of verified artifact + actual consent.
+	bridgeAdmission    *processBridgeAdmission // Preparation-only scope, not a serving-generation owner.
+	StateDir           string                  `json:"stateDir,omitempty"`
+	InstanceID         string                  `json:"instanceId"`
+	PluginID           string                  `json:"-"`
+	Version            string                  `json:"-"`
+	Digest             string                  `json:"-"`
+	BundledTranslation string                  `json:"-"`
+	EntryPath          string                  `json:"entryPath"`
 	// Directory 是插件包解压目录（process 后端的 cwd）；Node 后端只用 EntryPath。
 	Directory string `json:"-"`
 	// Runtime 是 node 或 process；process 后端按 ExecArgv 启动插件进程。

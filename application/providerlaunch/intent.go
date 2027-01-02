@@ -30,12 +30,17 @@ const (
 // LaunchIntent 是 CLI 路由层解析后的不可变命令意图。
 //
 // 命令合同：
-//   - aih <client_provider>                                  -> Gateway 账号池
-//   - aih <client_provider> relay <account_id>               -> Gateway 同 Provider 固定账号
-//   - aih <client_provider> relay <relay_provider> <account_id> -> Gateway 跨 Provider 固定账号
-//   - aih <client_provider> <account_id>                     -> Native Direct
+//   - aih <client_provider> pool [原生参数...]                -> Gateway 账号池（显式）
+//   - aih <client_provider> relay [<account_id>] [原生参数...] -> Gateway 同 Provider 账号池 / 固定账号
+//   - aih <client_provider> relay <relay_provider> <account_id> [原生参数...] -> Gateway 跨 Provider 固定账号
+//   - aih <client_provider> <account_id> [原生参数...]       -> Native Direct
+//
+// 不带账号编号、也不带 pool/relay token 的裸启动不再默认视为账号池；
+// ParseLaunchIntent 为兼容低层调用仍保留 GatewayRelay 默认值，但调用方必须
+// 用 ExplicitGateway() 区分显式网关请求，裸启动走账号模式。
 type LaunchIntent struct {
 	mode             LaunchMode
+	explicitGateway  bool
 	clientProviderID string
 	relayProviderID  string
 	cliAccountID     accountcore.CLIAccountID
@@ -86,31 +91,44 @@ func ParseLaunchIntent(
 		return LaunchIntent{}, ErrInvalidLaunchIntent
 	}
 	mode := LaunchModeGatewayRelay
+	explicitGateway := false
 	relayProviderID := providerID
 	var cliAccountID accountcore.CLIAccountID
 	forwardArguments := arguments
-	if len(arguments) > 0 && arguments[0] == "relay" {
+	if len(arguments) > 0 && (arguments[0] == "relay" || arguments[0] == "pool") {
+		explicitGateway = true
+		poolToken := arguments[0] == "pool"
 		forwardArguments = arguments[1:]
-		if len(forwardArguments) > 0 && strings.HasPrefix(forwardArguments[0], "acct_") {
-			return LaunchIntent{}, ErrInvalidLaunchIntent
-		}
-		if len(forwardArguments) > 0 && isCanonicalProviderToken(catalog, forwardArguments[0]) {
-			relayProviderID = forwardArguments[0]
-			forwardArguments = forwardArguments[1:]
-			if len(forwardArguments) == 0 || !isDecimalAccountID(forwardArguments[0]) {
+		if poolToken {
+			// pool 只表示网关账号池，不接受固定账号/跨 Provider 选择器。
+			if len(forwardArguments) > 0 && forwardArguments[0] != "--" &&
+				(strings.HasPrefix(forwardArguments[0], "acct_") ||
+					isCanonicalProviderToken(catalog, forwardArguments[0]) ||
+					isDecimalAccountID(forwardArguments[0])) {
 				return LaunchIntent{}, ErrInvalidLaunchIntent
 			}
-		} else if len(forwardArguments) > 1 && isDecimalAccountID(forwardArguments[1]) {
-			// “Provider + 数字别名”形态只能使用目录中的规范 Provider，禁止把拼写错误降级为 CLI 参数。
-			return LaunchIntent{}, ErrInvalidLaunchIntent
-		}
-		if len(forwardArguments) > 0 && isDecimalAccountID(forwardArguments[0]) {
-			parsed, err := accountcore.ParseCLIAccountID(forwardArguments[0])
-			if err != nil {
+		} else {
+			if len(forwardArguments) > 0 && strings.HasPrefix(forwardArguments[0], "acct_") {
 				return LaunchIntent{}, ErrInvalidLaunchIntent
 			}
-			cliAccountID = parsed
-			forwardArguments = forwardArguments[1:]
+			if len(forwardArguments) > 0 && isCanonicalProviderToken(catalog, forwardArguments[0]) {
+				relayProviderID = forwardArguments[0]
+				forwardArguments = forwardArguments[1:]
+				if len(forwardArguments) == 0 || !isDecimalAccountID(forwardArguments[0]) {
+					return LaunchIntent{}, ErrInvalidLaunchIntent
+				}
+			} else if len(forwardArguments) > 1 && isDecimalAccountID(forwardArguments[1]) {
+				// “Provider + 数字别名”形态只能使用目录中的规范 Provider，禁止把拼写错误降级为 CLI 参数。
+				return LaunchIntent{}, ErrInvalidLaunchIntent
+			}
+			if len(forwardArguments) > 0 && isDecimalAccountID(forwardArguments[0]) {
+				parsed, err := accountcore.ParseCLIAccountID(forwardArguments[0])
+				if err != nil {
+					return LaunchIntent{}, ErrInvalidLaunchIntent
+				}
+				cliAccountID = parsed
+				forwardArguments = forwardArguments[1:]
+			}
 		}
 	} else if len(arguments) > 0 && isDecimalAccountID(arguments[0]) {
 		parsed, err := accountcore.ParseCLIAccountID(arguments[0])
@@ -129,6 +147,7 @@ func ParseLaunchIntent(
 	intent := LaunchIntent{
 		modelAlias:       modelAlias,
 		mode:             mode,
+		explicitGateway:  explicitGateway,
 		clientProviderID: providerID,
 		relayProviderID:  relayProviderID,
 		cliAccountID:     cliAccountID,
@@ -143,6 +162,12 @@ func ParseLaunchIntent(
 // Mode 返回已经明确的 Gateway Relay 或 Native Direct 模式。
 func (intent LaunchIntent) Mode() LaunchMode {
 	return intent.mode
+}
+
+// ExplicitGateway 报告调用方是否显式选择了 pool/relay 网关模式。
+// 裸启动返回 false；该情况必须走账号模式，不得静默回落到账号池。
+func (intent LaunchIntent) ExplicitGateway() bool {
+	return intent.mode == LaunchModeGatewayRelay && intent.explicitGateway
 }
 
 // ClientProviderID 返回决定官方 CLI 和下游协议的 Provider。

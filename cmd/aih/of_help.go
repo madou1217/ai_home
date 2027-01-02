@@ -11,7 +11,7 @@ import (
 )
 
 // of_help.go：子命令帮助文本的 OpenFactory 排版。
-// 各命令的帮助仍按原样写纯文本（非 TTY / NO_COLOR / 管道输出逐字节不变）；
+// 各命令的帮助仍按原样写纯文本（非 TTY / 管道输出逐字节不变）；NO_COLOR 只去色，不移除 TTY 交互；
 // 彩色 TTY 下先收进缓冲区，再排成「顶栏 + 页头 + 分节卡片 + 底栏」：
 // 命令行里 aih 暗色、子命令粗体、<参数> 粉色、[可选] 与 --旗标 暗色；说明文字暗色并按宽度折行，绝不截断。
 
@@ -21,12 +21,12 @@ func ofHelpOutput(output io.Writer) (io.Writer, func()) {
 		return output, func() {}
 	}
 	p := staticCommandPalette(os.Stdin, output)
-	if p.depth == depthNone {
+	if p.depth == depthNone && !terminalInteractive(os.Stdin, output) {
 		return output, func() {}
 	}
 	buf := &bytes.Buffer{}
 	return buf, func() {
-		_, _ = fmt.Fprint(output, renderOFHelp(p, usageTerminalWidth(output), buf.String()))
+		_, _ = writeTerminalReport(commandRuntime{stdin: os.Stdin, stdout: output}, func(width int) string { return renderOFHelp(p, width, buf.String()) })
 	}
 }
 

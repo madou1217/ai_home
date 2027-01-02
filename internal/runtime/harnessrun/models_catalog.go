@@ -14,6 +14,15 @@ import (
 
 const modelsCatalogPath = "/v1/management/webui/models/catalog"
 
+// Preserve the stable CLI error string while exposing status to read-only UI.
+// No arbitrary upstream response body reaches either error channel.
+type modelsCatalogHTTPError int
+
+func (err modelsCatalogHTTPError) Error() string {
+	return fmt.Sprintf("models_catalog_http_%d", int(err))
+}
+func (err modelsCatalogHTTPError) HTTPStatusCode() int { return int(err) }
+
 // Only decode the public model projection. Account profile, pricing and other
 // catalog fields are intentionally not forwarded to CLI output.
 type publishedModelsCatalog struct {
@@ -44,7 +53,7 @@ func readModelsCatalog(ctx context.Context, client managementapi.HTTPClient, con
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		// Do not print arbitrary upstream bodies: they may contain credentials.
-		return catalog, fmt.Errorf("models_catalog_http_%d", response.StatusCode)
+		return catalog, modelsCatalogHTTPError(response.StatusCode)
 	}
 	const maximumBytes = 16 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maximumBytes+1))

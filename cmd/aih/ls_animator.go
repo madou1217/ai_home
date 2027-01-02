@@ -2,17 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"os"
-	"os/signal"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/term"
 )
 
 const (
@@ -48,68 +40,33 @@ func runLSAnimated(
 	load func() (*lsData, error),
 	aiHomeDir string,
 	palette terminalPalette,
+	terminal *terminalSession,
+	returnToServers bool,
 ) (bool, error) {
-	stdin, ok := runtime.stdin.(*os.File)
-	if !ok || !term.IsTerminal(int(stdin.Fd())) || !terminalWriterIsTTY(runtime.stdout) {
+	if terminal == nil {
 		return false, nil
 	}
-	runtime.activity.handoff()
-	previous, err := term.MakeRaw(int(stdin.Fd()))
-	if err != nil {
-		return false, nil
-	}
-
-	// MakeRaw 后、读键协程前探测 OSC 11 底色，早到的非协议按键字节预置进解码器不丢键。
-	bgRGB, bgOK, earlyKeys := queryTerminalBackground(stdin, runtime.stdout)
-	setPickerTerminalBackground(bgRGB, bgOK)
-
-	inputCh, stopInput := startPickerInputMode(stdin, earlyKeys, true)
-	var cleanupOnce sync.Once
-	cleanup := func() {
-		cleanupOnce.Do(func() {
-			stopInput()
-			_ = term.Restore(int(stdin.Fd()), previous)
-			_, _ = io.WriteString(runtime.stdout, "\x1b[0m\x1b[?2004l\x1b[?25h\r\n")
-		})
-	}
-	defer cleanup()
-	_, _ = io.WriteString(runtime.stdout, "\x1b[?2004h\x1b[?25l")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	screen, inputCh := terminal.screen, terminal.input
 
 	width, height := terminalSize(runtime.stdout)
 	model := &lsScreenModel{
-		data:          data,
-		activities:    make(map[string]lsActivity),
-		rotationStart: time.Now(),
-		loadedAt:      time.Now(),
-		syncing:       load != nil,
+		data:            data,
+		returnToServers: returnToServers,
+		activities:      make(map[string]lsActivity),
+		rotationStart:   time.Now(),
+		loadedAt:        time.Now(),
+		syncing:         load != nil,
 	}
 
 	var paintErr error
-	var previousLines []string
 	draw := func() {
 		lines, off, page := buildLSFrame(model, width, height, time.Now())
-		model.offset = off
-		model.pageSize = page
-		var body strings.Builder
-		if previousLines == nil {
-			// 首帧与尺寸变化只清一次屏；只写屏幕行，不逐行写 \r\n，杜绝整屏向上滚一行。
-			body.WriteString("\x1b[2J\x1b[H")
+		model.offset, model.pageSize = off, page
+		if err := screen.Draw(lines, width, height); err != nil {
+			paintErr = err
 		}
-		for index, line := range lines {
-			if index < len(previousLines) && previousLines[index] == line {
-				continue
-			}
-			fmt.Fprintf(&body, "\x1b[%d;1H%s\x1b[K", index+1, line)
-		}
-		if len(lines) < len(previousLines) {
-			fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(lines)+1)
-		}
-		if body.Len() > 0 {
-			if _, err := io.WriteString(runtime.stdout, "\x1b[?2026h"+body.String()+"\x1b[?2026l"); err != nil {
-				paintErr = err
-			}
-		}
-		previousLines = append(previousLines[:0], lines...)
 	}
 
 	refreshCh := make(chan lsLoadResult, 1)
@@ -124,7 +81,10 @@ func runLSAnimated(
 		refreshInFlight = true
 		go func() {
 			next, loadErr := load()
-			acts := readLSActivity(aiHomeDir)
+			var acts map[string]lsActivity
+			if aiHomeDir != "" {
+				acts = readLSActivity(aiHomeDir)
+			}
 			select {
 			case refreshCh <- lsLoadResult{data: next, activities: acts, loadedData: true, ok: loadErr == nil && next != nil}:
 			case <-ctx.Done():
@@ -153,13 +113,13 @@ func runLSAnimated(
 	requestRefresh()
 	requestActivity()
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP)
-	defer signal.Stop(signals)
-
 	ticker := time.NewTicker(lsTickInterval)
 	defer ticker.Stop()
-	refreshTicker := time.NewTicker(lsRefreshInterval)
+	refreshEvery := lsRefreshInterval
+	if data.Source != nil {
+		refreshEvery = 10 * time.Second
+	}
+	refreshTicker := time.NewTicker(refreshEvery)
 	defer refreshTicker.Stop()
 	actTicker := time.NewTicker(lsActivityInterval)
 	defer actTicker.Stop()
@@ -190,11 +150,12 @@ func runLSAnimated(
 		select {
 		case <-ctx.Done():
 			return true, paintErr
-		case <-signals:
-			return true, paintErr
+		case <-terminal.signals:
+			return true, errTerminalInputClosed
 		case res := <-refreshCh:
 			refreshInFlight = false
 			model.syncing = false
+			model.loadFailed = !res.ok
 			if res.ok && res.data != nil {
 				model.data = res.data
 				model.loadedAt = time.Now()
@@ -211,7 +172,7 @@ func runLSAnimated(
 			draw()
 		case ev, open := <-inputCh:
 			if !open || ev.err != nil {
-				return true, paintErr
+				return true, errTerminalInputClosed
 			}
 			if ev.pasted {
 				// 括号粘贴只在筛选输入态进搜索词；非输入态整体忽略，绝不触发 q 等快捷键。
@@ -219,6 +180,14 @@ func runLSAnimated(
 					appendQuery(ev.text)
 					draw()
 				}
+				continue
+			}
+			if ev.mouse != nil {
+				model.handleMouse(*ev.mouse, width, height)
+				if model.returnRequested {
+					return true, paintErr
+				}
+				draw()
 				continue
 			}
 			if ev.key == "" {
@@ -295,8 +264,23 @@ func runLSAnimated(
 					model.syncing = true
 					requestRefresh()
 				}
-			case "tab", "shift-tab", "left", "right", "other":
-				// 非筛选输入态忽略其它按键；筛选态也忽略 Tab/方向无关键，避免污染搜索词。
+			case "tab", "shift-tab":
+				if !model.editing {
+					delta := 1
+					if ev.key == "shift-tab" {
+						delta = -1
+					}
+					model.changeTab(delta)
+				}
+			case "left", "right":
+				if !model.editing {
+					delta := 1
+					if ev.key == "left" {
+						delta = -1
+					}
+					model.offset += delta * maxInt(1, model.pageSize)
+				}
+			case "other":
 			default:
 				if model.editing && len([]rune(ev.key)) == 1 {
 					appendQuery(ev.key)
@@ -307,12 +291,11 @@ func runLSAnimated(
 			newWidth, newHeight := terminalSize(runtime.stdout)
 			if newWidth != width || newHeight != height {
 				width, height = newWidth, newHeight
-				previousLines = nil
 				draw()
 				continue
 			}
 			needDraw := false
-			if hasActiveAccount() {
+			if terminalMotionEnabled() && (hasActiveAccount() || model.syncing) {
 				model.animFrame++
 				needDraw = true
 			}

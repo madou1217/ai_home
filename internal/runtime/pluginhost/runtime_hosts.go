@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -13,6 +14,10 @@ import (
 // activation succeed. A lease can still arrive between prepare and activate.
 func (r *Runtime) candidateHostLocked(ctx context.Context) (HostClient, error) {
 	r.mu.Lock()
+	if err := r.retirementGateLocked(); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
 	existing := r.host
 	recycle := existing != nil && r.generationsOnHost >= r.recycleAfterGenerations && r.totalLeasesLocked() == 0
 	r.mu.Unlock()
@@ -73,11 +78,22 @@ func (r *Runtime) candidateHostLocked(ctx context.Context) (HostClient, error) {
 		client = hybrid
 	}
 	if err != nil {
-		return nil, err
+		if client == nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		owned := r.rememberRetirementLocked(client, 0)
+		r.mu.Unlock()
+		return nil, errors.Join(err, r.collectHostRetirementLocked(ctx, owned))
+	}
+	if client == nil {
+		return nil, fmt.Errorf("插件宿主 factory 未返回原 host")
 	}
 	if err := client.Start(ctx); err != nil {
-		_ = client.Stop(context.Background())
-		return nil, err
+		r.mu.Lock()
+		owned := r.rememberRetirementLocked(client, 0)
+		r.mu.Unlock()
+		return nil, errors.Join(err, r.collectHostRetirementLocked(ctx, owned))
 	}
 
 	if existing == nil {
@@ -120,6 +136,7 @@ func (r *Runtime) handleChildExit(host HostClient, processGeneration int64, evt 
 			return
 		}
 	}
+	r.rememberRetirementLocked(host, active.Generation)
 	r.activeSnapshot = GenerationSnapshot{}
 	r.host = nil
 	r.generationsOnHost = 0
@@ -165,41 +182,54 @@ func (r *Runtime) ownedHostsLocked() []HostClient {
 	for _, snap := range r.liveSnapshots {
 		add(snap.host)
 	}
+	for host := range r.retirements {
+		add(host)
+	}
 	return hosts
 }
 
-func (r *Runtime) dropCandidateLocked(host HostClient, generation int64) {
-	r.releaseHostGenerationLocked(context.Background(), host, generation)
-	r.stopIfIdleLocked(context.Background())
+func (r *Runtime) dropCandidateLocked(ctx context.Context, host HostClient, generation int64) error {
+	err := r.releaseHostGenerationLocked(ctx, host, generation)
+	return errors.Join(err, r.stopIfIdleLocked(ctx))
 }
 
-func (r *Runtime) releaseHostGenerationLocked(ctx context.Context, host HostClient, generation int64) {
+func (r *Runtime) releaseHostGenerationLocked(ctx context.Context, host HostClient, generation int64) error {
 	if host == nil {
-		return
+		return nil
 	}
 	r.mu.Lock()
-	owned := r.ownedHostsLocked()
-	r.mu.Unlock()
-	for _, owner := range owned {
-		if owner == host {
-			_, _ = host.Dispose(ctx, generation)
-			return
+	shared := r.host == host || (r.pending != nil && r.pending.host == host && r.pending.generation != generation)
+	for gen, snapshot := range r.liveSnapshots {
+		if gen != generation && snapshot.host == host {
+			shared = true
 		}
 	}
-	_ = host.Stop(ctx)
+	target := generation
+	if !shared {
+		target = 0 // A private candidate/predecessor owns the entire original host.
+	}
+	owned := r.rememberRetirementLocked(host, target)
+	r.mu.Unlock()
+	err := r.collectHostRetirementLocked(ctx, owned)
+	if err != nil {
+		r.syncRegistry() // The same retirement gate revokes external discovery.
+	}
+	return err
 }
 
-func (r *Runtime) stopIfIdleLocked(ctx context.Context) {
+func (r *Runtime) stopIfIdleLocked(ctx context.Context) error {
 	r.mu.Lock()
 	if r.pending != nil || len(r.liveSnapshots) > 0 || r.activeSnapshot.Generation != 0 {
 		r.mu.Unlock()
-		return
+		return nil
 	}
 	host := r.host
-	r.host = nil
-	r.generationsOnHost = 0
-	r.mu.Unlock()
-	if host != nil {
-		_ = host.Stop(ctx)
+	if host == nil {
+		r.mu.Unlock()
+		return nil
 	}
+	owned := r.rememberRetirementLocked(host, 0)
+	// Keep r.host as well as the retirement record until original Stop confirms.
+	r.mu.Unlock()
+	return r.collectHostRetirementLocked(ctx, owned)
 }

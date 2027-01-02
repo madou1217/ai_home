@@ -33,6 +33,7 @@ type ProcessHost struct {
 	mu          sync.Mutex
 	generations map[int64]processGeneration
 	active      int64
+	retained    map[*processPlugin]struct{} // Original Cmd/policy obligations, never PID adoption.
 }
 
 // A candidate may use the same instance and contribution IDs as a serving
@@ -43,23 +44,51 @@ type processGeneration struct {
 }
 
 type processPlugin struct {
-	lifecycle bool
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	reader    *bufio.Reader
-	stderr    *tailBuffer
-	writeSlot chan struct{}
-	retiring  bool
-	stateMu   sync.Mutex
-	nextID    int64
-	pending   map[string]*processPending
-	stopOnce  sync.Once
-	closed    bool
+	lifecycle                          bool
+	cmd                                *exec.Cmd
+	stdin                              io.WriteCloser
+	reader                             *bufio.Reader
+	readerDone                         chan struct{}
+	readerStarted, readerUnexpected    bool
+	stderr                             *tailBuffer
+	writeSlot                          chan struct{}
+	retiring                           bool
+	stateMu                            sync.Mutex
+	nextID                             int64
+	pending                            map[string]*processPending
+	stopOnce                           sync.Once
+	stopMu                             sync.Mutex
+	preStartPipes                      []io.Closer
+	started                            bool
+	pipeErr                            error
+	sandboxCleanup                     func() error
+	onRetirement                       func(*processPlugin, bool)
+	onWait                             func(bool, error)
+	waitKnown                          bool
+	waitErr                            error
+	cleanupErr                         error
+	instanceID                         string
+	closed                             bool
+	retirementRequired, sandboxCleaned bool
+	brokerAdmission                    *processBrokerAdmission
+	bridge                             *processBridgeController
+	brokerGeneration                   int64
+	brokerEpoch                        uint64
+	brokerPublished, brokerClosed      bool
+	brokerAttempt                      *snapshotAttempt
+	brokerRejects                      [8]*brokerReject
 }
 
 type processPending struct {
-	replies chan processReply
-	onCall  func(context.Context, string, json.RawMessage) (any, error)
+	replies           chan processReply
+	onCall            func(context.Context, string, json.RawMessage) (any, error)
+	ctx               context.Context
+	method            string
+	closed            bool
+	terminalDelivered bool
+	brokerCalls       uint8
+	brokerEpoch       uint64
+	brokerIDs         [2]string
 }
 
 type processReply struct {
@@ -90,10 +119,10 @@ func (buffer *tailBuffer) String() string {
 }
 
 func NewProcessHost(onLog func(string)) *ProcessHost {
-	return &ProcessHost{onLog: onLog, generations: make(map[int64]processGeneration)}
+	return &ProcessHost{onLog: onLog, generations: make(map[int64]processGeneration), retained: make(map[*processPlugin]struct{})}
 }
 
-func (host *ProcessHost) Start(context.Context) error { return nil }
+func (host *ProcessHost) Start(context.Context) error { return host.retirementPendingError() }
 
 func (host *ProcessHost) Stop(ctx context.Context) error {
 	_, err := host.Dispose(ctx, 0)
@@ -111,6 +140,9 @@ func stopProcesses(procs []*processPlugin) {
 }
 
 func (host *ProcessHost) Prepare(ctx context.Context, generation int64, plugins []PluginSpec) (HostPrepareResult, error) {
+	if err := host.retirementPendingError(); err != nil {
+		return HostPrepareResult{}, err
+	}
 	if generation <= 0 {
 		return HostPrepareResult{}, pluginerr.New(CodeGenerationInvalid, "插件代次无效")
 	}
@@ -179,56 +211,97 @@ func (host *ProcessHost) startPlugin(ctx context.Context, generation int64, spec
 		command = filepath.Join(spec.Directory, command)
 	}
 	command = runtimebin.PluginCommand(command)
-	cmd := exec.Command(command, argv[1:]...)
-	cmd.Dir = spec.Directory
 	env := runtimebin.WithNodeEnv(processEnvironment(spec.ExecEnv), runtimebin.ResolveNode(""))
-	cmd.Env = env
+	cmd, cleanup, err := newProcessSandboxCommand(spec, command, argv[1:], env)
+	proc := &processPlugin{
+		cmd: cmd, sandboxCleanup: cleanup, onRetirement: host.trackRetirement, instanceID: spec.InstanceID,
+		readerDone: make(chan struct{}),
+		stderr:     &tailBuffer{limit: 8192}, pending: map[string]*processPending{}, writeSlot: make(chan struct{}, 1),
+	}
+	if err == nil && spec.bridgeAdmission != nil {
+		proc.bridge, err = newProcessBridgeController(proc, spec)
+	}
+	if err != nil {
+		// Allocation may have failed after acquiring a policy but before Cmd.
+		proc.stop()
+		return nil, errors.Join(err, proc.retirementError())
+	}
+	if validProcessBrokerAdmission(spec) {
+		admission := *spec.brokerAdmission
+		admission.publisher.Entries = nil // Only immutable trust identity is needed.
+		proc.brokerAdmission, proc.brokerGeneration = &admission, generation
+	}
+	proc.onWait = func(known bool, waitErr error) {
+		if host.onLog != nil && cmd.Process != nil {
+			exitCode := -1
+			if cmd.ProcessState != nil {
+				exitCode = cmd.ProcessState.ExitCode()
+			}
+			host.onLog(fmt.Sprintf("plugin_sandbox_original_wait pid=%d known=%t exit=%d error=%t", cmd.Process.Pid, known, exitCode, waitErr != nil))
+		}
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		proc.stop()
+		return nil, errors.Join(pluginerr.New(codeProcessSandboxPipe, "无法建立隔离插件 stdio 管道"), err, proc.retirementError())
+	}
+	proc.stdin = stdin
+	proc.preStartPipes = append(proc.preStartPipes, stdin)
+	if child, ok := cmd.Stdin.(io.Closer); ok {
+		proc.preStartPipes = append(proc.preStartPipes, child)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		_ = stdin.Close()
-		return nil, err
+		proc.stop()
+		return nil, errors.Join(pluginerr.New(codeProcessSandboxPipe, "无法建立隔离插件 stdio 管道"), err, proc.retirementError())
 	}
-	proc := &processPlugin{
-		cmd: cmd, stdin: stdin, reader: bufio.NewReader(stdout),
-		stderr:    &tailBuffer{limit: 8192},
-		pending:   map[string]*processPending{},
-		writeSlot: make(chan struct{}, 1),
+	proc.preStartPipes = append(proc.preStartPipes, stdout)
+	if child, ok := cmd.Stdout.(io.Closer); ok {
+		proc.preStartPipes = append(proc.preStartPipes, child)
 	}
+	proc.reader = bufio.NewReader(stdout)
 	cmd.Stderr = proc.stderr
 	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
-		return nil, pluginerr.New("plugin_process_start_failed", "process 插件启动失败："+err.Error())
+		// A failed Start normally has no Process. If one was returned, retain
+		// the same Cmd and reap it before deleting its private policy.
+		proc.stop()
+		return nil, errors.Join(pluginerr.New(codeProcessSandboxStart, "process 插件隔离启动失败"), err, proc.retirementError())
 	}
-	go func() {
-		if proc.readLoop() && host.onExit != nil {
-			// The generation is unique, including across failed preparations. Never
-			// wait for the publisher from inside stopOnce or with a process lock.
+	proc.started = true
+	proc.preStartPipes = nil // Successful Start transferred child ends to os/exec.
+	proc.startReader(func() {
+		if host.onExit != nil {
 			host.onExit(generation)
 		}
-	}()
+	})
 	prepareCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	childSpec := spec
+	if proc.bridge != nil {
+		childSpec.Configuration = map[string]any{} // Upstream credentials remain host-private.
+	}
 	response, err := proc.call(prepareCtx, "prepare", map[string]any{
 		"generation": generation,
-		"plugins":    []PluginSpec{spec},
+		"plugins":    []PluginSpec{childSpec},
 	})
 	if err != nil {
 		proc.stop()
-		return nil, err
+		return nil, errors.Join(err, proc.retirementError())
 	}
 	if !processAccepted(response, "prepared") {
 		proc.stop()
-		return nil, pluginerr.New(CodeCandidateRejected, "process 插件拒绝准备："+spec.InstanceID)
+		return nil, errors.Join(pluginerr.New(CodeCandidateRejected, "process 插件拒绝准备："+spec.InstanceID), proc.retirementError())
 	}
 	var caps struct {
 		Lifecycle int `json:"lifecycleVersion"`
 	}
 	if json.Unmarshal(response, &caps) == nil {
 		proc.lifecycle = caps.Lifecycle == 1
+	}
+	if proc.bridge != nil && !proc.lifecycle {
+		proc.stop()
+		return nil, errors.Join(pluginerr.New(CodeCandidateRejected, "proxyBridge 必须声明 lifecycleVersion:1，不能在 prepare/activate 提前监听"), proc.retirementError())
 	}
 	host.log("process plugin ready: " + spec.InstanceID)
 	return proc, nil
@@ -254,6 +327,9 @@ func (host *ProcessHost) hasGeneration(generation int64) bool {
 }
 
 func (host *ProcessHost) activatePlugins(ctx context.Context, generation int64, retainPrevious bool) error {
+	if err := host.retirementPendingError(); err != nil {
+		return err
+	}
 	host.mu.Lock()
 	procs := host.generations[generation].procs
 	host.mu.Unlock()
@@ -270,6 +346,9 @@ func (host *ProcessHost) activatePlugins(ctx context.Context, generation int64, 
 }
 
 func (host *ProcessHost) publish(generation int64) (HostActivateResult, error) {
+	if err := host.retirementPendingError(); err != nil {
+		return HostActivateResult{}, err
+	}
 	host.mu.Lock()
 	defer host.mu.Unlock()
 	// The first child can close its pipe while a later child (or the shared
@@ -280,6 +359,18 @@ func (host *ProcessHost) publish(generation int64) (HostActivateResult, error) {
 		}
 	}
 	previous := host.active
+	if previous != generation {
+		for _, proc := range host.generations[previous].procs {
+			proc.closeBrokers()
+		}
+	}
+	for _, proc := range host.generations[generation].procs {
+		proc.stateMu.Lock()
+		proc.brokerPublished = true
+		proc.brokerClosed = false
+		proc.brokerEpoch++
+		proc.stateMu.Unlock()
+	}
 	host.active = generation
 	return HostActivateResult{Generation: generation, State: "active", Previous: previous}, nil
 }
@@ -296,7 +387,9 @@ func (host *ProcessHost) Activate(ctx context.Context, generation int64, retainP
 		return HostActivateResult{}, err
 	}
 	if !retainPrevious && activated.Previous > 0 && activated.Previous != generation {
-		_, _ = host.Dispose(ctx, activated.Previous)
+		if _, err := host.Dispose(ctx, activated.Previous); err != nil {
+			return activated, err
+		}
 	}
 	return activated, nil
 }
@@ -312,18 +405,77 @@ func (host *ProcessHost) Invoke(ctx context.Context, generation int64, contribut
 }
 
 func (host *ProcessHost) InvokeReverse(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration, onCall func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
+	if err := host.retirementPendingError(); err != nil {
+		return nil, err
+	}
 	proc := host.route(generation, contributionID)
 	if proc == nil {
 		return nil, pluginerr.New("plugin_process_route_missing", "没有 process 插件承载该能力："+contributionID)
 	}
+	if proc.bridge != nil {
+		return proc.bridge.invoke(ctx, contributionID, value, timeout)
+	}
 	return proc.InvokeReverse(ctx, generation, contributionID, value, timeout, onCall)
+}
+
+func (host *ProcessHost) trackRetirement(proc *processPlugin, _ bool) {
+	// All publishers (stop, ctx, done, reject, cleanup) serialize here and inspect
+	// current complete ownership, rather than applying a stale caller boolean.
+	// Lock order matches publish()/Dispose(): host -> state; no IO/Wait here.
+	host.mu.Lock()
+	proc.stateMu.Lock()
+	pending := proc.currentRetirementPendingLocked()
+	if pending {
+		if host.retained == nil {
+			host.retained = make(map[*processPlugin]struct{})
+		}
+		host.retained[proc] = struct{}{}
+	} else {
+		delete(host.retained, proc)
+	}
+	proc.stateMu.Unlock()
+	host.mu.Unlock()
+	if pending {
+		host.log("plugin_sandbox_original_retirement_unknown")
+	}
+}
+
+func (host *ProcessHost) retirementPendingError() error {
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.retained) != 0 {
+		return pluginerr.New("plugin_sandbox_retirement_unknown", "原 process、管道或隔离策略尚有未确认的收尾义务")
+	}
+	return nil
+}
+
+func (host *ProcessHost) retainedErrorsLocked() []HostErrorRecord {
+	var out []HostErrorRecord
+	for proc := range host.retained {
+		out = append(out, HostErrorRecord{InstanceID: proc.instanceID, Phase: "retire", Code: "plugin_sandbox_retirement_unknown", Message: "原 Cmd wait、管道 close 或隔离策略 cleanup 尚未确认"})
+	}
+	return out
 }
 
 func (host *ProcessHost) Dispose(_ context.Context, generation int64) (HostDisposeResult, error) {
 	host.mu.Lock()
 	var stopped []*processPlugin
+	for proc := range host.retained {
+		stopped = append(stopped, proc) // Retry only original cleanup; never repeat Cmd.Wait.
+	}
 	for gen, group := range host.generations {
 		if generation == 0 || gen == generation {
+			// Transfer ORIGINAL owners BEFORE removing the last route/reference.
+			if host.retained == nil {
+				host.retained = make(map[*processPlugin]struct{})
+			}
+			for _, proc := range group.procs {
+				proc.stateMu.Lock()
+				proc.retirementRequired = true
+				proc.brokerClosed = true
+				proc.stateMu.Unlock()
+				host.retained[proc] = struct{}{}
+			}
 			delete(host.generations, gen)
 			stopped = append(stopped, group.procs...)
 		}
@@ -333,13 +485,19 @@ func (host *ProcessHost) Dispose(_ context.Context, generation int64) (HostDispo
 	}
 	host.mu.Unlock()
 	stopProcesses(stopped)
+	host.mu.Lock()
+	unknown := host.retainedErrorsLocked()
+	host.mu.Unlock()
+	if len(unknown) != 0 {
+		return HostDisposeResult{Generation: generation, State: "unknown", Errors: unknown}, pluginerr.New("plugin_sandbox_retirement_unknown", "原 process 或隔离策略尚有未确认的收尾义务")
+	}
 	return HostDisposeResult{Generation: generation, State: "disposed"}, nil
 }
 
 func (host *ProcessHost) Status(context.Context) (HostStatusResult, error) {
 	host.mu.Lock()
 	defer host.mu.Unlock()
-	result := HostStatusResult{Generations: []int64{}, ActiveGeneration: host.active}
+	result := HostStatusResult{Generations: []int64{}, ActiveGeneration: host.active, Errors: host.retainedErrorsLocked()}
 	for generation := range host.generations {
 		result.Generations = append(result.Generations, generation)
 	}
@@ -349,11 +507,15 @@ func (host *ProcessHost) Status(context.Context) (HostStatusResult, error) {
 
 func (host *ProcessHost) Ping(ctx context.Context) error {
 	host.mu.Lock()
+	unknown := len(host.retained) != 0
 	var procs []*processPlugin
 	for _, group := range host.generations {
 		procs = append(procs, group.procs...)
 	}
 	host.mu.Unlock()
+	if unknown {
+		return pluginerr.New("plugin_sandbox_retirement_unknown", "原 process 或隔离策略尚有未确认的收尾义务")
+	}
 	for _, proc := range procs {
 		if _, err := proc.call(ctx, "status", map[string]any{}); err != nil {
 			return err
@@ -409,19 +571,21 @@ func (proc *processPlugin) call(ctx context.Context, method string, params any) 
 
 func (proc *processPlugin) callWith(ctx context.Context, method string, params any, onCall func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
 	proc.stateMu.Lock()
-	if proc.closed {
+	if proc.closed || proc.retirementRequired {
 		proc.stateMu.Unlock()
 		return nil, pluginerr.New("plugin_rpc_closed", "process 插件已退出")
 	}
 	proc.nextID++
 	id := fmt.Sprintf("%d", proc.nextID)
-	pending := &processPending{replies: make(chan processReply, 1), onCall: onCall}
+	pending := &processPending{replies: make(chan processReply, 1), onCall: onCall, ctx: ctx, method: method, brokerEpoch: proc.brokerEpoch}
 	proc.pending[id] = pending
 	proc.stateMu.Unlock()
 	defer func() {
 		proc.stateMu.Lock()
+		pending.closed = true
 		delete(proc.pending, id)
 		proc.stateMu.Unlock()
+		proc.cancelBrokerParent(id)
 	}()
 
 	request, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
@@ -465,7 +629,6 @@ func readBoundedLine(reader *bufio.Reader, limit int) ([]byte, error) {
 
 // readLoop returns true on spontaneous EOF, false on explicit disposal.
 func (proc *processPlugin) readLoop() bool {
-	defer proc.stop()
 	for {
 		line, err := readBoundedLine(proc.reader, maxProcessLineBytes)
 		if len(line) > 0 {
@@ -475,17 +638,10 @@ func (proc *processPlugin) readLoop() bool {
 			proc.stateMu.Lock()
 			unexpected := !proc.closed
 			proc.closed = true
-			pending := make([]*processPending, 0, len(proc.pending))
 			for _, item := range proc.pending {
-				pending = append(pending, item)
+				deliverProcessReplyLocked(item, processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")})
 			}
 			proc.stateMu.Unlock()
-			for _, item := range pending {
-				select {
-				case item.replies <- processReply{err: pluginerr.New("plugin_rpc_closed", "process 插件已退出")}:
-				default: // The final response was already delivered before EOF.
-				}
-			}
 			return unexpected
 		}
 	}
@@ -506,6 +662,10 @@ func (proc *processPlugin) handleLine(line []byte) {
 	if json.Unmarshal(line, &message) != nil || message.ID == "" {
 		return
 	}
+	if message.Parent != "" && strings.HasPrefix(message.Method, "host.process.") {
+		proc.handleProcessBroker(message.ID, message.Parent, message.Method, message.Params)
+		return
+	}
 	if message.Parent != "" && message.Method != "" {
 		proc.stateMu.Lock()
 		pending := proc.pending[message.Parent]
@@ -520,21 +680,16 @@ func (proc *processPlugin) handleLine(line []byte) {
 		}()
 		return
 	}
-	proc.stateMu.Lock()
-	pending := proc.pending[message.ID]
-	proc.stateMu.Unlock()
-	if pending == nil {
-		return
+	reply := processReply{value: message.Result}
+	if len(reply.value) == 0 {
+		reply.value = json.RawMessage("null")
 	}
 	if message.Error != nil {
-		pending.replies <- processReply{err: pluginerr.New(firstNonEmpty(message.Error.Code, "plugin_rpc_error"), message.Error.Message)}
-		return
+		reply.err = pluginerr.New(firstNonEmpty(message.Error.Code, "plugin_rpc_error"), message.Error.Message)
 	}
-	value := message.Result
-	if len(value) == 0 {
-		value = json.RawMessage("null")
-	}
-	pending.replies <- processReply{value: value}
+	proc.stateMu.Lock()
+	deliverProcessReplyLocked(proc.pending[message.ID], reply)
+	proc.stateMu.Unlock()
 }
 
 func (proc *processPlugin) writeResponse(id string, result any, callErr error) {
@@ -569,15 +724,100 @@ func (proc *processPlugin) InvokeReverse(ctx context.Context, generation int64, 
 
 // EOF and explicit disposal can race. Neither a closed transport nor a failed
 // handshake relieves us of reaping the child and the cmd's stderr pipe.
-func (proc *processPlugin) stop() {
+
+// Async notifications may finish policy collection, but never recursively
+// re-dispatch a failed endpoint Close. Explicit Stop/Dispose may retry it once.
+func (proc *processPlugin) stopOriginal(recollect bool) {
+	proc.stateMu.Lock()
+	proc.retirementRequired = true
+	proc.stateMu.Unlock()
+	proc.publishRetirement()
+	proc.closeBrokers()
+	bridgeCtx, bridgeCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	proc.stopBridge(bridgeCtx) // Native IO outside host/state/stop mutexes.
+	bridgeCancel()
+	proc.stopMu.Lock()
+	defer proc.stopMu.Unlock()
 	proc.stopOnce.Do(func() {
 		proc.stateMu.Lock()
 		proc.closed = true
 		proc.stateMu.Unlock()
-		_ = proc.cmd.Process.Kill()
-		_ = proc.stdin.Close()
-		_ = proc.cmd.Wait()
+		if proc.cmd != nil && proc.cmd.Process != nil {
+			_ = proc.cmd.Process.Kill()
+		}
+		var pipeErr error
+		if !proc.started {
+			// No Start owns these endpoints, including cmd.Stdin's child reader.
+			for _, end := range proc.preStartPipes {
+				if err := end.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+					pipeErr = errors.Join(pipeErr, err)
+				}
+			}
+		} else if proc.stdin != nil {
+			if err := proc.stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				pipeErr = err
+			}
+		}
+		var waitErr error
+		waitKnown := proc.cmd == nil || proc.cmd.Process == nil // No child was acquired.
+		if !waitKnown {
+			waitErr = proc.cmd.Wait() // Exactly the original Cmd, exactly once.
+			waitKnown = proc.cmd.ProcessState != nil
+		}
+		proc.stateMu.Lock()
+		proc.waitKnown, proc.waitErr, proc.pipeErr = waitKnown, waitErr, pipeErr
+		proc.stateMu.Unlock()
+		if proc.onWait != nil && proc.cmd != nil && proc.cmd.Process != nil {
+			proc.onWait(waitKnown, waitErr)
+		}
 	})
+	if recollect {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		proc.recollectBrokers(ctx) // Join same work/cleanup; bounded caller, no repeated Wait.
+		cancel()
+	}
+	proc.stateMu.Lock()
+	waitKnown, pipeErr := proc.waitKnown, proc.pipeErr
+	readerPending := proc.readerStarted && !channelDone(proc.readerDone)
+	brokerPending := proc.brokerPendingLocked(false) || (proc.bridge != nil && proc.bridge.pendingLocked(true))
+	policyPending := !proc.sandboxCleaned
+	proc.stateMu.Unlock()
+	if waitKnown && pipeErr == nil && !readerPending && !brokerPending && policyPending && proc.sandboxCleanup != nil {
+		cleanupErr := proc.sandboxCleanup() // Failed removals keep their original owner.
+		proc.stateMu.Lock()
+		proc.cleanupErr = cleanupErr
+		proc.sandboxCleaned = cleanupErr == nil
+		proc.stateMu.Unlock()
+	}
+	proc.publishRetirement()
+}
+
+// Caller holds stateMu. A serving generation owns a known-live plugin; a
+// retired/closed plugin must prove its original Wait/IO/policy AND all brokers.
+func (proc *processPlugin) currentRetirementPendingLocked() bool {
+	retiring := proc.retirementRequired || proc.closed
+	bridgePending := proc.bridge != nil && proc.bridge.pendingLocked(retiring)
+	readerPending := retiring && proc.readerStarted && !channelDone(proc.readerDone)
+	if retiring {
+		return !proc.waitKnown || readerPending || proc.pipeErr != nil || proc.cleanupErr != nil ||
+			(proc.sandboxCleanup != nil && !proc.sandboxCleaned) || proc.brokerPendingLocked(false) || bridgePending
+	}
+	return proc.pipeErr != nil || proc.cleanupErr != nil || proc.brokerPendingLocked(true) || bridgePending
+}
+func (proc *processPlugin) retirementPendingError() error {
+	proc.stateMu.Lock()
+	defer proc.stateMu.Unlock()
+	if proc.currentRetirementPendingLocked() {
+		return errors.Join(pluginerr.New("plugin_sandbox_retirement_unknown", "原 Cmd wait、管道、broker 或策略 cleanup 尚未确认"), proc.pipeErr, proc.cleanupErr)
+	}
+	return nil // Known nonzero/signal/report errors alone are not owner leaks.
+}
+
+func (proc *processPlugin) retirementError() error {
+	pending := proc.retirementPendingError()
+	proc.stateMu.Lock()
+	defer proc.stateMu.Unlock()
+	return errors.Join(pending, proc.waitErr, proc.pipeErr, proc.cleanupErr)
 }
 
 func processEnvironment(extra []string) []string {

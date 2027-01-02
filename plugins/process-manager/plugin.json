@@ -3,11 +3,12 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.process-manager",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "engines": {
     "aih": ">=1.0.0"
   },
   "runtime": "process",
+  "targets": ["darwin-arm64", "darwin-x64"],
   "entry": "process_manager.py",
   "exec": {
     "argv": [
@@ -22,7 +23,8 @@
       "write": []
     },
     "secrets": [],
-    "environment": []
+    "environment": [],
+    "processSnapshot": true
   },
   "contributes": [
     {

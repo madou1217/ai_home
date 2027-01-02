@@ -317,6 +317,17 @@ func validatePermissions(manifest map[string]any) error {
 				"app.install 插件必须显式声明 permissions.installers=true")
 		}
 	}
+	if bridge, present := object["proxyBridge"]; present {
+		if manifest["runtime"] != "process" {
+			return pluginerr.New(codePermissionsRequired, "proxyBridge 仅适用于受限 process 宿主")
+		}
+		if _, err := normalizeProxyBridgePermission(bridge); err != nil {
+			return err
+		}
+	}
+	if boolValue(object["processSnapshot"]) && manifest["runtime"] != "process" {
+		return pluginerr.New(codePermissionsRequired, "processSnapshot 仅适用于受限 process 宿主")
+	}
 	if boolValue(object["accountRequest"]) && !contributesActivity {
 		return pluginerr.New(codePermissionsRequired, "accountRequest 仅适用于账号活动插件")
 	}
@@ -373,9 +384,11 @@ type normalizedPermissions struct {
 	Environment []string              `json:"environment"`
 	// Installers 追加在最后且 omitempty：旧插件没有该字段时指纹逐字节不变，
 	// 声明了安装能力的插件会得到新指纹并触发重新确认。
-	Installers          bool `json:"installers,omitempty"`
-	TranslationEndpoint bool `json:"translationEndpoint,omitempty"`
-	AccountRequest      bool `json:"accountRequest,omitempty"`
+	Installers          bool                   `json:"installers,omitempty"`
+	TranslationEndpoint bool                   `json:"translationEndpoint,omitempty"`
+	AccountRequest      bool                   `json:"accountRequest,omitempty"`
+	ProcessSnapshot     bool                   `json:"processSnapshot,omitempty"`
+	ProxyBridge         *ProxyBridgePermission `json:"proxyBridge,omitempty"`
 }
 
 func normalizeManifest(input map[string]any) map[string]any {
@@ -403,6 +416,14 @@ func permissionDocument(value any) (normalizedPermissions, bool) {
 	case normalizedPermissions:
 		return typed, true
 	case map[string]any:
+		var bridge *ProxyBridgePermission
+		if value, present := typed["proxyBridge"]; present {
+			var err error
+			bridge, err = normalizeProxyBridgePermission(value)
+			if err != nil {
+				return normalizedPermissions{}, false
+			}
+		}
 		filesystem, _ := typed["filesystem"].(map[string]any)
 		return normalizedPermissions{
 			Network: stringValues(typed["network"]),
@@ -415,6 +436,8 @@ func permissionDocument(value any) (normalizedPermissions, bool) {
 			Installers:          boolValue(typed["installers"]),
 			TranslationEndpoint: boolValue(typed["translationEndpoint"]),
 			AccountRequest:      boolValue(typed["accountRequest"]),
+			ProcessSnapshot:     boolValue(typed["processSnapshot"]),
+			ProxyBridge:         bridge,
 		}, true
 	}
 	return normalizedPermissions{}, false

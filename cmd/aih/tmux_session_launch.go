@@ -123,6 +123,7 @@ func maybeRunInTmux(
 		}
 		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)
 	}
+	handoffTerminalActivity()
 
 	// Keep the outer terminal's tab title on the same carousel as the session
 	// (session name / account identity / remaining usage). The provider's own
@@ -212,9 +213,9 @@ func maybeRunInTmux(
 	return true, runTmuxClient(ctx, command, runtime, registry, aiHomeDir, socket, name, receipt)
 }
 
-// tmuxPinnedAccount resolves only an explicitly pinned numeric account. Bare
-// gateway launches intentionally remain account-pool sessions and must not be
-// silently pinned to whichever account happens to be the current default.
+// tmuxPinnedAccount resolves only an explicitly pinned numeric account.
+// Explicit pool/relay launches carry no pinned account and must not be silently
+// pinned to whichever account happens to be the current default.
 func tmuxPinnedAccount(ctx context.Context, runtime commandRuntime, category string, commandArgs []string) (string, int64) {
 	if len(commandArgs) == 0 || ctx == nil {
 		return "", 0

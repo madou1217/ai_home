@@ -111,6 +111,7 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 	command.Stdout = runtime.stdout
 	command.Stderr = runtime.stderr
 	command.Env = os.Environ()
+	handoffTerminalActivity()
 	return true, command.Run()
 }
 

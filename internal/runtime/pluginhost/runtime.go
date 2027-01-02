@@ -5,8 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -172,6 +172,8 @@ type Runtime struct {
 	retiring            map[int64]*time.Timer
 	restartTimer        *time.Timer
 	stopped             bool
+	retirements         map[HostClient]*runtimeHostRetirement
+	stopBackgroundDone  <-chan struct{}
 
 	statsMu     sync.Mutex
 	invokeStats map[string]InvocationStat
@@ -234,9 +236,18 @@ func (r *Runtime) Start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	r.mu.Lock()
+	stopped := r.stopped
+	gateErr := r.retirementGateLocked()
+	r.mu.Unlock()
+	if stopped {
+		return errors.Join(pluginerr.New(CodeRuntimeUnavailable, "插件运行环境已停止接单"), gateErr)
+	}
 	desiredFn := r.desiredPluginsFunc()
 	if desiredFn == nil {
-		return nil
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.retirementGateLocked()
 	}
 	plugins, err := desiredFn(ctx)
 	if err != nil {
@@ -255,68 +266,10 @@ func (r *Runtime) PushDesired(ctx context.Context) error {
 	return r.Start(ctx)
 }
 
-// Stop 停机：撤销全部定时器、清理票据与代次、关闭宿主子进程并清空 Go 投影注册表。
+// Stop revokes admission immediately, but retains original owners until confirmed.
+// Repeated Stop collects the same pending calls/resources even after stopped=true.
 func (r *Runtime) Stop(ctx context.Context) error {
-	if r == nil {
-		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	r.opMu.Lock()
-	r.mu.Lock()
-	if r.stopped {
-		r.mu.Unlock()
-		r.opMu.Unlock()
-		return nil
-	}
-	r.stopped = true
-	r.state = StateStopping
-	if r.restartTimer != nil {
-		r.restartTimer.Stop()
-		r.restartTimer = nil
-	}
-	active := r.activeSnapshot
-	hosts := r.ownedHostsLocked()
-	if r.pending != nil {
-		if r.pending.timer != nil {
-			r.pending.timer.Stop()
-		}
-		r.pending = nil
-	}
-	for gen, timer := range r.retiring {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(r.retiring, gen)
-	}
-	r.activeSnapshot = GenerationSnapshot{}
-	r.liveSnapshots = make(map[int64]GenerationSnapshot)
-	r.leases = make(map[int64]int)
-	r.generationsOnHost = 0
-	r.host = nil
-	r.mu.Unlock()
-
-	_ = notifyProcesses(active, "retiring")
-	for _, host := range hosts {
-		_ = host.Stop(ctx)
-	}
-
-	r.mu.Lock()
-	r.state = StateStopped
-	r.mu.Unlock()
-	r.opMu.Unlock()
-
-	_, _ = r.registry.Replace(appplugins.HostAccess{}, nil, nil)
-	if r.options.OnProviderDescriptors != nil {
-		r.options.OnProviderDescriptors(DescriptorCollectResult{})
-	}
-	r.notifyChange()
-	r.bgWG.Wait()
-	if r.translationBundleDir != "" {
-		_ = os.RemoveAll(r.translationBundleDir)
-	}
-	return nil
+	return r.stopWithRetirement(ctx)
 }
 
 // Prepare 校验依赖图并在宿主进程内准备候选代次，返回独占发布票据。
@@ -330,7 +283,20 @@ func (r *Runtime) Prepare(ctx context.Context, plugins []PluginSpec) (RuntimeTic
 	return r.prepareLocked(ctx, plugins)
 }
 
-func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (RuntimeTicket, error) {
+func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (_ RuntimeTicket, resultErr error) {
+	if err := r.collectRetirementsLocked(ctx); err != nil {
+		return RuntimeTicket{}, err
+	}
+	r.mu.Lock()
+	gateErr := r.retirementGateLocked()
+	stopped := r.stopped
+	r.mu.Unlock()
+	if gateErr != nil {
+		return RuntimeTicket{}, gateErr
+	}
+	if stopped {
+		return RuntimeTicket{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境已停止接单")
+	}
 	var err error
 	plugins, err = r.withTranslationBundles(plugins)
 	if err != nil {
@@ -372,7 +338,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	host, err := r.candidateHostLocked(ctx)
 	if err != nil {
 		r.markDegradedIfInactive(errorCodeOr(err, CodeRuntimeUnavailable), err.Error())
-		return RuntimeTicket{}, pluginerr.New(CodeRuntimeUnavailable, err.Error())
+		return RuntimeTicket{}, errors.Join(pluginerr.New(CodeRuntimeUnavailable, "插件候选宿主不可用"), err)
 	}
 
 	r.mu.Lock()
@@ -390,7 +356,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 	handedOff := false
 	defer func() {
 		if !handedOff {
-			r.dropCandidateLocked(host, candidateGen)
+			resultErr = errors.Join(resultErr, r.dropCandidateLocked(ctx, host, candidateGen))
 		}
 	}()
 
@@ -399,7 +365,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		code := errorCodeOr(err, CodeRuntimeUnavailable)
 		r.recordFailure(code, err.Error(), "prepare", nil)
 		r.markDegradedIfInactive(code, err.Error())
-		return RuntimeTicket{}, pluginerr.New(firstNonEmpty(errorCode(err), CodeRuntimeUnavailable), err.Error())
+		return RuntimeTicket{}, errors.Join(pluginerr.New(firstNonEmpty(errorCode(err), CodeRuntimeUnavailable), "插件候选准备失败"), err)
 	}
 	if prepared.State != "prepared" {
 		r.mu.Lock()
@@ -537,13 +503,35 @@ func (r *Runtime) Activate(ctx context.Context, ticketID string, revision int64)
 }
 
 func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeStatus, error) {
+	if err := r.collectRetirementsLocked(ctx); err != nil {
+		return RuntimeStatus{}, err
+	}
+	r.mu.Lock()
+	gateErr := r.retirementGateLocked()
+	stopped := r.stopped
+	r.mu.Unlock()
+	if gateErr != nil {
+		return RuntimeStatus{}, gateErr
+	}
+	if stopped {
+		return RuntimeStatus{}, pluginerr.New(CodeRuntimeUnavailable, "插件运行环境已停止接单")
+	}
 	ticket, err := r.takeTicketLocked(ticketID)
 	if err != nil {
 		return RuntimeStatus{}, err
 	}
 
+	defer func() {
+		r.mu.Lock()
+		if r.pending == ticket {
+			r.pending = nil // Now in liveSnapshots or the retirement collection.
+		}
+		r.mu.Unlock()
+	}()
+
 	if ticket.empty {
 		r.mu.Lock()
+		r.pending = nil // Empty inventory owns no host or generation.
 		prevGen := r.activeSnapshot.Generation
 		// Close the previous generation's entry before asking it to retire.
 		r.activeSnapshot = GenerationSnapshot{}
@@ -554,7 +542,7 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 		if prevGen > 0 {
 			retireErr = r.retireLocked(ctx, prevGen)
 		} else {
-			r.stopIfIdleLocked(ctx)
+			retireErr = r.stopIfIdleLocked(ctx)
 		}
 		if retireErr != nil {
 			r.mu.Lock()
@@ -589,20 +577,20 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 
 	host := ticket.host
 	if host == nil || !host.Running() {
-		r.dropCandidateLocked(host, ticket.generation)
+		retireErr := r.dropCandidateLocked(ctx, host, ticket.generation)
 		r.markDegradedIfInactive(CodeRuntimeUnavailable, "插件宿主不可用")
-		return RuntimeStatus{}, pluginerr.New(CodeRuntimeUnavailable, "插件宿主不可用")
+		return RuntimeStatus{}, errors.Join(pluginerr.New(CodeRuntimeUnavailable, "插件宿主不可用"), retireErr)
 	}
 	activated, err := host.Activate(ctx, ticket.generation, true)
 	if err == nil && (activated.Generation != ticket.generation || activated.State != "active") {
 		err = pluginerr.New(CodeRuntimeUnavailable, "插件宿主未确认目标代次")
 	}
 	if err != nil {
-		r.dropCandidateLocked(host, ticket.generation)
+		err = errors.Join(err, r.dropCandidateLocked(ctx, host, ticket.generation))
 		code := firstNonEmpty(errorCode(err), CodeRuntimeUnavailable)
 		r.recordFailure(code, err.Error(), "activate", nil)
 		r.markDegradedIfInactive(code, err.Error())
-		return RuntimeStatus{}, pluginerr.New(code, err.Error())
+		return RuntimeStatus{}, errors.Join(pluginerr.New(code, "插件候选激活失败"), err)
 	}
 
 	r.mu.Lock()
@@ -640,7 +628,7 @@ func (r *Runtime) activateLocked(ctx context.Context, ticketID string) (RuntimeS
 		r.state = StateDegraded
 		r.consecutiveFailures = previousFailures + 1
 		r.mu.Unlock()
-		r.retireLocked(ctx, ticket.generation)
+		publishErr = errors.Join(publishErr, r.retireLocked(ctx, ticket.generation))
 		r.recordFailure(errorCode(publishErr), publishErr.Error(), "published", nil)
 		r.syncRegistry()
 		if r.options.OnProviderDescriptors != nil {
@@ -685,9 +673,14 @@ func (r *Runtime) discardLocked(ctx context.Context, ticketID string) error {
 		return err
 	}
 	if !ticket.empty {
-		r.dropCandidateLocked(ticket.host, ticket.generation)
+		err = r.releaseHostGenerationLocked(ctx, ticket.host, ticket.generation)
 	}
-	return nil
+	r.mu.Lock()
+	if r.pending == ticket {
+		r.pending = nil // Original host is confirmed or already in retirements.
+	}
+	r.mu.Unlock()
+	return errors.Join(err, r.stopIfIdleLocked(ctx))
 }
 
 // Publish 组合 prepare -> optional commit -> activate；失败时自动 discard 释放票据。
@@ -709,14 +702,16 @@ func (r *Runtime) publishLocked(ctx context.Context, plugins []PluginSpec, commi
 	if commit != nil {
 		revision, err = commit(ctx)
 		if err != nil {
-			_ = r.discardLocked(context.Background(), prepared.Ticket)
-			return RuntimeStatus{}, err
+			return RuntimeStatus{}, errors.Join(err, r.discardLocked(ctx, prepared.Ticket))
 		}
 	}
 	_ = revision
 	status, err := r.activateLocked(ctx, prepared.Ticket)
 	if err != nil {
-		_ = r.discardLocked(context.Background(), prepared.Ticket)
+		discardErr := r.discardLocked(ctx, prepared.Ticket)
+		if errorCode(discardErr) != CodeTicketUnknown {
+			err = errors.Join(err, discardErr)
+		}
 		return RuntimeStatus{}, err
 	}
 	return status, nil
@@ -737,8 +732,8 @@ func (r *Runtime) acquireCurrent() (lease *Lease, empty bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	gen := r.activeSnapshot.Generation
-	if gen <= 0 || r.stopped {
-		return nil, !r.stopped && r.state == StateIdle && r.activeSnapshot.emptyPublished
+	if gen <= 0 || r.stopped || r.retirementGateLocked() != nil {
+		return nil, !r.stopped && r.retirementGateLocked() == nil && r.state == StateIdle && r.activeSnapshot.emptyPublished
 	}
 	if !r.activeSnapshot.ready {
 		return nil, false
@@ -917,7 +912,7 @@ func (r *Runtime) InvokeWithPayload(ctx context.Context, generation int64, contr
 func (r *Runtime) acquireForGeneration(generation int64) *Lease {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped {
+	if r.stopped || r.retirementGateLocked() != nil {
 		return nil
 	}
 	gen := generation
@@ -981,6 +976,9 @@ func (r *Runtime) Status(ctx context.Context) RuntimeStatus {
 			out.HostStatus = &hostStatus
 		}
 	}
+	r.mu.Lock()
+	r.retirementStatusLocked(&out)
+	r.mu.Unlock()
 	return out
 }
 
@@ -1018,37 +1016,31 @@ func (r *Runtime) retireLocked(ctx context.Context, prevGen int64) error {
 		return err
 	}
 	r.mu.Unlock()
-	r.disposeGenerationLocked(ctx, prevGen)
-	return err
+	return errors.Join(err, r.disposeGenerationLocked(ctx, prevGen))
 }
 
-func (r *Runtime) disposeGenerationLocked(ctx context.Context, gen int64) {
+func (r *Runtime) disposeGenerationLocked(ctx context.Context, gen int64) error {
 	r.mu.Lock()
-	if r.stopped {
-		r.mu.Unlock()
-		return
+	if timer := r.retiring[gen]; timer != nil {
+		timer.Stop()
 	}
-	if timer, ok := r.retiring[gen]; ok {
-		if timer != nil {
-			timer.Stop()
-		}
-		delete(r.retiring, gen)
-	}
-	delete(r.leases, gen)
-	snap, removed := r.liveSnapshots[gen]
-	delete(r.liveSnapshots, gen)
+	delete(r.retiring, gen)
+	snap, exists := r.liveSnapshots[gen]
 	r.mu.Unlock()
-	if !removed {
-		return
+	if !exists {
+		return nil
 	}
-	r.releaseHostGenerationLocked(ctx, snap.host, gen)
-	r.stopIfIdleLocked(ctx)
+	// releaseHostGenerationLocked transfers ownership BEFORE snapshot deletion.
+	if err := r.releaseHostGenerationLocked(ctx, snap.host, gen); err != nil {
+		return err
+	}
+	return r.stopIfIdleLocked(ctx)
 }
 
 func (r *Runtime) scheduleRecovery() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || r.restartTimer != nil {
+	if r.stopped || r.restartTimer != nil || r.retirementGateLocked() != nil {
 		return
 	}
 	if r.consecutiveFailures >= r.maxConsecutiveFailures {
@@ -1071,7 +1063,7 @@ func (r *Runtime) scheduleRecovery() {
 		r.restartTimer = nil
 		// A control-plane publish can resolve the failure before the timer
 		// fires. Never resurrect disabled plugins or replace a healthy host.
-		if r.stopped || r.activeSnapshot.Generation != 0 || r.state == StateIdle {
+		if r.stopped || r.retirementGateLocked() != nil || r.activeSnapshot.Generation != 0 || r.state == StateIdle {
 			r.mu.Unlock()
 			return
 		}
@@ -1134,11 +1126,10 @@ func (r *Runtime) armPendingTicket(p *pendingCandidate) {
 			r.mu.Unlock()
 			return
 		}
-		r.pending = nil
 		r.recordExpiredTicketLocked(p.id)
 		r.mu.Unlock()
-		if !p.empty {
-			r.dropCandidateLocked(p.host, p.generation)
+		if err := r.discardLocked(context.Background(), p.id); err != nil {
+			r.recordFailure(errorCodeOr(err, codeRuntimeRetirementUnknown), "过期候选收尾未确认", "retire", nil)
 		}
 	})
 	r.pending = p
@@ -1149,7 +1140,6 @@ func (r *Runtime) takeTicketLocked(ticketID string) (*pendingCandidate, error) {
 	defer r.mu.Unlock()
 	if r.pending != nil && r.pending.id == ticketID {
 		p := r.pending
-		r.pending = nil
 		if p.timer != nil {
 			p.timer.Stop()
 		}
@@ -1178,7 +1168,7 @@ func (r *Runtime) syncRegistry() {
 	r.mu.Lock()
 	host := r.host
 	active := r.activeSnapshot
-	ready := !r.stopped && active.Generation > 0 && active.ready && host != nil
+	ready := !r.stopped && r.retirementGateLocked() == nil && active.Generation > 0 && active.ready && host != nil
 	r.mu.Unlock()
 
 	// Only the published, active snapshot is discoverable and dispatchable.

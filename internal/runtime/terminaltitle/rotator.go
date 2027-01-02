@@ -17,6 +17,9 @@ type Rotator struct {
 	interval time.Duration
 	index    int
 
+	working bool
+	spinner int
+
 	notice           string
 	noticeUntil      time.Time
 	noticeAttention  bool
@@ -116,9 +119,67 @@ func (r *Rotator) SyncSubagents(count int, now time.Time) {
 		}
 		return
 	}
-	if changed || r.notice == "✓ 完成" {
+	if changed {
 		r.Notify(label, 2*DefaultRotateInterval, now)
 	}
+}
+
+// SetWorking toggles the busy spinner prefix. Starting a working turn resets
+// the spinner to its first frame; leaving the working state clears it.
+func (r *Rotator) SetWorking(working bool) {
+	if r == nil || working == r.working {
+		return
+	}
+	r.working = working
+	r.spinner = 0
+}
+
+// Spin advances the working animation one frame and returns the current title
+// without moving the carousel. Callers tick at SpinnerInterval while working.
+func (r *Rotator) Spin(frames []Frame, now time.Time) string {
+	if r == nil {
+		return ""
+	}
+	if r.working {
+		r.spinner++
+	}
+	return r.step(frames, now, false)
+}
+
+func (r *Rotator) decorateFrame(frame Frame) string {
+	text := frame.Text
+	if !r.working || text == "" {
+		return text
+	}
+	switch frame.ActivityKind {
+	case "thinking":
+		if glyph := ThinkingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "waiting":
+		if glyph := WaitingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "streaming":
+		if glyph := StreamingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "compacting":
+		if glyph := CompactingFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "shell":
+		if glyph := ShellFrame(r.spinner); glyph != "" {
+			return glyph + " " + text
+		}
+	case "tool":
+		// Tool frames already carry their semantic icon from Build.
+		return text
+	}
+	if glyph := SpinnerFrame(r.spinner); glyph != "" {
+		return glyph + " " + text
+	}
+	return text
 }
 
 // Next advances to the next rotation slot and returns its title text (or "").
@@ -144,7 +205,7 @@ func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 		attention = attention || (frame.Attention && strings.TrimSpace(frame.Text) != "")
 	}
 	if attention {
-		eligible := Select(frames)
+		eligible := selectFrames(frames)
 		if len(eligible) == 0 {
 			return ""
 		}
@@ -152,7 +213,7 @@ func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 		if advance {
 			r.index++
 		}
-		return eligible[index]
+		return r.decorateFrame(eligible[index])
 	}
 	if r.noticeAttention && r.notice != "" && now.Before(r.noticeUntil) {
 		return r.notice
@@ -166,11 +227,11 @@ func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 		if strings.TrimSpace(r.notice) != "" && now.Before(r.noticeUntil) {
 			return r.notice
 		}
-		eligiblePure := Select(frames)
+		eligiblePure := selectFrames(frames)
 		if len(eligiblePure) == 0 {
 			return ""
 		}
-		return eligiblePure[r.index%len(eligiblePure)]
+		return r.decorateFrame(eligiblePure[r.index%len(eligiblePure)])
 	}
 	if title := r.announcementFrame(now); title != "" {
 		return title
@@ -181,7 +242,7 @@ func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 		}
 		r.notice = ""
 	}
-	eligible := Select(frames)
+	eligible := selectFrames(frames)
 	if len(eligible) == 0 {
 		return ""
 	}
@@ -189,5 +250,5 @@ func (r *Rotator) step(frames []Frame, now time.Time, advance bool) string {
 	if advance {
 		r.index++
 	}
-	return eligible[index]
+	return r.decorateFrame(eligible[index])
 }

@@ -93,6 +93,13 @@ func setPickerTerminalBackground(bg [3]int, ok bool) {
 	pickerBGState.Unlock()
 }
 
+func pickerBackgroundResolved() bool {
+	pickerBGState.RLock()
+	resolved := pickerBGState.set
+	pickerBGState.RUnlock()
+	return resolved
+}
+
 func currentPickerBackground() ([3]int, bool) {
 	pickerBGState.RLock()
 	rgb, set := pickerBGState.rgb, pickerBGState.set
@@ -118,9 +125,15 @@ func staticCommandPalette(stdin io.Reader, stdout io.Writer) pickerPalette {
 	if !terminalWriterIsTTY(stdout) || detectPickerDepth() == depthNone {
 		return pickerPalette{depth: depthNone}
 	}
+	// A process has one terminal theme. Do not repeat a 90ms OSC probe for
+	// every help/HUD component and again when its viewport takes ownership.
+	if pickerBackgroundResolved() {
+		return newPickerPalette()
+	}
 	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
 		if prev, err := term.MakeRaw(int(file.Fd())); err == nil {
-			bg, ok, _ := queryTerminalBackground(file, stdout)
+			bg, ok, earlyKeys := queryTerminalBackground(file, stdout)
+			stashPickerInput(earlyKeys)
 			_ = term.Restore(int(file.Fd()), prev)
 			setPickerTerminalBackground(bg, ok)
 			return newPickerPalette()

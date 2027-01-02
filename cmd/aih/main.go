@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
+	"github.com/madou1217/ai_home/internal/runtime/titlehost"
 )
 
 // silentExit 是前台 TUI 透传退出码的窄合同：不打印 aih 自身错误，只保留子进程退出码。
@@ -32,6 +33,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == tmuxStatusCommand {
 		os.Exit(runTmuxStatus(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == tmuxStatusCopyCommand {
+		os.Exit(runTmuxStatusCopy(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == tmuxStatusSelectCommand {
+		os.Exit(runTmuxStatusSelect(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == titlehost.Command {
+		os.Exit(runTitleRenderer(os.Args[2:]))
+	}
 	os.Exit(runMainArgs(os.Args[1:]))
 }
 
@@ -49,6 +59,11 @@ func runMainArgs(args []string) (exitCode int) {
 	runtime.activity = startCommandActivity(args, runtime)
 	defer func() { runtime.activity.finish(exitCode) }()
 	runtime = withCommandActivityHTTP(runtime)
+	// Discovery must not read account configuration or bootstrap management
+	// credentials. A selected foreground command starts its normal entry path.
+	if len(args) == 0 || len(args) == 1 && isRootHelp(args[0]) {
+		return execute(args, runtime)
+	}
 	// 旧 Node 入口会为动作命令注入管理密钥；Go 命令直接读同一份 config:server，
 	// 显式环境变量优先，保证迁移后的命令不需要额外的宿主包装。
 	// 补全入口是最热的 shell 路径，必须在任何数据库访问之前分流。
@@ -109,8 +124,8 @@ func runMainArgs(args []string) (exitCode int) {
 		}
 		args = append([]string{"claude"}, kept...)
 	}
-	// `aih opencode relay`：opencode 作为本机网关客户端启动（可选固定账号）。
-	if len(args) >= 2 && args[0] == "opencode" && args[1] == "relay" {
+	// `aih opencode pool|relay`：opencode 作为本机网关客户端启动（可选固定账号）。
+	if len(args) >= 2 && args[0] == "opencode" && (args[1] == "relay" || args[1] == "pool") {
 		return runOpenCodeRelay(args[2:])
 	}
 	// 裸启动（aih <provider>）先按健康度挑一个账号；挑不到时交给 Go 的默认账号解析。
@@ -200,6 +215,10 @@ func execute(args []string, runtime commandRuntime) int {
 	}
 	if handled, err := runRootLS(context.Background(), args, runtime); handled {
 		if err != nil {
+			var silent silentExit
+			if errors.As(err, &silent) {
+				return silent.ExitCode()
+			}
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1
 		}
@@ -290,6 +309,10 @@ func execute(args []string, runtime commandRuntime) int {
 	}
 	if handled, err := runServerProfiles(context.Background(), args, runtime); handled {
 		if err != nil {
+			var silent silentExit
+			if errors.As(err, &silent) {
+				return silent.ExitCode()
+			}
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1
 		}

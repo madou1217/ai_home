@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
 type recordedCall struct {
@@ -356,6 +358,9 @@ func TestHooksInstallDiagnoseAndUninstall(t *testing.T) {
 }
 
 func TestOpenManagedDesktopAppClaudeGateway(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Claude Desktop 3p gateway preparation requires a darwin host")
+	}
 	tmp := t.TempDir()
 	hostHome := filepath.Join(tmp, "home")
 	aiHome := filepath.Join(tmp, "aihome")
@@ -466,14 +471,42 @@ checkedNodeGate:
 
 	// 2. OpenCode CLI 安装只执行所选 npm 计划，并验证该来源的程序。
 	var installedCliPath string
+	releaseOpenCode := make(chan struct{})
+	var releaseOpenCodeOnce sync.Once
+	release := func() { releaseOpenCodeOnce.Do(func() { close(releaseOpenCode) }) }
+	defer release()
 	opencodeExec := &stubExecutor{
 		handler: func(_ context.Context, _ int, command string, args []string, _ environment.ExecOptions) environment.RunResult {
 			if strings.Contains(command, "npm") && len(args) > 0 && args[0] == "install" {
-				installedCliPath = writeFakeExecutable(t, binDir, "opencode", "#!/bin/sh\n")
+				<-releaseOpenCode
+				// 构造 npm 全局安装布局：<prefix>/lib/node_modules/@opencode/cli + bin shim。
+				pkgDir := filepath.Join(tmp, "lib", "node_modules", "@opencode", "cli")
+				entry := filepath.Join(pkgDir, "bin", "opencode.js")
+				for _, dir := range []string{filepath.Dir(entry), binDir} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						return environment.RunResult{Message: err.Error()}
+					}
+				}
+				if err := os.WriteFile(entry, []byte("#!/bin/sh\n"), 0o755); err != nil {
+					return environment.RunResult{Message: err.Error()}
+				}
+				manifest := `{"name":"@opencode/cli","version":"1.2.3","bin":{"opencode":"bin/opencode.js"}}`
+				if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(manifest), 0o644); err != nil {
+					return environment.RunResult{Message: err.Error()}
+				}
+				shim := filepath.Join(binDir, "opencode")
+				_ = os.Remove(shim)
+				if err := os.Symlink(entry, shim); err != nil {
+					return environment.RunResult{Message: err.Error()}
+				}
+				installedCliPath = shim
 				return environment.RunResult{OK: true}
 			}
 			return environment.RunResult{OK: true}
 		},
+	}
+	if err := installsource.Write(hostHome, "opencode", "cli", installsource.Choice{Method: "npm"}); err != nil {
+		t.Fatalf("seed opencode install source: %v", err)
 	}
 	mgrOC := NewJobManager(NewManager(), Options{
 		Platform:         "linux",
@@ -496,11 +529,12 @@ checkedNodeGate:
 	if !ocStart.OK || ocStart.Job == nil {
 		t.Fatalf("opencode start failed: %+v", ocStart)
 	}
-	// 同目标幂等复用。
+	// 同目标幂等复用（首个作业阻塞在安装步骤时并发发起第二次请求）。
 	dup := mgrOC.Start(context.Background(), InstallInput{AppID: "opencode", Kind: "cli", Action: "install"})
-	if dup.OK && dup.Job != nil && !isJobTerminalStatus(dup.Job.Status) && dup.Job.ID != ocStart.Job.ID {
-		t.Fatalf("expected concurrent duplicate to reuse job id %s, got %s", ocStart.Job.ID, dup.Job.ID)
+	if !dup.OK || !dup.AlreadyRunning || dup.Job == nil || dup.Job.ID != ocStart.Job.ID {
+		t.Fatalf("expected concurrent duplicate to reuse job id %s, got %+v", ocStart.Job.ID, dup)
 	}
+	release()
 	var ocDone JobView
 	deadlineOC := time.After(3 * time.Second)
 	for {

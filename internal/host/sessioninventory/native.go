@@ -16,6 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // 原生 Go 启动不创建 tmux pane：claude/codebuddy 等会话只在
@@ -29,11 +30,12 @@ import (
 const nativeSessionActiveWindow = 10 * time.Minute
 
 type nativeStateSession struct {
-	Provider    string
-	ID          string
-	CWD         string
-	LastEventAt int64
-	TurnState   string
+	Provider       string
+	ID             string
+	CWD            string
+	LastEventAt    int64
+	TurnState      string
+	TurnBoundaryAt int64
 }
 
 type nativeSelectedSession struct {
@@ -601,11 +603,12 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 		}
 		// Do not decode unrelated question, route and statusline payloads.
 		var state struct {
-			Version     int                        `json:"version"`
-			Session     sessionevents.StateSession `json:"session"`
-			LastEventAt int64                      `json:"lastEventAt"`
-			TurnState   string                     `json:"turnState"`
-			LastEvent   *sessionevents.LastEventInfo `json:"lastEvent"`
+			Version       int                          `json:"version"`
+			Session       sessionevents.StateSession   `json:"session"`
+			LastEventAt   int64                        `json:"lastEventAt"`
+			TurnState     string                       `json:"turnState"`
+			TurnStartedAt int64                        `json:"turnStartedAt"`
+			LastEvent     *sessionevents.LastEventInfo `json:"lastEvent"`
 		}
 		if json.Unmarshal(raw, &state) != nil || state.Version != sessionevents.StateVersion {
 			return
@@ -621,12 +624,18 @@ func readNativeStateSessions(ctx context.Context, aiHomeDir string) []nativeStat
 			// compact/session-updated snapshot overwrite an active working turn.
 			turnState = ""
 		}
+		boundary := sessionevents.SessionState{
+			LastEventAt:   state.LastEventAt,
+			TurnStartedAt: state.TurnStartedAt,
+			LastEvent:     state.LastEvent,
+		}.TurnBoundaryAt()
 		sessions[index] = nativeStateSession{
-			Provider:    providerID,
-			ID:          sessionID,
-			CWD:         strings.TrimSpace(state.Session.ProjectPath),
-			LastEventAt: state.LastEventAt,
-			TurnState:   turnState,
+			Provider:       providerID,
+			ID:             sessionID,
+			CWD:            strings.TrimSpace(state.Session.ProjectPath),
+			LastEventAt:    state.LastEventAt,
+			TurnState:      turnState,
+			TurnBoundaryAt: boundary,
 		}
 	})
 	if ctx.Err() != nil {
@@ -675,6 +684,18 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 			}
 		}
 		if found && !(rows[index].Origin == persistent.SessionOriginAIHEnded && isNativeTurnActive(state.TurnState)) {
+			if strings.EqualFold(state.TurnState, "working") && strings.EqualFold(prov, "codex") {
+				readCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+				activity := sessionread.ReadActivity(readCtx, sessionread.Options{
+					AIHomeDir:   inv.home,
+					HostHomeDir: inv.hostHome,
+					AccountRef:  rows[index].AccountRef,
+				}, prov, id, "")
+				cancel()
+				if next, _ := sessionread.TerminalTurnState(state.TurnState, state.TurnBoundaryAt, activity); next != state.TurnState {
+					state.TurnState = next
+				}
+			}
 			rows[index].TurnState = state.TurnState
 		}
 		if !rows[index].Gateway && strings.TrimSpace(rows[index].AccountRef) == "" {

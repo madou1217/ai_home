@@ -3,11 +3,13 @@ package accountprojection
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	appprojection "github.com/madou1217/ai_home/application/accountprojection"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage"
+	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 )
 
 // TestCredentialPathsFollowPolicy 验证 watcher 的监听路径来自 Provider 策略，
@@ -36,11 +38,10 @@ func TestCredentialPathsFollowPolicy(t *testing.T) {
 	}
 
 	codebuddyPaths := provisioner.CredentialPaths(context.Background(), request("codebuddycn"), appprojection.Result{Root: root})
-	wantCodeBuddy := filepath.Join(
-		root,
-		"Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth",
+	wantCodeBuddy := filepath.Join(append(
+		append([]string{root}, codebuddyfamilystorage.AuthDirSegments(runtime.GOOS)...),
 		"Tencent-Cloud.coding-copilot.info",
-	)
+	)...)
 	if len(codebuddyPaths) != 1 || codebuddyPaths[0] != wantCodeBuddy {
 		t.Fatalf("codebuddycn paths = %v, want [%s]", codebuddyPaths, wantCodeBuddy)
 	}

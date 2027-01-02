@@ -2,6 +2,7 @@ package switchhub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -199,6 +200,19 @@ func ProbeSession(ctx context.Context, home, hostHome string, entry persistent.E
 		}
 	}
 
+	if provider == "opencode" {
+		if partAt, compactingAt, ok := queryOpenCodeSessionProgress(hostHome, sid, ctx); ok {
+			if partAt.After(facts.TranscriptMod) {
+				facts.TranscriptMod = partAt
+			}
+			if compactingAt > 0 && nowWithin(facts.Now, compactingAt, 10*time.Minute) {
+				facts.HasRunState = true
+				facts.RunState = "compacting"
+			}
+		}
+		return facts
+	}
+
 	tpath := sessionread.ResolveSessionFilePath(ctx, opts, provider, sid, "")
 	if tpath != "" {
 		if info, err := os.Stat(tpath); err == nil && info.Mode().IsRegular() {
@@ -206,4 +220,57 @@ func ProbeSession(ctx context.Context, home, hostHome string, entry persistent.E
 		}
 	}
 	return facts
+}
+
+func queryOpenCodeSessionProgress(hostHome, sessionID string, parent context.Context) (time.Time, int64, bool) {
+	if strings.TrimSpace(hostHome) == "" || strings.TrimSpace(sessionID) == "" {
+		return time.Time{}, 0, false
+	}
+	dbPath := filepath.Join(hostHome, ".local", "share", "opencode", "opencode.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return time.Time{}, 0, false
+	}
+	ctx, cancel := context.WithTimeout(parent, 600*time.Millisecond)
+	defer cancel()
+	dsn := "file:" + dbPath + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	defer db.Close()
+
+	var maxPart sql.NullInt64
+	_ = db.QueryRowContext(ctx, "SELECT MAX(time_updated) FROM part WHERE session_id = ?", sessionID).Scan(&maxPart)
+	var sessionUpdated, timeCompacting sql.NullInt64
+	_ = db.QueryRowContext(ctx, "SELECT time_updated, time_compacting FROM session WHERE id = ?", sessionID).Scan(&sessionUpdated, &timeCompacting)
+
+	bestMS := int64(0)
+	if maxPart.Valid && maxPart.Int64 > bestMS {
+		bestMS = maxPart.Int64
+	}
+	// Only use session.time_updated when there are no part timestamps yet
+	// (session metadata updates can happen on title writes, which are activity too).
+	if bestMS == 0 && sessionUpdated.Valid {
+		bestMS = sessionUpdated.Int64
+	}
+	compacting := int64(0)
+	if timeCompacting.Valid {
+		compacting = timeCompacting.Int64
+	}
+	if bestMS <= 0 {
+		return time.Time{}, compacting, false
+	}
+	return time.UnixMilli(bestMS), compacting, true
+}
+
+func nowWithin(now time.Time, tsMS int64, window time.Duration) bool {
+	if tsMS <= 0 {
+		return false
+	}
+	ms := tsMS
+	if ms < 1e11 { // seconds timestamp
+		ms *= 1000
+	}
+	d := now.Sub(time.UnixMilli(ms))
+	return d >= -time.Minute && d <= window
 }

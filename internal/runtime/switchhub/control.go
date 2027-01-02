@@ -183,7 +183,7 @@ func accountPoolFor(provider string) []string {
 // SupportsProxySwitch reports whether provider has an in-session proxy path.
 func SupportsProxySwitch(provider string) bool {
 	p := strings.ToLower(strings.TrimSpace(provider))
-	return p == "agy" || p == "codebuddy" || p == "codebuddycn"
+	return p == "agy" || p == "codebuddy" || p == "codebuddycn" || p == "opencode"
 }
 
 // ListAccounts reads enabled accounts (references only, never credentials)
@@ -288,15 +288,6 @@ func ListAccounts(ctx context.Context, home, provider string) ([]AccountItem, er
 			item.CooldownUntil = cd.until
 			item.CooldownKind = cd.kind
 		}
-		uCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		snapshot, _ := terminaltitle.ReadUsageSnapshot(uCtx, home, item.Ref)
-		cancel()
-		item.Plan = snapshot.Plan
-		if len(snapshot.Frames) > 0 {
-			item.UsageLabel = snapshot.Frames[0].Label
-			item.RemainingPct = snapshot.Frames[0].RemainingPct
-			item.ResetIn = snapshot.Frames[0].ResetIn
-		}
 	}
 
 	sort.SliceStable(items, func(i, j int) bool {
@@ -312,4 +303,26 @@ func ListAccounts(ctx context.Context, home, provider string) ([]AccountItem, er
 		return a.CLIID < b.CLIID
 	})
 	return items, nil
+}
+
+// EnrichAccountsUsage fills Plan/UsageLabel/RemainingPct asynchronously-friendly.
+// Callers should load ListAccounts first for instant first paint, then run this
+// in a worker and update rows on completion (never block first frame).
+func EnrichAccountsUsage(ctx context.Context, home string, items []AccountItem) []AccountItem {
+	out := append([]AccountItem(nil), items...)
+	for i := range out {
+		if ctx.Err() != nil {
+			return out
+		}
+		uCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+		snapshot, _ := terminaltitle.ReadUsageSnapshot(uCtx, home, out[i].Ref)
+		cancel()
+		out[i].Plan = snapshot.Plan
+		if len(snapshot.Frames) > 0 {
+			out[i].UsageLabel = snapshot.Frames[0].Label
+			out[i].RemainingPct = snapshot.Frames[0].RemainingPct
+			out[i].ResetIn = snapshot.Frames[0].ResetIn
+		}
+	}
+	return out
 }

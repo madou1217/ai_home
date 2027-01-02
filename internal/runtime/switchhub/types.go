@@ -78,7 +78,7 @@ func BuildBindingRunShell(home, socket string) string {
 	)
 	inner := strings.Join([]string{
 		shellQuote("tmux"), shellQuote("-L"), shellQuote(socket),
-		shellQuote("display-popup"), shellQuote("-E"),
+		shellQuote("display-popup"), shellQuote("-E"), shellQuote("-b"), shellQuote("rounded"),
 		shellQuote("-w"), shellQuote("78%"), shellQuote("-h"), shellQuote("74%"),
 		shellQuote("-T"), shellQuote("切号与会话恢复"),
 		shellQuote(popupCmd),
@@ -140,7 +140,7 @@ func StartDisplayPopup(
 ) (*exec.Cmd, error) {
 	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, reason)
 	args := []string{
-		"-L", socket, "display-popup", "-E",
+		"-L", socket, "display-popup", "-E", "-b", "rounded",
 		"-w", "78%", "-h", "74%",
 		"-T", "切号与会话恢复",
 	}

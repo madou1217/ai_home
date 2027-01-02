@@ -279,8 +279,9 @@ func runMonitorTick(
 				opts.Logger("stallwatch: 会话 %s/%s 疑似卡住（turn=%s run=%s 原因=%s）", sock, entry.Session, res.TurnState, res.RunState, why)
 			}
 
-			if !sessionread.IsCodebuddyFamilyProvider(entry.Provider) {
-				// Only CodeBuddy family has verified run-state busy liveness;
+			provLower := strings.ToLower(strings.TrimSpace(entry.Provider))
+			if !sessionread.IsCodebuddyFamilyProvider(entry.Provider) && provLower != "opencode" {
+				// CodeBuddy family and OpenCode have verified progress signals;
 				// other providers still have the manual C-b a popup shortcut.
 				res.Skipped = "autopopup_non_codebuddy_disabled"
 				results = append(results, res)

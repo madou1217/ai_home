@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,10 +30,25 @@ type actionResult struct {
 }
 
 func runeDisplayWidth(r rune) int {
-	if r >= 0x2E80 || (r >= 0x3000 && r <= 0x9FFF) || r >= 0xFF00 {
+	switch {
+	case r == 0:
+		return 0
+	case r >= 0x1100 && r <= 0x115F,
+		r >= 0x2329 && r <= 0x232A,
+		r >= 0x2E80 && r <= 0x303E,
+		r >= 0x3040 && r <= 0xA4CF,
+		r >= 0xAC00 && r <= 0xD7A3,
+		r >= 0xF900 && r <= 0xFAFF,
+		r >= 0xFE10 && r <= 0xFE19,
+		r >= 0xFE30 && r <= 0xFE6F,
+		r >= 0xFF00 && r <= 0xFF60,
+		r >= 0xFFE0 && r <= 0xFFE6,
+		r >= 0x1F300 && r <= 0x1FAFF,
+		r >= 0x20000 && r <= 0x3FFFD:
 		return 2
+	default:
+		return 1
 	}
-	return 1
 }
 
 func strDisplayWidth(s string) int {
@@ -43,6 +60,8 @@ func strDisplayWidth(s string) int {
 }
 
 func truncateDisplay(s string, maxW int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	if maxW <= 0 {
 		return ""
 	}
@@ -72,32 +91,269 @@ func padDisplay(s string, width int) string {
 	return s
 }
 
-func formatAccountLine(item AccountItem, isCurrent bool) string {
-	marker := "   "
-	if isCurrent {
-		marker = "● "
-	}
-	head := fmt.Sprintf("%s#%s %-11s", marker, item.CLIID, item.ProviderID)
-	usage := ""
-	if item.RemainingPct != nil {
-		usage = fmt.Sprintf("余量 %.0f%%", *item.RemainingPct)
-		if strings.TrimSpace(item.UsageLabel) != "" && item.UsageLabel != "5h" {
-			usage = fmt.Sprintf("%.0f%%", *item.RemainingPct)
+// uiPalette uses ONLY foreground SGR codes on transparent terminal background.
+type uiPalette struct {
+	accent string
+	ok     string
+	warn   string
+	danger string
+	dim    string
+	reset  string
+}
+
+func paletteForDark(dark bool) uiPalette {
+	if dark {
+		return uiPalette{
+			accent: "\x1b[1;38;5;81m",
+			ok:     "\x1b[38;5;114m",
+			warn:   "\x1b[38;5;179m",
+			danger: "\x1b[38;5;203m",
+			dim:    "\x1b[38;5;246m",
+			reset:  "\x1b[0m",
 		}
 	}
-	mid := head
-	if usage != "" {
-		mid += "  " + usage
+	return uiPalette{
+		accent: "\x1b[1;38;5;25m",
+		ok:     "\x1b[38;5;22m",
+		warn:   "\x1b[38;5;94m",
+		danger: "\x1b[38;5;124m",
+		dim:    "\x1b[38;5;240m",
+		reset:  "\x1b[0m",
 	}
+}
+
+var osc11RGBRe = regexp.MustCompile("rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
+var osc11AnyRe = regexp.MustCompile("\x1b\\]11;[^\x07\x1b]*(?:\x07|\x1b\\)")
+
+func hexComponentToByte(h string) float64 {
+	if len(h) == 0 {
+		return 0
+	}
+	if len(h) == 1 {
+		h = h + h
+	}
+	if len(h) > 2 {
+		h = h[:2]
+	}
+	v, err := strconv.ParseUint(h, 16, 16)
+	if err != nil {
+		return 0
+	}
+	return float64(v)
+}
+
+func parseColorFGBGDark(raw string) (bool, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ";")
+	if len(parts) < 2 {
+		return false, false
+	}
+	bg, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-1]))
+	if err != nil {
+		return false, false
+	}
+	if bg == 0 || bg == 8 {
+		return true, true
+	}
+	if bg == 7 || bg == 15 || (bg >= 9 && bg <= 15) {
+		return false, true
+	}
+	return false, false
+}
+
+// detectDarkBackground queries OSC 11 right after MakeRaw and BEFORE starting
+// the key reader goroutine. Non-reply bytes typed meanwhile are preserved.
+func detectDarkBackground(input *os.File, out *os.File) (bool, string) {
+	fallbackDark := true
+	if d, ok := parseColorFGBGDark(os.Getenv("COLORFGBG")); ok {
+		fallbackDark = d
+	}
+	_, _ = out.WriteString("\x1b]11;?\x07")
+	deadline := time.Now().Add(130 * time.Millisecond)
+	_ = input.SetReadDeadline(deadline)
+	var collected []byte
+	buf := make([]byte, 128)
+	for time.Now().Before(deadline) {
+		n, err := input.Read(buf)
+		if n > 0 {
+			collected = append(collected, buf[:n]...)
+			if osc11RGBRe.Match(collected) {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	_ = input.SetReadDeadline(time.Time{})
+
+	if len(collected) == 0 {
+		return fallbackDark, ""
+	}
+	m := osc11RGBRe.FindSubmatch(collected)
+	pending := strings.TrimSpace(osc11AnyRe.ReplaceAllString(string(collected), ""))
+	if len(m) == 4 {
+		r := hexComponentToByte(string(m[1]))
+		g := hexComponentToByte(string(m[2]))
+		b := hexComponentToByte(string(m[3]))
+		lum := 0.2126*r + 0.7152*g + 0.0722*b
+		return lum < 128, pending
+	}
+	return fallbackDark, pending
+}
+
+type segment struct {
+	text  string
+	style string
+}
+
+// rowWithWidth computes display width on plain text BEFORE applying SGR codes,
+// so every rendered row has exactly 'width' display columns and never wraps.
+func rowWithWidth(segs []segment, width int, reset string) string {
+	gapTotal := 0
+	plainLen := 0
+	for _, sg := range segs {
+		plainLen += strDisplayWidth(sg.text)
+	}
+	gap := width - plainLen
+	gapTotal = gap
+	var b strings.Builder
+	for i, sg := range segs {
+		t := sg.text
+		if i == len(segs)-1 && gapTotal > 0 {
+			t += strings.Repeat(" ", gapTotal)
+		}
+		if sg.style != "" {
+			b.WriteString(sg.style + t + reset)
+		} else {
+			b.WriteString(t)
+		}
+	}
+	return b.String()
+}
+
+func formatAccountSegments(item AccountItem, selected, isCurrent bool, pal uiPalette, loading bool) []segment {
+	cursorStyle := ""
+	cursorText := "   "
+	if selected {
+		cursorStyle = pal.accent
+		cursorText = "> "
+	}
+	markStyle := ""
+	markText := "   "
+	if isCurrent {
+		markStyle = pal.ok
+		markText = "● "
+	}
+	usage := "…"
+	if item.RemainingPct != nil {
+		usage = fmt.Sprintf("%.0f%%", *item.RemainingPct)
+	} else if !loading {
+		usage = "—"
+	}
+	tail := fmt.Sprintf("#%-3s %-11s %-7s", item.CLIID, item.ProviderID, usage)
 	if strings.TrimSpace(item.Plan) != "" {
-		mid += "  " + strings.TrimSpace(item.Plan)
+		tail += " " + strings.TrimSpace(item.Plan)
 	}
+	tailStyle := ""
 	if item.Blocked {
-		mid += "  [" + item.BlockLabel + "]"
+		tail += " [需重登]"
+		tailStyle = pal.warn
 	} else if item.CooldownUntil.After(time.Now()) {
-		mid += "  [冷却至 " + item.CooldownUntil.Local().Format("15:04") + "]"
+		tail += " [冷却至 " + item.CooldownUntil.Local().Format("15:04") + "]"
+		tailStyle = pal.dim
 	}
-	return mid
+	baseStyle := ""
+	if item.Blocked {
+		baseStyle = pal.dim
+	} else if selected {
+		baseStyle = pal.accent
+	}
+	if tailStyle == "" {
+		tailStyle = baseStyle
+	}
+	return []segment{
+		{text: cursorText, style: cursorStyle},
+		{text: markText, style: markStyle},
+		{text: tail, style: tailStyle},
+	}
+}
+
+// popupRenderer performs line-level diff updates wrapped in DEC 2026 sync
+// blocks and never issues a full-screen clear after startup.
+type popupRenderer struct {
+	out      *os.File
+	prev     []string
+	prevRowW int
+	prevCol  int
+	prevH    int
+	started  bool
+}
+
+func (r *popupRenderer) draw(lines []string) {
+	w, h, err := term.GetSize(int(r.out.Fd()))
+	if err != nil || w <= 0 {
+		w, h = 80, 24
+	}
+	rowW := w - 4
+	if rowW < 30 {
+		rowW = w
+	}
+	col := (w-rowW)/2 + 1
+	if col < 1 {
+		col = 1
+	}
+	if h < len(lines) {
+		lines = lines[:h]
+	}
+
+	var b strings.Builder
+	if !r.started {
+		b.WriteString("\x1b[?2026h")
+		for i, l := range lines {
+			b.WriteString(fmt.Sprintf("\x1b[%d;%dH%s", i+1, col, l))
+		}
+		b.WriteString("\x1b[J")
+		b.WriteString("\x1b[?2026l")
+		r.started = true
+	} else {
+		maxLen := len(lines)
+		if len(r.prev) > maxLen {
+			maxLen = len(r.prev)
+		}
+		changed := make([]int, 0, 8)
+		for i := 0; i < maxLen; i++ {
+			cur := ""
+			if i < len(lines) {
+				cur = lines[i]
+			}
+			old := ""
+			if i < len(r.prev) {
+				old = r.prev[i]
+			}
+			if cur != old || rowW != r.prevRowW || col != r.prevCol || h != r.prevH {
+				changed = append(changed, i)
+			}
+		}
+		if len(changed) == 0 {
+			return // zero bytes written when nothing changed
+		}
+		b.WriteString("\x1b[?2026h")
+		for _, i := range changed {
+			s := ""
+			if i < len(lines) {
+				s = lines[i]
+			}
+			b.WriteString(fmt.Sprintf("\x1b[%d;%dH%s\x1b[K", i+1, col, s))
+		}
+		b.WriteString("\x1b[?2026l")
+	}
+	prevCopy := make([]string, len(lines))
+	copy(prevCopy, lines)
+	r.prev = prevCopy
+	r.prevRowW = rowW
+	r.prevCol = col
+	r.prevH = h
+	_, _ = r.out.WriteString(b.String())
 }
 
 // RunPopup runs the interactive account switcher inside a tmux display-popup.
@@ -107,7 +363,6 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 	if !term.IsTerminal(int(input.Fd())) {
 		f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "aih: 打开弹窗终端失败: %v\n", err)
 			return 1
 		}
 		input = f
@@ -117,20 +372,21 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 
 	oldState, err := term.MakeRaw(int(input.Fd()))
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "aih: 设置终端模式失败: %v\n", err)
 		return 1
 	}
 	defer term.Restore(int(input.Fd()), oldState)
 
 	out := os.Stdout
-	_, _ = out.WriteString("\x1b[?25l\x1b[2J\x1b[H")
-	defer out.WriteString("\x1b[0m\x1b[?25h\n")
+	dark, pendingKeys := detectDarkBackground(input, out)
+	pal := paletteForDark(dark)
+
+	_, _ = out.WriteString("\x1b[?25l")
+	defer out.WriteString("\x1b[0m\x1b[?25h")
 
 	removeMarker := writePopupMarker(opts.Home, opts.Socket, opts.Session)
 	defer removeMarker()
 
-	// Ensure aih-go keybinding exists on this socket too.
-	EnsureKeybinding(ctx, opts.Socket, opts.Home)
+	renderer := &popupRenderer{out: out}
 
 	home := strings.TrimSpace(opts.Home)
 	socket := strings.TrimSpace(opts.Socket)
@@ -151,57 +407,41 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 	ctrl := NewControlClient(home)
 	provider := resolveSessionProvider(home, socket, session)
 
+	// Fast first-paint facts only (local DB index read; no per-account usage reads).
+	accounts, _ := ListAccounts(ctx, home, provider)
+	proxySt, proxyOK := func() (ProxyStatus, bool) {
+		pctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+		defer cancel()
+		return ctrl.Probe(pctx, panePID)
+	}()
+
 	var (
-		accounts []AccountItem
-		proxySt  ProxyStatus
-		proxyOK  bool
-		sel      int
-		selRef   string
-		status   string
-		confirmR bool
-		busy     bool
+		sel         int
+		selRef      string
+		status      string
+		statusKind  string
+		confirmR    bool
+		busy        bool
+		usageLoaded bool
 	)
 
-	reload := func() {
-		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		if st, ok := ctrl.Probe(lctx, panePID); ok {
-			proxySt, proxyOK = st, true
-		} else {
-			proxyOK = false
-		}
-		if prov := strings.ToLower(strings.TrimSpace(proxySt.Current.ProviderID)); proxyOK && prov != "" {
-			provider = resolveSessionProvider(home, socket, session)
-		}
-		list, lerr := ListAccounts(lctx, home, provider)
-		if lerr == nil {
-			accounts = list
-			if selRef != "" {
-				for i, it := range accounts {
-					if it.Ref == selRef {
-						sel = i
-						return
-					}
-				}
-			}
-			if sel >= len(accounts) {
-				sel = len(accounts) - 1
-			}
-			if sel < 0 {
-				sel = 0
-			}
-		}
-	}
-	reload()
+	actionCh := make(chan actionResult, 1)
+	enrichCh := make(chan []AccountItem, 2)
 
-	currentRef := func() string {
-		if proxyOK && proxySt.Current.AccountRef != "" {
-			return proxySt.Current.AccountRef
-		}
-		return currentRegistryAccountRef(home, socket, session)
+	enrichNow := func(items []AccountItem) {
+		go func() {
+			ectx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			outItems := EnrichAccountsUsage(ectx, home, items)
+			select {
+			case enrichCh <- outItems:
+			case <-ectx.Done():
+			}
+		}()
 	}
+	enrichNow(accounts)
 
-	keyCh := make(chan string, 32)
+	keyCh := make(chan string, 64)
 	errCh := make(chan error, 1)
 	go func() {
 		buf := make([]byte, 128)
@@ -217,11 +457,17 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		}
 	}()
 
-	actionCh := make(chan actionResult, 1)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
-	render := func() {
+	currentRef := func() string {
+		if proxyOK && proxySt.Current.AccountRef != "" {
+			return proxySt.Current.AccountRef
+		}
+		return currentRegistryAccountRef(home, socket, session)
+	}
+
+	buildFrame := func() []string {
 		w, h, szErr := term.GetSize(int(out.Fd()))
 		if szErr != nil || w <= 0 {
 			w = 80
@@ -229,39 +475,61 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		if h <= 0 {
 			h = 24
 		}
-		innerW := w - 4
-		if innerW < 40 {
-			innerW = 40
+		contentW := w - 4
+		if contentW < 30 {
+			contentW = w
 		}
+
 		lines := make([]string, 0, 32)
-		lines = append(lines, "切号与会话恢复   session "+session)
-		modeLabel := "可用（不重启 CLI，秒级切换）"
+		lines = append(lines, rowWithWidth([]segment{
+			{text: "切号与会话恢复", style: pal.accent},
+			{text: "   " + session, style: pal.dim},
+		}, contentW, pal.reset))
+
+		modeText := "可用（不重启 CLI，秒级切换）"
+		modeStyle := pal.ok
 		if !proxyOK {
-			if SupportsProxySwitch(provider) {
-				modeLabel = "未接入（旧代理进程无手动接口；Enter 将切号并恢复原对话）"
-			} else {
-				modeLabel = "当前 provider 无会话内代理（Enter 切号并恢复原对话）"
-			}
+			modeText = "未接入当前代理（可选下方切号恢复）"
+			modeStyle = pal.warn
 		}
-		curInfo := currentRef()
+		curLabel := currentRef()
 		for _, it := range accounts {
-			if it.Ref == curInfo {
-				curInfo = fmt.Sprintf("#%s (%s)", it.CLIID, it.ProviderID)
+			if it.Ref == currentRef() {
+				curLabel = fmt.Sprintf("#%s (%s)", it.CLIID, it.ProviderID)
 				break
 			}
 		}
-		lines = append(lines, fmt.Sprintf("当前: %s   无缝热切换: %s", curInfo, modeLabel))
-		if opts.Reason == "stall" {
-			lines = append(lines, "提示: 检测到会话运行中但长时间无 token 输出，疑似账号/上游卡住。")
-		}
-		if proxyOK {
-			lines = append(lines, fmt.Sprintf("代理状态: 在途请求 %d，冷却等待 %d", proxySt.Inflight, proxySt.CooldownWaiters))
-		}
-		lines = append(lines, "──────── 选择账号（↑/↓ 或 j/k）────────")
+		lines = append(lines, rowWithWidth([]segment{
+			{text: "当前: ", style: pal.dim},
+			{text: curLabel, style: pal.ok},
+			{text: "   无缝热切换: ", style: pal.dim},
+			{text: modeText, style: modeStyle},
+		}, contentW, pal.reset))
 
-		maxRows := h - len(lines) - 4
-		if maxRows < 3 {
-			maxRows = 3
+		if proxyOK {
+			lines = append(lines, rowWithWidth([]segment{
+				{text: fmt.Sprintf("代理状态: 在途请求 %d · 冷却等待 %d", proxySt.Inflight, proxySt.CooldownWaiters), style: pal.dim},
+			}, contentW, pal.reset))
+		} else {
+			lines = append(lines, rowWithWidth([]segment{
+				{text: provider + " · 快捷键 C-b a 可随时唤起本窗口", style: pal.dim},
+			}, contentW, pal.reset))
+		}
+		if opts.Reason == "stall" {
+			lines = append(lines, rowWithWidth([]segment{
+				{text: "运行中长时间无 token 输出，疑似账号/上游卡住，建议切号。", style: pal.warn},
+			}, contentW, pal.reset))
+		}
+
+		headerCount := len(lines)
+		lines = append(lines, rowWithWidth([]segment{
+			{text: "选择账号  (↑/↓ 或 j/k 选择)", style: pal.dim},
+		}, contentW, pal.reset))
+
+		footerLines := 2
+		maxRows := h - headerCount - 2 - footerLines
+		if maxRows < 2 {
+			maxRows = 2
 		}
 		start := 0
 		if sel >= maxRows {
@@ -272,43 +540,57 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			endIdx = len(accounts)
 		}
 		if len(accounts) == 0 {
-			lines = append(lines, "  未找到该账号池下的启用账号")
+			lines = append(lines, rowWithWidth([]segment{{text: "未找到当前账号池下的启用账号", style: pal.dim}}, contentW, pal.reset))
 		}
+		loading := !usageLoaded
 		for i := start; i < endIdx; i++ {
 			it := accounts[i]
 			isCur := it.Ref != "" && (it.Ref == currentRef() ||
 				(proxyOK && it.CLIID != "" && it.CLIID == proxySt.Current.AccountID && it.ProviderID == proxySt.Current.ProviderID))
-			rowText := formatAccountLine(it, isCur)
-			padded := padDisplay(rowText, innerW)
-			if i == sel {
-				lines = append(lines, "\x1b[7m> "+padded+"\x1b[0m")
-			} else {
-				lines = append(lines, "  "+padded)
-			}
-		}
-		lines = append(lines, "")
-		if confirmR {
-			lines = append(lines, "\x1b[33m确认：切到选中账号并用 --resume 恢复原对话（重启一次 CLI，不丢上下文）。再按 Enter 执行，Esc 取消。\x1b[0m")
-		} else if status != "" {
-			lines = append(lines, status)
-		} else {
-			lines = append(lines, "Enter 切号并恢复卡住请求  u 仅切号  R 重启式切号  r 刷新  Esc 关闭")
+			segs := formatAccountSegments(it, i == sel, isCur, pal, loading)
+			lines = append(lines, rowWithWidth(segs, contentW, pal.reset))
 		}
 
-		var b strings.Builder
-		b.WriteString("\x1b[H")
-		for _, line := range lines {
-			b.WriteString(padDisplay(line, innerW))
-			b.WriteString("\x1b[K\r\n")
+		for len(lines) < h-footerLines {
+			lines = append(lines, strings.Repeat(" ", contentW))
 		}
-		b.WriteString("\x1b[J")
-		_, _ = out.WriteString(b.String())
+
+		if busy {
+			lines = append(lines, rowWithWidth([]segment{{text: status, style: pal.accent}}, contentW, pal.reset))
+		} else if confirmR {
+			lines = append(lines, rowWithWidth([]segment{
+				{text: "确认切到选中账号并用原会话恢复（重启一次 CLI）？再按 Enter 确认，Esc 取消", style: pal.warn},
+			}, contentW, pal.reset))
+		} else if status != "" {
+			stStyle := pal.ok
+			if statusKind == "err" {
+				stStyle = pal.danger
+			} else if statusKind == "warn" {
+				stStyle = pal.warn
+			}
+			lines = append(lines, rowWithWidth([]segment{{text: status, style: stStyle}}, contentW, pal.reset))
+		} else {
+			lines = append(lines, rowWithWidth([]segment{{text: "就绪", style: pal.dim}}, contentW, pal.reset))
+		}
+
+		footerText := "Enter 切号并恢复原对话   r 刷新   Esc 关闭"
+		if proxyOK {
+			footerText = "Enter 切号并恢复   u 仅切号   R 重启式切号   r 刷新   Esc 关闭"
+		}
+		lines = append(lines, rowWithWidth([]segment{{text: footerText, style: pal.dim}}, contentW, pal.reset))
+		if len(lines) > h {
+			lines = lines[:h]
+		}
+		return lines
 	}
-	render()
+
+	render := func() { renderer.draw(buildFrame()) }
+	render() // instant first frame
 
 	startFallback := func(item AccountItem) {
 		busy = true
 		status = "正在切号并以原会话恢复..."
+		confirmR = false
 		render()
 		go func() {
 			actx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -318,34 +600,88 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		}()
 	}
 
+	reloadBasic := func() {
+		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if st, ok := ctrl.Probe(lctx, panePID); ok {
+			proxySt, proxyOK = st, true
+		} else {
+			proxyOK = false
+		}
+		if list, err := ListAccounts(lctx, home, provider); err == nil {
+			usageByRef := make(map[string]AccountItem, len(accounts))
+			for _, old := range accounts {
+				usageByRef[old.Ref] = old
+			}
+			for i := range list {
+				if old, ok := usageByRef[list[i].Ref]; ok {
+					list[i].Plan = old.Plan
+					list[i].RemainingPct = old.RemainingPct
+					list[i].UsageLabel = old.UsageLabel
+					list[i].ResetIn = old.ResetIn
+				}
+			}
+			accounts = list
+			if selRef != "" {
+				for i, it := range accounts {
+					if it.Ref == selRef {
+						sel = i
+						break
+					}
+				}
+			}
+		}
+		if sel >= len(accounts) {
+			sel = len(accounts) - 1
+		}
+		if sel < 0 {
+			sel = 0
+		}
+	}
+
+	if strings.TrimSpace(pendingKeys) != "" {
+		keyCh <- pendingKeys
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return 0
 		case <-errCh:
 			return 0
+		case enriched := <-enrichCh:
+			byRef := make(map[string]AccountItem, len(enriched))
+			for _, it := range enriched {
+				byRef[it.Ref] = it
+			}
+			for i := range accounts {
+				if u, ok := byRef[accounts[i].Ref]; ok {
+					accounts[i].Plan = u.Plan
+					accounts[i].RemainingPct = u.RemainingPct
+					accounts[i].UsageLabel = u.UsageLabel
+					accounts[i].ResetIn = u.ResetIn
+				}
+			}
+			usageLoaded = true
+			render()
 		case <-ticker.C:
 			if !busy {
-				keepSel := sel
-				if sel >= 0 && sel < len(accounts) {
-					selRef = accounts[sel].Ref
+				lctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+				if st, ok := ctrl.Probe(lctx, panePID); ok {
+					proxySt, proxyOK = st, true
+				} else {
+					proxyOK = false
 				}
-				reload()
-				sel = keepSel
-				if sel < 0 {
-					sel = 0
-				}
-				if sel >= len(accounts) && len(accounts) > 0 {
-					sel = len(accounts) - 1
-				}
+				cancel()
 				render()
 			}
 		case res := <-actionCh:
 			busy = false
 			confirmR = false
 			if res.err != nil {
-				status = "失败: " + truncateDisplay(res.err.Error(), 120)
-				reload()
+				status = "失败: " + res.err.Error()
+				statusKind = "err"
+				reloadBasic()
 				render()
 				continue
 			}
@@ -359,8 +695,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			if busy {
 				continue
 			}
-			switch strings.TrimSpace(chunk) {
-			case "q", "Q":
+			if chunk == "q" || chunk == "Q" {
 				return 0
 			}
 			switch chunk {
@@ -370,23 +705,22 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 				}
 				item := accounts[sel]
 				if item.Blocked {
-					status = "该账号" + item.BlockLabel + "（认证失效，需重新登录），不能切号，请选择其它账号"
+					status = "该账号" + item.BlockLabel + "（认证失效，需重新登录），不能切号"
+					statusKind = "warn"
 					confirmR = false
 					render()
 					continue
 				}
 				if confirmR || !proxyOK {
 					if confirmR {
-						confirmR = false
 						startFallback(item)
 					} else {
 						confirmR = true
 						status = ""
+						render()
 					}
-					render()
 					continue
 				}
-				// Seamless proxy switch: interrupt hung request and switch current.
 				target := item
 				busy = true
 				status = "正在无缝切号..."
@@ -399,19 +733,21 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						actionCh <- actionResult{err: sErr}
 						return
 					}
-					msg := fmt.Sprintf("已无缝切到 #%s（%s），正在用新账号重试", outcome.To.AccountID, outcome.To.ProviderID)
+					msg := fmt.Sprintf("已无缝切到 #%s（%s），新账号生效", outcome.To.AccountID, outcome.To.ProviderID)
 					actionCh <- actionResult{message: msg}
 				}()
 			case "\x1b[A", "\x1bOA", "k":
 				if sel > 0 {
 					sel--
 					confirmR = false
+					selRef = accounts[sel].Ref
 				}
 				render()
 			case "\x1b[B", "\x1bOB", "j":
 				if sel < len(accounts)-1 {
 					sel++
 					confirmR = false
+					selRef = accounts[sel].Ref
 				}
 				render()
 			case "\x1b":
@@ -426,11 +762,12 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 					target := accounts[sel]
 					if target.Blocked {
 						status = "该账号" + target.BlockLabel + "，不可切号"
+						statusKind = "warn"
 						render()
 						continue
 					}
 					busy = true
-					status = "正在仅切换账号（不中断当前请求）..."
+					status = "正在仅切换账号..."
 					render()
 					go func() {
 						actx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -447,6 +784,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 				if sel >= 0 && sel < len(accounts) {
 					if accounts[sel].Blocked {
 						status = "该账号" + accounts[sel].BlockLabel + "，不可切号"
+						statusKind = "warn"
 						render()
 						continue
 					}
@@ -454,14 +792,16 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						startFallback(accounts[sel])
 					} else {
 						confirmR = true
+						status = ""
 					}
+					render()
 				}
-				render()
 			case "r":
-				keepSel := sel
-				reload()
-				sel = keepSel
-				status = "已刷新账号列表"
+				reloadBasic()
+				usageLoaded = false
+				enrichNow(accounts)
+				status = "已刷新列表，额度后台更新中"
+				statusKind = ""
 				render()
 			}
 		}

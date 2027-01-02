@@ -108,17 +108,26 @@ func buildFallbackResumeCommand(origCmd, targetCLIID, provider, nativeID string)
 	}
 	prov := strings.ToLower(strings.TrimSpace(provider))
 	var resumeArgs []string
+	var separator string
 	switch {
 	case prov == "codebuddy" || prov == "codebuddycn":
 		resumeArgs = []string{"--resume", nativeID}
+		separator = "--"
 	case prov == "agy":
 		resumeArgs = []string{"--conversation", nativeID}
+		separator = "--"
+	case prov == "opencode":
+		resumeArgs = []string{"--session", nativeID}
 	default:
 		return "", fmt.Errorf("provider %s 暂不支持切号恢复", provider)
 	}
 
 	head := append([]string(nil), argv[:paneIdx+5]...)
-	full := append(head, targetCLIID, "--")
+	full := append([]string(nil), head...)
+	full = append(full, targetCLIID)
+	if separator != "" {
+		full = append(full, separator)
+	}
 	full = append(full, resumeArgs...)
 	quoted := make([]string, 0, len(full))
 	for _, tok := range full {

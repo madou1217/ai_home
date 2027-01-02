@@ -28,6 +28,12 @@ type nativeAutoSwitchProxy interface {
 	close()
 }
 
+// autoSwitchEnvCustomizer lets a proxy inject baseURL via merged provider config
+// JSON (OpenCode) instead of a single environment variable.
+type autoSwitchEnvCustomizer interface {
+	withProxyEnvironment(environment []string, proxyURL string) ([]string, map[string]string, []string)
+}
+
 type autoSwitchUsageConfig struct {
 	Enabled               bool
 	RemainingThresholdBPS int
@@ -61,11 +67,16 @@ func (runner *Runner) newNativeAutoSwitch(
 		return nil, nil
 	}
 	if spec.Runtime().Kind() != providerlaunch.RuntimeKindDirectProcess ||
-		spec.Projection().Mode() != providerlaunch.ProjectionModeFakeHome ||
 		!strings.EqualFold(strings.TrimSpace(spec.Credential().Kind()), "oauth") {
 		return nil, nil
 	}
 	providerID := strings.ToLower(strings.TrimSpace(spec.ProviderID()))
+	if opencodeAutoSwitchProvider(providerID) {
+		return newOpenCodeAutoSwitch(ctx, runner, spec)
+	}
+	if spec.Projection().Mode() != providerlaunch.ProjectionModeFakeHome {
+		return nil, nil
+	}
 	switch {
 	case codebuddyAutoSwitchProvider(providerID):
 		proxy, err := runner.newCodeBuddyAutoSwitch(ctx, spec)
@@ -227,19 +238,41 @@ func (runner *Runner) runNativeDirectProcess(
 		close(serverDone)
 	}()
 
-	envVar := proxy.envVarName()
 	proxyURL := "http://" + listener.Addr().String()
-	environment = setEnvironmentValue(environment, envVar, proxyURL)
+	extraToSet := map[string]string{}
+	var extraToUnset []string
+	if customizer, ok := proxy.(autoSwitchEnvCustomizer); ok {
+		environment, customExtra, customUnset := customizer.withProxyEnvironment(environment, proxyURL)
+		for k, v := range customExtra {
+			extraToSet[k] = v
+		}
+		extraToUnset = append(extraToUnset, customUnset...)
+	} else {
+		envVar := proxy.envVarName()
+		extraToSet[envVar] = proxyURL
+		extraToUnset = append(extraToUnset, envVar)
+	}
+	for _, u := range extraToUnset {
+		environment = removeEnvironmentName(environment, u)
+	}
+	for k, v := range extraToSet {
+		environment = setEnvironmentValue(environment, k, v)
+	}
 	environment = ensureLoopbackProxyBypass(environment)
 	// runProviderProcess 会再次应用 extraEnv/extraUnsetEnv：把代理地址与环回
 	// NO_PROXY 放进 extraEnv 并确保不被出口清理掉，避免投影/出口环境最后覆盖它。
 	clone := *runner
-	clone.extraEnv = make(map[string]string, len(runner.extraEnv)+3)
+	clone.extraEnv = make(map[string]string, len(runner.extraEnv)+len(extraToSet)+3)
 	for name, value := range runner.extraEnv {
 		clone.extraEnv[name] = value
 	}
-	clone.extraEnv[envVar] = proxyURL
-	clone.extraUnsetEnv = removeEnvironmentName(runner.extraUnsetEnv, envVar)
+	for k, v := range extraToSet {
+		clone.extraEnv[k] = v
+	}
+	clone.extraUnsetEnv = append([]string(nil), runner.extraUnsetEnv...)
+	for _, u := range extraToUnset {
+		clone.extraUnsetEnv = removeEnvironmentName(clone.extraUnsetEnv, u)
+	}
 	for _, bypassName := range []string{"NO_PROXY", "no_proxy"} {
 		if value, ok := environmentValue(environment, bypassName); ok {
 			clone.extraEnv[bypassName] = value

@@ -128,6 +128,10 @@ func runMainArgs(args []string) (exitCode int) {
 	if len(args) >= 2 && args[0] == "opencode" && (args[1] == "relay" || args[1] == "pool") {
 		return runOpenCodeRelay(args[2:])
 	}
+	// `aih opencode test`：多账号并行测试（relay 网关 + 隔离 CLI）。
+	if len(args) >= 2 && args[0] == "opencode" && args[1] == "test" {
+		return runOpenCodeAccountTest(args[2:])
+	}
 	// 裸启动（aih <provider>）先按健康度挑一个账号；挑不到时交给 Go 的默认账号解析。
 	if rewritten, ok, err := resolveBareLaunchArgs(args); err != nil {
 		if errors.Is(err, errBareLaunchPreviewed) {

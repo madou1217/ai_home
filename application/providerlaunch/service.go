@@ -79,9 +79,10 @@ func (service *Service) Plan(
 	if err := ctx.Err(); err != nil {
 		return LaunchPlan{}, err
 	}
-	// 显式 --model 命中 Provider 的匿名免费层时不需要账号：即使命令里带了
-	// 账号别名，也以免费层为准（该层本来就不读凭据）。
-	if model := intent.Model(); model != "" {
+	// 显式 --model 命中 Provider 的匿名免费层且没有指定账号时才走无凭据
+	// 路径；带账号（显式或裸启动自动选号后注入）必须走账号计划，否则
+	// opencode 免费模型会忽略所选账号并沿用共享凭据库里上一次 active 账号。
+	if model := intent.Model(); model != "" && !intent.HasPinnedAccount() {
 		if builder, ok := service.native.(CredentiallessPlanBuilder); ok {
 			spec, err := builder.BuildCredentialless(ctx, intent.ClientProviderID(), model)
 			switch {

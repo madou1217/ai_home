@@ -23,7 +23,6 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/businessdb"
 	"github.com/madou1217/ai_home/internal/adapters/modelcatalogsettings"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"github.com/madou1217/ai_home/internal/adapters/usagepricing"
 	_ "modernc.org/sqlite"
 )

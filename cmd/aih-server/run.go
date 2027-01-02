@@ -21,7 +21,6 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
-	"github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/agentinstructions"
 	"github.com/madou1217/ai_home/internal/runtime/dbbackup"
@@ -166,9 +165,6 @@ func run(
 		log.Printf("[dbbackup] 暂存恢复未应用（保留原库启动）: %v", restoreErr)
 	} else if applied {
 		log.Printf("[dbbackup] 已在开库前应用校验通过的备份 %s", backupID)
-	}
-	if mutexErr := sqlitemutex.EnsureInstalled(); mutexErr != nil {
-		return fmt.Errorf("SQLite 进程内互斥锁未生效，拒绝启动以避免并发写损坏: %w", mutexErr)
 	}
 	if databasePath, pathErr := appstate.DatabasePath(config.aiHomeDir); pathErr == nil {
 		if _, identityErr := appstate.EnsureServerIdentity(ctx, databasePath); identityErr != nil {

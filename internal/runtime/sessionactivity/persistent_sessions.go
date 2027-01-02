@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

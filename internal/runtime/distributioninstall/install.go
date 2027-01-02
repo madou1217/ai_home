@@ -18,7 +18,6 @@ import (
 
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
 	"github.com/madou1217/ai_home/internal/runtime/distributiondata"
 	_ "modernc.org/sqlite"

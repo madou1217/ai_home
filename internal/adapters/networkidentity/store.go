@@ -19,7 +19,6 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

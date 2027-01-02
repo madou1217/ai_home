@@ -17,7 +17,6 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/diskspace"
 	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	_ "modernc.org/sqlite"
 )

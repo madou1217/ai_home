@@ -23,7 +23,6 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountrefmap"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"github.com/madou1217/ai_home/internal/runtime/codexenvironments"
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"

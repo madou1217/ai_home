@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

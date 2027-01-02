@@ -16,7 +16,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/freelimit"
 	"github.com/madou1217/ai_home/internal/runtime/sqlitex"
 
-	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

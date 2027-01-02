@@ -166,6 +166,12 @@ func parseCodebuddyStateLogTime(prefix string) time.Time {
 func codebuddyRunStateActivity(state codebuddyRunState) (Activity, bool) {
 	var kind, text string
 	switch state.State {
+	case "preparing":
+		kind, text = "waiting", "准备请求"
+	case "pending":
+		kind, text = "waiting", "等待调度"
+	case "agent_running":
+		kind, text = "waiting", "准备推理"
 	case "model_requesting":
 		kind, text = "waiting", "等待模型响应"
 	case "model_streaming":

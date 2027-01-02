@@ -83,6 +83,9 @@ func TestReadActivityCodebuddyLiveStateOverridesGenericThinking(t *testing.T) {
 		wantKind string
 		wantText string
 	}{
+		{"preparing", "waiting", "准备请求"},
+		{"pending", "waiting", "等待调度"},
+		{"agent_running", "waiting", "准备推理"},
 		{"model_requesting", "waiting", "等待模型响应"},
 		{"model_streaming", "streaming", "模型输出中"},
 	}

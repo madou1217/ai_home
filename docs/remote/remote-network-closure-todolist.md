@@ -1,0 +1,127 @@
+# 远程网络总交接 · 执行待办总账
+
+更新时间：2027-01-02 10:56:38 CST。owner：Main。
+
+**总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
+
+## 现在在做什么
+
+已在现有已连接 Edge 的专用窗口中建立37项真实待办，逐项关联本总账文档，并通过完整页面导航重载核实：37项、10已完成/历史限定、27未完成、37文档关联均留存。**用户常用 Edge Default 配置未连接，因此META-01保持未完成（待同步），不声称所有窗口都可见。** 下一工程项W4-06：新的Windows↔Mac native pair入口；此前独立只读预审被工具系统错误中断，不是通过。当前没有新probe或活跃24/48h。
+
+本清单共 **37 项：10 项已完成或历史限定，27 项未完成**。这是可执行子项计数，不等于完成率或W包签收率。历史限定事项的勾选仅表示保留原签收范围，尤其W2不是本轮完整全平台/生产通过。META-01只有常用Edge配置实际可见并验证留存后才勾选；已连接临时配置窗口的通过不能代替它。
+
+## 如何看
+
+WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=tasks`。建议使用专用工作区“远程网络总交接 W1–W9”，不要与个人待办混在一起。
+
+现有实现将任务保存在**当前浏览器配置+站点origin的IndexedDB**，不是服务端共享表；不同浏览器、配置、域名或端口不会自动同步。仓库这份文件是持久总账。若常用浏览器中没有清单，用待办页“导入 Markdown 清单”导入下方纯清单；导入是追加不是去重，已有同代码项目不要重复导入。
+
+## 本次实际可见范围
+
+- 已操作现有 `dictionary-preview` Edge会话的新标签页，不关闭或改动原原型标签。该会话的浏览器配置是in-memory，因此**不承诺关闭该浏览器进程后仍保留**；本轮验证的是页面刷新留存。
+- 当前origin：`http://127.0.0.1:9527`。工作区ID：`d62cbc1a-bbe5-4f5b-b993-5fb616386525`。文档库ID：`980898bf-27fb-4db9-90cc-17a6a10039ad`。
+- 同一浏览器配置中打开：`/ui/studio/markdown-editor?markdownView=tasks&markdownWorkspace=d62cbc1a-bbe5-4f5b-b993-5fb616386525`。W4-06详情ID：`85bbe226-e450-4686-984f-61b5e6cc75bf`。
+- 常用Edge配置未同步：原扩展连接30s超时，remote-debugging9222连接拒绝。未启用隐私权限、复制用户profile、直接修改LevelDB或借系统自动化绕过。
+- 在常用窗口看到空清单时，可用现有“导入 Markdown 清单”粘贴本文件清单区完成该配置首次导入；导入追加，不要对已有编号重复导入。本文件和小范围结构化导出确保临时窗口关闭后仍有可靠总账。
+- 本轮浏览器证据与仅该工作区的数据导出保存在 `.test-artifacts/closure-todolist-20270102/`；不导出浏览器token/cookie或其它工作区数据。
+
+## 执行清单（可直接导入 TodoList）
+
+- [ ] META-01 · 待同步 · 将这份清单同步到常用 Edge 配置并验证留存
+- [x] W4-01 · 已完成 · 五个已审源码文件集成并落 main
+- [x] W4-02 · 已完成 · 本次源码 Darwin / Windows 串行资格构建
+- [x] W4-03 · 限定完成 · Windows 单次 STUN 与公网 srflx 历史观测
+- [x] W4-04 · 已完成 · 本次源码、文档推送及远端 ref 核验
+- [x] W4-05 · 已完成 · 本次 Windows 私有 TEMP 精确清理并保留日志
+- [ ] W4-06 · 下一项 · 冻结新原生 pair 入口，修正编码与原始流留证
+- [ ] W4-07 · 待处理 · 为新 pair 核最新源码、实际制品、身份和资源预算
+- [ ] W4-08 · 待处理 · Windows ↔ Mac 原生 QUIC 双向真实数据验收
+- [ ] W4-09 · 待处理 · 三物理节点、不同 NAT 与全部有序方向矩阵
+- [ ] W4-10 · 待处理 · 同一业务 direct → relay → direct 恢复和续传
+- [ ] W4-11 · 待处理 · 统一产品入口、发现/身份与路径证据
+- [ ] W4-12 · 待验收 · 按原退出条件签收完整 W4
+- [ ] W7-01 · 待处理 · 补齐 IMPORT authority / journal / pager / I_PREP 接入
+- [ ] W7-02 · 待处理 · 超过旧累计上限的容量与长期归档
+- [ ] W7-03 · 待处理 · 迁移与掉电、前后像、崩溃恢复验收
+- [ ] W7-04 · 待处理 · headless 自动采集/粘贴及证书维护
+- [ ] W7-05 · 待验收 · 三节点生产候选接入并签收完整 W7
+- [ ] W8-01 · 待处理 · 新三节点 READY 后重新开始独立时钟
+- [ ] W8-02 · 待处理 · 连续真实运行满 24 小时
+- [ ] W8-03 · 待处理 · 连续真实运行满 48 小时
+- [ ] W8-04 · 待处理 · Wi-Fi、睡眠、IP变化、磁盘满及崩溃故障矩阵
+- [ ] W8-05 · 待处理 · VS Code 同条件及四网络性能对照
+- [ ] W8-06 · 待验收 · 独立审查性能、长期运行并签收完整 W8
+- [ ] W9-01 · 待处理 · broker / bridge 正向真实业务、轮换与撤权
+- [ ] W9-02 · 待处理 · retirement UNKNOWN 下 GC 保护真实异常分支
+- [ ] W9-03 · 待处理 · Windows / Linux OS backend 与签名 helper
+- [ ] W9-04 · 待处理 · 开机服务、正式发行制品、证书与回滚
+- [ ] W9-05 · 待验收 · 独立安全审查、分批生产验收与最终交付
+- [ ] CLEAN-01 · 最终阶段 · 全闭环后清理已无引用的测试产物/历史包
+- [ ] CLEAN-02 · 最终阶段 · 核已合 main 且无占用后清理临时 worktree/branch
+- [ ] ENV-01 · 待核实 · 确认第二台新 AWS 的真实配置与身份
+- [x] HIST-W1 · 历史限定 · W1 按已签收的当前设备替代范围保留完成
+- [x] HIST-W2 · 历史限定 · W2 仅保留历史限定通过范围
+- [x] HIST-W3 · 历史限定 · W3 按已签收的当前设备替代范围保留完成
+- [x] HIST-W5 · 历史限定 · W5 按原退出条件与授权设备替代范围保留完成
+- [x] HIST-W6 · 历史限定 · W6 剪贴板流式化按已签收范围保留完成
+
+## 各项完成条件
+
+| 编号 | Owner | 当前状态 | 完成条件 / 真实边界 |
+|---|---|---|---|
+| META-01 | Main | 待同步 | 已连接Edge窗口37项和刷新留存已核；常用Default配置扩展连接超时、CDP拒绝，未同步，保持open。不能把浏览器本地保存当服务端或跨配置同步。 |
+| W4-01 | Main | 已完成 | 精确5paths +179/-2；已交付f46daeda源码，main交付点4f8a17082。原088b/0452报告保持。 |
+| W4-02 | Main | 已完成 | 两目标原wait0、双EOF/close、组空、scratch齐；绑定f46daeda，不拿旧65e产物替代。 |
+| W4-03 | Main | 限定完成 | native wait0，STUN1尝试/1成功；外层driver编码失败exit1保持。不是QUIC/direct PASS，候选已过期。 |
+| W4-04 | Main | 已完成 | 4f8a17082交付点已push及原ls-remote核对；后续同伴提交另计。 |
+| W4-05 | Main | 已完成 | 原41909/a72ed4 wait0；3个已核SHA文件+2空子目录+空root；本地原件保留。 |
+| W4-06 | Main | 下一项 | 旧2cac和551f scope已消费不得重放；新入口需UTF8/ASCII安全帧、原native/coordinator流落盘和明确收尾，独审后才运行。 |
+| W4-07 | Main | 待处理 | 已完成构建只资格f46daeda；新变更需重新核Main、exact pins、fresh admission/串行budget，不降低floor。 |
+| W4-08 | Main | 待处理 | 同活UDP socket gather/punch/认证QUIC；双向各64KiB及ACK、EOF、close、原wait和独立实际审查。SSH只承载控制。 |
+| W4-09 | Main | 待处理 | 不能把不同私网网段视为不同NAT；Mac/Windows与已配置第三节点逐向实际证明，缺失设备如实记录。 |
+| W4-10 | Main | 待处理 | 限定同操作故障/恢复，保留身份/路径/应用字节与生命周期证据，不用分开的成功拼成连续恢复。 |
+| W4-11 | Main | 待处理 | 让真实业务使用Fabric统一调用及身份/授权边界，不把独立探针等同完整产品接入。 |
+| W4-12 | Main | 待验收 | 前序真实矩阵和异常收尾全部通过并审查，代码提交/push、文档和资源清单一致；目前W4 OPEN。 |
+| W7-01 | Main | 待处理 | 保留已有slice1-11限定成果；核实际产品路径、完整导入授权、日志与分页、I_PREP，不把source/build当全量完成。 |
+| W7-02 | Main | 待处理 | 证明历史完整认证、旧版本明确拒绝、索引/归档策略真实可用；既有批次成绩只在原范围内有效。 |
+| W7-03 | Main | 待处理 | 用真实CLI及运行数据验证一致性、回滚与恢复，保留失败和原件，不新增测试用例。 |
+| W7-04 | Main | 待处理 | 落实真实自动路径、长期运维/证书轮换，不把静态配置或手动执行当自动接入完成。 |
+| W7-05 | Main | 待验收 | 前序容量、恢复和产品接入满足原退出条件后独立审查；目前W7 OPEN。 |
+| W8-01 | Main | 待处理 | 真实mount/source/身份/版本/资源全就绪才启动，旧中止48h信用0；当前没有活跃24/48h运行。 |
+| W8-02 | Main | 待处理 | 记录真实起止、持续负载、异常和资源；中止不得拼接补时，不提前勾选。 |
+| W8-03 | Main | 待处理 | 按该轮独立时钟真正到时长，全部原收据和样本审查通过；不能用24h或运行中代替。 |
+| W8-04 | Main | 待处理 | 真实物理条件、fail-closed与恢复，不能只用模拟响应或相同网络多次跑充数。 |
+| W8-05 | Main | 待处理 | 给完整p50/p95/p99、CPU/内存/流量/错误率和比较条件，不用短窗吞吐签长期可靠性。 |
+| W8-06 | Main | 待验收 | 原时长/矩阵/基准/日志及资源收尾齐备；目前W8 OPEN。 |
+| W9-01 | Main | 待处理 | 源码52paths及最小运行已做；仍须真实应用字节、proxy/文件/process业务与轮换撤权，不把拒绝当正向通过。 |
+| W9-02 | Main | 待处理 | FULL-SOURCE-001源修已closed source-only；真实UNKNOWN-GC分支验收仍缺，不能由正常释放推定。 |
+| W9-03 | Main | 待处理 | 完成真实系统隔离、helper签名/权限、跨平台完整业务；版本启动不等同backend验收。 |
+| W9-04 | Main | 待处理 | 真实服务注册/启动和升级回滚；既有K02限定成果不自动关闭全部发布/运维需求。 |
+| W9-05 | Main | 待验收 | 按原授权范围实际部署验收，源码/本地/部署/生产分开；目前W9 OPEN。 |
+| CLEAN-01 | Main | 最终阶段 | 先列精确名单、保留不可再生证据、确认无活跃owner/进程；不是现在批量删.test-artifacts。 |
+| CLEAN-02 | Main | 最终阶段 | git cherry/log证明无未合提交；按已批准范围精确清理，保留peer和运行数据，不prune未合分支。 |
+| ENV-01 | Main | 待核实 | 用户提供aws.pem/live.pem；目前只实证live一台，第二台地址尚无可靠绑定，不猜IP/扫描或重放旧认证矩阵。 |
+| HIST-W1 | Main | 历史限定 | 引用12-31累计签收；不扩成全平台生产复验，也不重复实现。 |
+| HIST-W2 | Main | 历史限定 | 不代表本轮完整全平台/生产通过；如范围变化必须重开明确子项，不偷升为完整复验。 |
+| HIST-W3 | Main | 历史限定 | 引用12-31累计签收，不把缺失provider/账号模型冒称真实验证。 |
+| HIST-W5 | Main | 历史限定 | 包含真实正常/异常释放限定业务签收；不扩成W4 QUIC或整产品生产PASS。 |
+| HIST-W6 | Main | 历史限定 | 原专项与提交交付保留；W7长期容量/产品接入继续独立待办。 |
+
+## 当前证据与交付
+
+- 总交接原件：`/Users/model/Downloads/AIH-remote-network-handoff-2026-12-06.md`；只追加，不覆盖历史。
+- 累计W包状态：`docs/remote/2026-12-31-remaining-goals-runtime-checkpoint.md`。
+- 1月1日跨平台/业务限定检查点：`docs/remote/2027-01-01-runtime-and-aws-checkpoint.md`。
+- 1月2日W4真实结果：`docs/remote/2027-01-02-w4-gather-checkpoint.md`。
+- 原本轮证据：`.test-artifacts/closure-continuation-20270102/main/w4-gather/`。其中 `continuation-final-real-state.main.json`、`serial-build-receipt.main.json`、`actual-windows-once/offline-recovery.main.json`、`actual-and-landing-review.faraday.json`、`actual-windows-once/scope-cleanup.actual.main.json`、`final-doc-push-and-ref.main.json`分别记录状态、构建、原字节恢复、独审、清理与远端ref。
+- W4制品资格源码 `f46daeda7e444092c107dd8cd76ba909ae9aee0f`；已核远端交付点 `4f8a17082bd71fa0733a12ceb93f1619a481b4b0`。并行Main后续前进不重标这些制品。
+- Windows单次CLI原native0 / STUN1/1 / 公网srflx成立，但原聚合driver outer1保持，候选过期，不签QUIC/direct/全W4。
+
+## 后续维护纪律
+
+1. 接续先读本表和最新证据，不重新实现已签收的小项；同一编号持续更新，不反复新增同名任务。
+2. 每次实际推进先更新“现在在做什么”、时间、owner；完成时更新对应待办、完成条件结果和证据。还没运行/只有source或build的项目不得勾成业务完成。
+3. 遇到失败/阻塞保留原结果，写具体原因和下一动作。不要只有“处理中”，也不为了进度百分比减少验收范围。
+4. WebUI任务与这份总账同轮更新；浏览器暂时不可连时先更新总账，明确显示尚未同步，不冒称自动实时同步。
+5. 提交使用显式路径，保护并行dirty/index/untracked；不新增测试用例。旧scope、claim和过期候选不重放。
+6. `.test-artifacts/`清理以CLEAN-01条件为准；运行数据、未合提交、活跃owner证据不删。

@@ -242,7 +242,9 @@ func (runner *Runner) runNativeDirectProcess(
 	extraToSet := map[string]string{}
 	var extraToUnset []string
 	if customizer, ok := proxy.(autoSwitchEnvCustomizer); ok {
-		environment, customExtra, customUnset := customizer.withProxyEnvironment(environment, proxyURL)
+		var customExtra map[string]string
+		var customUnset []string
+		environment, customExtra, customUnset = customizer.withProxyEnvironment(environment, proxyURL)
 		for k, v := range customExtra {
 			extraToSet[k] = v
 		}

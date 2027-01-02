@@ -593,7 +593,7 @@ func (proxy *opencodeAutoSwitchProxy) ensureFreshToken(ctx context.Context, acco
 	} else {
 		err = errors.New("no refresher configured")
 	}
-	if err != nil || refreshed == nil || !refreshed.IsValid() {
+	if err != nil || !refreshed.IsValid() {
 		// Fallback to opencodeoauth refresh + version-checked ledger write + DB sync.
 		oauthProv := proxy.oauth
 		if oauthProv == nil {

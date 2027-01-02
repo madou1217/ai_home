@@ -599,7 +599,7 @@ func (facts *providerTitleFacts) context(ctx context.Context, forceState bool) t
 	paneTitle := facts.readPaneTitle(ctx, now)
 	state := facts.readState(ctx, now, provider, nativeID, forceState)
 	activity := facts.readActivity(ctx, now, provider, nativeID)
-	reconciled := reconcileTitleState(state, activity)
+	reconciled := reconcileTitleState(state, activity, now)
 	if reconciled.TurnState != state.TurnState {
 		state = reconciled
 		// Publish the terminal turn state so other readers of the same snapshot

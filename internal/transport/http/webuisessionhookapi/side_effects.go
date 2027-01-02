@@ -196,3 +196,31 @@ func writePersistentAtomic(targetPath string, content []byte) error {
 	cleanup = false
 	return nil
 }
+
+// identityBindingEventNames 只有主会话的身份建立事件允许用 launchToken 改写 pane 的 native_id。
+// PreToolUse/PostToolUse 等事件同样会由子代理或内部子线程携带继承来的 launchToken 发出，
+// 用它们的 session_id 覆盖绑定会让面板身份随子线程跳动。
+var identityBindingEventNames = map[string]bool{
+	"SessionStart":         true,
+	"UserPromptSubmit":     true,
+	"AppServerTurnStarted": true,
+}
+
+// isSubordinateHookPayload 判断是否为子代理/从属线程产生的 hook（带 agent_id 或 Subagent*）。
+func isSubordinateHookPayload(eventName string, payload, rawEvent map[string]any) bool {
+	switch strings.ToLower(strings.TrimSpace(eventName)) {
+	case "subagentstart", "subagentstop":
+		return true
+	}
+	for _, src := range []map[string]any{payload, rawEvent} {
+		if src == nil {
+			continue
+		}
+		for _, field := range []string{"agent_id", "agentId"} {
+			if text := strings.TrimSpace(anyText(src[field])); text != "" {
+				return true
+			}
+		}
+	}
+	return false
+}

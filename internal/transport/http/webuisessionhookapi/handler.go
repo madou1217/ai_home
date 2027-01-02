@@ -259,14 +259,20 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	if correlationID != "" && handler.aiHomeDir != "" {
+	subordinateOrigin := isSubordinateHookPayload(normalized.Event.EventName, normalized.Event.Payload, rawEvent)
+	if correlationID != "" && handler.aiHomeDir != "" && !subordinateOrigin {
 		bindPersistentSessionByCorrelation(handler.aiHomeDir, normalized.Session.Provider, correlationID, normalized.Session.SessionID)
 	}
-	// The launch token is the only proof that this hook came from the exact
-	// pane whose registry entry holds it, so it may bind every provider.
-	if launchToken != "" && handler.registry != nil {
-		_, _ = handler.registry.BindNativeIDByLaunchToken(
-			request.Context(), normalized.Session.Provider, launchToken, normalized.Session.SessionID)
+	// launchToken 由主进程环境继承，内部记忆线程/子代理同样持有它；只允许主会话的
+	// 身份建立事件且工作目录一致时改写 pane 的 native_id，避免状态栏跳到无终态的子会话。
+	if launchToken != "" && handler.registry != nil && !subordinateOrigin &&
+		identityBindingEventNames[normalized.Event.EventName] {
+		cwd := strings.TrimSpace(normalized.Session.ProjectPath)
+		if cwd == "" {
+			cwd = anyText(rawEvent["cwd"])
+		}
+		_, _ = handler.registry.BindNativeIDByLaunchTokenForCWD(
+			request.Context(), normalized.Session.Provider, launchToken, normalized.Session.SessionID, cwd)
 	}
 
 	gateway, _ := body["gateway"].(bool)

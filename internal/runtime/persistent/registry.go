@@ -285,6 +285,17 @@ func (registry *Registry) BindNativeIDByLaunchToken(
 	ctx context.Context,
 	provider, token, nativeID string,
 ) (bool, error) {
+	return registry.BindNativeIDByLaunchTokenForCWD(ctx, provider, token, nativeID, "")
+}
+
+// BindNativeIDByLaunchTokenForCWD 与 BindNativeIDByLaunchToken 相同，但额外校验工作目录：
+// Codex 的内部记忆整理/辅助线程会继承主进程的 AIH_LAUNCH_TOKEN，却在自己的目录
+// （如 ~/.codex/memories）下触发 hook；若允许它们覆盖已有 native_id，面板状态栏会跳到
+// 内部子会话 ID，并在内部会话失败退出（无 Stop hook）后永久显示 ⠋。
+func (registry *Registry) BindNativeIDByLaunchTokenForCWD(
+	ctx context.Context,
+	provider, token, nativeID, cwd string,
+) (bool, error) {
 	if registry == nil || ctx == nil || ctx.Err() != nil {
 		return false, ErrInvalidRegistry
 	}
@@ -322,6 +333,15 @@ func (registry *Registry) BindNativeIDByLaunchToken(
 		if !sameLaunchTokenProvider(entryText(doc["provider"]), provider) ||
 			entryText(doc["launch_token"]) != token {
 			continue
+		}
+		trimmedCWD := strings.TrimSpace(cwd)
+		if trimmedCWD != "" {
+			existingNative := entryText(doc["native_id"])
+			entryCWD := entryText(doc["cwd"])
+			if existingNative != "" && existingNative != nativeID && entryCWD != "" &&
+				filepath.Clean(entryCWD) != filepath.Clean(trimmedCWD) {
+				return false, nil
+			}
 		}
 		if setEntryNativeBinding(doc, nativeID, NativeIDSourceHook) {
 			if writeErr := writeEntryFileLocked(path, doc); writeErr != nil {

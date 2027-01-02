@@ -16,7 +16,7 @@ func TestReconcileTitleStateClearsStaleWorkingAfterFailedCodexTurn(t *testing.T)
 		TerminalAt:    time.UnixMilli(2000),
 		TerminalError: "unexpected status 503 Service Unavailable",
 	}
-	got := reconcileTitleState(state, activity)
+	got := reconcileTitleState(state, activity, time.Now())
 	if got.TurnState != "failed" || got.Error == nil || got.Error.Message != activity.TerminalError {
 		t.Fatalf("reconciled state = %+v, want failed with transcript error", got)
 	}
@@ -29,7 +29,7 @@ func TestReconcileTitleStateClearsStaleWorkingAfterFailedCodexTurn(t *testing.T)
 func TestReconcileTitleStateClearsStaleWorkingAfterSuccessfulCodexTurn(t *testing.T) {
 	state := sessionevents.SessionState{TurnState: "working", LastEventAt: 1000}
 	activity := sessionread.Activity{TerminalState: "completed", TerminalAt: time.UnixMilli(2000)}
-	got := reconcileTitleState(state, activity)
+	got := reconcileTitleState(state, activity, time.Now())
 	if got.TurnState != "completed" {
 		t.Fatalf("reconciled turn state = %q, want completed", got.TurnState)
 	}
@@ -50,7 +50,7 @@ func TestReconcileTitleStateIgnoresLateHookTicksAfterTurnStart(t *testing.T) {
 		TerminalAt:    time.UnixMilli(2000),
 		TerminalError: "unexpected status 503 Service Unavailable",
 	}
-	got := reconcileTitleState(state, activity)
+	got := reconcileTitleState(state, activity, time.Now())
 	if got.TurnState != "failed" || got.Error == nil || got.Error.Message != activity.TerminalError {
 		t.Fatalf("reconciled state = %+v, want failed with transcript error", got)
 	}
@@ -63,7 +63,7 @@ func TestReconcileTitleStateKeepsNewTurnStartedAfterOldTerminal(t *testing.T) {
 		LastEventAt:   5000,
 	}
 	activity := sessionread.Activity{TerminalState: "completed", TerminalAt: time.UnixMilli(2000)}
-	got := reconcileTitleState(state, activity)
+	got := reconcileTitleState(state, activity, time.Now())
 	if got.TurnState != "working" {
 		t.Fatalf("reconciled turn state = %q, want working for a newer turn start", got.TurnState)
 	}
@@ -80,7 +80,7 @@ func TestReconcileTitleStateHandlesLegacyLateTickSnapshot(t *testing.T) {
 		TerminalAt:    time.UnixMilli(2000),
 		TerminalError: "unexpected status 503 Service Unavailable",
 	}
-	got := reconcileTitleState(state, activity)
+	got := reconcileTitleState(state, activity, time.Now())
 	if got.TurnState != "failed" {
 		t.Fatalf("reconciled turn state = %q, want failed for legacy snapshot", got.TurnState)
 	}

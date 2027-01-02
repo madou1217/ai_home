@@ -89,6 +89,7 @@ func (resolver inferenceEgressResolver) ResolveAccountEgressInfo(
 		SkipProbe:  true,
 	})
 	if err != nil {
+		log.Printf("account egress resolve failed provider=%s account=%s err=%v", string(provider), strings.TrimSpace(accountRef), err)
 		return inferencegateway.AccountEgressInfo{Bound: true}, err
 	}
 	if !result.Bound {
@@ -113,6 +114,7 @@ func (resolver inferenceEgressResolver) ResolveAccountEgressInfo(
 		if detail == "" {
 			detail = "account_egress_unavailable"
 		}
+		log.Printf("account egress unavailable provider=%s account=%s code=%s reason=%s", string(provider), strings.TrimSpace(accountRef), result.Error, detail)
 		return inferencegateway.AccountEgressInfo{Bound: true, Mode: mode}, fmt.Errorf("%s: %s", result.Error, detail)
 	}
 	proxyURL := strings.TrimSpace(result.ProxyServer)

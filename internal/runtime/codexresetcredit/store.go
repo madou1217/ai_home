@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
@@ -52,12 +53,20 @@ func openResetDatabase(ctx context.Context, aiHomeDir string, createIfMissing bo
 		_ = db.Close()
 		return nil, err
 	}
-	if err := ensureResetCreditTables(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, err
+	// 每个进程对每个库只建一次表/索引。此前每次 30s 自动重置轮询和每次读设置都会
+	// 新建连接池并执行 8 条 CREATE TABLE/INDEX IF NOT EXISTS DDL，与其它连接池写事务
+	// 争抢 schema 锁；曾出现多实例并存时该表 B-tree 损坏。这里仍保证首次使用已建表。
+	if _, loaded := resetSchemaEnsured.Load(dbPath); !loaded {
+		if err := ensureResetCreditTables(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		resetSchemaEnsured.Store(dbPath, true)
 	}
 	return db, nil
 }
+
+var resetSchemaEnsured sync.Map
 
 func ensureResetCreditTables(ctx context.Context, db *sql.DB) error {
 	stmts := []string{

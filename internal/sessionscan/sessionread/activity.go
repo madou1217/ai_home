@@ -100,6 +100,26 @@ func TerminalTurnState(turnState string, turnStartedAt int64, activity Activity)
 	}
 }
 
+// StaleWorkingTTL 是 hook 快照没有任何后续事件且没有任何 transcript 活动时，
+// 仍允许其被视为 working 的最长时间。Codex 的内部记忆/辅助线程失败退出时不会发
+// Stop hook，也不落普通 rollout 文件，若不设上限会让 ⠋ 永久留在状态栏。
+const StaleWorkingTTL = 30 * time.Minute
+
+// ReconcileStaleWorking 把超过 StaleWorkingTTL 完全无活动证据的 working 快照收敛为 interrupted。
+// 有活跃 transcript 活动（activity.Active 或 TerminalState）或最近仍有 hook 事件的会话不受影响。
+func ReconcileStaleWorking(turnState string, lastEventAt int64, activity Activity, now time.Time) string {
+	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
+		return turnState
+	}
+	if activity.Active || strings.TrimSpace(activity.TerminalState) != "" || lastEventAt <= 0 {
+		return turnState
+	}
+	if now.Sub(time.UnixMilli(lastEventAt)) > StaleWorkingTTL {
+		return "interrupted"
+	}
+	return turnState
+}
+
 func WorkingFallbackActivity(provider, turnState string, since time.Time) Activity {
 	if !strings.EqualFold(strings.TrimSpace(turnState), "working") {
 		return Activity{}

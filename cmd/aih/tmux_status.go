@@ -545,7 +545,7 @@ func collectStatusData(ctx context.Context, home, socket, session, dbPath string
 			AccountRef:  data.AccountRef,
 		}, data.Provider, data.NativeID, "")
 		aCancel()
-		reconciled := reconcileTitleState(state, activity)
+		reconciled := reconcileTitleState(state, activity, time.Now())
 		if reconciled.TurnState != data.TurnState || reconciled.Error != state.Error {
 			state = reconciled
 			data.TurnState = state.TurnState

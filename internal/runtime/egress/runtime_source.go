@@ -93,10 +93,21 @@ func (m *Manager) captureRuntimeSource(ctx context.Context, snap *runtimeSnapsho
 }
 
 func poolLanesCurrent(home string, state *PoolStateFile) bool {
+	if state == nil {
+		return false
+	}
+	// 车道端口与运行中内核的节点映射只取决于引擎节点配置（EngineFingerprint），
+	// 不取决于 proxy-pool.json 的文件 mtime。MeasureLatency（latencyMs/lastChecked）、
+	// 订阅同步（lastSyncedAt/updatedAt）等纯元数据写入都会改变 SourceRevision(mtime:size)，
+	// 若按 mtime 判失效，后台每次测速/同步都会让所有 pool 网关请求在 ReconcileLanes
+	// 追上之前报 egress_pool_generation_changed → 503 account_egress_unavailable。
+	if state.EngineFingerprint != "" {
+		return state.EngineFingerprint == PoolFingerprint(home)
+	}
 	if state.SourceRevision != "" {
 		return state.SourceRevision == egresssource.Read(home).String()
 	}
-	return state.EngineFingerprint == "" || state.EngineFingerprint == PoolFingerprint(home)
+	return true
 }
 
 func (m *Manager) checkSelectionSource(snap *runtimeSnapshot) error {

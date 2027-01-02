@@ -480,3 +480,22 @@ func TestWorkingFallbackActivityMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileStaleWorkingOnlyClearsSilentGhostTurns(t *testing.T) {
+	now := time.Date(2027, 1, 2, 18, 0, 0, 0, time.Local)
+	old := now.Add(-45 * time.Minute).UnixMilli()
+	recent := now.Add(-10 * time.Minute).UnixMilli()
+
+	if got := ReconcileStaleWorking("working", old, Activity{}, now); got != "interrupted" {
+		t.Fatalf("silent ghost working must become interrupted, got %s", got)
+	}
+	if got := ReconcileStaleWorking("working", recent, Activity{}, now); got != "working" {
+		t.Fatalf("recent working turn must stay working, got %s", got)
+	}
+	if got := ReconcileStaleWorking("working", old, Activity{Active: true, Kind: "thinking"}, now); got != "working" {
+		t.Fatalf("active transcript activity must keep working, got %s", got)
+	}
+	if got := ReconcileStaleWorking("idle", old, Activity{}, now); got != "idle" {
+		t.Fatalf("non-working state must not change, got %s", got)
+	}
+}

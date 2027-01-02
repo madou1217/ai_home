@@ -692,7 +692,12 @@ func (inv *nativeInventory) applyNativeTurnStates(rows []persistent.SessionRow) 
 					AccountRef:  rows[index].AccountRef,
 				}, prov, id, "")
 				cancel()
-				if next, _ := sessionread.TerminalTurnState(state.TurnState, state.TurnBoundaryAt, activity); next != state.TurnState {
+				next, _ := sessionread.TerminalTurnState(state.TurnState, state.TurnBoundaryAt, activity)
+				if next == state.TurnState {
+					lastEventAt := state.LastEventAt
+					next = sessionread.ReconcileStaleWorking(state.TurnState, lastEventAt, activity, time.Now())
+				}
+				if next != state.TurnState {
 					state.TurnState = next
 				}
 			}

@@ -418,7 +418,12 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 		state, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
 		lane, err := poolLaneFromState(state, m.aiHomeDir, ref, opts.Session && !opts.preview, m.ownerPID, m.pidAlive, m.nowMS())
 		if err != nil {
-			return failed(err.Error()), true
+			// 只有规划器显式拒绝（车道溢出/显式空车道）才立即 fail-closed；
+			// errPoolGenerationChanged 是重载/重算中的瞬态，进入有界等待自愈。
+			if errors.Is(err, errPoolLaneBlocked) || errors.Is(err, errPoolLaneOverflow) || err.Error() == laneOverflowReason {
+				return failed(err.Error()), true
+			}
+			return EgressResolveResult{}, false
 		}
 		if lane == "" {
 			return EgressResolveResult{}, false
@@ -430,6 +435,38 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 	}
 	if result, settled := resolveLane(); settled {
 		return result
+	}
+	// 内核正在运行但车道处于重算/收敛窗口（服务重启、引擎指纹更新后尚未写完新车道）时，
+	// 在短窗口内主动触发车道重算并等待结果；绝不把毫秒级收敛窗口直接暴露成 503。
+	// 注意用真实时钟 time.Now() 做预算，测试注入固定 m.now 时也不会死循环。
+	if !opts.preview {
+		waitDeadline := time.Now().Add(2500 * time.Millisecond)
+		var lastReconcile time.Time
+		for time.Now().Before(waitDeadline) {
+			liveState, _ := ReadLivePoolState(m.aiHomeDir, m.pidAlive)
+			if liveState == nil {
+				break // 内核未运行：走下方 StartPool / fail-closed，不空等
+			}
+			if denialErr := poolLaneDenial(liveState, ref); denialErr != nil {
+				return failed(denialErr.Error())
+			}
+			if m.supervisor != nil && time.Since(lastReconcile) >= 350*time.Millisecond {
+				lastReconcile = time.Now()
+				reconcileCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+				_ = m.ReconcileLanes(reconcileCtx)
+				cancel()
+			}
+			if result, settled := resolveLane(); settled {
+				return result
+			}
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return failed(ctx.Err().Error())
+			case <-timer.C:
+			}
+		}
 	}
 	canStart := func() bool {
 		nodes, err := ReadProxyPoolNodes(m.aiHomeDir)

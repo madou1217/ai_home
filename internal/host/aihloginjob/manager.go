@@ -8,9 +8,12 @@ package aihloginjob
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -51,18 +54,22 @@ var (
 	awaitingCodePattern   = regexp.MustCompile(`(?i)(authorization\s+code|enter\s+.*code|粘贴.*授权码|输入.*授权码)`)
 	siteMenuPattern       = regexp.MustCompile("(?i)Select login method")
 	siteMenuAdvance       = regexp.MustCompile("(?i)Waiting for auth|Successfully|Logged in|登录成功")
+	qrImagePattern        = regexp.MustCompile(`(?m)^QR_IMAGE=([^\r\n]+)$`)
 	ansiEscapePattern     = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 )
+
+const maxQRImageBytes = 512 * 1024
 
 // Snapshot 是给轮询方的最小作业视图。
 type Snapshot struct {
 	ID           string
 	Provider     string
 	Status       Status
-	Logs         string
-	AuthURL      string
-	UserCode     string
-	AccountRef   string
+	Logs           string
+	AuthURL        string
+	UserCode       string
+	QRImageDataURL string
+	AccountRef     string
 	CLIAccountID int64
 	// Reauth 表示这是已有账号的原地重新认证作业。
 	Reauth bool
@@ -136,10 +143,11 @@ type job struct {
 	provider  string
 	targetRef accountcore.AccountRef
 	status    Status
-	logs      strings.Builder
-	authURL   string
-	userCode  string
-	progress  string
+	logs           strings.Builder
+	authURL        string
+	userCode       string
+	qrImageDataURL string
+	progress       string
 	account   accountcore.Account
 	err       error
 	started   time.Time
@@ -416,10 +424,11 @@ func (manager *Manager) snapshot(entry *job) Snapshot {
 		ID:        entry.id,
 		Provider:  entry.provider,
 		Status:    entry.status,
-		Logs:      entry.logs.String(),
-		AuthURL:   entry.authURL,
-		UserCode:  entry.userCode,
-		Progress:  entry.progress,
+		Logs:           entry.logs.String(),
+		AuthURL:        entry.authURL,
+		UserCode:       entry.userCode,
+		QRImageDataURL: entry.qrImageDataURL,
+		Progress:       entry.progress,
 		StartedAt: entry.started,
 		UpdatedAt: entry.updated,
 		ExpiresAt: entry.expiresAt,
@@ -493,6 +502,16 @@ func (writer *logWriter) Write(data []byte) (int, error) {
 			writer.entry.userCode = match[1]
 		}
 	}
+	if writer.entry.qrImageDataURL == "" {
+		if match := qrImagePattern.FindStringSubmatch(writer.entry.logs.String()); len(match) == 2 {
+			if dataURL := readSafePNGDataURL(strings.TrimSpace(match[1])); dataURL != "" {
+				writer.entry.qrImageDataURL = dataURL
+				if writer.entry.progress == "" || writer.entry.progress == "starting" {
+					writer.entry.progress = "qr_ready"
+				}
+			}
+		}
+	}
 	if writer.entry.progress != "submitted_code" && awaitingCodePattern.MatchString(text) {
 		writer.entry.progress = "awaiting_code"
 	}
@@ -551,4 +570,27 @@ func newJobID() (string, error) {
 		return "", err
 	}
 	return "login-" + hex.EncodeToString(buffer), nil
+}
+
+// readSafePNGDataURL 只读取体积受限且具真实 PNG 魔数的二维码图片，避免任意路径或大文件被内联。
+func readSafePNGDataURL(rawPath string) string {
+	cleaned := filepath.Clean(strings.TrimSpace(rawPath))
+	if cleaned == "" || !filepath.IsAbs(cleaned) || !strings.EqualFold(filepath.Ext(cleaned), ".png") {
+		return ""
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 8 || info.Size() > maxQRImageBytes {
+		return ""
+	}
+	raw, err := os.ReadFile(cleaned)
+	if err != nil || len(raw) <= 8 {
+		return ""
+	}
+	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	for i, b := range pngMagic {
+		if raw[i] != b {
+			return ""
+		}
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
 }

@@ -42,6 +42,7 @@ const (
 	providerKimi        = "kimi"
 	providerKiro        = "kiro"
 	providerZcode       = "zcode"
+	providerDoubao      = "doubao"
 )
 
 // Clock 返回凭据 CAS 使用的当前业务时间。

@@ -647,6 +647,37 @@ export const PROVIDER_DEFINITIONS = [
       "cli": true,
       "desktop": false
     }
+  },
+  {
+    "id": "doubao",
+    "family": "doubao",
+    "site": "global",
+    "label": "豆包",
+    "short": "DB",
+    "terminalIcon": "豆",
+    "terminalIconAsset": "assets/provider-icons/doubao.png",
+    "accentVar": "var(--provider-doubao)",
+    "softVar": "var(--provider-doubao-soft)",
+    "tagColor": "blue",
+    "apiHost": "www.doubao.com",
+    "capabilities": [],
+    "authOptions": [
+      {
+        "value": "desktop-profile",
+        "label": "豆包桌面端独立账号",
+        "description": "立即创建隔离的豆包桌面端账号位，支持同时多开多个 Doubao.app 窗口，独立钥匙串与登录态互不干扰。"
+      },
+      {
+        "value": "oauth-browser",
+        "strategy": "native-cli",
+        "label": "豆包 App 扫码登录（doubao-cli）",
+        "description": "调用官方 doubao-cli 生成登录二维码，使用豆包移动端扫码确认；支持多账号终端与桌面端隔离。"
+      }
+    ],
+    "clients": {
+      "cli": true,
+      "desktop": true
+    }
   }
 ];
 

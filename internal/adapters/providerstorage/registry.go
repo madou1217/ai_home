@@ -10,6 +10,7 @@ import (
 	clinestorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/cline"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	codexstorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codex"
+	doubaostorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/doubao"
 	geministorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/gemini"
 	grokstorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/grok"
 	kimistorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/kimi"
@@ -36,6 +37,7 @@ func New() *Registry {
 	kiroPolicy := kirostorage.Policy()
 	opencodePolicy := opencodestorage.Policy()
 	zcodePolicy := zcodestorage.Policy()
+	doubaoPolicy := doubaostorage.Policy()
 	qoderPolicy, _ := qoderstorage.Policy("qoder")
 	qodercnPolicy, _ := qoderstorage.Policy("qodercn")
 	policies := map[string]appprojection.Policy{
@@ -48,6 +50,7 @@ func New() *Registry {
 		kiroPolicy.Provider:     kiroPolicy,
 		opencodePolicy.Provider: opencodePolicy,
 		zcodePolicy.Provider:    zcodePolicy,
+		doubaoPolicy.Provider:   doubaoPolicy,
 		qoderPolicy.Provider:    qoderPolicy,
 		qodercnPolicy.Provider:  qodercnPolicy,
 	}
@@ -61,6 +64,7 @@ func New() *Registry {
 		kirostorage.Materializer{},
 		opencodestorage.Materializer{},
 		zcodestorage.Materializer{},
+		doubaostorage.Materializer{},
 	}
 	for _, providerID := range codebuddyfamilystorage.ProviderIDs() {
 		policy, ok := codebuddyfamilystorage.Policy(providerID)

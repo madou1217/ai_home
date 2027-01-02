@@ -9,6 +9,7 @@ import (
 	claudecli "github.com/madou1217/ai_home/internal/adapters/claude/clilaunch"
 	clinecli "github.com/madou1217/ai_home/internal/adapters/cline/clilaunch"
 	codexcli "github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
+	doubaocli "github.com/madou1217/ai_home/internal/adapters/doubao/clilaunch"
 	geminicli "github.com/madou1217/ai_home/internal/adapters/gemini/clilaunch"
 	grokcli "github.com/madou1217/ai_home/internal/adapters/grok/clilaunch"
 	kimicli "github.com/madou1217/ai_home/internal/adapters/kimi/clilaunch"
@@ -70,6 +71,9 @@ var nativeStrategyRegistrations = []nativeStrategyRegistration{
 	}},
 	{ProviderID: "qodercn", New: func() (providerlaunch.Strategy, error) {
 		return qodercli.NewStrategy("qodercn")
+	}},
+	{ProviderID: "doubao", New: func() (providerlaunch.Strategy, error) {
+		return doubaocli.NewStrategy(), nil
 	}},
 }
 

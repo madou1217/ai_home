@@ -317,6 +317,7 @@ func serializeLoginJob(snapshot aihloginjob.Snapshot) map[string]any {
 		"verificationUriComplete": "",
 		"userCode":                snapshot.UserCode,
 		"authorizationUrl":        snapshot.AuthURL,
+		"qrImageDataUrl":          snapshot.QRImageDataURL,
 		"redirectUri":             "",
 		"callbackCaptureStatus":   "",
 		"callbackListeningUrl":    "",

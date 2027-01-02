@@ -854,6 +854,34 @@ func buildInstallerRegistry() map[string]*providerInstallerSpec {
 		})
 	}
 
+	add(&providerInstallerSpec{
+		Provider: "doubao",
+		CLI: &cliDescriptor{
+			BinaryNames: []string{"doubao"},
+			CollectPathEntries: func(opts Options) []string {
+				return collectCommonPOSIXAndBinDirs(opts, ".local/bin")
+			},
+			ResolveInstallPlans: func(opts Options) []LifecyclePlan {
+				if resolvePlatform(opts) == platformMacOS {
+					return filterValidPlans([]LifecyclePlan{
+						buildCaskPlan("doubao-cli", "Homebrew 安装豆包 CLI（doubao-cli）"),
+					})
+				}
+				return nil
+			},
+		},
+		Desktop: map[string]*desktopPlatformDescriptor{
+			platformMacOS: {
+				Cask:             "doubao",
+				CleanupHomeTrees: []string{"Applications/Doubao.app"},
+			},
+			platformWindows: {
+				WindowsDisplayNames: []string{"豆包", "Doubao"},
+				Hint:                "请前往豆包官网（https://www.doubao.com/download）下载安装豆包 Windows 客户端。",
+			},
+		},
+	})
+
 	return reg
 }
 

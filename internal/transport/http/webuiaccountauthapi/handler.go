@@ -6,7 +6,9 @@ package webuiaccountauthapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -422,7 +424,7 @@ func (handler *Handler) HandleStaticAccount(response http.ResponseWriter, reques
 		Status:      "up",
 		DisplayName: resolvedDisplayName,
 		AuthMode:    authMode,
-		APIKeyMode:  true,
+		APIKeyMode:  authMode != string(providers.AuthModeDesktopProfile),
 		Configured:  true,
 		BaseURL:     normalizedBaseURL,
 		UpdatedAt:   now,
@@ -566,6 +568,39 @@ func (handler *Handler) buildStaticCredential(
 		})
 		if err != nil {
 			return nil, "", classifyStaticCredentialError(err, baseURL, true), "静态 API Key 或 Base URL 无效。"
+		}
+		return cred, displayName, "", ""
+	case string(providers.AuthModeDesktopProfile):
+		profileID, randErr := newDesktopProfileSubject()
+		if randErr != nil {
+			return nil, "", "invalid_static_credential", "生成独立桌面账号标识失败。"
+		}
+		if displayName == "" {
+			label := canonical
+			if def, found := handler.catalog.Get(canonical); found && strings.TrimSpace(def.Presentation.Label) != "" {
+				label = strings.TrimSpace(def.Presentation.Label)
+			}
+			displayName = label + " 桌面账号"
+		}
+		inner, marshalErr := json.Marshal(map[string]any{
+			"session": map[string]any{
+				"mode":        "desktop-profile",
+				"subject":     profileID,
+				"displayName": displayName,
+			},
+		})
+		if marshalErr != nil {
+			return nil, "", "invalid_static_credential", "序列化桌面账号资料失败。"
+		}
+		envelope, envErr := json.Marshal(map[string]json.RawMessage{
+			"native_auth_json": inner,
+		})
+		if envErr != nil {
+			return nil, "", "invalid_static_credential", "构造桌面账号凭据失败。"
+		}
+		cred, _, decErr := handler.decoder.Decode(canonical, envelope)
+		if decErr != nil {
+			return nil, "", "invalid_static_credential", "桌面账号凭据校验失败。"
 		}
 		return cred, displayName, "", ""
 	default:
@@ -1074,6 +1109,8 @@ func normalizeStaticAuthMode(raw, apiKey, authToken string) string {
 		return string(providers.AuthModeAuthToken)
 	case "vertex_ai":
 		return string(providers.AuthModeVertexAI)
+	case "desktop_profile":
+		return string(providers.AuthModeDesktopProfile)
 	case "":
 		if authToken != "" {
 			return string(providers.AuthModeAuthToken)
@@ -1085,6 +1122,14 @@ func normalizeStaticAuthMode(raw, apiKey, authToken string) string {
 	default:
 		return normalized
 	}
+}
+
+func newDesktopProfileSubject() (string, error) {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return "desktop-profile-" + hex.EncodeToString(buf), nil
 }
 
 func resolvePlaceholderFlag(primary, secondary *bool) bool {

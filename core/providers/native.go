@@ -461,3 +461,36 @@ func nativeWorkbuddy() *NativeCapability {
 	}
 	return native
 }
+
+// nativeDoubao 描述字节跳动豆包官方 CLI（doubao-cli v2.43+）的原生边界。
+// 2027-01-02 真机实测 `doubao --help`：原生 C++/Chromium 二进制，支持
+// `--resume [id]` / `-c/--continue` / `--model` / `--permission-mode` / `acp serve`。
+func nativeDoubao() *NativeCapability {
+	return &NativeCapability{
+		Config: NativeConfig{
+			EnvHomeKeys:     []string{"HOME", "CFFIXED_USER_HOME", "DOUBAO_USER_DATA_DIR"},
+			UserSettings:    []string{},
+			ProjectSettings: []string{},
+			CLIFlags:        []string{"--model", "--effort", "--permission-mode", "--output-format"},
+		},
+		Sessions: NativeSessions{
+			Resume:      &NativeSessionCommand{WithID: []string{"--resume", "{sessionId}"}, WithoutID: []string{"--continue"}},
+			Flags:       []string{"--continue", "--resume", "--list"},
+			NativeStore: "Library/Application Support/doubao_cli",
+		},
+		MCP: NativeMCP{
+			Commands:    []string{},
+			ConfigFiles: []string{},
+		},
+		Plugins: NativePlugins{Paths: []string{}, Mode: "unsupported"},
+		Skills:  NativeSkills{Paths: []string{}, Mode: "native"},
+		Hooks: NativeHooks{
+			Files:                  []string{},
+			StopRequiresJSONStdout: false,
+		},
+		Permissions: NativePermissions{
+			Flags: []string{"--permission-mode"},
+			Modes: []string{"ask_always", "ask_risky", "always_allow"},
+		},
+	}
+}

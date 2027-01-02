@@ -29,6 +29,7 @@ func BuiltinManifest() Manifest {
 			family(builtinWorkbuddy(), "workbuddy", SiteGlobal),
 			family(builtinWorkbuddyCN(), "workbuddy", SiteCN),
 			builtinCline(),
+			builtinDoubao(),
 		}),
 		Fallback: Presentation{
 			ID:                "codex",
@@ -1635,6 +1636,76 @@ func withDefaultSite(definitions []Definition) []Definition {
 // clientSupport 是面向产品的客户端形态构造器；安装器和 Toolkit 只读取该合同。
 func clientSupport(cli, desktop bool) ClientSupport {
 	return ClientSupport{CLI: cli, Desktop: desktop}
+}
+
+// builtinDoubao 定义豆包（Doubao Desktop + 官方 doubao-cli）的多账号隔离支持。
+//
+// 2027-01-02 macOS 真机实测确认：
+//   - Desktop：/Applications/Doubao.app（Bundle ID: com.bot.pc.doubao，Saman 原生壳 +
+//     Chromium 内核 Doubao Browser.app），支持 --user-data-dir 隔离，并通过按账号独立
+//     CFBundleIdentifier 的轻量影子 Bundle 实现同时多开；
+//   - CLI：官方 doubao-cli（`doubao login --qr=png` 扫码登录、`doubao auth status`、
+//     `doubao -p`、`doubao acp serve`）；
+//   - 钥匙串：桌面端写入 `Doubao Browser Safe Storage` / `BDdr_doubao`，CLI 写入
+//     `com.bytedance.doubao-cli.session.v1`，两者均使用固定键名；因此每个账号必须绑定
+//     专属隔离钥匙串（aih-account.keychain-db）+ CFFIXED_USER_HOME，彻底消除 macOS
+//     "keychain not found" 弹窗并保证多账号严格隔离。
+func builtinDoubao() Definition {
+	client := withDesktopCatalog(describeDesktopClient(desktopClient(
+		"Doubao",
+		[]string{"Doubao", "Doubao Browser"},
+		[]string{"/Doubao.app/Contents/MacOS/", "/Doubao Browser.app/Contents/MacOS/"},
+		[]string{"/Applications/Doubao.app", "{hostHomeDir}/Applications/Doubao.app"},
+		[]string{"Doubao.exe"},
+		[]string{"Doubao.exe"},
+		[]string{"doubao-desktop"},
+	), "com.bot.pc.doubao", []string{"豆包", "Doubao"}),
+		"doubao", "Doubao.app",
+		[]string{"Doubao.app"},
+		nil,
+	)
+	client.UserDataEnvKey = "DOUBAO_USER_DATA_DIR"
+	return Definition{
+		ID:           "doubao",
+		Upstream:     &Upstream{OfficialHosts: []string{"www.doubao.com", "doubao.com", "passport.doubao.com"}},
+		Presentation: withAPIHost(presentation("doubao", "豆包", "DB", "豆", "blue"), "www.doubao.com"),
+		Gateway:      GatewayDeprecated,
+		Clients:      clientSupport(true, true),
+		Storage: &StorageFacts{
+			AuthArtifacts: []AuthArtifactFacts{
+				{Field: "session", Base: ArtifactBaseNative, Path: "session.json", Format: "json", Optional: true},
+			},
+			PrivateArtifacts: []PrivateArtifactFacts{
+				{Base: ArtifactBaseHome, Path: "electron-user-data"},
+				{Base: ArtifactBaseHome, Path: "Library/Keychains"},
+				{Base: ArtifactBaseHome, Path: "Library/Preferences/com.apple.security.plist"},
+				{Base: ArtifactBaseHome, Path: "Library/Application Support/Doubao"},
+				{Base: ArtifactBaseHome, Path: "Library/Application Support/doubao_cli"},
+				{Base: ArtifactBaseHome, Path: ".aih-runtime"},
+			},
+			AttachmentSubdir: defaultAttachmentSubdir(),
+			HostAuthRoot:     &[]string{},
+		},
+		RelayHosts: map[string]RelayHost{
+			RelayHostGo: {Supported: false, Reason: "豆包当前接入桌面端与官方 CLI 多账号管理，未接入 HTTP 网关推理"},
+		},
+		Capabilities: []Capability{},
+		AuthOptions: []AuthOption{
+			authOption(AuthModeDesktopProfile, "豆包桌面端独立账号", "立即创建隔离的豆包桌面端账号位，支持同时多开多个 Doubao.app 窗口，独立钥匙串与登录态互不干扰。"),
+			authOptionWithStrategy(AuthModeOAuthBrowser, "native-cli", "豆包 App 扫码登录（doubao-cli）", "调用官方 doubao-cli 生成登录二维码，使用豆包移动端扫码确认；支持多账号终端与桌面端隔离。"),
+		},
+		SessionSync: SessionSync{Mode: SessionSyncUnavailable, Events: []string{}},
+		CLI: &CLIConfig{
+			Order:         17,
+			GlobalDir:     ".doubao",
+			ConfigFile:    "config.json",
+			BinaryName:    "doubao",
+			LoginArgs:     []string{"login", "--qr=png"},
+			EnvKeys:       []string{"DOUBAO_USER_DATA_DIR", "DOUBAO_USER_ID"},
+			DesktopClient: client,
+		},
+		NativeBoundary: nativeDoubao(),
+	}
 }
 
 // presentation 统一构造 Provider 的展示字段，避免十处重复资产命名规则。

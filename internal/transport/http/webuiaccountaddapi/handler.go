@@ -211,6 +211,7 @@ type pendingResponse struct {
 	AuthorizationURL  string `json:"authorizationUrl"`
 	RedirectURI       string `json:"redirectUri"`
 	UserCode          string `json:"userCode,omitempty"`
+	QRImageDataURL    string `json:"qrImageDataUrl,omitempty"`
 	ExpiresAt         int64  `json:"expiresAt"`
 	PollIntervalMS    int    `json:"pollIntervalMs"`
 	AuthProgressState string `json:"authProgressState"`
@@ -247,6 +248,7 @@ type JobSnapshot struct {
 	VerificationURI   string `json:"verificationUri,omitempty"`
 	RedirectURI       string `json:"redirectUri,omitempty"`
 	UserCode          string `json:"userCode,omitempty"`
+	QRImageDataURL    string `json:"qrImageDataUrl,omitempty"`
 	AccountRef        string `json:"accountRef,omitempty"`
 	CLIAccountID      int64  `json:"cliAccountId,omitempty"`
 	FailureCode       string `json:"failureCode,omitempty"`
@@ -518,6 +520,7 @@ func (handler *Handler) startLoginJob(response http.ResponseWriter, request *htt
 		JobID:             snapshot.ID,
 		AuthorizationURL:  snapshot.AuthURL,
 		UserCode:          snapshot.UserCode,
+		QRImageDataURL:    snapshot.QRImageDataURL,
 		ExpiresAt:         Millis(snapshot.ExpiresAt),
 		PollIntervalMS:    1000,
 		AuthProgressState: progress,
@@ -625,6 +628,7 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 		AuthorizationURL:  snapshot.AuthURL,
 		VerificationURI:   snapshot.AuthURL,
 		UserCode:          snapshot.UserCode,
+		QRImageDataURL:    snapshot.QRImageDataURL,
 		AccountRef:        snapshot.AccountRef,
 		CLIAccountID:      snapshot.CLIAccountID,
 		FailureCode:       failureCode,

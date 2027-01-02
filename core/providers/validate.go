@@ -462,6 +462,7 @@ func validateAuthOptions(options []AuthOption) error {
 		AuthModeOAuthDevice:       {},
 		AuthModeOAuthRefreshToken: {},
 		AuthModeVertexAI:          {},
+		AuthModeDesktopProfile:    {},
 	}
 	seen := make(map[string]struct{}, len(options))
 	for _, option := range options {

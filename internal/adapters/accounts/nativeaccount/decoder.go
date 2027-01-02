@@ -55,6 +55,7 @@ func NewDecoder() *Decoder {
 			"workbuddy":   decodeExtended("workbuddy", codebuddyIdentity),
 			"workbuddycn": decodeExtended("workbuddycn", codebuddyIdentity),
 			"cline":       decodeExtended("cline", clineIdentity),
+			"doubao":      decodeExtended("doubao", doubaoIdentity),
 		},
 	}
 }

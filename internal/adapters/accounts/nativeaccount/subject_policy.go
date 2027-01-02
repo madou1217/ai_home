@@ -25,6 +25,48 @@ func subjectIdentity(providerID string, native map[string]any) (accountcore.Nati
 	return accountcore.NewNativeSubjectIdentity(providerID, subject)
 }
 
+// doubaoIdentity 校验豆包多账号原生凭据：同时支持桌面端独立账号位（mode="desktop-profile"）
+// 与官方 doubao-cli 扫码登录后导出的隔离会话（mode="cli-session" 或包含有效 session/subject）。
+func doubaoIdentity(providerID string, native map[string]any) (accountcore.NativeIdentity, error) {
+	if providerID != "doubao" || native == nil {
+		return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
+	}
+	record := object(native["session"])
+	if record == nil {
+		record = native
+	}
+	mode := strings.ToLower(strings.TrimSpace(text(record["mode"])))
+	subject := firstText(record, "subject", "user_id", "userId", "uid", "profileId", "profile_id")
+	if subject == "" {
+		subject = firstText(native, "subject", "user_id", "userId", "uid", "profileId", "profile_id")
+	}
+	if !accountcore.ValidNativeSubject(subject) {
+		return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
+	}
+	switch mode {
+	case "desktop-profile":
+		// 独立桌面端账号位以受控 profileId/subject 作为稳定主体，凭据由隔离桌面实例自行维护。
+		return accountcore.NewNativeSubjectIdentity(providerID, subject)
+	default:
+		// CLI 扫码登录态要求存在真实会话证据（keychainItems 或 files 或 status/token 字段）。
+		hasEvidence := hasSecret(record, "access_token", "accessToken", "session", "token")
+		if !hasEvidence {
+			if items, ok := record["keychainItems"].([]any); ok && len(items) > 0 {
+				hasEvidence = true
+			}
+		}
+		if !hasEvidence {
+			if files, ok := record["files"].(map[string]any); ok && len(files) > 0 {
+				hasEvidence = true
+			}
+		}
+		if !hasEvidence {
+			return accountcore.NativeIdentity{}, ErrInvalidNativeArtifacts
+		}
+		return accountcore.NewNativeSubjectIdentity(providerID, subject)
+	}
+}
+
 func zcodeIdentity(providerID string, native map[string]any) (accountcore.NativeIdentity, error) {
 	credentials := object(native["credentials"])
 	if credentials == nil {

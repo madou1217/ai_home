@@ -207,6 +207,19 @@
       "apiHost": "cline.bot",
       "family": "cline",
       "site": "global"
+    },
+    {
+      "id": "doubao",
+      "label": "豆包",
+      "short": "DB",
+      "terminalIcon": "豆",
+      "terminalIconAsset": "assets/provider-icons/doubao.png",
+      "accentVar": "var(--provider-doubao)",
+      "softVar": "var(--provider-doubao-soft)",
+      "tagColor": "blue",
+      "apiHost": "www.doubao.com",
+      "family": "doubao",
+      "site": "global"
     }
   ],
   "fallback": {
@@ -220,6 +233,7 @@
     "tagColor": "blue"
   },
   "deprecatedGatewayProviders": [
-    "gemini"
+    "gemini",
+    "doubao"
   ]
 }

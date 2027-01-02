@@ -17,7 +17,7 @@ func UsesCLILoginJob(provider, authMode, strategy string, supports func(string) 
 		return true
 	}
 	switch provider {
-	case "grok", "qoder", "qodercn", "kimi", "cline",
+	case "grok", "qoder", "qodercn", "kimi", "cline", "doubao",
 		"codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
 		if supports != nil {
 			return supports(provider)

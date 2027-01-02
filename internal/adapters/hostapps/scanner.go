@@ -319,7 +319,7 @@ func mayHoldAccountProjection(name string) bool {
 	for _, token := range []string{
 		"aih", "ai-home", "agy", "antigravity", "codex", "chatgpt", "claude", "gemini", "grok",
 		"kiro", "kimi", "zcode", "cline", "qoder", "qwen", "opencode", "language_server",
-		"codebuddy", "workbuddy", "windsurf", "trae", "cursor",
+		"codebuddy", "workbuddy", "windsurf", "trae", "cursor", "doubao",
 	} {
 		if strings.Contains(name, token) {
 			return true

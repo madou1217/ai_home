@@ -4195,6 +4195,221 @@
           "channel": "relay"
         }
       }
+    },
+    {
+      "id": "doubao",
+      "family": "doubao",
+      "site": "global",
+      "presentation": {
+        "id": "doubao",
+        "label": "豆包",
+        "short": "DB",
+        "terminalIcon": "豆",
+        "terminalIconAsset": "assets/provider-icons/doubao.png",
+        "accentVar": "var(--provider-doubao)",
+        "softVar": "var(--provider-doubao-soft)",
+        "tagColor": "blue",
+        "apiHost": "www.doubao.com"
+      },
+      "gateway": "deprecated",
+      "capabilities": [],
+      "authOptions": [
+        {
+          "value": "desktop-profile",
+          "label": "豆包桌面端独立账号",
+          "description": "立即创建隔离的豆包桌面端账号位，支持同时多开多个 Doubao.app 窗口，独立钥匙串与登录态互不干扰。"
+        },
+        {
+          "value": "oauth-browser",
+          "strategy": "native-cli",
+          "label": "豆包 App 扫码登录（doubao-cli）",
+          "description": "调用官方 doubao-cli 生成登录二维码，使用豆包移动端扫码确认；支持多账号终端与桌面端隔离。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "unavailable",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 17,
+        "globalDir": ".doubao",
+        "configFile": "config.json",
+        "loginArgs": [
+          "login",
+          "--qr=png"
+        ],
+        "binaryName": "doubao",
+        "pkg": "",
+        "envKeys": [
+          "DOUBAO_USER_DATA_DIR",
+          "DOUBAO_USER_ID"
+        ],
+        "desktopClient": {
+          "userDataEnvKey": "DOUBAO_USER_DATA_DIR",
+          "key": "doubao",
+          "shadowDirName": "Doubao.app",
+          "macos": {
+            "clientName": "Doubao",
+            "execNames": [
+              "Doubao",
+              "Doubao Browser"
+            ],
+            "pathIncludes": [
+              "/Doubao.app/Contents/MacOS/",
+              "/Doubao Browser.app/Contents/MacOS/"
+            ],
+            "bundleId": "com.bot.pc.doubao",
+            "bundleNames": [
+              "Doubao.app"
+            ],
+            "installPaths": [
+              "/Applications/Doubao.app",
+              "{hostHomeDir}/Applications/Doubao.app"
+            ]
+          },
+          "windows": {
+            "clientName": "Doubao",
+            "processNames": [
+              "Doubao.exe"
+            ],
+            "execNames": [
+              "Doubao.exe"
+            ],
+            "displayNames": [
+              "豆包",
+              "Doubao"
+            ]
+          },
+          "linux": {
+            "clientName": "Doubao",
+            "execNames": [
+              "doubao-desktop"
+            ]
+          }
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "HOME",
+            "CFFIXED_USER_HOME",
+            "DOUBAO_USER_DATA_DIR"
+          ],
+          "userSettings": [],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--effort",
+            "--permission-mode",
+            "--output-format"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--continue",
+            "--resume",
+            "--list"
+          ],
+          "nativeStore": "Library/Application Support/doubao_cli",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          }
+        },
+        "mcp": {
+          "commands": [],
+          "configFiles": []
+        },
+        "plugins": {
+          "commands": null,
+          "paths": [],
+          "mode": "unsupported"
+        },
+        "skills": {
+          "commands": null,
+          "paths": [],
+          "mode": "native"
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode"
+          ],
+          "modes": [
+            "ask_always",
+            "ask_risky",
+            "always_allow"
+          ]
+        }
+      },
+      "upstream": {
+        "officialHosts": [
+          "www.doubao.com",
+          "doubao.com",
+          "passport.doubao.com"
+        ]
+      },
+      "storage": {
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "authArtifacts": [
+          {
+            "field": "session",
+            "base": "native",
+            "path": "session.json",
+            "format": "json",
+            "optional": true
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          },
+          {
+            "base": "home",
+            "path": "Library/Preferences/com.apple.security.plist"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/Doubao"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/doubao_cli"
+          },
+          {
+            "base": "home",
+            "path": ".aih-runtime"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": false,
+          "reason": "豆包当前接入桌面端与官方 CLI 多账号管理，未接入 HTTP 网关推理"
+        }
+      }
     }
   ],
   "fallback": {

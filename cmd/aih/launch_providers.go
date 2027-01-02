@@ -22,4 +22,5 @@ var launchProviders = map[string]bool{
 	"opencode":    true,
 	"grok":        true,
 	"kimi":        true,
+	"doubao":      true,
 }

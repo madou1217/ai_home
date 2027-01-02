@@ -275,6 +275,7 @@ var projectionSpecs = map[string]providerProjectionSpec{
 	providerKimi:        kimiProjectionSpec(),
 	providerKiro:        kiroProjectionSpec(),
 	providerZcode:       zcodeProjectionSpec(),
+	providerDoubao:      doubaoProjectionSpec(),
 }
 
 // qoderProjectionSpec 返回 Qoder 两个区域共用的投影规格。
@@ -422,6 +423,20 @@ func kiroProjectionSpec() providerProjectionSpec {
 // 文件均为账号私有，随投影整根删除；桌面影子 App 全局根与宿主 ~/.zcode 资源（共享目录
 // 仅以 symlink 接入投影）都不在删号投影范围内。占用探测与出口绑定清理仍由外围衔接执行。
 func zcodeProjectionSpec() providerProjectionSpec {
+	return providerProjectionSpec{
+		roots: map[projectionKind]projectionRootSpec{
+			projectionKindAccount: {privateRoot: true},
+		},
+		credential: credentialSpec{mode: credentialNone},
+	}
+}
+
+// doubaoProjectionSpec 是豆包的删除规格。
+//
+// 豆包账号投影（run/auth-projections/doubao/<ref>）包含独立解锁钥匙串、轻量影子 App、
+// 独立 electron-user-data 以及隔离的 Application Support/{Doubao,doubao_cli}，全部为
+// 账号私有状态，随投影整根删除且绝不迁回宿主。
+func doubaoProjectionSpec() providerProjectionSpec {
 	return providerProjectionSpec{
 		roots: map[projectionKind]projectionRootSpec{
 			projectionKindAccount: {privateRoot: true},

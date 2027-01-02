@@ -48,6 +48,7 @@ var managedArgumentChecks = map[string]managedArgumentCheck{
 	"qodercn":     allowManagedArgument,
 	"kiro":        allowManagedArgument,
 	"opencode":    allowManagedArgument,
+	"doubao":      allowManagedArgument,
 }
 
 // validateManagedArguments 拒绝会绕过所选账号、Gateway 或共享状态的官方参数。

@@ -607,6 +607,7 @@ var snapshotProvenanceLabels = map[string]string{
 	"qoder":    "Qoder",
 	"kimi":     "Kimi",
 	"kiro":     "Kiro",
+	"doubao":   "豆包",
 }
 
 // ensureSnapshotProvenance 补出前端要的 provenance（id/kind/capturedAt/stale）。

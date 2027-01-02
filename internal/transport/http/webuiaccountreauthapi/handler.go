@@ -218,6 +218,7 @@ type successResponse struct {
 	RedirectURI      string `json:"redirectUri,omitempty"`
 	// UserCode 只对设备码流程非空：用户在验证页核对的短码，不是凭据。
 	UserCode       string   `json:"userCode,omitempty"`
+	QRImageDataURL string   `json:"qrImageDataUrl,omitempty"`
 	ExpiresAtMS    int64    `json:"expiresAt"`
 	AlreadyRunning bool     `json:"alreadyRunning"`
 	DerivedBy      string   `json:"derivedBy"`
@@ -423,6 +424,8 @@ func (handler *Handler) startLoginReauth(
 		Status:           "pending",
 		JobID:            snapshot.ID,
 		AuthorizationURL: snapshot.AuthURL,
+		UserCode:         snapshot.UserCode,
+		QRImageDataURL:   snapshot.QRImageDataURL,
 		ExpiresAtMS:      expiresAtMS,
 		DerivedBy:        derivedByGo,
 		Partial:          true,

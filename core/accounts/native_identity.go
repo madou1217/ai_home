@@ -163,7 +163,7 @@ func nativeIdentity(providerID, authKind, seed string) NativeIdentity {
 
 func nativeSubjectProvider(providerID string) bool {
 	switch providerID {
-	case "kimi", "zcode", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "cline":
+	case "kimi", "zcode", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "cline", "doubao":
 		return true
 	default:
 		return false

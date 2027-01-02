@@ -75,6 +75,9 @@ const (
 	AuthModeOAuthRefreshToken AuthMode = "oauth-refresh-token"
 	// AuthModeVertexAI 表示 Google Cloud Vertex AI 认证流程。
 	AuthModeVertexAI AuthMode = "vertex-ai"
+	// AuthModeDesktopProfile 表示立即创建独立隔离的桌面端账号位（如豆包桌面端多开），
+	// 登录态由用户在隔离桌面应用或官方 CLI 内自行完成并保存在该账号私有投影与独立钥匙串中。
+	AuthModeDesktopProfile AuthMode = "desktop-profile"
 )
 
 // SessionSyncMode 描述 Provider 会话变化如何同步到 AI Home。

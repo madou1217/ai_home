@@ -1205,18 +1205,18 @@ func (m *clipStudioModel) handleKey(key string) (*ofNavRequest, bool) {
 		m.flash("图片渲染引擎："+m.imgMode.label(), ofTonePink)
 	case "o", "O":
 		if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
-			m.ensureCurrentContent()
-			blobPath := m.blobPathMap[cur.ID]
-			if blobPath == "" {
-				if content, err := m.service.ReadContent(m.ctx, *cur); err == nil {
-					blobPath = content.AbsoluteBlobPath
-					m.blobPathMap[cur.ID] = blobPath
-				}
-			}
-			if err := ofOpenFileInSystemViewer(blobPath); err != nil {
-				m.flash("打开原图失败："+lsCleanLine(err.Error()), ofToneWarn)
+			content, readErr := m.service.ReadContent(m.ctx, *cur)
+			if readErr != nil {
+				m.flash("读取原图失败："+lsCleanLine(readErr.Error()), ofToneWarn)
 			} else {
-				m.flash("已在系统预览器打开原图", ofToneGood)
+				if content.AbsoluteBlobPath != "" {
+					m.blobPathMap[cur.ID] = content.AbsoluteBlobPath
+				}
+				if _, err := ofOpenImageInSystemViewer(content.AbsoluteBlobPath, nonEmptyOr(content.MIME, cur.MIME), cur.SHA256, content.Data); err != nil {
+					m.flash("打开原图失败："+lsCleanLine(err.Error()), ofToneWarn)
+				} else {
+					m.flash("已在系统看图器（预览）打开原图", ofToneGood)
+				}
 			}
 		}
 	case "s", "S":

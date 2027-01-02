@@ -9,7 +9,9 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -641,20 +643,102 @@ func ofRGBToANSI256(rgb [3]int) int {
 	return 16 + 36*r + 6*g + b
 }
 
-// ofOpenFileInSystemViewer 在后台拉起系统原图查看器（macOS Preview / Linux xdg-open / Windows start）。
-func ofOpenFileInSystemViewer(path string) error {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return fmt.Errorf("未找到本地图片路径")
+// ofImageExtFromMIMEOrData 根据 MIME 与魔数推断真实图片扩展名，杜绝无后缀 blob 被系统当文本打开。
+func ofImageExtFromMIMEOrData(mime string, data []byte) string {
+	m := strings.ToLower(strings.TrimSpace(mime))
+	switch {
+	case strings.Contains(m, "png"):
+		return ".png"
+	case strings.Contains(m, "jpeg") || strings.Contains(m, "jpg"):
+		return ".jpg"
+	case strings.Contains(m, "gif"):
+		return ".gif"
+	case strings.Contains(m, "webp"):
+		return ".webp"
+	case strings.Contains(m, "tiff") || strings.Contains(m, "tif"):
+		return ".tiff"
+	case strings.Contains(m, "bmp"):
+		return ".bmp"
+	}
+	if len(data) >= 8 && bytes.Equal(data[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		return ".png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return ".jpg"
+	}
+	if len(data) >= 4 && string(data[:4]) == "GIF8" {
+		return ".gif"
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return ".webp"
+	}
+	return ".png"
+}
+
+// ofMaterializeImagePreviewPath 为无扩展名的内容寻址 blob 生成带真实图片后缀的临时预览副本，
+// 保证系统预览器按真实图片类型打开（绝不被 LaunchServices 误判成纯文本交给编辑器）。
+func ofMaterializeImagePreviewPath(blobPath, mime, sha256Hex string, data []byte) (string, error) {
+	blobPath = strings.TrimSpace(blobPath)
+	if len(data) == 0 && blobPath != "" {
+		var err error
+		data, err = os.ReadFile(blobPath)
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(data) == 0 {
+		return "", fmt.Errorf("未找到本地图片数据")
+	}
+	ext := ofImageExtFromMIMEOrData(mime, data)
+	tag := strings.TrimSpace(sha256Hex)
+	if len(tag) > 16 {
+		tag = tag[:16]
+	}
+	if tag == "" {
+		tag = "preview"
+	}
+	dir := filepath.Join(os.TempDir(), "aih-clip-preview")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, "aih-clip-"+tag+ext)
+	if info, err := os.Stat(dst); err == nil && info.Size() == int64(len(data)) {
+		return dst, nil
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// ofOpenImageInSystemViewer 使用带真实图片后缀的临时路径在系统原生看图器打开原图（macOS 显式走 Preview.app）。
+func ofOpenImageInSystemViewer(blobPath, mime, sha256Hex string, data []byte) (string, error) {
+	previewPath, err := ofMaterializeImagePreviewPath(blobPath, mime, sha256Hex, data)
+	if err != nil {
+		return "", err
 	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", path)
+		// 显式指定 Preview.app，即便用户自定义过默认图片关联也不会误用代码/文本编辑器打开。
+		cmd = exec.Command("open", "-a", "Preview", previewPath)
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", "", path)
+		cmd = exec.Command("cmd", "/c", "start", "", previewPath)
 	default:
-		cmd = exec.Command("xdg-open", path)
+		cmd = exec.Command("xdg-open", previewPath)
 	}
-	return cmd.Start()
+	cmd.Stdin = nil
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	if err := cmd.Start(); err != nil {
+		if runtime.GOOS == "darwin" {
+			fallback := exec.Command("open", previewPath)
+			fallback.Stdin, fallback.Stdout, fallback.Stderr = nil, nil, nil
+			if fbErr := fallback.Start(); fbErr == nil {
+				return previewPath, nil
+			}
+		}
+		return "", err
+	}
+	return previewPath, nil
 }

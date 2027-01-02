@@ -326,8 +326,8 @@ func lsRenderDetailStudio(
 		pairs = append(pairs, kvPair{"AccountRef", ofDimText(p, a.Account.AccountRef)})
 	}
 	if a.Account.Snapshot != nil && a.Account.Snapshot.CapturedAtMS > 0 {
-		ts := time.UnixMilli(a.Account.Snapshot.CapturedAtMS)
-		pairs = append(pairs, kvPair{"额度快照", ofDimText(p, ofExactChineseTime(ts, now)+" ("+ofRelativeAgeCN(ts, now)+")")})
+		ms := a.Account.Snapshot.CapturedAtMS
+		pairs = append(pairs, kvPair{"额度快照", ofDimText(p, ofExactChineseTime(ms, now)+" ("+ofRelativeAgeCN(ms, now)+")")})
 	}
 	if activity.InFlight > 0 {
 		pairs = append(pairs, kvPair{"实时请求", ofInk(p, fmt.Sprintf("● %d 个进行中", activity.InFlight), ofPink)})

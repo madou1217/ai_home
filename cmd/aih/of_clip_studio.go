@@ -299,6 +299,20 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		}
 	}
 
+	if item.Kind == clipboard.KindImage && len(content.Data) > 0 {
+		dec := ofDecodeImageBytes(content.Data)
+		if dec != nil && dec.img != nil {
+			maxCols := maxInt(16, minInt(h.inner-4, 84))
+			maxRows := 18
+			if rendered := ofRenderImageCanvas(p, dec, maxCols, maxRows, ofImgModeHalfBlock); rendered != nil {
+				h.Section("终端图片预览", ofDimText(p, fmt.Sprintf("%d×%d px · ▀ 真彩像素", dec.srcW, dec.srcH)))
+				for _, il := range ofRenderFramedImageBlock(p, dec, rendered, h.inner, ofImgModeHalfBlock, true) {
+					h.Row(il)
+				}
+			}
+		}
+	}
+
 	if item.Kind == clipboard.KindText || item.Kind == clipboard.KindLink {
 		text := strings.ReplaceAll(string(content.Data), "\r\n", "\n")
 		rawLines := strings.Split(strings.TrimRight(text, "\n"), "\n")
@@ -425,12 +439,15 @@ type clipStudioOptions struct {
 }
 
 type clipStudioModel struct {
-	ctx        context.Context
-	service    *clipboard.Service
-	sysIO      clipboardio.Writer
-	items      []clipboard.Item
-	contentMap map[string]string
-	tab        int // 0=全部 1=文本 2=链接 3=图片 4=文件 5=置顶
+	ctx         context.Context
+	service     *clipboard.Service
+	sysIO       clipboardio.Writer
+	items       []clipboard.Item
+	contentMap  map[string]string
+	blobPathMap map[string]string
+	imgCache    *ofImageCache
+	imgMode     ofImageRenderMode
+	tab         int // 0=全部 1=文本 2=链接 3=图片 4=文件 5=置顶
 	timeFilter int // 0=全部时间 1=今天 2=近24h 3=近7天 4=近30天
 	limit      int
 	query      string
@@ -499,17 +516,19 @@ func runClipStudioWithOptions(ctx context.Context, runtime commandRuntime, servi
 
 		items, _ := service.List(ctx, clipboard.ListFilter{Limit: lim})
 		model := &clipStudioModel{
-			ctx:        ctx,
-			service:    service,
-			sysIO:      sysIO,
-			items:      items,
-			contentMap: map[string]string{},
-			tab:        initTab,
-			limit:      lim,
-			fullscreen: opts.StartFullscreen,
-			selectedID: opts.InitialSelectID,
-			revealAt:   time.Now(),
-			rowHits:    map[int]string{},
+			ctx:         ctx,
+			service:     service,
+			sysIO:       sysIO,
+			items:       items,
+			contentMap:  map[string]string{},
+			blobPathMap: map[string]string{},
+			imgCache:    newOFImageCache(),
+			tab:         initTab,
+			limit:       lim,
+			fullscreen:  opts.StartFullscreen,
+			selectedID:  opts.InitialSelectID,
+			revealAt:    time.Now(),
+			rowHits:     map[int]string{},
 		}
 		model.ensureSelection()
 		model.ensureCurrentContent()
@@ -946,7 +965,28 @@ func (m *clipStudioModel) currentItem() *clipboard.Item {
 
 func (m *clipStudioModel) ensureCurrentContent() {
 	cur := m.currentItem()
-	if cur == nil || (cur.Kind != clipboard.KindText && cur.Kind != clipboard.KindLink) {
+	if cur == nil {
+		return
+	}
+	if cur.Kind == clipboard.KindImage {
+		if m.imgCache == nil {
+			m.imgCache = newOFImageCache()
+		}
+		if _, ok := m.imgCache.getDecoded(cur.ID); ok {
+			return
+		}
+		content, err := m.service.ReadContent(m.ctx, *cur)
+		if err != nil {
+			m.imgCache.putDecoded(cur.ID, &ofDecodedImage{errText: "读取图片失败：" + lsCleanLine(err.Error())})
+			return
+		}
+		if content.AbsoluteBlobPath != "" {
+			m.blobPathMap[cur.ID] = content.AbsoluteBlobPath
+		}
+		m.imgCache.putDecoded(cur.ID, ofDecodeImageBytes(content.Data))
+		return
+	}
+	if cur.Kind != clipboard.KindText && cur.Kind != clipboard.KindLink {
 		return
 	}
 	if _, ok := m.contentMap[cur.ID]; ok {
@@ -1041,6 +1081,10 @@ func (m *clipStudioModel) deleteCurrent() {
 		return
 	}
 	delete(m.contentMap, cur.ID)
+	delete(m.blobPathMap, cur.ID)
+	if m.imgCache != nil {
+		m.imgCache.evict(cur.ID)
+	}
 	m.reload()
 	m.flash("✕ 已删除该剪贴板记录", ofToneWarn)
 }
@@ -1135,6 +1179,43 @@ func (m *clipStudioModel) handleKey(key string) (*ofNavRequest, bool) {
 	case "v", " ":
 		m.fullscreen = !m.fullscreen
 		m.previewOff = 0
+	case "g", "G":
+		if m.imgMode == ofImgModeHalfBlock {
+			m.imgMode = ofImgModeBraille
+		} else {
+			m.imgMode = ofImgModeHalfBlock
+		}
+		m.flash("图片渲染引擎："+m.imgMode.label(), ofTonePink)
+	case "o", "O":
+		if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
+			m.ensureCurrentContent()
+			blobPath := m.blobPathMap[cur.ID]
+			if blobPath == "" {
+				if content, err := m.service.ReadContent(m.ctx, *cur); err == nil {
+					blobPath = content.AbsoluteBlobPath
+					m.blobPathMap[cur.ID] = blobPath
+				}
+			}
+			if err := ofOpenFileInSystemViewer(blobPath); err != nil {
+				m.flash("打开原图失败："+lsCleanLine(err.Error()), ofToneWarn)
+			} else {
+				m.flash("已在系统预览器打开原图", ofToneGood)
+			}
+		}
+	case "s", "S":
+		if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
+			m.ensureCurrentContent()
+			if m.imgCache != nil {
+				if dec, ok := m.imgCache.getDecoded(cur.ID); ok && dec != nil && len(dec.palette) > 0 {
+					hexStr := ofFormatPaletteHex(dec.palette)
+					if err := copyTerminalText(m.ctx, hexStr); err != nil {
+						m.flash("复制色板失败", ofToneWarn)
+					} else {
+						m.flash("✓ 已复制主色板 "+hexStr, ofToneGood)
+					}
+				}
+			}
+		}
 	case "tab":
 		m.tab = (m.tab + 1) % 6
 		m.scroll = 0
@@ -1508,17 +1589,27 @@ func (m *clipStudioModel) frame(width, height int) []string {
 		lines = lines[:height-2]
 	}
 
-	foot := ofFoot(p, []ofKey{
+	footKeys := []ofKey{
 		{"↑↓", "选择"},
 		{"Enter/c", "复制"},
 		{"v", "全屏"},
-		{"t", "时段"},
-		{"Tab", "类型"},
-		{"p", "置顶"},
-		{"x", "删除"},
-		{"/", "筛选"},
-		{"q", "退出"},
-	}, "aih clip", s.avail)
+	}
+	if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
+		footKeys = append(footKeys,
+			ofKey{"g", "像素/盲文"},
+			ofKey{"s", "色板"},
+			ofKey{"o", "原图"},
+		)
+	}
+	footKeys = append(footKeys,
+		ofKey{"t", "时段"},
+		ofKey{"Tab", "类型"},
+		ofKey{"p", "置顶"},
+		ofKey{"x", "删除"},
+		ofKey{"/", "筛选"},
+		ofKey{"q", "退出"},
+	)
+	foot := ofFoot(p, footKeys, "aih clip", s.avail)
 	lines = append(lines, s.row(foot), "")
 	return lines
 }
@@ -1540,6 +1631,17 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 	lastExact := ofExactChineseTime(cur.LastSeenAtMs, now)
 	lastRel := ofRelativeAgeCN(cur.LastSeenAtMs, now)
 	createdExact := ofExactChineseTime(cur.CreatedAtMs, now)
+
+	// 图片全屏赏析模式：把头部压缩为紧凑 2 行，将最大画幅留给终端高清真彩画布。
+	if cur.Kind == clipboard.KindImage && m.fullscreen {
+		infoRight := ofDimText(p, fmt.Sprintf("%s · %s · 最近 %s", formatClipBytes(cur.ByteSize), cur.MIME, lastExact))
+		lines := []string{
+			ofEnds(head, infoRight, innerW),
+			ofRuleLine(p, innerW),
+		}
+		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), kindRGB)...)
+	}
+
 	timeLine := ofInk(p, "最近："+lastExact, ofPink)
 	if lastRel != "" {
 		timeLine += ofWhisperText(p, "（"+lastRel+"）")
@@ -1557,13 +1659,7 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 
 	switch cur.Kind {
 	case clipboard.KindImage:
-		if cur.Width > 0 && cur.Height > 0 {
-			lines = append(lines, ofInk(p, fmt.Sprintf("图片分辨率：%d × %d px", cur.Width, cur.Height), kindRGB))
-		}
-		if cur.BlobPath != "" {
-			lines = append(lines, ofDimText(p, "Blob："+ofCut(ofTildePath(cur.BlobPath), maxInt(10, innerW-6))))
-		}
-		lines = append(lines, "", ofWhisperText(p, "按 Enter / c 将图片写入系统剪贴板"))
+		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), kindRGB)...)
 	case clipboard.KindFile:
 		lines = append(lines, ofInk(p, fmt.Sprintf("包含 %d 个文件：", len(cur.Files)), ofGood))
 		for i, f := range cur.Files {
@@ -1609,4 +1705,82 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 		lines = append(lines, rendered[start:end]...)
 	}
 	return lines
+}
+
+func (m *clipStudioModel) renderImagePreviewBody(p pickerPalette, cur *clipboard.Item, innerW, availH int, kindRGB [3]int) []string {
+	m.ensureCurrentContent()
+	if m.imgCache == nil {
+		m.imgCache = newOFImageCache()
+	}
+	dec, ok := m.imgCache.getDecoded(cur.ID)
+	if !ok || dec == nil || dec.img == nil {
+		errMsg := "正在解码图片…"
+		if dec != nil && dec.errText != "" {
+			errMsg = dec.errText
+		}
+		out := []string{""}
+		if cur.Width > 0 && cur.Height > 0 {
+			out = append(out, ofInk(p, fmt.Sprintf("图片分辨率：%d × %d px", cur.Width, cur.Height), kindRGB))
+		}
+		out = append(out, ofDimText(p, errMsg))
+		if cur.BlobPath != "" {
+			out = append(out, ofWhisperText(p, "Blob："+ofCut(ofTildePath(cur.BlobPath), maxInt(10, innerW-6))))
+		}
+		return out
+	}
+
+	// 留出边框 (2 行) + 元信息行 (1 行) + 主色板 (1 行) + 操作提示 (1~2 行)
+	showPalette := availH >= 9 && len(dec.palette) > 0
+	reserve := 4
+	if showPalette {
+		reserve++
+	}
+	if m.fullscreen {
+		reserve++
+	}
+	maxCols := maxInt(12, innerW-2)
+	maxRows := maxInt(3, availH-reserve)
+
+	key := ofImageFrameKey{
+		id:      cur.ID,
+		maxCols: maxCols,
+		maxRows: maxRows,
+		mode:    m.imgMode,
+		lightBG: p.lightBG,
+		depth:   p.depth,
+	}
+	rendered, cached := m.imgCache.getFrame(key)
+	if !cached || rendered == nil {
+		rendered = ofRenderImageCanvas(p, dec, maxCols, maxRows, m.imgMode)
+		if rendered != nil {
+			m.imgCache.putFrame(key, rendered)
+		}
+	}
+	if rendered == nil {
+		return []string{"", ofDimText(p, "窗口空间过小，请放大终端或按 v 进入全屏画布预览")}
+	}
+
+	block := ofRenderFramedImageBlock(p, dec, rendered, innerW, m.imgMode, showPalette)
+	hint := "[g] 切换像素/盲文  [v] 全屏放大  [s] 复制色板  [o] 原图预览"
+	if m.fullscreen {
+		hint = "[g] 切换 ▀ 真彩像素 / ⣿ 盲文微雕  ·  [s] 复制 5 色色板  ·  [o] 系统原图预览  ·  [Enter/c] 复制图片  ·  [v/Esc] 返回"
+	}
+	block = append(block, ofCenterInWidth(ofWhisperText(p, ofCut(hint, innerW)), innerW))
+
+	// 全屏赏析模式下做轻微垂直居中，观感如宋瓷画轴展陈。
+	if m.fullscreen && len(block) < availH-1 {
+		topPad := (availH - len(block)) / 2
+		if topPad > 3 {
+			topPad = 3
+		}
+		if topPad > 0 {
+			padded := make([]string, 0, topPad+len(block))
+			for i := 0; i < topPad; i++ {
+				padded = append(padded, "")
+			}
+			padded = append(padded, block...)
+			return padded
+		}
+	}
+	return block
 }

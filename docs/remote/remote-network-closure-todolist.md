@@ -1,6 +1,6 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-02 20:18:14 CST。owner：Main。
+更新时间：2027-01-02 20:54:25 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
@@ -8,7 +8,7 @@
 
 **本机磁盘清理已完成并提交推送，现已转回项目推进**：冷 Go cache 已实际删 12.509 GiB；已合 clean 临时实体 worktree 清 3、失效登记清 16、已合临时 branch 清 17。yibi 第一段纯缓存/旧 Java 中间物实际删 1.536 GiB；用户随后明确本机 APK/HAP、截图、日志和验收包也可删，第二段已实际删 83.011 GiB（31,556 叶），另清生成报告 0.334 GiB（3,384 叶）；yibi 合计 84.882 GiB。删除前后 Git/dirty/index 不变，输入 fixture 保留；Data 盘样本可用约 125.09 GiB、使用率 72%。不是只盘点或待许可。明细及边界见 `docs/remote/local-disk-recovery-20270102.md`；不递归清空 `.runtime`、不把剩余源/数据库/SDK/Git 当垃圾、不动远端。
 
-清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前已转 **W4-09 三物理节点矩阵**：Linux真机实际Go1.27.5已找到，远端资格构建入口准备中，未build/未签矩阵。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；常用Edge Default同步仍缺。
+清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前已转 **W4-09 三物理节点矩阵**：Linux真机已使用现有Go1.27.5完成c85精确源码远端资格构建，原compiler一次wait0/40.397s，Main原工具全收；独立actual PASS，未运行Linux网络或签矩阵。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；原临时Edge后来不可连，最新Linux备注未成功同步UI，常用Edge Default同步仍缺。
 
 分组执行顺序：W4 → W7 → W8 → W9 → 环境/同步与历史边界复核 → 最终清理；环境硬依赖在对应任务前核实，不以顺序为由空等。每个子项完成后同步真实证据、WebUI任务和本总账。
 
@@ -40,7 +40,7 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - [x] W4-06 · 限定完成 · 29a 原生入口及原工具流/owner 收尾已实际独审
 - [x] W4-07 · 限定完成 · c85 原绑定及本次严格资源准入，非最新 Main 资格
 - [x] W4-08 · 限定完成 · Windows accept / Mac dial 双向64KiB原生QUIC实证
-- [ ] W4-09 · 待处理 · 三物理节点、不同 NAT 与全部有序方向矩阵
+- [ ] W4-09 · 进行中 · Linux远端资格已实build，三物理节点/NAT/全部有序方向仍待验
 - [ ] W4-10 · 待处理 · 同一业务 direct → relay → direct 恢复和续传
 - [ ] W4-11 · 待处理 · 统一产品入口、发现/身份与路径证据
 - [ ] W4-12 · 待验收 · 按原退出条件签收完整 W4
@@ -142,8 +142,14 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 ## 清盘后 W4 实际推进追加
 
 - 原29a入口已实际执行并收原native48213 wait0；原result SHA `489ff2a0c398e2b61e29c8dc6e8965934b3a7a1d9b117f7fd0ac2693f10f09cc`；独立实际review `812261f335fd9b85a866bfcdd3d1a10a4ec138c8f025493fdaadee2f3ade1c7e` PASS/blockers[]，明确映射W4-06/07/08三个有限子项。
-- 此次只将原37项中的这3项转为done；原ID/Group/引用不重建，现13/24。先前10/27是清盘检查点当时事实，不回写旧收据。WebUI当前正文与状态以本轮新增回读证据为准，不用旧UI收据绑定新文件。
-- 运行事实、原始收尾与正常关闭的非对称值见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。下一项W4-09仍OPEN；Linux实际工具链已查实，准备远端build，没有本机compile或全W4签收。
+- 此次只将原37项中的这3项转为done；原ID/Group/引用不重建，现13/24。先前10/27是清盘检查点当时事实，不回写旧收据。该次WebUI保存与刷新回读仅绑定当时正文和13/24状态；后续Linux追加不重标该旧回读，也不声称当前UI正文等于新文件。
+- 运行事实、原始收尾与正常关闭的非对称值见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。下一项W4-09仍OPEN；Linux实际远端构建已完成、独立actual PASS，详见新检查点，没有本机compile或全W4签收。
+
+## Linux 远端构建实际追加（不勾 W4-09）
+
+- 新检查点 `docs/remote/2027-01-02-linux-remote-qualification-checkpoint.md`：r2 因独立 `/tmp` 容量门槛、r3 因真实 peer producer 均拒绝且0 compiler；两原失败保留，新 HOME r4 在 fresh Go0 后只执行一次 compiler，原5185 wait0及全部原流收齐。
+- c85 Linux/amd64 产物 SHA `e993367ec11d92f6f7b753f3e9fbcf939142bbc1e8d4593e79561ab286ef2b23`；不重标最新Main、不把build升级成Linux runtime或三节点通过。独立actual PASS（SHA `6d15006f52d832640792affd90cbe47c05369fd39dbd4ce7f5efe29cd1baadb8`），临时源树清理待验。
+- 原37项/7组/13/24不变。原Edge临时连接已不可用、Default扩展式attach原30s超时；本轮最新Linux备注只先写仓库总账，未成功更新UI，不伪称已完成永久留存或同步。
 
 ## 后续维护纪律
 

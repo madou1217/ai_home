@@ -1093,6 +1093,16 @@ func sortAgyCandidates(candidates []agyAutoSwitchAccount, now time.Time) {
 	})
 }
 
+// providerIDs 返回 agy 账号池的 Provider 过滤集合，供账号投影查询收窄范围。
+func (proxy *agyAutoSwitchProxy) providerIDs() []string {
+	ids := make([]string, 0, len(proxy.pool))
+	for providerID := range proxy.pool {
+		ids = append(ids, providerID)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 func (proxy *agyAutoSwitchProxy) loadCandidateContext(
 	ctx context.Context,
 ) (map[string]runtimecore.AccountState, map[string][]runtimecore.AccountBlock, error) {
@@ -1130,7 +1140,7 @@ func (proxy *agyAutoSwitchProxy) loadCandidates(
 	var earliest time.Time
 	after := accountcore.AccountRef("")
 	for {
-		query, queryErr := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
+		query, queryErr := accountapp.NewProviderOverviewQuery(after, autoSwitchOverviewLimit, proxy.providerIDs())
 		if queryErr != nil {
 			return nil, time.Time{}, queryErr
 		}

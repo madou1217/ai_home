@@ -24,8 +24,9 @@ var ErrInvalidOverview = errors.New("账号管理投影无效")
 
 // OverviewQuery 是使用 AccountRef 稳定游标的账号管理列表查询。
 type OverviewQuery struct {
-	afterRef accountcore.AccountRef
-	limit    int
+	afterRef    accountcore.AccountRef
+	limit       int
+	providerIDs []string
 }
 
 // NewOverviewQuery 校验游标和分页大小并创建账号管理查询。
@@ -43,11 +44,85 @@ func NewOverviewQuery(
 	return query, nil
 }
 
+// NewProviderOverviewQuery 创建只返回指定 Provider 账号的账号管理查询。
+//
+// 调用方按自身 Provider 池读取候选时使用它，避免无关 Provider 的新增账号行
+// 影响当前池的读取；providerIDs 必须是非空、规范的小写标识。
+func NewProviderOverviewQuery(
+	afterRef accountcore.AccountRef,
+	limit int,
+	providerIDs []string,
+) (OverviewQuery, error) {
+	query, err := NewOverviewQuery(afterRef, limit)
+	if err != nil {
+		return OverviewQuery{}, err
+	}
+	normalized := make([]string, 0, len(providerIDs))
+	seen := make(map[string]bool, len(providerIDs))
+	for _, providerID := range providerIDs {
+		if !isCanonicalOverviewProviderID(providerID) {
+			return OverviewQuery{}, ErrInvalidOverview
+		}
+		if seen[providerID] {
+			continue
+		}
+		seen[providerID] = true
+		normalized = append(normalized, providerID)
+	}
+	if len(normalized) == 0 {
+		return OverviewQuery{}, ErrInvalidOverview
+	}
+	query.providerIDs = normalized
+	// 不强制排序：顺序只影响 SQL 参数顺序，由调用方保持稳定即可。
+	if !query.IsValid() {
+		return OverviewQuery{}, ErrInvalidOverview
+	}
+	return query, nil
+}
+
+func isCanonicalOverviewProviderID(value string) bool {
+	if value == "" || value != strings.TrimSpace(value) || len(value) > 64 {
+		return false
+	}
+	lastIndex := len(value) - 1
+	for index, character := range value {
+		if character >= 'a' && character <= 'z' {
+			continue
+		}
+		if character >= '0' && character <= '9' {
+			continue
+		}
+		if index > 0 && index < lastIndex && (character == '-' || character == '_') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // IsValid 判断查询是否只能产生有界的稳定游标分页。
 func (query OverviewQuery) IsValid() bool {
-	return (query.afterRef == "" || query.afterRef.IsValid()) &&
-		query.limit >= 1 &&
-		query.limit <= MaxOverviewLimit
+	if !(query.afterRef == "" || query.afterRef.IsValid()) ||
+		query.limit < 1 ||
+		query.limit > MaxOverviewLimit {
+		return false
+	}
+	seen := make(map[string]bool, len(query.providerIDs))
+	for _, providerID := range query.providerIDs {
+		if !isCanonicalOverviewProviderID(providerID) || seen[providerID] {
+			return false
+		}
+		seen[providerID] = true
+	}
+	return true
+}
+
+// ProviderIDs 返回仅限读取的 Provider 过滤集合；空表示不按 Provider 过滤。
+func (query OverviewQuery) ProviderIDs() []string {
+	if len(query.providerIDs) == 0 {
+		return nil
+	}
+	return append([]string(nil), query.providerIDs...)
 }
 
 // AfterRef 返回不包含在下一页中的 AccountRef 游标。

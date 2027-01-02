@@ -592,6 +592,13 @@ func (proxy *codebuddyAutoSwitchProxy) loadCandidateContext(
 	return pool, stateByRef, blocksByRef, nil
 }
 
+// providerIDs 返回 CodeBuddy 家族账号池的 Provider 过滤集合，供账号投影查询收窄范围。
+func (proxy *codebuddyAutoSwitchProxy) providerIDs() []string {
+	ids := append([]string(nil), proxy.pool...)
+	sort.Strings(ids)
+	return ids
+}
+
 func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
 	ctx context.Context,
 	model string,
@@ -607,7 +614,7 @@ func (proxy *codebuddyAutoSwitchProxy) loadCandidates(
 	var earliest time.Time
 	after := accountcore.AccountRef("")
 	for {
-		query, queryErr := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
+		query, queryErr := accountapp.NewProviderOverviewQuery(after, autoSwitchOverviewLimit, proxy.providerIDs())
 		if queryErr != nil {
 			return nil, time.Time{}, queryErr
 		}

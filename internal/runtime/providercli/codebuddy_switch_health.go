@@ -227,7 +227,7 @@ func (proxy *codebuddyAutoSwitchProxy) inspectAccountInStore(
 	}
 	after := accountcore.AccountRef("")
 	for {
-		query, queryErr := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
+		query, queryErr := accountapp.NewProviderOverviewQuery(after, autoSwitchOverviewLimit, proxy.providerIDs())
 		if queryErr != nil {
 			return false, time.Time{}, true, account, queryErr
 		}

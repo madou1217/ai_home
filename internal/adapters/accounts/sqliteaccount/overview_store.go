@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
@@ -93,6 +94,16 @@ const accountOverviewSQL = accountOverviewSelectSQL + `
 	ORDER BY a.account_ref
 	LIMIT ?`
 
+// accountOverviewByProvidersSQL 按 Provider 池收窄账号列表，避免无关 Provider
+// 的账号注入影响当前 Provider 的候选读取。
+func accountOverviewByProvidersSQL(providerCount int) string {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", providerCount), ",")
+	return accountOverviewSelectSQL + `
+	WHERE a.account_ref > ? AND a.provider_id IN (` + placeholders + `)
+	ORDER BY a.account_ref
+	LIMIT ?`
+}
+
 // accountOverviewByRefSQL 是账号管理详情使用的主键点查 SQL 合同。
 const accountOverviewByRefSQL = accountOverviewSelectSQL + `
 	WHERE a.account_ref = ?
@@ -113,12 +124,31 @@ func (store *Store) ListAccountOverviews(
 	if !query.IsValid() {
 		return nil, accountapp.ErrInvalidOverview
 	}
-	rows, err := store.db.QueryContext(
-		ctx,
-		accountOverviewSQL,
-		query.AfterRef().String(),
-		query.Limit(),
+	var (
+		rows *sql.Rows
+		err  error
 	)
+	providerIDs := query.ProviderIDs()
+	if len(providerIDs) == 0 {
+		rows, err = store.db.QueryContext(
+			ctx,
+			accountOverviewSQL,
+			query.AfterRef().String(),
+			query.Limit(),
+		)
+	} else {
+		args := make([]any, 0, len(providerIDs)+2)
+		args = append(args, query.AfterRef().String())
+		for _, providerID := range providerIDs {
+			args = append(args, providerID)
+		}
+		args = append(args, query.Limit())
+		rows, err = store.db.QueryContext(
+			ctx,
+			accountOverviewByProvidersSQL(len(providerIDs)),
+			args...,
+		)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("查询账号管理投影失败: %w", err)
 	}

@@ -354,13 +354,13 @@ func writeManualControlJSON(writer http.ResponseWriter, status int, payload any)
 	_ = json.NewEncoder(writer).Encode(payload)
 }
 
-func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountcore.AccountRef) (accountapp.AccountOverview, error) {
+func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountcore.AccountRef, providerIDs []string) (accountapp.AccountOverview, error) {
 	if store == nil || ref == "" {
 		return accountapp.AccountOverview{}, errors.New("账号不存在或未启用自动换号存储")
 	}
 	after := accountcore.AccountRef("")
 	for {
-		query, err := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
+		query, err := accountapp.NewProviderOverviewQuery(after, autoSwitchOverviewLimit, providerIDs)
 		if err != nil {
 			return accountapp.AccountOverview{}, err
 		}
@@ -415,7 +415,7 @@ func (proxy *codebuddyAutoSwitchProxy) manualCooldownWaiters() int {
 
 func (proxy *codebuddyAutoSwitchProxy) switchManualAccount(ctx context.Context, accountRef string, cancelInflight bool) (manualSwitchOutcome, error) {
 	ref := accountcore.AccountRef(strings.TrimSpace(accountRef))
-	row, err := findOverviewByRef(ctx, proxy.store, ref)
+	row, err := findOverviewByRef(ctx, proxy.store, ref, proxy.providerIDs())
 	if err != nil {
 		return manualSwitchOutcome{}, err
 	}
@@ -496,7 +496,7 @@ func (proxy *agyAutoSwitchProxy) manualCooldownWaiters() int {
 
 func (proxy *agyAutoSwitchProxy) switchManualAccount(ctx context.Context, accountRef string, cancelInflight bool) (manualSwitchOutcome, error) {
 	ref := accountcore.AccountRef(strings.TrimSpace(accountRef))
-	row, err := findOverviewByRef(ctx, proxy.store, ref)
+	row, err := findOverviewByRef(ctx, proxy.store, ref, proxy.providerIDs())
 	if err != nil {
 		return manualSwitchOutcome{}, err
 	}

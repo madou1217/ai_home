@@ -401,7 +401,9 @@ func (handler *Handler) attachLoopbackCapture(
 	expiresAt time.Time,
 	returnURL string,
 ) LoopbackCaptureResult {
-	if handler.loopbackCapture == nil || strings.TrimSpace(job.RedirectURI) == "" {
+	if handler.loopbackCapture == nil ||
+		strings.TrimSpace(job.RedirectURI) == "" ||
+		strings.HasSuffix(strings.ToLower(strings.TrimSpace(job.AuthStrategy)), ":server-flow") {
 		return LoopbackCaptureResult{}
 	}
 	jobID := job.ID

@@ -494,7 +494,9 @@ func (handler *Handler) attachLoopbackCapture(
 	job Job,
 	returnURL string,
 ) accountauth.LoopbackCaptureResult {
-	if handler.loopbackCapture == nil || strings.TrimSpace(job.RedirectURI) == "" {
+	if handler.loopbackCapture == nil ||
+		strings.TrimSpace(job.RedirectURI) == "" ||
+		strings.HasSuffix(strings.ToLower(strings.TrimSpace(job.AuthStrategy)), ":server-flow") {
 		return accountauth.LoopbackCaptureResult{}
 	}
 	completer, ok := handler.jobs.(JobCompleter)

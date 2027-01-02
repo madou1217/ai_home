@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
+	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
 )
 
 const (
@@ -31,6 +32,32 @@ type processSandboxPolicy struct {
 	state      string
 	readState  bool
 	writeState bool
+}
+
+func resolveProcessPluginCommand(spec PluginSpec) string {
+	argv := spec.ExecArgv
+	if len(argv) == 0 {
+		argv = []string{spec.EntryPath}
+	}
+	command := argv[0]
+	if strings.HasPrefix(command, "./") || strings.HasPrefix(command, "../") {
+		command = filepath.Join(spec.Directory, command)
+	}
+	return runtimebin.PluginCommand(command)
+}
+
+// validateProcessPluginAdmission verifies that a process plugin declares
+// contributions, satisfies the sandbox policy, and can bind its runtime
+// interpreter on the current platform before entering HybridHost.Prepare.
+func validateProcessPluginAdmission(spec PluginSpec) error {
+	if len(manifestContributions(spec.Manifest)) == 0 {
+		return pluginerr.New("plugin_process_contributions_missing", "process 插件没有声明 contributes")
+	}
+	policy, err := processSandboxPolicyFor(spec)
+	if err != nil {
+		return err
+	}
+	return platformProcessSandboxCheck(policy, resolveProcessPluginCommand(spec))
 }
 
 // newProcessSandboxCommand is the only process-plugin spawn constructor.

@@ -20,17 +20,32 @@ import (
 
 const processSandboxBackend = "/usr/bin/sandbox-exec"
 
+func checkProcessSandboxBackend() error {
+	backend, err := os.Lstat(processSandboxBackend)
+	if err != nil || !backend.Mode().IsRegular() || backend.Mode().Perm()&0o111 == 0 || backend.Mode().Perm()&0o022 != 0 {
+		return pluginerr.New(codeProcessSandboxUnavailable, "固定 Seatbelt backend 不可用")
+	}
+	owner, ok := backend.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != 0 {
+		return pluginerr.New(codeProcessSandboxUnavailable, "固定 Seatbelt backend 所有权不可信")
+	}
+	return nil
+}
+
+func platformProcessSandboxCheck(policy processSandboxPolicy, command string) error {
+	if err := checkProcessSandboxBackend(); err != nil {
+		return err
+	}
+	_, err := processSandboxBootstrap(policy, command)
+	return err
+}
+
 // This Seatbelt backend is not Apple's signed App Sandbox helper contract.
 // Signing, inherited entitlements and actual kernel enforcement remain separate
 // production requirements; constructing this command proves none of them.
 func platformProcessSandboxCommand(policy processSandboxPolicy, command string, args, env []string) (*exec.Cmd, func() error, error) {
-	backend, err := os.Lstat(processSandboxBackend)
-	if err != nil || !backend.Mode().IsRegular() || backend.Mode().Perm()&0o111 == 0 || backend.Mode().Perm()&0o022 != 0 {
-		return nil, nil, pluginerr.New(codeProcessSandboxUnavailable, "固定 Seatbelt backend 不可用")
-	}
-	owner, ok := backend.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != 0 {
-		return nil, nil, pluginerr.New(codeProcessSandboxUnavailable, "固定 Seatbelt backend 所有权不可信")
+	if err := checkProcessSandboxBackend(); err != nil {
+		return nil, nil, err
 	}
 	plan, err := processSandboxBootstrap(policy, command)
 	if err != nil {
@@ -61,7 +76,7 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 	// This core owns only the original Cmd. Fork remains denied until a
 	// canonical process broker can own and retire every permitted descendant.
 	profile.WriteString("(allow signal (target self))\n")
-	for _, name := range []string{"hw.machine", "hw.model", "hw.ncpu", "hw.pagesize", "hw.memsize", "hw.logicalcpu", "hw.logicalcpu_max", "hw.physicalcpu", "hw.physicalcpu_max", "kern.osrelease", "kern.osversion", "kern.ostype", "kern.version"} {
+	for _, name := range []string{"hw.machine", "hw.model", "hw.ncpu", "hw.pagesize", "hw.memsize", "hw.logicalcpu", "hw.logicalcpu_max", "hw.physicalcpu", "hw.physicalcpu_max", "kern.hostname", "kern.osrelease", "kern.osversion", "kern.ostype", "kern.version"} {
 		processSandboxRule(&profile, "sysctl-read", "sysctl-name", name)
 	}
 	processSandboxRule(&profile, "file-read*", "subpath", policy.artifact)
@@ -127,18 +142,15 @@ func processSandboxRule(profile *strings.Builder, operation, filter, value strin
 }
 
 func processSandboxEnvironment(env []string, policy processSandboxPolicy) []string {
-	out := make([]string, 0, len(env)+4)
-	hasHome := false
+	out := make([]string, 0, len(env)+5)
 	for _, item := range env {
 		name, _, ok := strings.Cut(item, "=")
 		if !ok || strings.HasPrefix(name, "DYLD_") || strings.HasPrefix(name, "__XPC_DYLD_") || strings.HasPrefix(name, "LD_") {
 			continue
 		}
 		switch name {
-		case "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE", "TMPDIR", "NODE_OPTIONS", "AIH_PLUGIN_STATE_DIR":
+		case "HOME", "OPENSSL_CONF", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE", "TMPDIR", "NODE_OPTIONS", "AIH_PLUGIN_STATE_DIR":
 			continue
-		case "HOME":
-			hasHome = true
 		}
 		out = append(out, item)
 	}
@@ -149,10 +161,9 @@ func processSandboxEnvironment(env []string, policy processSandboxPolicy) []stri
 	if policy.state != "" {
 		out = append(out, "AIH_PLUGIN_STATE_DIR="+policy.state)
 	}
-	if !hasHome {
-		out = append(out, "HOME=/nonexistent")
-	}
-	return append(out, "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1", "TMPDIR="+tmp)
+	// Scrub HOME to avoid leaking host user paths and keep getpwuid uncalled;
+	// point OPENSSL_CONF to /dev/null so OpenSSL 3 does not abort on EPERM.
+	return append(out, "HOME=/nonexistent", "OPENSSL_CONF=/dev/null", "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1", "TMPDIR="+tmp)
 }
 
 type processSandboxBootstrapPlan struct {
@@ -424,6 +435,15 @@ func processSandboxPythonFrameworkVersionDir(executable string) (string, string,
 }
 
 func processSandboxPythonExecutable(executable string) string {
+	// /usr/bin/python3 on macOS is an Apple xcselect shim that re-execs CLT's
+	// Python3.framework. Resolve directly to CLT Python3.framework when present.
+	if executable == "/usr/bin/python3" {
+		if cltReal, err := filepath.EvalSymlinks("/Library/Developer/CommandLineTools/usr/bin/python3"); err == nil && filepath.IsAbs(cltReal) && processSandboxSafePath(cltReal) {
+			if info, statErr := os.Stat(cltReal); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 && info.Mode().Perm()&0o022 == 0 {
+				executable = cltReal
+			}
+		}
+	}
 	versionDir, _, ok := processSandboxPythonFrameworkVersionDir(executable)
 	if !ok {
 		return executable
@@ -515,6 +535,15 @@ func processSandboxPythonVersion(version string) bool {
 
 func processSandboxMachOLibraries(root, executable, artifact string, systemRoots []string) ([]string, []string, []string, error) {
 	var reads, frameworks, metadata []string
+	var execRpaths []string
+	if execFile, closeExec, err := processSandboxOpenMachO(executable); err == nil {
+		for _, load := range execFile.Loads {
+			if rpath, ok := load.(*macho.Rpath); ok {
+				execRpaths = append(execRpaths, processSandboxExpandLoader(rpath.Path, executable, executable))
+			}
+		}
+		_ = closeExec()
+	}
 	pending := []string{root}
 	visited := map[string]bool{}
 	for len(pending) != 0 {
@@ -548,6 +577,9 @@ func processSandboxMachOLibraries(root, executable, artifact string, systemRoots
 				candidates = nil
 				for _, rpath := range rpaths {
 					candidates = append(candidates, filepath.Join(processSandboxExpandLoader(rpath, path, executable), suffix))
+				}
+				for _, rpath := range execRpaths {
+					candidates = append(candidates, filepath.Join(rpath, suffix))
 				}
 			}
 			resolved, framework, rawCandidate := "", "", ""
@@ -584,7 +616,7 @@ func processSandboxMachOLibraries(root, executable, artifact string, systemRoots
 			if framework != "" {
 				frameworks = append(frameworks, framework)
 			}
-			if !system {
+			if !system && !visited[resolved] {
 				pending = append(pending, resolved)
 			}
 		}

@@ -403,6 +403,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 			report.Issues = append(report.Issues, DoctorIssue{
 				Code:       "plugin_instance_artifact_missing",
 				InstanceID: instID,
+				PluginID:   pluginID,
 			})
 			continue
 		}
@@ -426,10 +427,26 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 			}
 		}
 		if enabled && !networkFailed && !activeArtifacts[pluginID+"@"+version] && manifest != nil {
+			if stringField(manifest, "pluginId") != pluginID || stringField(manifest, "version") != version {
+				report.Issues = append(report.Issues, DoctorIssue{
+					Code:       "plugin_package_metadata_invalid",
+					InstanceID: instID,
+					PluginID:   pluginID,
+					Detail:     "安装记录与已签名清单的插件身份或版本不一致",
+				})
+				continue
+			}
 			cfg, _ := inst["configuration"].(map[string]any)
 			spec := NewPluginSpec(stringField(matched, "directory"), instID, pluginID, version, manifest, cfg)
 			spec.Digest = stringField(matched, "digest")
-			if err := p.prepareViewInstance(doc, &spec, validation.ProbeNodeVersion); err != nil {
+			if reservedTranslationIdentity(spec) {
+				report.Issues = append(report.Issues, DoctorIssue{
+					Code:       "translation_plugin_identity_reserved",
+					InstanceID: instID,
+					PluginID:   pluginID,
+					Detail:     "内置翻译插件身份由发行版保留",
+				})
+			} else if err := p.prepareViewInstance(doc, &spec, validation.ProbeNodeVersion); err != nil {
 				if !(permUnack && errorCode(err) == CodePermissionsUnacknowledged) {
 					report.Issues = append(report.Issues, DoctorIssue{
 						Code:       firstNonEmpty(errorCode(err), "plugin_verification_failed"),
@@ -439,7 +456,7 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 					})
 				}
 			} else if strings.EqualFold(strings.TrimSpace(spec.Runtime), "process") {
-				if _, err := processSandboxPolicyFor(spec); err != nil {
+				if err := validateProcessPluginAdmission(spec); err != nil {
 					report.Issues = append(report.Issues, DoctorIssue{
 						Code:       firstNonEmpty(errorCode(err), codeProcessSandboxPolicy),
 						InstanceID: instID,

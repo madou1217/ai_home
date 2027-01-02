@@ -142,7 +142,12 @@ func ResolvePython(explicit string) string {
 	if resolved == "" {
 		var candidates []string
 		if runtime.GOOS == "darwin" {
-			candidates = []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"}
+			candidates = []string{
+				"/opt/homebrew/bin/python3",
+				"/usr/local/bin/python3",
+				"/Library/Developer/CommandLineTools/usr/bin/python3",
+				"/usr/bin/python3",
+			}
 		} else if runtime.GOOS != "windows" {
 			candidates = []string{"/usr/local/bin/python3", "/usr/bin/python3"}
 		}

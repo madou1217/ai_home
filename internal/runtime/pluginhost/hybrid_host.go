@@ -247,6 +247,18 @@ func (host *HybridHost) Invoke(ctx context.Context, generation int64, contributi
 	return backend.Invoke(ctx, generation, contributionID, value, timeout)
 }
 
+func (host *HybridHost) InvokeRaw(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration) (json.RawMessage, []byte, error) {
+	backend, err := host.backend(generation, contributionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rawClient, ok := backend.(HostRawClient); ok {
+		return rawClient.InvokeRaw(ctx, generation, contributionID, value, timeout)
+	}
+	raw, err := backend.Invoke(ctx, generation, contributionID, value, timeout)
+	return raw, nil, err
+}
+
 func (host *HybridHost) InvokeReverse(ctx context.Context, generation int64, contributionID string, value any, timeout time.Duration, onCall func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
 	backend, err := host.backend(generation, contributionID)
 	if err != nil {
@@ -363,6 +375,9 @@ func (host *HybridHost) Status(ctx context.Context) (HostStatusResult, error) {
 		return result, err
 	}
 	result.ActiveGeneration = processStatus.ActiveGeneration
+	if len(processStatus.Errors) != 0 {
+		result.Errors = append(result.Errors, processStatus.Errors...)
+	}
 	seen := map[int64]bool{}
 	for _, generation := range result.Generations {
 		seen[generation] = true
@@ -419,4 +434,7 @@ func (host *HybridHost) nodeRunning() bool {
 	return len(host.nodeGenerations) != 0 && host.node.Running()
 }
 
-var _ HostClient = (*HybridHost)(nil)
+var (
+	_ HostClient    = (*HybridHost)(nil)
+	_ HostRawClient = (*HybridHost)(nil)
+)

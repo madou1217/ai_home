@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 // fsnotifyProjectWatchSource 是生产事件源：OS 文件通知，不做任何 ticker 轮询。
@@ -13,7 +15,7 @@ import (
 // macOS 走 kqueue、Linux 走 inotify；两者都只对显式 Add 的路径发事件。
 // 目录负责结构变化，数据库文件/-wal 负责 SQLite 写入。
 type fsnotifyProjectWatchSource struct {
-	watcher *fsnotify.Watcher
+	watcher *safewatch.Watcher
 	events  chan projectWatchEvent
 
 	mu    sync.Mutex
@@ -23,7 +25,7 @@ type fsnotifyProjectWatchSource struct {
 }
 
 func newFsnotifyProjectWatchSource() (projectWatchSource, error) {
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := safewatch.NewWatcher()
 	if err != nil {
 		return nil, err
 	}

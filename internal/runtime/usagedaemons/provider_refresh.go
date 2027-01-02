@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 const (
@@ -160,7 +161,7 @@ type ProviderRefreshCoordinator struct {
 	cancel           context.CancelFunc
 	doneCh           chan struct{}
 	runCtx           context.Context
-	watcher          *fsnotify.Watcher
+	watcher          *safewatch.Watcher
 	watchedPaths     map[string]struct{}
 	pending          map[string]*refreshEntry
 	nextGen          uint64
@@ -215,7 +216,7 @@ func (c *ProviderRefreshCoordinator) Start(ctx context.Context) error {
 		c.mu.Unlock()
 		return nil
 	}
-	watcher, _ := fsnotify.NewWatcher()
+	watcher, _ := safewatch.NewWatcher()
 	runCtx, cancel := context.WithCancel(ctx)
 	doneCh := make(chan struct{})
 	c.running = true
@@ -230,7 +231,7 @@ func (c *ProviderRefreshCoordinator) Start(ctx context.Context) error {
 	return nil
 }
 
-func (c *ProviderRefreshCoordinator) loop(ctx context.Context, watcher *fsnotify.Watcher, doneCh chan struct{}) {
+func (c *ProviderRefreshCoordinator) loop(ctx context.Context, watcher *safewatch.Watcher, doneCh chan struct{}) {
 	defer func() {
 		if watcher != nil {
 			_ = watcher.Close()

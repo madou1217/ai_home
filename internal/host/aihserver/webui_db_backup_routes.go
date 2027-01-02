@@ -19,6 +19,7 @@ func buildWebUIDBBackupRoutes(dependencies webuiRouteDependencies) ([]webuiRoute
 	}
 	return []webuiRoute{
 		{Pattern: "GET " + webuidbbackupapi.Path, Handler: handler},
+		{Pattern: "GET " + webuidbbackupapi.WatchPath, Handler: handler},
 		{Pattern: "POST " + webuidbbackupapi.Path + "/{action}", Handler: handler},
 	}, nil
 }

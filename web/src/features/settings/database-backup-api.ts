@@ -1,4 +1,4 @@
-import { fetchAuthorizedWebUiResource, managementAPI } from '@/services/api';
+import { fetchAuthorizedWebUiResource, guardedWebUiEventSource, managementAPI } from '@/services/api';
 
 export interface DatabaseBackupSettings {
   autoEnabled: boolean;
@@ -62,6 +62,7 @@ export interface DatabaseBackupOverview {
   totalUncompressedBytes: number;
   settings: DatabaseBackupSettings;
   health: DatabaseBackupHealth;
+  monitor: DatabaseMonitorSnapshot;
   backups: DatabaseBackupManifest[];
   activeJob?: DatabaseBackupJob | null;
   lastJob?: DatabaseBackupJob | null;
@@ -115,9 +116,87 @@ export const databaseBackupAPI = {
     body: JSON.stringify({ keep: keep || 0 })
   }),
   healthCheck: () => callAPI<{ ok: boolean; job: DatabaseBackupJob }>('/health-check', { method: 'POST', body: '{}' }),
+  probe: () => callAPI<{ ok: boolean; monitor: DatabaseMonitorSnapshot }>('/probe', { method: 'POST', body: '{}' }),
+  saveMonitorSettings: (settings: Partial<DatabaseMonitorSettings>) =>
+    callAPI<{ ok: boolean; monitorSettings: DatabaseMonitorSettings }>('/monitor-settings', {
+      method: 'POST',
+      body: JSON.stringify(settings)
+    }),
+  watch: (): EventSource => guardedWebUiEventSource('/v0/webui/backup-db/watch'),
   saveSettings: (settings: Partial<DatabaseBackupSettings>) => callAPI<{ ok: boolean; settings: DatabaseBackupSettings }>('/settings', {
     method: 'POST',
     body: JSON.stringify(settings)
   }),
   restartServer: () => managementAPI.restart()
 };
+
+
+export interface DatabaseMonitorSettings {
+  enabled: boolean;
+  sampleIntervalSeconds: number;
+  healthIntervalMinutes: number;
+  walWarnMB: number;
+  latencyWarnMs: number;
+}
+
+export interface DatabaseErrorWindow {
+  io522: number;
+  notDb26: number;
+  corrupt11: number;
+  lockBusy: number;
+}
+
+export interface DatabaseErrorTotals {
+  io522: number;
+  notDb26: number;
+  corrupt11: number;
+  lockBusy: number;
+  probeTimeout: number;
+  probeError: number;
+}
+
+export interface DatabaseMonitorPoint {
+  atMs: number;
+  probeMs: number;
+  walBytes: number;
+  dbBytes: number;
+  cumIo: number;
+  cumNotDb: number;
+  cumCorrupt: number;
+  cumLock: number;
+}
+
+export interface DatabaseMonitorEvent {
+  id: string;
+  at: string;
+  lastAt: string;
+  level: string;
+  kind: string;
+  message: string;
+  count: number;
+}
+
+export interface DatabaseMonitorSnapshot {
+  enabled: boolean;
+  running: boolean;
+  level: string;
+  reason: string;
+  lastSampleAt?: string;
+  nextSampleAt?: string;
+  probeOk: boolean;
+  probeMs: number;
+  probeTimeoutMs: number;
+  dbSize: number;
+  walSize: number;
+  shmSize: number;
+  freeBytes: number;
+  window5m: DatabaseErrorWindow;
+  window1h: DatabaseErrorWindow;
+  totals: DatabaseErrorTotals;
+  lastDeepCheck: DatabaseBackupHealth;
+  nextDeepCheckAt?: string;
+  settings: DatabaseMonitorSettings;
+  points: DatabaseMonitorPoint[];
+  events: DatabaseMonitorEvent[];
+  updatedAt?: string;
+}

@@ -13,14 +13,18 @@ import {
   RollbackOutlined,
   SafetyCertificateOutlined,
   SaveOutlined,
-  StopOutlined
+  StopOutlined,
+  ThunderboltOutlined
 } from '@ant-design/icons';
 import {
   databaseBackupAPI,
   type DatabaseBackupJob,
   type DatabaseBackupManifest,
   type DatabaseBackupOverview,
-  type DatabaseBackupSettings
+  type DatabaseBackupSettings,
+  type DatabaseMonitorSettings,
+  type DatabaseMonitorPoint,
+  type DatabaseMonitorEvent
 } from './database-backup-api';
 
 function formatMB(bytes: number): string {
@@ -56,6 +60,43 @@ function healthTag(health?: DatabaseBackupOverview['health']) {
   return <Tag>待检查</Tag>;
 }
 
+function monitorLevelTag(level?: string) {
+  if (level === 'critical') return <Tag className="db-monitor-pill" color="red">异常告警</Tag>;
+  if (level === 'warn') return <Tag className="db-monitor-pill" color="orange">注意</Tag>;
+  return <Tag className="db-monitor-pill" color="green">监控正常</Tag>;
+}
+
+function monitorEventKindLabel(kind: string): string {
+  switch (kind) {
+    case 'io522': return 'I/O 错误(522)';
+    case 'notadb26': return '非数据库(26)';
+    case 'corrupt11': return '数据损坏(11)';
+    case 'lock_busy': return '锁等待';
+    case 'probe_timeout': return '点查超时';
+    default: return kind || '其他';
+  }
+}
+
+function Sparkline({ points, pick, color }: { points: DatabaseMonitorPoint[]; pick: (p: DatabaseMonitorPoint) => number; color: string }) {
+  const vals = (points || []).slice(-60).map(pick);
+  if (vals.length < 2) {
+    return <svg className="db-sparkline" viewBox="0 0 120 26" aria-hidden="true" />;
+  }
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+  const coords = vals.map((v, i) => {
+    const x = (i / (vals.length - 1)) * 116 + 2;
+    const y = 23 - ((v - min) / span) * 20;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  }).join(' ');
+  return (
+    <svg className="db-sparkline" viewBox="0 0 120 26" aria-hidden="true">
+      <polyline fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" points={coords} />
+    </svg>
+  );
+}
+
 const jobKindText = (job?: DatabaseBackupJob | null): string => {
   if (!job) return '';
   switch (job.kind) {
@@ -73,6 +114,11 @@ export default function DatabaseBackupSection() {
   const [note, setNote] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [draftSettings, setDraftSettings] = useState<DatabaseBackupSettings | null>(null);
+  const [draftMonitor, setDraftMonitor] = useState<DatabaseMonitorSettings | null>(null);
+  const [savingMonitor, setSavingMonitor] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [streamConnected, setStreamConnected] = useState(false);
+  const monitor = overview?.monitor;
   const [restoreFlow, setRestoreFlow] = useState<'idle' | 'staging' | 'restarting' | 'waiting-ready'>('idle');
   const trackedJobRef = useRef<string>('');
   const handledJobsRef = useRef<Set<string>>(new Set());
@@ -93,16 +139,38 @@ export default function DatabaseBackupSection() {
     }
   }, []);
 
+  // 数据刷新只走挂载、窗口聚焦/可见、手动刷新与 SSE 推送，禁止 setInterval 轮询 API。
   useEffect(() => {
     void loadOverview(false);
+    const es = databaseBackupAPI.watch();
+    es.onopen = () => setStreamConnected(true);
+    es.onmessage = (event: MessageEvent) => {
+      try {
+        const msg = JSON.parse(String(event.data));
+        if (msg && msg.type === 'overview' && msg.overview) {
+          setOverview(msg.overview as DatabaseBackupOverview);
+        }
+      } catch {
+        // 忽略非 JSON 帧
+      }
+    };
+    es.onerror = () => setStreamConnected(false);
+    const onFocus = () => { void loadOverview(true); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void loadOverview(true); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      es.close();
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadOverview]);
 
+  const monitorSettingsKey = JSON.stringify(monitor?.settings || null);
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      void loadOverview(true);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [loadOverview]);
+    if (monitor?.settings) setDraftMonitor({ ...monitor.settings });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monitorSettingsKey]);
 
   const settingsKey = JSON.stringify(overview?.settings || null);
   useEffect(() => {
@@ -229,6 +297,43 @@ export default function DatabaseBackupSection() {
       setSavingSettings(false);
     }
   };
+
+  const handleProbeNow = async () => {
+    setProbing(true);
+    try {
+      const res = await databaseBackupAPI.probe();
+      if (res.monitor) {
+        setOverview((prev) => prev ? { ...prev, monitor: res.monitor } : prev);
+        if (res.monitor.level === 'critical') {
+          message.warning('探测完成：发现数据库异常，请查看下方事件详情');
+        } else {
+          message.success('实时点查完成（' + res.monitor.probeMs + ' ms）');
+        }
+      }
+    } catch (error) {
+      message.error('实时探测失败：' + ((error as Error)?.message || '未知错误'));
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  const handleSaveMonitorSettings = async () => {
+    if (!draftMonitor) return;
+    setSavingMonitor(true);
+    try {
+      const res = await databaseBackupAPI.saveMonitorSettings(draftMonitor);
+      if (res.monitorSettings) setDraftMonitor({ ...res.monitorSettings });
+      message.success('持续监控设置已保存并立即生效');
+    } catch (error) {
+      message.error('保存监控设置失败：' + ((error as Error)?.message || '未知错误'));
+    } finally {
+      setSavingMonitor(false);
+    }
+  };
+
+  const points = monitor?.points || [];
+  const window5 = monitor?.window5m;
+  const window1 = monitor?.window1h;
 
   const activeJob = overview?.activeJob;
   const isJobRunning = Boolean(activeJob && activeJob.state === 'running');
@@ -455,6 +560,212 @@ export default function DatabaseBackupSection() {
             </Popconfirm>
           </div>
         )}
+      </Card>
+
+      <Card
+        title={(
+          <Space wrap>
+            <SafetyCertificateOutlined />
+            <span>数据库持续健康监控</span>
+            {monitorLevelTag(monitor?.level)}
+          </Space>
+        )}
+        extra={(
+          <Space wrap>
+            <Button icon={<ThunderboltOutlined />} loading={probing} onClick={() => void handleProbeNow()}>
+              立即探测
+            </Button>
+            <Button
+              icon={<CheckCircleOutlined />}
+              disabled={actionsDisabled}
+              onClick={() => void startJob(() => databaseBackupAPI.healthCheck())}
+            >
+              深度自检
+            </Button>
+            <Button icon={<ReloadOutlined />} onClick={() => void loadOverview(false)}>刷新</Button>
+          </Space>
+        )}
+      >
+        <div className="db-backup-status-line" style={{ marginTop: 0, marginBottom: 12 }}>
+          <Tag className="db-monitor-pill" color={streamConnected ? 'green' : 'orange'}>
+            {streamConnected ? 'SSE 实时推送中' : 'SSE 重连中（当前显示最近快照）'}
+          </Tag>
+          <Tag className="db-monitor-pill">{monitor?.running ? '后台持续采集运行中' : '后台采集未启动（显示最近持久化快照）'}</Tag>
+          <Tag className="db-monitor-pill">{monitor?.enabled ? '已启用' : '已暂停探测'}</Tag>
+          <Typography.Text type="secondary" className="db-backup-inline-note">
+            {monitor?.reason || '正在加载监控指标…'}
+          </Typography.Text>
+        </div>
+
+        <div className="db-backup-stats">
+          <div className="db-backup-stat">
+            <div className="db-backup-stat-label">点查延迟（app_kv + codex_reset_auto）</div>
+            <div className="db-backup-stat-value">
+              {monitor ? String(monitor.probeMs) + ' ms' : '-'}
+              <span className="db-sparkline-wrap">
+                <Sparkline points={points} pick={(p) => p.probeMs} color={monitor?.probeOk ? '#1677ff' : '#ff4d4f'} />
+              </span>
+            </div>
+            <div className="db-backup-inline-note">
+              <Typography.Text type="secondary">
+                点查{monitor?.probeOk ? '正常' : '未通过/超时'} · 最近采样 {formatTime(monitor?.lastSampleAt)} · 采样间隔 {monitor?.settings?.sampleIntervalSeconds ?? 15}s
+              </Typography.Text>
+            </div>
+          </div>
+          <div className="db-backup-stat">
+            <div className="db-backup-stat-label">近 5 分钟异常增量</div>
+            <div className="db-backup-stat-value">
+              {(window5 ? window5.io522 + window5.notDb26 + window5.corrupt11 : 0) === 0 ? (
+                <Tag className="db-monitor-pill" color="green">0（I/O / 非DB / 损坏均无）</Tag>
+              ) : (
+                <Tag className="db-monitor-pill" color="red">
+                  合计 {window5 ? window5.io522 + window5.notDb26 + window5.corrupt11 : 0} 次
+                </Tag>
+              )}
+            </div>
+            <div className="db-backup-inline-note">
+              <Typography.Text type="secondary">
+                近5m：522={window5?.io522 ?? 0} · 26={window5?.notDb26 ?? 0} · 11={window5?.corrupt11 ?? 0} · 锁={window5?.lockBusy ?? 0}
+              </Typography.Text>
+              <br />
+              <Typography.Text type="secondary">
+                近1h：522={window1?.io522 ?? 0} · 26={window1?.notDb26 ?? 0} · 11={window1?.corrupt11 ?? 0} · 锁={window1?.lockBusy ?? 0}
+              </Typography.Text>
+            </div>
+          </div>
+          <div className="db-backup-stat">
+            <div className="db-backup-stat-label">WAL 大小与体积趋势</div>
+            <div className="db-backup-stat-value">
+              {monitor ? formatMB(monitor.walSize) : '-'}
+              <span className="db-sparkline-wrap">
+                <Sparkline points={points} pick={(p) => p.walBytes} color="#722ed1" />
+              </span>
+            </div>
+            <div className="db-backup-inline-note">
+              <Typography.Text type="secondary">
+                库大小 {monitor ? formatMB(monitor.dbSize) : '-'} · 磁盘可用 {monitor ? (monitor.freeBytes / (1024 ** 3)).toFixed(1) + ' GB' : '-'}
+              </Typography.Text>
+            </div>
+          </div>
+          <div className="db-backup-stat">
+            <div className="db-backup-stat-label">全量完整性自检（quick_check）</div>
+            <div className="db-backup-stat-value">{healthTag(monitor?.lastDeepCheck)}</div>
+            <div className="db-backup-inline-note">
+              <Typography.Text type="secondary">
+                上次 {formatTime(monitor?.lastDeepCheck?.checkedAt)} · 耗时 {monitor?.lastDeepCheck?.durationMs ?? 0} ms
+              </Typography.Text>
+              <br />
+              <Typography.Text type="secondary">
+                下次预计 {monitor?.nextDeepCheckAt ? formatTime(monitor.nextDeepCheckAt) : '按配置到期自动执行'}
+              </Typography.Text>
+            </div>
+          </div>
+        </div>
+
+        <Typography.Text type="secondary" className="db-backup-inline-note">
+          累计异常计数：I/O 522 = {monitor?.totals?.io522 ?? 0} · 非数据库 26 = {monitor?.totals?.notDb26 ?? 0} · 损坏 11 = {monitor?.totals?.corrupt11 ?? 0} · 锁等待 = {monitor?.totals?.lockBusy ?? 0} · 点查超时 = {monitor?.totals?.probeTimeout ?? 0}（同类事件 5 分钟内合并计数展示）
+        </Typography.Text>
+
+        <div style={{ marginTop: 12 }}>
+          <Table
+            size="small"
+            rowKey="id"
+            dataSource={(monitor?.events || []).slice(0, 10) as DatabaseMonitorEvent[]}
+            pagination={false}
+            scroll={{ x: 720 }}
+            locale={{ emptyText: '监控期间未捕获到数据库 I/O、非数据库、损坏或锁异常事件' }}
+            columns={[
+              {
+                title: '级别',
+                dataIndex: 'level',
+                width: 90,
+                render: (v: string) => v === 'critical' ? <Tag className="db-monitor-pill" color="red">严重</Tag> : <Tag className="db-monitor-pill" color="orange">警告</Tag>
+              },
+              {
+                title: '类型',
+                dataIndex: 'kind',
+                width: 130,
+                render: (v: string) => monitorEventKindLabel(v)
+              },
+              {
+                title: '次数',
+                dataIndex: 'count',
+                width: 80,
+                render: (v: number) => <Tag className="db-monitor-pill">{v}</Tag>
+              },
+              {
+                title: '最近时间',
+                dataIndex: 'lastAt',
+                width: 170,
+                render: (v: string) => formatTime(v)
+              },
+              {
+                title: '摘要',
+                dataIndex: 'message',
+                render: (v: string) => <Typography.Text ellipsis={{ tooltip: v }} style={{ maxWidth: 480, fontSize: 12 }}>{v}</Typography.Text>
+              }
+            ]}
+          />
+        </div>
+
+        <div className="db-monitor-settings">
+          <div className="db-backup-settings-bar">
+            <div className="db-backup-settings-item">
+              <Switch
+                checked={draftMonitor?.enabled ?? true}
+                onChange={(checked) => setDraftMonitor((prev) => prev ? { ...prev, enabled: checked } : prev)}
+              />
+              <span>启用持续监控</span>
+            </div>
+            <div className="db-backup-settings-item">
+              <span>采样间隔</span>
+              <InputNumber
+                min={5}
+                max={300}
+                step={5}
+                value={draftMonitor?.sampleIntervalSeconds ?? 15}
+                onChange={(value) => setDraftMonitor((prev) => prev ? { ...prev, sampleIntervalSeconds: Number(value) || 15 } : prev)}
+              />
+              <span>秒</span>
+            </div>
+            <div className="db-backup-settings-item">
+              <span>深度自检间隔</span>
+              <InputNumber
+                min={30}
+                max={10080}
+                step={30}
+                value={draftMonitor?.healthIntervalMinutes ?? 360}
+                onChange={(value) => setDraftMonitor((prev) => prev ? { ...prev, healthIntervalMinutes: Number(value) || 360 } : prev)}
+              />
+              <span>分钟</span>
+            </div>
+            <div className="db-backup-settings-item">
+              <span>WAL 告警阈值</span>
+              <InputNumber
+                min={32}
+                max={32768}
+                step={64}
+                value={draftMonitor?.walWarnMB ?? 512}
+                onChange={(value) => setDraftMonitor((prev) => prev ? { ...prev, walWarnMB: Number(value) || 512 } : prev)}
+              />
+              <span>MB</span>
+            </div>
+            <div className="db-backup-settings-item">
+              <span>点查延迟告警</span>
+              <InputNumber
+                min={20}
+                max={10000}
+                step={50}
+                value={draftMonitor?.latencyWarnMs ?? 200}
+                onChange={(value) => setDraftMonitor((prev) => prev ? { ...prev, latencyWarnMs: Number(value) || 200 } : prev)}
+              />
+              <span>ms</span>
+            </div>
+            <Button type="primary" icon={<SaveOutlined />} loading={savingMonitor} onClick={() => void handleSaveMonitorSettings()}>
+              保存监控设置
+            </Button>
+          </div>
+        </div>
       </Card>
 
       <Card title={<Space><SaveOutlined /><span>自动备份与保留策略</span></Space>}>

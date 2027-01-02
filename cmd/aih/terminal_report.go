@@ -20,15 +20,18 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 	snapshot := render(width)
 	if !terminalInteractive(runtime.stdin, runtime.stdout) || os.Getenv("AIH_PAGER") == "0" ||
 		(os.Getenv("AIH_PAGER") != "1" && len(reportLines(snapshot)) <= height) {
+		clearTerminalActivityLine()
 		return io.WriteString(runtime.stdout, snapshot)
 	}
 	terminal, err := openTerminalSession(runtime)
 	if err != nil || terminal == nil {
+		clearTerminalActivityLine()
 		return io.WriteString(runtime.stdout, snapshot)
 	}
 	defer terminal.close()
 	err = runTerminalReport(context.Background(), runtime, terminal, render, terminalReportOptions{})
 	terminal.close()
+	clearTerminalActivityLine()
 	width, _ = terminalSize(runtime.stdout)
 	n, writeErr := io.WriteString(runtime.stdout, render(width))
 	if writeErr != nil {

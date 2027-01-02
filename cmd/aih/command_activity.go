@@ -28,21 +28,32 @@ func handoffTerminalActivity() {
 	activity.handoff()
 }
 
+// clearTerminalActivityLine clears any in-place transient stderr progress line
+// before a non-fullscreen command writes to stdout, preventing stdout's top bar
+// from being appended onto the transient line and wrapping off-screen.
+func clearTerminalActivityLine() {
+	terminalActivityOwner.Lock()
+	activity := terminalActivityOwner.current
+	terminalActivityOwner.Unlock()
+	activity.clearLiveForOutput()
+}
+
 type commandActivity struct {
-	mu       sync.Mutex
-	output   io.Writer
-	label    string
-	phase    string
-	started  time.Time
-	changed  time.Time
-	width    int
-	palette  pickerPalette
-	live     bool
-	detached bool
-	requests int
-	stop     chan struct{}
-	stopped  chan struct{}
-	stopOnce sync.Once
+	mu            sync.Mutex
+	output        io.Writer
+	label         string
+	phase         string
+	started       time.Time
+	changed       time.Time
+	width         int
+	palette       pickerPalette
+	live          bool
+	suppressWatch bool
+	detached      bool
+	requests      int
+	stop          chan struct{}
+	stopped       chan struct{}
+	stopOnce      sync.Once
 }
 
 func startCommandActivity(arguments []string, runtime commandRuntime) *commandActivity {
@@ -77,7 +88,7 @@ func (activity *commandActivity) watch() {
 			return
 		case now := <-ticker.C:
 			activity.mu.Lock()
-			if !activity.detached && now.Sub(activity.changed) >= 2*time.Second {
+			if !activity.detached && !activity.suppressWatch && now.Sub(activity.changed) >= 2*time.Second {
 				phase := activity.phase
 				if activity.requests > 0 {
 					phase = "等待 Server 响应"
@@ -159,6 +170,22 @@ func (activity *commandActivity) result(label string, warning bool) {
 	} else {
 		activity.line("✓", label, ofGood)
 	}
+}
+
+func (activity *commandActivity) clearLiveForOutput() {
+	if activity == nil {
+		return
+	}
+	activity.mu.Lock()
+	defer activity.mu.Unlock()
+	if activity.detached {
+		return
+	}
+	if activity.live {
+		_, _ = fmt.Fprint(activity.output, "\r\x1b[2K")
+		activity.live = false
+	}
+	activity.suppressWatch = true
 }
 
 // handoff stops all feedback before an existing TUI, prompt or stream owns the

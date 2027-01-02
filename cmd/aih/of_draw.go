@@ -43,12 +43,30 @@ func ofPick(chosen bool, line string) string {
 	return line
 }
 
-// ofRGB 返回在当前终端底色上可读的前景色：深色底保留参考色值，浅色底做 WCAG 校准。
+// ofRGB 返回在当前终端底色上可读的前景色：
+// 深色终端保留墨玉青岚色值；浅色（宣纸）终端映射为宋瓷矿物雅色（松烟墨 / 天青靛 / 紫棠黛 / 翠微竹青 / 赭石琥珀 / 朱砂绛红）。
 func ofRGB(p pickerPalette, rgb [3]int) [3]int {
-	if p.lightBG {
+	if !p.lightBG {
+		return rgb
+	}
+	switch rgb {
+	case ofText, ofWhite:
+		return [3]int{28, 34, 44} // 松烟墨
+	case ofDim:
+		return [3]int{102, 112, 126} // 淡墨灰
+	case ofPink:
+		return [3]int{14, 116, 144} // 天青靛
+	case ofDeep:
+		return [3]int{109, 40, 217} // 紫棠黛
+	case ofGood:
+		return [3]int{21, 128, 61} // 翠微竹青
+	case ofWarn:
+		return [3]int{168, 86, 12} // 赭石琥珀
+	case ofBad:
+		return [3]int{185, 28, 28} // 朱砂绛红
+	default:
 		return p.adaptForeground(rgb)
 	}
-	return rgb
 }
 
 func ofFG(p pickerPalette, rgb [3]int) string {
@@ -100,18 +118,18 @@ func ofBold(p pickerPalette, s string) string {
 
 func ofDimText(p pickerPalette, s string) string { return ofInk(p, s, ofDim) }
 
-// ofLineRGB 是细线 / 空轨道色：底色向暗字方向推 28%（参考 line = [58,58,70] on [23,23,28]）。
+// ofLineRGB 是细线 / 空轨道色：深色用冷灰细线，浅色用宋式素绢淡灰。
 func ofLineRGB(p pickerPalette) [3]int {
 	if p.lightBG {
-		return mixRGB(p.bgBase(), [3]int{96, 100, 116}, 0.42)
+		return mixRGB(p.bgBase(), [3]int{118, 126, 142}, 0.34)
 	}
 	return mixRGB(p.bgBase(), ofDim, 0.28)
 }
 
-// ofRaisedRGB 是选中行 / 胶囊的抬升底色。
+// ofRaisedRGB 是选中行 / 胶囊的抬升底色：浅色用浅青瓷玉洗，深色用微亮墨底。
 func ofRaisedRGB(p pickerPalette) [3]int {
 	if p.lightBG {
-		return mixRGB(p.bgBase(), [3]int{15, 23, 42}, 0.07)
+		return mixRGB(p.bgBase(), [3]int{14, 116, 144}, 0.08)
 	}
 	return mixRGB(p.bgBase(), ofWhite, 0.075)
 }
@@ -140,15 +158,17 @@ func ofEdgeRGB(p pickerPalette, tone ofTone) [3]int {
 	return mixRGB(ofRGB(p, rgb), p.bgBase(), 0.35)
 }
 
-// ofPill 是标签：同色相的安静底色上放彩色文字。
+// ofPill 是标签：同色相的安静底色上放彩色文字（浅色端用温和矿物宣纸淡底 + 深雅色字）。
 func ofPill(p pickerPalette, words string, rgb [3]int) string {
 	if p.depth == depthNone {
 		return "[" + words + "]"
 	}
-	fg := mixRGB(ofRGB(p, rgb), ofWhite, 0.12)
 	if p.lightBG {
-		fg = ofRGB(p, rgb)
+		cal := ofRGB(p, rgb)
+		bg := mixRGB(p.bgBase(), cal, 0.11)
+		return ofBG(p, bg) + ofFG(p, cal) + " " + words + " \x1b[39m\x1b[49m"
 	}
+	fg := mixRGB(ofRGB(p, rgb), ofWhite, 0.12)
 	bg := mixRGB(p.bgBase(), rgb, 0.17)
 	return ofBG(p, bg) + ofFG(p, fg) + " " + words + " \x1b[39m\x1b[49m"
 }

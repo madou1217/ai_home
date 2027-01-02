@@ -184,6 +184,8 @@ func (d *pickerInputDecoder) step(now time.Time) []pickerInputEvent {
 					out = append(out, pickerInputEvent{key: "enter"})
 				case '\t':
 					out = append(out, pickerInputEvent{key: "tab"})
+				case 0x02:
+					out = append(out, pickerInputEvent{key: "ctrl-b"})
 				case 0x03:
 					out = append(out, pickerInputEvent{key: "ctrl-c"})
 				case 0x7f, 0x08:

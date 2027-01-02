@@ -124,6 +124,9 @@ func showServerConfig(ctx context.Context, home string, args []string, runtime c
 		return nil
 	}
 	values := configToValues(config)
+	if handled, wbErr := runServerConfigWorkbench(ctx, runtime, values, filter, includeSecrets); handled {
+		return wbErr
+	}
 	if renderServerConfigHUD(runtime, values, filter, includeSecrets) {
 		return nil
 	}

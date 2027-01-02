@@ -110,6 +110,9 @@ func runProxyRegions(ctx context.Context, arguments []string, runtime commandRun
 		return nil
 	}
 
+	if handled, wbErr := runProxyRegionsWorkbench(ctx, runtime, countries, cityCodes, countryCounts, cityCounts, candidatesAvailable, candidateCount); handled {
+		return wbErr
+	}
 	if renderProxyRegionsHUD(runtime, countries, cityCodes, countryCounts, cityCounts, candidatesAvailable, candidateCount) {
 		return nil
 	}

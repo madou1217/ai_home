@@ -59,7 +59,7 @@ func (m *modelsBrowserModel) fitEnd(p pickerPalette, start, width, room int) int
 
 func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 	p := newPickerPalette()
-	m.hits, m.rowHits = nil, map[int]int{}
+	m.hits, m.navHits, m.rowHits = nil, nil, map[int]int{}
 	inner := maxInt(1, width-5)
 	row := func(s string) string { return "  " + ofCut(s, inner) }
 	if width < 28 || height < 10 {
@@ -86,11 +86,13 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 	if m.origin != nil {
 		scope = m.origin.Name + " · " + scope
 	}
-	crumb := ofDimText(p, scope)
+	var navRow string
 	if m.back {
-		prefix := ofInk(p, "‹ Server", ofPink)
-		crumb = prefix + "  " + ofDimText(p, ofCut(scope, maxInt(1, inner-ofSize(prefix)-2)))
-		m.hits = append(m.hits, terminalActionHit{3, 2, ofSize(prefix), "back-servers"})
+		var backW int
+		navRow, m.navHits, backW = ofRenderNavDockWithBack(p, "‹ Server", scope, inner, 3, 2)
+		m.hits = append(m.hits, terminalActionHit{3, 2, backW, "back-servers"})
+	} else {
+		navRow, m.navHits = ofRenderNavDock(p, ofViewModels, "", inner, 3, 2)
 	}
 	query := ofDimText(p, "搜索 ID / Provider / 能力 · 按 / 输入")
 	if m.query != "" || m.editing {
@@ -99,7 +101,7 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 			query += ofInk(p, "▏", ofPink)
 		}
 	}
-	lines = append(lines, row(crumb), row(query), row(m.tabsLine(p, inner)), "")
+	lines = append(lines, row(navRow), row(query), row(m.tabsLine(p, inner)), "")
 	// Reserve 2 rows for top/bottom rounded card borders inside body viewport.
 	cardRoom := maxInt(1, m.room-2)
 	listOuterWidth, detailOuterWidth := inner, 0
@@ -176,6 +178,12 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 	}
 	var framed []string
 	switch {
+	case m.finder != nil && m.finder.open:
+		finderLines := m.finder.render(p, inner, maxInt(10, m.room), 6)
+		for len(finderLines) < m.room {
+			finderLines = append(finderLines, "")
+		}
+		framed = finderLines[:m.room]
 	case m.overlay != "":
 		overlayTitle := "模型详情"
 		if m.overlay == "help" {
@@ -221,7 +229,9 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 	if m.back {
 		keys[len(keys)-1].label = "返回"
 	}
-	if m.overlay != "" {
+	if m.finder != nil && m.finder.open {
+		keys = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", ""}, {"Esc", "关闭菜单", "close-overlay"}}
+	} else if m.overlay != "" {
 		keys = []terminalAction{{"Esc", "返回列表", "close-overlay"}, {"y", "复制 ID", "copy"}, {"↑↓", "滚动", ""}, {"q", "返回列表", "close-overlay"}}
 	}
 	if m.editing {

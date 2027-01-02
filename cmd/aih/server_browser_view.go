@@ -12,6 +12,7 @@ func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, widt
 	inner := maxInt(1, width-5)
 	row := func(text string) string { return "  " + ofPad(ofCut(text, inner), inner) }
 	m.hits = nil
+	m.navHits = nil
 	if width < 24 || height < 8 {
 		return []string{row("请放大终端窗口"), row("q 退出")}
 	}
@@ -22,9 +23,11 @@ func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, widt
 		{dot: ofPink, words: fmt.Sprintf("%d 个连接", len(entries))},
 		{dot: ofDim, words: view.scope},
 	}
+	navLine, navHits := ofRenderNavDock(p, ofViewServers, "", inner, 3, 2)
+	m.navHits = navHits
 	lines := []string{
 		row(ofTopBar(p, inner, "Server", stats)),
-		row(ofDimText(p, "选择 → 查看"+view.content+" → 返回 · 不更改默认 Server")),
+		row(navLine),
 		"",
 		row(ofEnds(ofBold(p, "选择 Server"), ofPill(p, view.content, ofPink), inner)),
 	}
@@ -92,7 +95,11 @@ func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, widt
 		}
 	}
 
-	if len(entries) == 0 {
+	if m.finder != nil && m.finder.open {
+		for _, fl := range m.finder.render(p, inner, maxInt(10, bodyRoom), len(lines)+1) {
+			lines = append(lines, row(fl))
+		}
+	} else if len(entries) == 0 {
 		for _, cl := range ofCard(p, "", []string{ofDimText(p, "没有匹配的 Server · Esc 清空筛选")}, inner, ofToneDim) {
 			lines = append(lines, row(cl))
 		}

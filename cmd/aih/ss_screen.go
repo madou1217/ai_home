@@ -54,6 +54,7 @@ func ssProjectName(path string) string {
 // buildSessionScreen 返回整屏行；height <= 0 时不裁剪（供非交互渲染与测试复用）。
 func buildSessionScreen(state *pickerState, labels map[string]string, width, height int) []string {
 	state.hits = nil
+	state.navHits = nil
 	state.bodyRows = make(map[int]int)
 	if width < 24 || height > 0 && height < 8 {
 		return []string{ofCut("终端窗口过小，请放大 · q 退出", maxInt(1, width-1))}
@@ -72,10 +73,22 @@ func buildSessionScreen(state *pickerState, labels map[string]string, width, hei
 	if counts.waiting > 0 {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 待你处理", counts.waiting), hot: true})
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "会话雷达", stats)), s.row("")}
+	navLine, navHits := ofRenderNavDock(p, ofViewSessions, "", s.avail, 3, 2)
+	state.navHits = navHits
+	top := []string{s.row(ofTopBar(p, s.avail, "会话雷达", stats)), s.row(navLine)}
 
 	head := ssMainHead(p, state, s.main, len(base), len(visible))
-	body, keepFrom, keepTo := ssMainBody(p, state, labels, visible, s.main)
+	var body []string
+	keepFrom, keepTo := -1, -1
+	if state.finder != nil && state.finder.open {
+		room := maxInt(10, height-len(top)-len(head)-2)
+		if height <= 0 {
+			room = 18
+		}
+		body = state.finder.render(p, s.main, room, len(top)+len(head)+1)
+	} else {
+		body, keepFrom, keepTo = ssMainBody(p, state, labels, visible, s.main)
+	}
 
 	foot := []string{s.row(""), s.row(ofFoot(p, ssFootKeys(state), time.Now().Format("15:04"), s.avail))}
 
@@ -134,7 +147,9 @@ func ssMainHead(p pickerPalette, state *pickerState, width, total, shown int) []
 		}
 	}
 	title := "谁在做什么"
-	if state.help {
+	if state.finder != nil && state.finder.open {
+		title = "全局跳转 / 菜单"
+	} else if state.help {
 		title = "键位"
 	}
 	sub := fmt.Sprintf("活跃持久会话（%d）· 按需要你的程度排序", total)
@@ -479,6 +494,8 @@ func ssSideLines(p pickerPalette, state *pickerState, base []persistent.SessionR
 
 func ssFootKeys(state *pickerState) []ofKey {
 	switch {
+	case state.finder != nil && state.finder.open:
+		return []ofKey{{"↑↓", "选择"}, {"enter", "跳转"}, {"esc", "关闭菜单"}}
 	case state.help:
 		return []ofKey{{"esc", "返回"}, {"?", "关闭"}, {"q", "退出"}}
 	case state.confirm != nil:
@@ -486,7 +503,7 @@ func ssFootKeys(state *pickerState) []ofKey {
 	case state.filtering:
 		return []ofKey{{"enter", "进入"}, {"tab", "补全"}, {"↑↓", "选择"}, {"ctrl u", "清空"}, {"esc", "清除过滤"}}
 	default:
-		return []ofKey{{"Tab", "项目"}, {"↑↓", "选择"}, {"enter", "进入"}, {"space", "展开"}, {"d", "详情"}, {"/", "过滤"}, {"1-9", "项目"}, {"c", "复制 ID"}, {"y", "复制命令"}, {"x", "关闭"}, {"?", "键位"}, {"q", "退出"}}
+		return []ofKey{{"Tab", "项目"}, {"↑↓", "选择"}, {"enter", "进入"}, {"space", "展开"}, {"d", "详情"}, {"/", "过滤"}, {"Ctrl+K", "菜单"}, {"c", "复制 ID"}, {"y", "复制命令"}, {"x", "关闭"}, {"?", "键位"}, {"q", "退出"}}
 	}
 }
 

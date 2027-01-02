@@ -72,6 +72,9 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 	command := ""
 	if len(args) > 0 {
 		command = strings.TrimSpace(args[0])
+		if command == "ls" {
+			command = "list"
+		}
 	}
 	rest := args[1:]
 	jsonOutput := pluginHasFlag(rest, "--json")
@@ -138,6 +141,9 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return nil
 	}
 	if command == "list" || command == "status" {
+		if handled, wbErr := runPluginListWorkbench(ctx, runtime, result); handled {
+			return wbErr
+		}
 		if !renderPluginListHUD(runtime, result) {
 			_, _ = fmt.Fprintln(runtime.stdout, renderPluginList(result))
 		}

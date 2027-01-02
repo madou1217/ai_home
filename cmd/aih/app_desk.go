@@ -16,6 +16,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -52,6 +53,9 @@ type appDeskState struct {
 
 	screen                     *terminalScreen
 	offset, pageSize, rowStart int
+	navHits                    []ofNavDockHit
+	finder                     *ofFinderModel
+	jumpReq                    *ofNavRequest
 	confirmIDs                 []string
 	confirmAllIDs              []string
 	confirmAt                  time.Time
@@ -227,21 +231,29 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	if err != nil {
 		return err
 	}
-	restore := func() {
-		if state.screen != nil {
-			state.screen.Close()
-		}
-		_ = term.Restore(int(file.Fd()), previous)
+	bgOK := pickerBackgroundResolved()
+	var earlyKeys []byte
+	if detectPickerDepth() != depthNone && !bgOK {
+		bg, known, keys := queryTerminalBackground(file, runtime.stdout)
+		setPickerTerminalBackground(bg, known)
+		earlyKeys = keys
 	}
-	defer restore()
-	bg, bgOK, earlyKeys := queryTerminalBackground(file, runtime.stdout)
-	setPickerTerminalBackground(bg, bgOK)
 	state.screen = openTerminalScreen(runtime.stdout)
 
 	// 复用流式按键解码与括号粘贴隔离：修掉 8 字节分包导致的方向键误判退出、连键丢弃，
 	// 并防止粘贴文本里的 x/y/q 被当成破坏性快捷键。
-	inputCh, stopInput := startPickerInputInitial(file, earlyKeys)
-	defer stopInput()
+	inputCh, stopInput := startPickerInputOptions(file, earlyKeys, pickerInputOptions{includePaste: true, commandKeys: true})
+	var cleanupOnce sync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			stopInput()
+			if state.screen != nil {
+				state.screen.Close()
+			}
+			_ = term.Restore(int(file.Fd()), previous)
+		})
+	}
+	defer cleanup()
 
 	refreshResults := make(chan *appDeskState, 1)
 	refreshInFlight := false
@@ -339,6 +351,11 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				return ev.err
 			}
 			if ev.pasted {
+				if state.finder != nil && state.finder.open {
+					state.finder.appendPaste(ev.text)
+					render()
+					continue
+				}
 				state.confirmIDs = nil
 				state.confirmAllIDs = nil
 				if state.confirmAll {
@@ -354,11 +371,30 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				state.confirmAll = false
 				state.confirmIDs = nil
 				state.handleMouse(*ev.mouse)
+				if state.jumpReq != nil {
+					req := *state.jumpReq
+					state.jumpReq = nil
+					cleanup()
+					return runOFNavLoop(ctx, runtime, req)
+				}
 				render()
 				continue
 			}
 			key := ev.key
 			if key == "" {
+				continue
+			}
+			if key == "ctrl-c" {
+				cleanup()
+				return lsExitCode(130)
+			}
+			if state.finder != nil && state.finder.open {
+				if chosen, closed := state.finder.handleKey(key); closed && chosen != nil && chosen.Req.View != ofViewApps {
+					req := chosen.Req
+					cleanup()
+					return runOFNavLoop(ctx, runtime, req)
+				}
+				render()
 				continue
 			}
 			if state.confirmAll {
@@ -392,7 +428,33 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				state.confirmIDs = nil
 			}
 			switch key {
-			case "q", "esc", "ctrl-c":
+			case "ctrl-k":
+				state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+			case "h":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+			case "a":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+			case "w":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+			case "s":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+			case "m":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
+			case "v":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewServers})
+			case "g":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+			case "D":
+				cleanup()
+				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
+			case "q", "esc":
 				return nil
 			case "up", "k":
 				state.move(-1)

@@ -83,6 +83,10 @@ func runProviderCommand(ctx context.Context, arguments []string, runtime command
 		if encodeErr := encoder.Encode(report); encodeErr != nil {
 			return encodeErr
 		}
+	} else if handled, wbErr := runProviderCapabilitiesWorkbench(ctx, runtime, command, report); handled {
+		if wbErr != nil {
+			return wbErr
+		}
 	} else {
 		writeProviderDoctorText(runtime.stdout, command, report)
 	}

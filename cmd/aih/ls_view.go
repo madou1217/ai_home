@@ -385,6 +385,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	s := newOFScreen(p, width)
 	m.hits = nil
 	m.cardHits = nil
+	m.navHits = nil
 	m.footerHits = nil
 	groups := m.filteredGroups()
 	flat := m.flatAccounts()
@@ -419,13 +420,16 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 			origin = "状态未同步 · 本机"
 		}
 	}
-	breadcrumb := ofDimText(p, ofCut(origin, s.avail))
+	var navRow string
 	if m.returnToServers {
-		back := ofInk(p, "‹ Server", ofPink)
-		breadcrumb = back + "  " + ofDimText(p, ofCut(strings.TrimPrefix(origin, "Server · "), maxInt(1, s.avail-ofSize(back)-2)))
-		m.hits = append(m.hits, lsHit{x: 3, y: 2, width: ofSize(back), action: "back-servers"})
+		detail := strings.TrimPrefix(origin, "Server · ")
+		var backW int
+		navRow, m.navHits, backW = ofRenderNavDockWithBack(p, "‹ Server", detail, s.avail, 3, 2)
+		m.hits = append(m.hits, lsHit{x: 3, y: 2, width: backW, action: "back-servers"})
+	} else {
+		navRow, m.navHits = ofRenderNavDock(p, ofViewAccounts, "", s.avail, 3, 2)
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(breadcrumb)}
+	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(navRow)}
 
 	layout := resolveLSViewFor(flat, s.main)
 	tableOuterW := layout.outerW
@@ -729,11 +733,13 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, ava
 			}
 		}
 		if hasAny {
+			m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, action: "open-usage"})
 			lines = append(lines, ofHeading(p, "USAGE · 7D", "s", width, false))
 			if m.usageWeekLabel != "" {
 				lines = append(lines, " "+ofDimText(p, ofCut(m.usageWeekLabel, width-1)))
 			}
 			for _, row := range ofCurve(p, m.usageDays7, maxInt(10, width-2), 3, ofDeep, ofPink, 1.0, 0) {
+				m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, action: "open-usage"})
 				lines = append(lines, " "+row)
 			}
 			lines = append(lines, "")

@@ -122,6 +122,9 @@ func clientKeysList(
 			"ok": true, "keys": keys, "live": liveRows,
 		})
 	}
+	if handled, wbErr := runClientKeysWorkbench(ctx, runtime, keys); handled {
+		return wbErr
+	}
 	if renderClientKeysHUD(runtime, keys) {
 		return nil
 	}

@@ -104,7 +104,7 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 			return true, wbErr
 		}
 		if req != nil {
-			return true, dispatchCockpitStandaloneJump(ctx, runtime, *req)
+			return true, runOFNavLoop(ctx, runtime, *req)
 		}
 		return true, nil
 	}

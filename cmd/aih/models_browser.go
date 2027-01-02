@@ -40,20 +40,53 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 				return errTerminalInputClosed
 			}
 			if ev.pasted {
-				model.overlay, model.editing = "", true
-				model.search(terminalAppendQuery(model.query, ev.text))
+				if model.finder != nil && model.finder.open {
+					model.finder.appendPaste(ev.text)
+				} else {
+					model.overlay, model.editing = "", true
+					model.search(terminalAppendQuery(model.query, ev.text))
+				}
 			} else if ev.mouse != nil {
 				mouse := *ev.mouse
 				if mouse.release {
 					continue
 				}
 				if mouse.wheel != 0 {
+					if model.finder != nil && model.finder.open {
+						continue
+					}
 					if model.overlay != "" || width >= 100 && mouse.x >= 3+minInt(62, maxInt(38, (width-5)/2))+3 {
 						model.moveDetail(mouse.wheel * 3)
 					} else {
 						model.move(mouse.wheel, false)
 					}
 				} else if mouse.button == 0 {
+					if hit, ok := ofMatchNavDockHit(model.navHits, mouse); ok {
+						if hit.IsFinder {
+							model.overlay, model.editing = "", false
+							model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+							if err := draw(); err != nil {
+								return fmt.Errorf("绘制模型工作台失败: %w", err)
+							}
+							continue
+						}
+						if hit.Req.View != ofViewModels {
+							return ofNavJumpError{Req: hit.Req}
+						}
+						continue
+					}
+					if model.finder != nil && model.finder.open {
+						if idx, ok := model.finder.rowHits[mouse.y]; ok {
+							model.finder.selected = idx
+							if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil && chosen.Req.View != ofViewModels {
+								return ofNavJumpError{Req: chosen.Req}
+							}
+						}
+						if err := draw(); err != nil {
+							return fmt.Errorf("绘制模型工作台失败: %w", err)
+						}
+						continue
+					}
 					action := terminalHitAction(model.hits, mouse)
 					switch {
 					case action == "back-servers":
@@ -99,6 +132,25 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 		}
 		if key == "ctrl-c" {
 			return lsExitCode(130)
+		}
+		if model.finder != nil && model.finder.open {
+			if key != "" {
+				if chosen, closed := model.finder.handleKey(key); closed && chosen != nil && chosen.Req.View != ofViewModels {
+					return ofNavJumpError{Req: chosen.Req}
+				}
+			}
+			if err := draw(); err != nil {
+				return fmt.Errorf("绘制模型工作台失败: %w", err)
+			}
+			continue
+		}
+		if key == "ctrl-k" {
+			model.overlay, model.editing = "", false
+			model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+			if err := draw(); err != nil {
+				return fmt.Errorf("绘制模型工作台失败: %w", err)
+			}
+			continue
 		}
 		if key == "quit" {
 			return nil

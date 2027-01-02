@@ -40,6 +40,9 @@ type pickerState struct {
 	scrollOffset int
 	manualScroll bool
 	hits         []ssHit
+	navHits      []ofNavDockHit
+	finder       *ofFinderModel
+	jumpReq      *ofNavRequest
 	bodyRows     map[int]int
 	pageSize     int
 	rows         []persistent.SessionRow
@@ -760,12 +763,16 @@ func runSessionPicker(
 	}
 	restore := func() { _ = term.Restore(int(file.Fd()), previous) }
 
-	// 先探测终端真实底色（OSC 11，带短超时与 COLORFGBG 兜底），让浅底终端不再出现黑底块和白字。
-	bgRGB, bgOK, earlyKeys := queryTerminalBackground(file, runtime.stdout)
-	setPickerTerminalBackground(bgRGB, bgOK)
+	// 先探测终端真实底色（OSC 11，带短超时与 COLORFGBG 兜底），同进程内已探测则直接复用避免切屏延迟。
+	var earlyKeys []byte
+	if detectPickerDepth() != depthNone && !pickerBackgroundResolved() {
+		bgRGB, bgOK, keys := queryTerminalBackground(file, runtime.stdout)
+		setPickerTerminalBackground(bgRGB, bgOK)
+		earlyKeys = keys
+	}
 
 	screen := openTerminalScreen(runtime.stdout)
-	inputCh, stopInput := startPickerInputInitial(file, earlyKeys)
+	inputCh, stopInput := startPickerInputOptions(file, earlyKeys, pickerInputOptions{includePaste: true, commandKeys: true})
 	var cleanupOnce sync.Once
 	cleanupTerminal := func() {
 		cleanupOnce.Do(func() {
@@ -838,17 +845,76 @@ func runSessionPicker(
 				return nil
 			}
 			if ev.pasted {
-				state.onPasteIgnored()
+				if state.finder != nil && state.finder.open {
+					state.finder.appendPaste(ev.text)
+				} else {
+					state.onPasteIgnored()
+				}
 				draw()
 				continue
 			}
 			if ev.mouse != nil {
 				state.handleMouse(*ev.mouse)
+				if state.jumpReq != nil {
+					req := *state.jumpReq
+					state.jumpReq = nil
+					cleanupTerminal()
+					return runOFNavLoop(ctx, runtime, req)
+				}
 				draw()
 				continue
 			}
 			if ev.key == "" {
 				continue
+			}
+			if ev.key == "ctrl-c" {
+				cleanupTerminal()
+				return lsExitCode(130)
+			}
+			if state.finder != nil && state.finder.open {
+				if chosen, closed := state.finder.handleKey(ev.key); closed && chosen != nil {
+					if chosen.Req.View != ofViewSessions {
+						req := chosen.Req
+						cleanupTerminal()
+						return runOFNavLoop(ctx, runtime, req)
+					}
+				}
+				draw()
+				continue
+			}
+			if ev.key == "ctrl-k" && !state.filtering && state.activeConfirm(time.Now()) == nil {
+				state.clearConfirm()
+				state.help = false
+				state.toast = ""
+				state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+				draw()
+				continue
+			}
+			if !state.filtering && !state.help && !state.detail && state.activeConfirm(time.Now()) == nil {
+				var quickNav *ofNavRequest
+				switch ev.key {
+				case "h":
+					quickNav = &ofNavRequest{View: ofViewHome}
+				case "a":
+					quickNav = &ofNavRequest{View: ofViewAccounts}
+				case "s":
+					quickNav = &ofNavRequest{View: ofViewUsage}
+				case "m":
+					quickNav = &ofNavRequest{View: ofViewModels}
+				case "p":
+					quickNav = &ofNavRequest{View: ofViewApps}
+				case "v":
+					quickNav = &ofNavRequest{View: ofViewServers}
+				case "g":
+					quickNav = &ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+				case "D":
+					quickNav = &ofNavRequest{View: ofViewDoctor}
+				}
+				if quickNav != nil {
+					req := *quickNav
+					cleanupTerminal()
+					return runOFNavLoop(ctx, runtime, req)
+				}
 			}
 			if (state.help || state.detail) && !state.filtering && state.scrollOverlay(ev.key) {
 				draw()
@@ -1016,8 +1082,16 @@ func (state *pickerState) removeKeys(keys map[string]bool) {
 }
 
 func terminalSize(writer io.Writer) (int, int) {
-	if file, ok := writer.(*os.File); ok {
-		if columns, rows, err := term.GetSize(int(file.Fd())); err == nil && columns > 0 && rows > 0 {
+	if fdHolder, ok := writer.(interface{ Fd() uintptr }); ok {
+		if columns, rows, err := term.GetSize(int(fdHolder.Fd())); err == nil && columns > 0 && rows > 0 {
+			return columns, rows
+		}
+	}
+	for _, fallback := range []*os.File{os.Stdout, os.Stderr, os.Stdin} {
+		if fallback == nil {
+			continue
+		}
+		if columns, rows, err := term.GetSize(int(fallback.Fd())); err == nil && columns > 0 && rows > 0 {
 			return columns, rows
 		}
 	}

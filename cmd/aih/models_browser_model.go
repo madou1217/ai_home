@@ -26,6 +26,8 @@ type modelsBrowserModel struct {
 	query, overlay, notice                                   string
 	editing, copying, back                                   bool
 	width, height, room, detailOffset, detailTotal, pageSize int
+	navHits                                                  []ofNavDockHit
+	finder                                                   *ofFinderModel
 	hits                                                     []terminalActionHit
 	rowHits                                                  map[int]int
 	motion                                                   terminalScrollMotion

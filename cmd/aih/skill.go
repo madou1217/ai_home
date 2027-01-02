@@ -27,6 +27,9 @@ func runSkill(ctx context.Context, arguments []string, runtime commandRuntime) e
 		return nil
 	}
 	command := strings.ToLower(strings.TrimSpace(args[0]))
+	if command == "ls" {
+		command = "list"
+	}
 	rest := args[1:]
 	switch command {
 	case "list", "available", "doctor", "install", "adopt", "enable", "disable", "remove":
@@ -61,6 +64,9 @@ func runSkill(ctx context.Context, arguments []string, runtime commandRuntime) e
 				views = append(views, skillRecordView(record, "", nil))
 			}
 			return writeJSONDocument(runtime.stdout, map[string]any{"revision": revision, "resources": views})
+		}
+		if handled, wbErr := runSkillListWorkbench(ctx, runtime, revision, resources); handled {
+			return wbErr
 		}
 		if renderSkillListHUD(ctx, runtime, service, options.provider, revision, resources) {
 			return nil

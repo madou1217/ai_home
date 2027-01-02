@@ -22,6 +22,7 @@ const (
 	ofViewDoctor   ofViewID = "doctor"
 	ofViewResume   ofViewID = "resume"
 	ofViewCommands ofViewID = "commands"
+	ofViewCommand  ofViewID = "command"
 )
 
 type ofNavRequest struct {
@@ -30,6 +31,7 @@ type ofNavRequest struct {
 	Server     string
 	AccountRef string
 	Query      string
+	Args       []string
 }
 
 type ofSidebarSessionItem struct {

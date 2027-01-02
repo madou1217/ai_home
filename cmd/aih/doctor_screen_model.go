@@ -31,6 +31,8 @@ type doctorScreenModel struct {
 	detailRoom   int
 	detailTotal  int
 	listRoom     int
+	navHits      []ofNavDockHit
+	finder       *ofFinderModel
 	hits         []terminalActionHit
 	rowHits      map[int]string
 }

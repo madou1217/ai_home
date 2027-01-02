@@ -43,6 +43,7 @@ type usageWorkbenchModel struct {
 	scrollTotal   int
 	animFrame     int
 	growStart     time.Time
+	navHits       []ofNavDockHit
 	hits          []terminalActionHit
 	finder        *ofFinderModel
 	jumpTarget    *ofNavRequest
@@ -233,9 +234,32 @@ func runUsageWorkbench(
 					continue
 				}
 				if mouse.button == 0 {
+					if hit, ok := ofMatchNavDockHit(model.navHits, mouse); ok {
+						if hit.IsFinder {
+							p := newPickerPalette()
+							model.finder = newOFFinder(buildDefaultFinderItems(p, model.sidebarSummary(), nil))
+							model.help = false
+							model.editing = false
+							if err := draw(); err != nil {
+								return nil, err
+							}
+							continue
+						}
+						if hit.Req.View != ofViewUsage {
+							r := hit.Req
+							return &r, nil
+						}
+						continue
+					}
 					if model.finder != nil && model.finder.open {
 						if idx, ok := model.finder.rowHits[mouse.y]; ok {
 							model.finder.selected = idx
+							if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil {
+								if chosen.Req.View != ofViewUsage {
+									req := chosen.Req
+									return &req, nil
+								}
+							}
 						}
 						if err := draw(); err != nil {
 							return nil, err
@@ -366,8 +390,23 @@ func runUsageWorkbench(
 			case "/":
 				model.help = false
 				model.editing = true
-			case "d", "D":
+			case "d":
 				cyclePeriod()
+			case "D":
+				req := ofNavRequest{View: ofViewDoctor}
+				return &req, nil
+			case "h":
+				req := ofNavRequest{View: ofViewHome}
+				return &req, nil
+			case "p":
+				req := ofNavRequest{View: ofViewApps}
+				return &req, nil
+			case "v":
+				req := ofNavRequest{View: ofViewServers}
+				return &req, nil
+			case "g":
+				req := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+				return &req, nil
 			case "tab":
 				model.tab = (model.tab + 1) % 4
 				model.offset = 0

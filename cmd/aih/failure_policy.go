@@ -120,6 +120,9 @@ func failurePolicyList(runtime commandRuntime, args []string) error {
 			"signals": signals,
 		})
 	}
+	if handled, wbErr := runFailurePolicyWorkbench(context.Background(), runtime, document, signals); handled {
+		return wbErr
+	}
 	if renderFailurePolicyListHUD(runtime, document, signals) {
 		return nil
 	}

@@ -92,6 +92,7 @@ func (m *usageWorkbenchModel) sidebarSummary() ofSidebarSummary {
 func (m *usageWorkbenchModel) frame(width, height int, now time.Time) []string {
 	p := newPickerPalette()
 	m.hits = nil
+	m.navHits = nil
 	if width < 28 || height < 10 {
 		return []string{"  " + ofCut("用量看板 · 请放大终端窗口", maxInt(1, width-3)), "  q 退出"}
 	}
@@ -110,7 +111,9 @@ func (m *usageWorkbenchModel) frame(width, height int, now time.Time) []string {
 	if m.loading || m.scanning {
 		stats = append(stats, ofStat{dot: ofWarn, words: "同步中", hot: true})
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "用量看板", stats)), s.row("")}
+	navLine, navHits := ofRenderNavDock(p, ofViewUsage, "", s.avail, 3, 2)
+	m.navHits = navHits
+	top := []string{s.row(ofTopBar(p, s.avail, "用量看板", stats)), s.row(navLine)}
 
 	mainX := 3
 	if s.side > 0 {

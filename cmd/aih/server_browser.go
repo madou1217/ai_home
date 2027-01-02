@@ -26,6 +26,8 @@ type serverBrowserModel struct {
 	editing  bool
 	message  string
 	pageSize int
+	navHits  []ofNavDockHit
+	finder   *ofFinderModel
 	hits     []serverBrowserHit
 }
 
@@ -120,7 +122,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 	if err := model.reload(ctx, home); err != nil {
 		return err
 	}
-	terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: view.commandKeys})
+	terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: true})
 	if err != nil {
 		return err
 	}
@@ -150,27 +152,63 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 				return nil
 			}
 			if ev.pasted {
-				if model.editing {
+				if model.finder != nil && model.finder.open {
+					model.finder.appendPaste(ev.text)
+				} else if model.editing {
 					model.appendQuery(ev.text)
 				}
 			} else if ev.mouse != nil {
 				mouse := ev.mouse
 				if !mouse.release {
 					if mouse.wheel != 0 {
-						model.move(mouse.wheel)
+						if model.finder == nil || !model.finder.open {
+							model.move(mouse.wheel)
+						}
 					} else if mouse.button == 0 {
-						for _, hit := range model.hits {
-							if mouse.y >= hit.y && mouse.y < hit.y+hit.height && mouse.x >= hit.x && mouse.x < hit.x+hit.width {
-								model.selected, openSelected = hit.index, true
-								break
+						if hit, ok := ofMatchNavDockHit(model.navHits, *mouse); ok {
+							if hit.IsFinder {
+								model.editing = false
+								model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, model.entries))
+							} else if hit.Req.View != ofViewServers {
+								terminal.close()
+								return runOFNavLoop(ctx, runtime, hit.Req)
+							}
+						} else if model.finder != nil && model.finder.open {
+							if idx, ok := model.finder.rowHits[mouse.y]; ok {
+								model.finder.selected = idx
+								if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil && chosen.Req.View != ofViewServers {
+									terminal.close()
+									return runOFNavLoop(ctx, runtime, chosen.Req)
+								}
+							}
+						} else {
+							for _, hit := range model.hits {
+								if mouse.y >= hit.y && mouse.y < hit.y+hit.height && mouse.x >= hit.x && mouse.x < hit.x+hit.width {
+									model.selected, openSelected = hit.index, true
+									break
+								}
 							}
 						}
 					}
 				}
 			} else {
-				switch ev.key {
-				case "ctrl-c":
+				if ev.key == "ctrl-c" {
 					return lsExitCode(130)
+				}
+				if model.finder != nil && model.finder.open {
+					if chosen, closed := model.finder.handleKey(ev.key); closed && chosen != nil && chosen.Req.View != ofViewServers {
+						terminal.close()
+						return runOFNavLoop(ctx, runtime, chosen.Req)
+					}
+					if err := draw(); err != nil {
+						return err
+					}
+					continue
+				}
+				switch ev.key {
+				case "ctrl-k":
+					model.editing = false
+					model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, model.entries))
 				case "enter":
 					if model.editing {
 						model.editing = false
@@ -228,10 +266,37 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 				default:
 					if model.editing && len([]rune(ev.key)) == 1 {
 						model.appendQuery(ev.key)
-					} else if ev.key == "r" {
-						model.message = ""
-						if err := model.reload(ctx, home); err != nil {
-							model.message = "读取配置失败，请按 r 重试"
+					} else {
+						switch ev.key {
+						case "r":
+							model.message = ""
+							if err := model.reload(ctx, home); err != nil {
+								model.message = "读取配置失败，请按 r 重试"
+							}
+						case "h":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+						case "a":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+						case "w":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+						case "s":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+						case "m":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
+						case "p":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewApps})
+						case "g":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+						case "D":
+							terminal.close()
+							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
 						}
 					}
 				}
@@ -248,6 +313,10 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 			entry := entries[model.selected]
 			model.editing, model.message = false, ""
 			err := view.open(ctx, entry, terminal)
+			if jumpReq, jumped := ofExtractNavJump(err); jumped {
+				terminal.close()
+				return runOFNavLoop(ctx, runtime, jumpReq)
+			}
 			if errors.Is(err, errTerminalInputClosed) {
 				return nil
 			}

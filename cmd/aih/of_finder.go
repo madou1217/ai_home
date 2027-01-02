@@ -192,17 +192,39 @@ func (f *ofFinderModel) render(p pickerPalette, width, height, startY int) []str
 
 // buildDefaultFinderItems 组装通用快捷跳转条目（所有视图共享基础入口，可由调用方追加实时实体）。
 func buildDefaultFinderItems(p pickerPalette, snap ofSidebarSummary, servers []serverBrowserEntry) []ofFinderItem {
+	acctSub := "卡片/列表视图、额度波形与账号详情"
+	if snap.AccountsTotal > 0 {
+		acctSub = fmt.Sprintf("%d/%d 可用 · 卡片/列表视图与额度波形", snap.AccountsOK, snap.AccountsTotal)
+	}
+	sessSub := "按待处理 / 运行中 / 空闲分区的活跃持久会话"
+	if snap.SessionsLoaded {
+		sessSub = fmt.Sprintf("%d 运行中 · 活跃持久会话", snap.SessionsRunning)
+	}
+	appSub := "本机代理入口与应用运行实例看台"
+	if snap.AppsRunning > 0 {
+		appSub = fmt.Sprintf("%d 运行中 · 本机代理与应用实例", snap.AppsRunning)
+	}
 	items := []ofFinderItem{
 		{Sign: ofInk(p, "◆", ofPink), Title: "概览 Cockpit", Sub: "实时总览与快速入口", Kind: "视图 · h", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewHome}},
-		{Sign: ofInk(p, "●", ofGood), Title: "账号池 Accounts", Sub: fmt.Sprintf("%d 个可用 · 卡片/列表视图与额度波形", snap.AccountsOK), Kind: "视图 · a", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewAccounts}},
-		{Sign: ofInk(p, "◈", ofPink), Title: "会话雷达 Sessions", Sub: fmt.Sprintf("%d 运行中 · 活跃持久会话", snap.SessionsRunning), Kind: "视图 · w", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewSessions}},
+		{Sign: ofInk(p, "●", ofGood), Title: "账号池 Accounts", Sub: acctSub, Kind: "视图 · a", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewAccounts}},
+		{Sign: ofInk(p, "◈", ofPink), Title: "会话雷达 Sessions", Sub: sessSub, Kind: "视图 · w", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewSessions}},
 		{Sign: ofInk(p, "⣿", ofDeep), Title: "用量看板 Usage", Sub: "7日/30日波形、分时热力图与额度估算", Kind: "视图 · s", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewUsage}},
 		{Sign: ofInk(p, "✦", ofPink), Title: "模型工作台 Models", Sub: "缓存模型目录、能力筛选与详情复制", Kind: "视图 · m", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewModels}},
-		{Sign: ofInk(p, "◉", ofGood), Title: "应用看台 Apps", Sub: fmt.Sprintf("%d 运行中 · 本机代理与应用实例", snap.AppsRunning), Kind: "视图 · p", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewApps}},
+		{Sign: ofInk(p, "◉", ofGood), Title: "应用看台 Apps", Sub: appSub, Kind: "视图 · p", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewApps}},
 		{Sign: ofInk(p, "⬡", ofPink), Title: "Server 浏览 Servers", Sub: "切换查看本机与远端 Server 账号/模型", Kind: "视图 · v", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewServers}},
 		{Sign: ofInk(p, "✓", ofGood), Title: "系统诊断 Doctor", Sub: "宿主、数据库、网络与服务实时体检", Kind: "视图 · D", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewDoctor}},
 		{Sign: ofInk(p, "↺", ofPink), Title: "历史续聊 Resume", Sub: "跨 Provider 选择并续接历史会话", Kind: "视图", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewResume}},
 		{Sign: ofInk(p, "⌕", ofPink), Title: "命令导航 Commands", Sub: "搜索全部命令、别名与用法", Kind: "视图 · /", KindTone: ofTonePink, Req: ofNavRequest{View: ofViewCommands}},
+		{Sign: ofInk(p, "◎", ofPink), Title: "代理池 Proxy Pool", Sub: "浏览出口节点、代理池状态与快捷命令", Kind: "工作台 · g", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}},
+		{Sign: ofInk(p, "⊕", ofDeep), Title: "代理地区码 Proxy Regions", Sub: "ISO 国家码、IATA 城市码与可用出口数", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "regions"}}},
+		{Sign: ofInk(p, "◈", ofPink), Title: "MCP 服务目录", Sub: "跨 Provider 托管 MCP 服务与投影路径", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"mcp", "list"}}},
+		{Sign: ofInk(p, "✦", ofDeep), Title: "Skills 投影工作台", Sub: "原生 Skill 与指令投影状态管理", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"skill", "list"}}},
+		{Sign: ofInk(p, "❖", ofPink), Title: "插件管理 Plugins", Sub: "已安装插件包、签名信任与运行实例", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"plugin", "list"}}},
+		{Sign: ofInk(p, "◉", ofGood), Title: "Provider 能力矩阵", Sub: "16 家 Provider 运行时与 plugin/skill/mcp 边界", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"provider", "capabilities"}}},
+		{Sign: ofInk(p, "⚿", ofWarn), Title: "客户端密钥 Client Keys", Sub: "本地网关 API Key 列表、限额与轮换", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"client-keys", "list"}}},
+		{Sign: ofInk(p, "◐", ofWarn), Title: "上游失败策略 Failure Policy", Sub: "错误语义分类、熔断动作与匹配模式", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"failure-policy", "list"}}},
+		{Sign: ofInk(p, "⚙", ofDeep), Title: "网关配置 Server Config", Sub: "本机网关监听、并发、代理与安全参数", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"server", "config", "list"}}},
+		{Sign: ofInk(p, "▤", ofPink), Title: "剪贴板历史 Clip Pick", Sub: "跨设备剪贴板实时搜索、预览与粘贴", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"clip", "pick"}}},
 	}
 	for _, srv := range servers {
 		if srv.local {

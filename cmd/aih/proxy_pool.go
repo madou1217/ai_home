@@ -47,6 +47,9 @@ func runProxyPool(ctx context.Context, args []string, runtime commandRuntime) er
 	if *asJSON {
 		return json.NewEncoder(out).Encode(view)
 	}
+	if handled, wbErr := runProxyPoolWorkbench(ctx, runtime, view); handled {
+		return wbErr
+	}
 	if renderProxyPoolHUD(runtime, view) {
 		return nil
 	}

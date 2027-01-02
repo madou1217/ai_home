@@ -13,6 +13,7 @@ import (
 
 func renderAppDesk(output io.Writer, state *appDeskState) {
 	p := newPickerPalette()
+	state.navHits = nil
 	width, height := terminalSize(output)
 	if width < 24 || height < 10 {
 		state.rowStart, state.pageSize = 0, 0
@@ -33,9 +34,11 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		proxyStat = ofStat{dot: ofPink, words: "同步中"}
 	}
 	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 运行中", live)}, proxyStat}
+	navLine, navHits := ofRenderNavDock(p, ofViewApps, "", s.avail, 3, 2)
+	state.navHits = navHits
 	lines := []string{
 		s.row(ofTopBar(p, s.avail, "应用看台", stats)),
-		s.row(""),
+		s.row(navLine),
 	}
 
 	leadRight := ofDimText(p, "本机代理未运行")
@@ -70,7 +73,11 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 	splitDetail := state.detail && s.avail >= 104 && state.current() != nil
 	listOuterW := s.avail
 	detailOuterW := 0
-	if splitDetail {
+	if state.finder != nil && state.finder.open {
+		for _, l := range state.finder.render(p, s.avail, maxInt(10, height-len(lines)-2), len(lines)+1) {
+			lines = append(lines, s.row(l))
+		}
+	} else if splitDetail {
 		detailOuterW = minInt(46, maxInt(36, s.avail*2/5))
 		listOuterW = s.avail - detailOuterW - ofCardGap
 	}
@@ -159,7 +166,11 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		return detailLines
 	}
 
-	if splitDetail {
+	if state.finder != nil && state.finder.open {
+		for _, l := range state.finder.render(p, s.avail, maxInt(10, height-len(lines)-2), len(lines)+1) {
+			lines = append(lines, s.row(l))
+		}
+	} else if splitDetail {
 		detailLines := buildDetailLines(maxInt(12, detailOuterW-4))
 		maxH := maxInt(len(cardLines), len(detailLines))
 		for len(cardLines) < maxH {

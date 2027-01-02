@@ -181,9 +181,21 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) st
 	if ev.button != 0 {
 		return ""
 	}
+	if hit, ok := ofMatchNavDockHit(m.navHits, ev); ok {
+		if hit.IsFinder {
+			return "ctrl-k"
+		}
+		if hit.Req.View != ofViewAccounts || hit.Req.Server != "" || hit.Req.Provider != "" {
+			r := hit.Req
+			m.jumpTarget = &r
+			return "nav-jump"
+		}
+		return ""
+	}
 	if m.finder != nil && m.finder.open {
 		if idx, ok := m.finder.rowHits[ev.y]; ok {
 			m.finder.selected = idx
+			return "enter"
 		}
 		return ""
 	}
@@ -194,6 +206,10 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) st
 		switch hit.action {
 		case "back-servers":
 			m.returnRequested = true
+		case "open-usage":
+			r := ofNavRequest{View: ofViewUsage}
+			m.jumpTarget = &r
+			return "nav-jump"
 		case "tab":
 			m.tab = hit.tab
 			m.offset = 0

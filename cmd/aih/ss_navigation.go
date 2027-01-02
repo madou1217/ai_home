@@ -24,6 +24,31 @@ func (state *pickerState) handleMouse(ev terminalMouseEvent) {
 	if ev.button != 0 {
 		return
 	}
+	if hit, ok := ofMatchNavDockHit(state.navHits, ev); ok {
+		if hit.IsFinder {
+			state.help = false
+			state.filtering = false
+			state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+			return
+		}
+		if hit.Req.View != ofViewSessions {
+			r := hit.Req
+			state.jumpReq = &r
+		}
+		return
+	}
+	if state.finder != nil && state.finder.open {
+		if idx, ok := state.finder.rowHits[ev.y]; ok {
+			state.finder.selected = idx
+			if chosen, closed := state.finder.handleKey("enter"); closed && chosen != nil {
+				if chosen.Req.View != ofViewSessions {
+					r := chosen.Req
+					state.jumpReq = &r
+				}
+			}
+		}
+		return
+	}
 	for _, hit := range state.hits {
 		if ev.y != hit.y || ev.x < hit.x || ev.x >= hit.x+hit.width {
 			continue

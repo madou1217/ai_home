@@ -238,6 +238,9 @@ func runLSAnimated(
 				if model.returnRequested {
 					return true, paintErr
 				}
+				if synth == "nav-jump" && model.jumpTarget != nil {
+					return true, lsNavJumpError{req: *model.jumpTarget}
+				}
 				if synth == "" {
 					draw()
 					continue
@@ -388,10 +391,8 @@ func runLSAnimated(
 					}
 					model.moveSelection(step)
 				}
-			case "left", "h":
-				if ev.key == "h" && model.editing {
-					appendQuery(ev.key)
-				} else if !model.editing {
+			case "left":
+				if !model.editing {
 					if model.detail {
 						model.detail = false
 						model.offset = 0
@@ -401,6 +402,51 @@ func runLSAnimated(
 						model.freeScroll = true
 						model.offset = maxInt(0, model.offset-maxInt(1, model.pageSize))
 					}
+				}
+			case "h":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewHome}}
+				} else if model.detail {
+					model.detail = false
+					model.offset = 0
+				}
+			case "w":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewSessions}}
+				}
+			case "s":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewUsage}}
+				}
+			case "m":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewModels}}
+				}
+			case "p":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewApps}}
+				}
+			case "g":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}}
+				}
+			case "D":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewDoctor}}
 				}
 			case "right", "l":
 				if ev.key == "l" && model.editing {

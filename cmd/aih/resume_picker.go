@@ -37,6 +37,8 @@ type resumePickerModel struct {
 	toastUntil     time.Time
 	lastClickIdx   int
 	lastClickAt    time.Time
+	navHits        []ofNavDockHit
+	finder         *ofFinderModel
 	hits           []terminalActionHit
 	rowHits        map[int]int
 }
@@ -146,6 +148,10 @@ func runResumeInteractivePicker(
 	copyCh := make(chan string, 1)
 	ticker := time.NewTicker(120 * time.Millisecond)
 	defer ticker.Stop()
+	jumpTo := func(req ofNavRequest) (*resumeSession, bool, error) {
+		terminal.close()
+		return nil, true, runOFNavLoop(ctx, runtime, req)
+	}
 
 	for {
 		select {
@@ -176,7 +182,9 @@ func runResumeInteractivePicker(
 				return nil, true, nil
 			}
 			if ev.pasted {
-				if model.editing {
+				if model.finder != nil && model.finder.open {
+					model.finder.appendPaste(ev.text)
+				} else if model.editing {
 					model.query = terminalAppendQuery(model.query, ev.text)
 					model.selected, model.offset = 0, 0
 				}
@@ -192,6 +200,9 @@ func runResumeInteractivePicker(
 					continue
 				}
 				if mouse.wheel != 0 {
+					if model.finder != nil && model.finder.open {
+						continue
+					}
 					visible := model.visible()
 					if len(visible) > 0 {
 						model.selected = maxInt(0, minInt(len(visible)-1, model.selected+mouse.wheel))
@@ -203,6 +214,32 @@ func runResumeInteractivePicker(
 					continue
 				}
 				if mouse.button == 0 {
+					if hit, ok := ofMatchNavDockHit(model.navHits, mouse); ok {
+						if hit.IsFinder {
+							model.help, model.editing = false, false
+							model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+							if err := draw(); err != nil {
+								return nil, true, err
+							}
+							continue
+						}
+						if hit.Req.View != ofViewResume {
+							return jumpTo(hit.Req)
+						}
+						continue
+					}
+					if model.finder != nil && model.finder.open {
+						if idx, ok := model.finder.rowHits[mouse.y]; ok {
+							model.finder.selected = idx
+							if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil && chosen.Req.View != ofViewResume {
+								return jumpTo(chosen.Req)
+							}
+						}
+						if err := draw(); err != nil {
+							return nil, true, err
+						}
+						continue
+					}
 					if action := terminalHitAction(model.hits, mouse); action != "" {
 						switch {
 						case strings.HasPrefix(action, "tab:"):
@@ -252,6 +289,15 @@ func runResumeInteractivePicker(
 			if key == "ctrl-c" {
 				return nil, true, lsExitCode(130)
 			}
+			if model.finder != nil && model.finder.open {
+				if chosen, closed := model.finder.handleKey(key); closed && chosen != nil && chosen.Req.View != ofViewResume {
+					return jumpTo(chosen.Req)
+				}
+				if err := draw(); err != nil {
+					return nil, true, err
+				}
+				continue
+			}
 			if model.editing {
 				switch key {
 				case "enter":
@@ -285,6 +331,45 @@ func runResumeInteractivePicker(
 			}
 			visible := model.visible()
 			switch key {
+			case "ctrl-k":
+				model.help = false
+				model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+			case "h":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewHome})
+				}
+			case "a":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewAccounts})
+				}
+			case "w":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewSessions})
+				}
+			case "s":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewUsage})
+				}
+			case "m":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewModels})
+				}
+			case "p":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewApps})
+				}
+			case "v":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewServers})
+				}
+			case "g":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+				}
+			case "D":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewDoctor})
+				}
 			case "q", "Q":
 				return nil, true, nil
 			case "esc":
@@ -305,7 +390,7 @@ func runResumeInteractivePicker(
 			case "/":
 				model.help = false
 				model.editing = true
-			case "d", "D":
+			case "d":
 				model.detail = !model.detail
 				model.detailOffset = 0
 			case "tab":
@@ -433,6 +518,7 @@ func (m *resumePickerModel) visible() []resumeSession {
 func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 	p := newPickerPalette()
 	m.hits = nil
+	m.navHits = nil
 	m.rowHits = make(map[int]int)
 	if width < 28 || height < 10 {
 		return []string{"  " + ofCut("历史续聊 · 请放大终端窗口", maxInt(1, width-3)), "  q 退出"}
@@ -450,9 +536,11 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 	if m.loadingPreview {
 		stats = append(stats, ofStat{dot: ofGood, words: "读取预览中"})
 	}
+	navLine, navHits := ofRenderNavDock(p, ofViewResume, "", s.avail, 3, 2)
+	m.navHits = navHits
 	lines := []string{
 		s.row(ofTopBar(p, s.avail, "历史续聊", stats)),
-		s.row(""),
+		s.row(navLine),
 	}
 
 	// 页头 + Provider 标签页 + 搜索框
@@ -500,7 +588,11 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 	}
 	m.offset = maxInt(0, minInt(m.offset, maxInt(0, len(visible)-m.pageSize)))
 
-	if m.help {
+	if m.finder != nil && m.finder.open {
+		for _, l := range m.finder.render(p, s.avail, maxInt(10, bodyRoom), len(lines)+1) {
+			lines = append(lines, s.row(l))
+		}
+	} else if m.help {
 		helpLines := []string{
 			ofPad(ofInk(p, "↑↓ / j k", ofText), 16) + ofDimText(p, "选择历史会话"),
 			ofPad(ofInk(p, "Enter / 双击", ofText), 16) + ofDimText(p, "退出选择器并直接续聊选中会话"),

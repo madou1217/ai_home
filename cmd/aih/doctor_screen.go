@@ -14,7 +14,7 @@ import (
 // runDoctorScreen borrows the real diagnostic observer, not simulated steps.
 // q cancels unfinished work; only a completed Run may return a healthy report.
 func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor.Options) (doctor.Report, bool, error) {
-	terminal, err := openTerminalSession(runtime)
+	terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: true})
 	if err != nil || terminal == nil {
 		return doctor.Report{}, false, nil
 	}
@@ -52,6 +52,11 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 	}
 	ticker := time.NewTicker(lsTickInterval)
 	defer ticker.Stop()
+	jumpTo := func(req ofNavRequest) (doctor.Report, bool, error) {
+		cancel()
+		terminal.close()
+		return doctor.Report{}, true, runOFNavLoop(ctx, runtime, req)
+	}
 	finish := func(interrupt bool) (doctor.Report, bool, error) {
 		cancel()
 		terminal.close()
@@ -63,13 +68,31 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 		if interrupt {
 			return model.report, true, &cliExitCode{code: 130}
 		}
-		if h := buildDoctorHUD(runtime, model.report); h != nil {
-			width, _ := terminalSize(runtime.stdout)
-			h.width = width
-			_, err := fmt.Fprint(runtime.stdout, h.Render())
-			return model.report, true, err
+		if readEnv(runtime.lookupEnv, "AIH_KEEP_REPORT") == "1" {
+			if h := buildDoctorHUD(runtime, model.report); h != nil {
+				width, _ := terminalSize(runtime.stdout)
+				h.width = width
+				_, err := fmt.Fprint(runtime.stdout, h.Render())
+				return model.report, true, err
+			}
+			writeDoctorTable(runtime.stdout, model.report)
+			return model.report, true, nil
 		}
-		writeDoctorTable(runtime.stdout, model.report)
+		// 退出全屏交互诊断后保持终端干净无残影，只落一行紧凑摘要回执。
+		p := newPickerPalette()
+		sign := ofInk(p, "✓", ofGood)
+		if model.report.Summary.Fail > 0 {
+			sign = ofInk(p, "✕", ofBad)
+		} else if model.report.Summary.Warn > 0 {
+			sign = ofInk(p, "◐", ofWarn)
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "  %s %s  %s · %s · %s\n",
+			sign,
+			ofBold(p, fmt.Sprintf("AIH Doctor · %d 项已检查", model.report.Summary.Total)),
+			ofInk(p, fmt.Sprintf("%d 通过", model.report.Summary.Pass), ofGood),
+			ofInk(p, fmt.Sprintf("%d 留意", model.report.Summary.Warn), ofWarn),
+			ofInk(p, fmt.Sprintf("%d 失败", model.report.Summary.Fail), ofBad),
+		)
 		return model.report, true, nil
 	}
 	for {
@@ -93,7 +116,9 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 				return finish(!model.done)
 			}
 			if ev.pasted {
-				if model.editing {
+				if model.finder != nil && model.finder.open {
+					model.finder.appendPaste(ev.text)
+				} else if model.editing {
 					model.query = terminalAppendQuery(model.query, ev.text)
 					model.follow, model.detailOffset = false, 0
 				}
@@ -103,13 +128,30 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 					continue
 				}
 				if mouse.wheel != 0 {
+					if model.finder != nil && model.finder.open {
+						continue
+					}
 					if model.help || model.detail && width < 100 || width >= 100 && mouse.x >= 39 {
 						model.detailOffset += mouse.wheel * 3
 					} else {
 						model.move(mouse.wheel, false)
 					}
 				} else if mouse.button == 0 {
-					if action := terminalHitAction(model.hits, mouse); action != "" {
+					if hit, ok := ofMatchNavDockHit(model.navHits, mouse); ok {
+						if hit.IsFinder {
+							model.help, model.editing = false, false
+							model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+						} else if hit.Req.View != ofViewDoctor {
+							return jumpTo(hit.Req)
+						}
+					} else if model.finder != nil && model.finder.open {
+						if idx, ok := model.finder.rowHits[mouse.y]; ok {
+							model.finder.selected = idx
+							if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil && chosen.Req.View != ofViewDoctor {
+								return jumpTo(chosen.Req)
+							}
+						}
+					} else if action := terminalHitAction(model.hits, mouse); action != "" {
 						if strings.HasPrefix(action, "tab-") {
 							model.tab, _ = strconv.Atoi(strings.TrimPrefix(action, "tab-"))
 							model.follow, model.detailOffset = false, 0
@@ -140,6 +182,17 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 		if key == "ctrl-c" {
 			return finish(true)
 		}
+		if model.finder != nil && model.finder.open {
+			if key != "" {
+				if chosen, closed := model.finder.handleKey(key); closed && chosen != nil && chosen.Req.View != ofViewDoctor {
+					return jumpTo(chosen.Req)
+				}
+			}
+			if err := draw(); err != nil {
+				return doctor.Report{}, true, err
+			}
+			continue
+		}
 		if model.editing {
 			switch key {
 			case "enter":
@@ -161,6 +214,41 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 			model.follow = false
 		} else {
 			switch key {
+			case "ctrl-k":
+				model.help, model.editing = false, false
+				model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
+			case "h":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewHome})
+				}
+			case "a":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewAccounts})
+				}
+			case "w":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewSessions})
+				}
+			case "s":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewUsage})
+				}
+			case "m":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewModels})
+				}
+			case "p":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewApps})
+				}
+			case "v":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewServers})
+				}
+			case "g":
+				if !model.help {
+					return jumpTo(ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+				}
 			case "q", "Q":
 				return finish(false)
 			case "esc":

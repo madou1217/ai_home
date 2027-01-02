@@ -8,7 +8,7 @@ import (
 
 func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 	p := newPickerPalette()
-	m.hits, m.rowHits = nil, map[int]string{}
+	m.hits, m.navHits, m.rowHits = nil, nil, map[int]string{}
 	inner := maxInt(1, width-5)
 	row := func(text string) string { return "  " + ofCut(text, inner) }
 	if width < 28 || height < 10 {
@@ -46,7 +46,9 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		}
 	}
 	statusBar := ofBlocks(p, blockTones, minInt(inner, 64))
-	lines := []string{row(ofTopBar(p, inner, "Doctor", stats)), row(ofEnds(state, statusBar, inner))}
+	navLine, navHits := ofRenderNavDock(p, ofViewDoctor, "", inner, 3, 2)
+	m.navHits = navHits
+	lines := []string{row(ofTopBar(p, inner, "Doctor", stats)), row(navLine), row(ofEnds(state, statusBar, inner))}
 	tabParts := []string{}
 	x := 3
 	for i, title := range []string{"全部", "需留意", "通过"} {
@@ -57,7 +59,7 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 			text = ofDimText(p, text)
 		}
 		if !m.editing {
-			m.hits = append(m.hits, terminalActionHit{x, 3, ofSize(text), fmt.Sprintf("tab-%d", i)})
+			m.hits = append(m.hits, terminalActionHit{x, 4, ofSize(text), fmt.Sprintf("tab-%d", i)})
 		}
 		tabParts = append(tabParts, text)
 		x += ofSize(text) + 2
@@ -68,7 +70,7 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 	} else if m.query != "" {
 		tabs += "  " + ofDimText(p, "⌕ "+m.query)
 	}
-	lines = append(lines, row(tabs), "")
+	lines = append(lines, row(tabs))
 	room := maxInt(2, height-9) // reserve 2 rows for card borders
 	visible := m.visible()
 	selected := m.selection(visible)
@@ -141,6 +143,12 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 	}
 	var framed []string
 	switch {
+	case m.finder != nil && m.finder.open:
+		finderLines := m.finder.render(p, inner, maxInt(10, room+2), 5)
+		for len(finderLines) < room+2 {
+			finderLines = append(finderLines, "")
+		}
+		framed = finderLines[:room+2]
 	case m.help:
 		framed = ofCard(p, "诊断键位", detailSlice, inner, ofTonePink)
 	case width < 100 && m.detail:
@@ -180,7 +188,9 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 	if m.done {
 		actions = append(actions[:len(actions)-1], terminalAction{"r", "重检", "rerun"}, actions[len(actions)-1])
 	}
-	if m.editing {
+	if m.finder != nil && m.finder.open {
+		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", ""}, {"Esc", "关闭菜单", "back"}}
+	} else if m.editing {
 		actions = []terminalAction{{"Enter", "保留", "commit-query"}, {"Esc", "清空", "clear"}, {"Ctrl+C", "取消", "quit"}}
 	} else if m.help || width < 100 && m.detail {
 		actions = []terminalAction{{"Esc", "返回", "back"}, {"PgUp/Dn", "滚动详情", ""}, {"q", quitLabel, "quit"}}

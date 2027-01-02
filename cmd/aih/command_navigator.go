@@ -19,7 +19,7 @@ func runCommandNavigator(ctx context.Context, runtime commandRuntime) (bool, err
 		return false, nil
 	}
 	if readEnv(runtime.lookupEnv, "AIH_COCKPIT") != "0" {
-		return runOFCockpit(ctx, runtime)
+		return true, runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
 	}
 	model := &commandNavigatorModel{catalog: loadNavigatorCatalog()}
 	var terminal *terminalSession

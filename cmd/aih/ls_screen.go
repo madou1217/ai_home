@@ -52,6 +52,7 @@ type lsScreenModel struct {
 	growStart       time.Time
 	finder          *ofFinderModel
 	jumpTarget      *ofNavRequest
+	navHits         []ofNavDockHit
 	footerHits      []terminalActionHit
 	offset          int
 	scrollStart     int

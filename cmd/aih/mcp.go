@@ -33,6 +33,9 @@ func runMCP(ctx context.Context, arguments []string, runtime commandRuntime) err
 		return nil
 	}
 	command := strings.ToLower(strings.TrimSpace(args[0]))
+	if command == "ls" {
+		command = "list"
+	}
 	switch command {
 	case "list", "add", "test", "tools", "call", "enable", "disable", "remove", "doctor":
 	default:
@@ -55,6 +58,9 @@ func runMCP(ctx context.Context, arguments []string, runtime commandRuntime) err
 		}
 		if options.jsonOutput {
 			return writeJSONDocument(runtime.stdout, map[string]any{"revision": revision, "resources": resources})
+		}
+		if handled, wbErr := runMCPListWorkbench(ctx, runtime, revision, resources); handled {
+			return wbErr
 		}
 		if renderMCPListHUD(runtime, revision, resources) {
 			return nil

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
-	"github.com/madou1217/ai_home/internal/runtime/harnessrun"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
@@ -47,6 +46,7 @@ type cockpitModel struct {
 	sideIdx     int
 	sideStops   []ofViewID
 	sideHits    []ofSidebarHit
+	navHits     []ofNavDockHit
 	hits        []terminalActionHit
 	help        bool
 	finder      *ofFinderModel
@@ -148,99 +148,18 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 	}
 	requestLoad()
 
-	// 在当前 cockpit 内调度任意子视图（支持无缝连续 Ctrl+K 跨视图跳转）
+	// 在当前终端会话内零退屏切换任意视图（统一交由外层 runOFNavLoop 平铺调度，零嵌套零子进程）
 	openView := func(req ofNavRequest) error {
-		current := &req
-		for current != nil {
-			nextReq := *current
-			current = nil
-			switch nextReq.View {
-			case ofViewHome, "":
-				model.growStart = time.Now()
-				requestLoad()
-				return nil
-			case ofViewAccounts:
-				opts := lsOptions{Server: nextReq.Server}
-				if nextReq.Provider != "" {
-					opts.Providers = []string{nextReq.Provider}
-					opts.ProviderExplicit = true
-				}
-				err := runLSListOnTerminal(ctx, runtime, opts, terminal)
-				var jump lsNavJumpError
-				if errors.As(err, &jump) {
-					r := jump.req
-					current = &r
-					continue
-				}
-				if err != nil {
-					if isSilentCode(err) {
-						return err
-					}
-					model.notice = lsCleanLine(err.Error())
-				}
-				requestLoad()
-			case ofViewUsage:
-				jump, err := runUsageWorkbench(ctx, runtime, home, usageTabOverview, 7, nextReq.Provider, "", terminal)
-				if err != nil {
-					if isSilentCode(err) {
-						return err
-					}
-					model.notice = lsCleanLine(err.Error())
-				}
-				if jump != nil {
-					current = jump
-					continue
-				}
-				requestLoad()
-			case ofViewModels:
-				inv := modelsInvocation{
-					server: nextReq.Server,
-					scope:  harnessrun.ModelsScope{Provider: nextReq.Provider},
-				}
-				if err := runModelsView(ctx, runtime, inv, terminal); err != nil {
-					if isSilentCode(err) {
-						return err
-					}
-					model.notice = lsCleanLine(err.Error())
-				}
-			case ofViewCommands:
-				navRes, err := runCommandNavigatorBorrowed(ctx, runtime, terminal, model.catalog, nextReq.Query)
-				if err != nil {
-					if isSilentCode(err) {
-						return err
-					}
-					model.notice = lsCleanLine(err.Error())
-				}
-				if navRes != nil {
-					current = navRes
-					continue
-				}
-			case ofViewSessions, ofViewApps, ofViewServers, ofViewDoctor, ofViewResume:
-				args := cockpitChildArgs(nextReq)
-				if len(args) == 0 {
-					return nil
-				}
-				terminal.close()
-				terminal = nil
-				res := runCockpitChildProcess(ctx, runtime, args)
-				if openErr := openSession(); openErr != nil {
-					return openErr
-				}
-				if res.code == 130 || res.code == 143 {
-					return lsExitCode(res.code)
-				}
-				if res.err != nil && res.code != 0 {
-					model.notice = fmt.Sprintf("子视图退出（%d）", res.code)
-				}
-				model.growStart = time.Now()
-				requestLoad()
-			}
-			if providerTerminalTitleEnabled(runtime) {
-				terminaltitle.Write(runtime.stdout, "aih · AI Home Cockpit")
-			}
-			width, height = terminalSize(runtime.stdout)
+		if req.View == ofViewHome || req.View == "" {
+			model.growStart = time.Now()
+			requestLoad()
+			return nil
 		}
-		return nil
+		if terminal != nil {
+			terminal.close()
+			terminal = nil
+		}
+		return runOFNavLoop(ctx, runtime, req)
 	}
 
 	ticker := time.NewTicker(40 * time.Millisecond)
@@ -315,9 +234,28 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 					continue
 				}
 				if mouse.button == 0 {
+					if hit, ok := ofMatchNavDockHit(model.navHits, mouse); ok {
+						if hit.IsFinder {
+							model.help = false
+							model.finder = newOFFinder(model.buildFinderItems(newPickerPalette()))
+							if err := draw(); err != nil {
+								return true, err
+							}
+							continue
+						}
+						if hit.Req.View != ofViewHome {
+							return true, openView(hit.Req)
+						}
+						continue
+					}
 					if model.finder != nil && model.finder.open {
 						if idx, found := model.finder.rowHits[mouse.y]; found {
 							model.finder.selected = idx
+							if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil {
+								if chosen.Req.View != ofViewHome {
+									return true, openView(chosen.Req)
+								}
+							}
 						}
 						if err := draw(); err != nil {
 							return true, err
@@ -328,8 +266,8 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 					for _, sh := range model.sideHits {
 						if mouse.y == sh.y && mouse.x >= sh.x && mouse.x < sh.x+sh.width {
 							handledClick = true
-							if err := openView(sh.req); err != nil {
-								return true, err
+							if sh.req.View != ofViewHome {
+								return true, openView(sh.req)
 							}
 							break
 						}
@@ -343,11 +281,9 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 					if action := terminalHitAction(model.hits, mouse); action != "" {
 						switch {
 						case strings.HasPrefix(action, "view:"):
-							if err := openView(ofNavRequest{View: ofViewID(strings.TrimPrefix(action, "view:"))}); err != nil {
-								return true, err
-							}
-							if err := draw(); err != nil {
-								return true, err
+							target := ofNavRequest{View: ofViewID(strings.TrimPrefix(action, "view:"))}
+							if target.View != ofViewHome {
+								return true, openView(target)
 							}
 							continue
 						case action == "finder":
@@ -370,8 +306,8 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 			}
 			if model.finder != nil && model.finder.open {
 				if chosen, closed := model.finder.handleKey(key); closed && chosen != nil {
-					if err := openView(chosen.Req); err != nil {
-						return true, err
+					if chosen.Req.View != ofViewHome {
+						return true, openView(chosen.Req)
 					}
 				}
 				if err := draw(); err != nil {
@@ -391,10 +327,8 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 					}
 				case "right", "l", "enter", "tab":
 					model.sideFocused = false
-					if model.sideIdx >= 0 && model.sideIdx < len(model.sideStops) {
-						if err := openView(ofNavRequest{View: model.sideStops[model.sideIdx]}); err != nil {
-							return true, err
-						}
+					if model.sideIdx >= 0 && model.sideIdx < len(model.sideStops) && model.sideStops[model.sideIdx] != ofViewHome {
+						return true, openView(ofNavRequest{View: model.sideStops[model.sideIdx]})
 					}
 				case "esc":
 					model.sideFocused = false
@@ -455,41 +389,27 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 				model.notice = ""
 				requestLoad()
 			case "a", "A":
-				if err := openView(ofNavRequest{View: ofViewAccounts}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewAccounts})
 			case "w", "W":
-				if err := openView(ofNavRequest{View: ofViewSessions}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewSessions})
 			case "s", "S":
-				if err := openView(ofNavRequest{View: ofViewUsage}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewUsage})
 			case "m", "M":
-				if err := openView(ofNavRequest{View: ofViewModels}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewModels})
 			case "p", "P":
-				if err := openView(ofNavRequest{View: ofViewApps}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewApps})
 			case "v", "V":
-				if err := openView(ofNavRequest{View: ofViewServers}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewServers})
+			case "g", "G":
+				return true, openView(ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
 			case "d", "D":
-				if err := openView(ofNavRequest{View: ofViewDoctor}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewDoctor})
+			case "R":
+				return true, openView(ofNavRequest{View: ofViewResume})
 			case "/", "tab":
-				if err := openView(ofNavRequest{View: ofViewCommands}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewCommands})
 			case "enter":
-				if err := openView(ofNavRequest{View: ofViewAccounts}); err != nil {
-					return true, err
-				}
+				return true, openView(ofNavRequest{View: ofViewAccounts})
 			}
 			if err := draw(); err != nil {
 				return true, err
@@ -523,6 +443,7 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	p := newPickerPalette()
 	m.hits = nil
 	m.sideHits = nil
+	m.navHits = nil
 	if width < 28 || height < 10 {
 		return []string{"  " + ofCut("AI Home · 请放大终端窗口", maxInt(1, width-3)), "  q 退出"}
 	}
@@ -543,7 +464,9 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	if m.snap.sidebar.SessionsQuiet > 0 {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 安静", m.snap.sidebar.SessionsQuiet), hot: true})
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "Cockpit", stats)), s.row("")}
+	navLine, navHits := ofRenderNavDock(p, ofViewHome, "", s.avail, 3, 2)
+	m.navHits = navHits
+	top := []string{s.row(ofTopBar(p, s.avail, "Cockpit", stats)), s.row(navLine)}
 
 	mainX := 3
 	if s.side > 0 {
@@ -1023,6 +946,8 @@ func cockpitChildArgs(req ofNavRequest) []string {
 		return []string{"doctor"}
 	case ofViewResume:
 		return []string{"resume"}
+	case ofViewCommand:
+		return append([]string(nil), req.Args...)
 	case ofViewHome:
 		return []string{}
 	default:

@@ -1,12 +1,14 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-02 14:45:09 CST。owner：Main。
+更新时间：2027-01-02 17:50 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
 ## 现在在做什么
 
-按 Group 串行推进：当前 **W4-06/07 进行中、W4-08 待真实验收**。新原生 pair 入口的逐 collect 原始流落盘、含数字标签和按角色收尾已独审 SOURCE_ONLY_PASS；首次真实 pair 失败原件保持，不补造缺失流。Darwin/Windows 两制品已在 c85e0d409 资格串行构建，复用时不重标为后来 Main；新 bound 有限独审已收齐（SOURCE_ONLY_PASS/blockers[]）。14:45资源样本 33703047168B，低于既定 35836133376B gate，缺 2133086208B，未启动新 runtime、不降低 floor。资源独立有限盘点已完成，指定范围当前合格可清0B；W7-01 已完成固定Main/C3原件静态缺口核实，不空等、不清同伴 cache。7个分组已在 WebUI实际归类，卡片限量预览4项；原37项仍是10完成/历史限定、27未完成。常用 Edge Default 配置同步仍缺，META-01不勾选；当前无活跃24/48h。
+当前优先执行用户新增的**本机磁盘清理**：冷 Go cache 已实际删 12.509 GiB；已合 clean 临时实体 worktree 清 3、失效登记清 16、已合临时 branch 清 17。yibi 第一段纯缓存/旧 Java 中间物实际删 1.536 GiB；用户随后明确本机 APK/HAP、截图、日志和验收包也可删，第二段已实际删 83.011 GiB（31,556 叶），另清生成报告 0.334 GiB（3,384 叶）；yibi 合计 84.882 GiB。删除前后 Git/dirty/index 不变，输入 fixture 保留；Data 盘样本可用约 125.09 GiB、使用率 72%。不是只盘点或待许可。明细及边界见 `docs/remote/local-disk-recovery-20270102.md`；不递归清空 `.runtime`、不把剩余源/数据库/SDK/Git 当垃圾、不动远端。
+
+W4-06/07/08 仍待真实运行验收；c85 两旧制品和原独审绑定保留，不能重标为后来 Main 或远端新构建。用户已决定**所有构建迁 remote Windows/Linux/Mac**，本机清理后不自动重建；容量恢复不等于业务通过。W7-01 原 C3 产品接入缺口仍在，W4/W7/W8/W9 仍 OPEN，24/48h 未开始。7 个 Group、原 37 项仍为 10 完成/历史限定、27 未完成，常用 Edge Default 同步仍缺。
 
 分组执行顺序：W4 → W7 → W8 → W9 → 环境/同步与历史边界复核 → 最终清理；环境硬依赖在对应任务前核实，不以顺序为由空等。每个子项完成后同步真实证据、WebUI任务和本总账。
 
@@ -36,7 +38,7 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - [x] W4-04 · 已完成 · 本次源码、文档推送及远端 ref 核验
 - [x] W4-05 · 已完成 · 本次 Windows 私有 TEMP 精确清理并保留日志
 - [ ] W4-06 · 进行中 · 新入口已独审，待原生运行验证收尾
-- [ ] W4-07 · 资源阻塞 · 双目标已资格，复核绑定及严格准入
+- [ ] W4-07 · 清盘已恢复 · 旧资格不重标，后续仅远端构建
 - [ ] W4-08 · 待处理 · Windows ↔ Mac 原生 QUIC 双向真实数据验收
 - [ ] W4-09 · 待处理 · 三物理节点、不同 NAT 与全部有序方向矩阵
 - [ ] W4-10 · 待处理 · 同一业务 direct → relay → direct 恢复和续传
@@ -58,8 +60,8 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - [ ] W9-03 · 待处理 · Windows / Linux OS backend 与签名 helper
 - [ ] W9-04 · 待处理 · 开机服务、正式发行制品、证书与回滚
 - [ ] W9-05 · 待验收 · 独立安全审查、分批生产验收与最终交付
-- [ ] CLEAN-01 · 最终阶段 · 全闭环后清理已无引用的测试产物/历史包
-- [ ] CLEAN-02 · 最终阶段 · 核已合 main 且无占用后清理临时 worktree/branch
+- [ ] CLEAN-01 · 已清本地历史产物 · Go12.51GiB＋yibi84.88GiB，最终清理仍待
+- [ ] CLEAN-02 · 已清部分 · 3实体树/16失效登记/17已合分支，未合保留
 - [ ] ENV-01 · 待核实 · 确认第二台新 AWS 的真实配置与身份
 - [x] HIST-W1 · 历史限定 · W1 按已签收的当前设备替代范围保留完成
 - [x] HIST-W2 · 历史限定 · W2 仅保留历史限定通过范围
@@ -78,7 +80,7 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 | W4-04 | Main | 已完成 | 4f8a17082交付点已push及原ls-remote核对；后续同伴提交另计。 |
 | W4-05 | Main | 已完成 | 原41909/a72ed4 wait0；3个已核SHA文件+2空子目录+空root；本地原件保留。 |
 | W4-06 | Main | 进行中 | b154首次pair原outer3474/34c132 exit1/CAPTURE_NAME保持；新29a817fe源码ef174/独审d810c为SOURCE_ONLY_PASS，逐collect私有原始流落盘及角色release仍待运行实际证明。 |
-| W4-07 | Main | 资源阻塞 | 新两制品资格c85e0d409/tree b43658bd；原20625/93ceb2 wait0/双EOFclose。复用原制品及BUILD_INFO不复制、不重标。bound9ea19/独审496774已核通过；每次运行前重核最新Main相关bytes及fresh资源，不降低35836133376B gate/34628173824B floor。 |
+| W4-07 | Main | 清盘已恢复，运行未验 | 新两制品资格c85e0d409/tree b43658bd；原20625/93ceb2 wait0/双EOFclose。复用原制品及BUILD_INFO不复制、不重标。bound9ea19/独审496774已核通过；本轮清盘后容量已恢复，但未新run或重标旧资格，后续构建仅remote；每次运行前重核最新Main相关bytes及fresh资源，不降低35836133376B gate/34628173824B floor。 |
 | W4-08 | Main | 待处理 | 同活UDP socket gather/punch/认证QUIC；双向各64KiB及ACK、EOF、close、原wait和独立实际审查。SSH只承载控制。 |
 | W4-09 | Main | 待处理 | 不能把不同私网网段视为不同NAT；Mac/Windows与已配置第三节点逐向实际证明，缺失设备如实记录。 |
 | W4-10 | Main | 待处理 | 限定同操作故障/恢复，保留身份/路径/应用字节与生命周期证据，不用分开的成功拼成连续恢复。 |
@@ -100,8 +102,8 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 | W9-03 | Main | 待处理 | 完成真实系统隔离、helper签名/权限、跨平台完整业务；版本启动不等同backend验收。 |
 | W9-04 | Main | 待处理 | 真实服务注册/启动和升级回滚；既有K02限定成果不自动关闭全部发布/运维需求。 |
 | W9-05 | Main | 待验收 | 按原授权范围实际部署验收，源码/本地/部署/生产分开；目前W9 OPEN。 |
-| CLEAN-01 | Main | 最终阶段 | 先列精确名单、保留不可再生证据、确认无活跃owner/进程；不是现在批量删.test-artifacts。 |
-| CLEAN-02 | Main | 最终阶段 | git cherry/log证明无未合提交；按已批准范围精确清理，保留peer和运行数据，不prune未合分支。 |
+| CLEAN-01 | Main | 本机子集已清，最终仍待 | 冷Go12.509GiB＋yibi纯缓存1.536GiB＋用户明确可弃的本机安装包/截图/log/验收归档83.011GiB＋生成验收报告0.334GiB已精确删；非授权源/输入数据/keys/活跃进程保留，不批量清.test-artifacts；总交接最终清理仍OPEN。 |
+| CLEAN-02 | Main | 已清部分，未合保留 | 已精确清3实体树/16失效登记/17已合临时分支；原未合Curie/Halley refs及无法clean证明的relay树保留，无force/prune/reset/rebase；最终清理不勾完成。 |
 | ENV-01 | Main | 待核实 | 用户提供aws.pem/live.pem；目前只实证live一台，第二台地址尚无可靠绑定，不猜IP/扫描或重放旧认证矩阵。 |
 | HIST-W1 | Main | 历史限定 | 引用12-31累计签收；不扩成全平台生产复验，也不重复实现。 |
 | HIST-W2 | Main | 历史限定 | 不代表本轮完整全平台/生产通过；如范围变化必须重开明确子项，不偷升为完整复验。 |
@@ -128,6 +130,14 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - 资源未达gate不run；Faraday独立有限资源盘点完成：`.test-artifacts/grouped-closure-20270102/resources/current-feasibility.faraday.json` SHA `d6286e936d998ba6595d989f5081ae1b3267fb6c35db0d3bdf082b3eb78d1c63`，指定范围合格可清0B，原制品/BUILD_INFO/两scope仍被引用、共享Go cache缺精确owner释放证明；不是全磁盘永不可清。14:52:44样本32702967808B，缺3133165568B。Darwin/Ramanujan原派发均实际503（无报告），不算已审；Main已接续W7只读核查。没有删除证据、peer cache、运行数据、worktree或branch。W4/W7/W8/W9仍OPEN，24/48h未开始。
 - W7静态核查：`.test-artifacts/grouped-closure-20270102/w7/source-gap-inventory.main.json`。十个C3 Git blobs与原已审manifest完全一致；当前Main仅有其中五路径且都不是C3字节，另五新路径未落地。原C3 source和runner独审均SOURCE_ONLY_PASS，但不包含新build/CLI或live IMPORT。没有丢弃旧commit或按缺失临时目录推断可清。
 - 本轮通过产品UI同步任务名称和原总账文档正文，刷新后核原37任务ID/分组/完成状态/引用及正文哈希；同步原收据 `.test-artifacts/grouped-closure-20270102/actual-grouped-progress-and-ledger-final-v2.main.json`（原保存/刷新/只读回读，正文SHA与本文件一致）；已核37原ID、7原group、10/27状态、所有引用保持及卡片最多4项。不同浏览器配置/服务端同步仍不在已交付范围内。
+
+## 1月2日本机清盘追加（不替代原业务验收）
+
+- 维护证据根：`.test-artifacts/disk-recovery-20270102/`；原 Go 三段 r5/stage2 边界 stop 与 stage3 exit0 均保留，没有重放 pending 或删除同伴新 inode。
+- 用户后续明确允许删除 yibi 本机安装包、截图、日志与历史验收归档；此前“保留原包”是旧授权阶段边界，不能当成当前禁令。已审精确名单逐叶删除，不复制备份继续占本机容量。
+- 本轮纯缓存 native14501、扩展历史产物 native27880、生成报告 native9531 均 exit0 且原 wait 已收；没有源码/测试/未提交代码改变，没有 build 或远端操作。旧 c85 两 binary/BUILD_INFO 与 driver 输入仍保留，未合 Curie/Halley refs 不清。
+- CLEAN-01/02 只记实际完成子集，仍不勾最终清理；W4/W7/W8/W9 继续 OPEN。新增完整检查点见 `docs/remote/local-disk-recovery-20270102.md`。
+- 当前连接的 Edge 原标签已被外部关闭；Main 只重新打开 Todo 路由，核原 37 项/7 Group 仍存在，未重新导入或创建重复任务。常用 Default 及服务端同步仍不冒称完成。
 
 ## 后续维护纪律
 

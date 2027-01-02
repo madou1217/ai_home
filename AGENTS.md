@@ -61,6 +61,13 @@
 - **scoped commit；遇到推送网络问题，使用 AWS server 作为临时代理完成推送。** 本地提交不依赖网络，不因网络失败积压已验证的源码。优先复用项目代理池里高级设置已启用的 AWS 受管出口：通过 `GET /v1/management/proxy-candidates` 选择当前可用的 AWS `ssh:<connectionId>`，以 `POST /v1/management/proxy-leases` 取得本次任务租约；仅为本次 Git 进程配置代理，执行 `git push origin main`，核验远端 main 包含预期提交，并在结束/取消时 `DELETE /v1/management/proxy-leases/{id}`。远程管理连接使用现有 authenticated Upgrade/本机任务入口，不能把服务端 localhost 当作客户端地址。凭据不得进入命令参数、URL 日志或提交；不改全局 Git/SSH/系统代理及代理池全局选中节点，不另起常驻远端代理。
 - **`git push` 在本仓库不属高风险操作**（用户 2026-10-15 明确）：本地提交可以直接 `git push origin main`，不必先征求确认（并发会话的本地提交会一并推上去，这是共享 main 的正常流程）。仍必须先确认的是**破坏性历史操作**（`git reset --hard`、丢弃提交的 rebase、删除 worktree/branch）——见上一条。
 
+## Build Execution Location (user decision, 2027-01-02)
+
+- **构建、编译、交叉编译及打包统一放在已核实的 remote Windows / Linux / Mac 目标执行。** 本机 MacBook 用于编辑、调度、浏览器验收和必要的本地产品运行，不再用于资格构建。此规则也覆盖临时验收脚本，以及会隐式编译的 `go test`、`go vet` 等入口；读取版本、环境或现有制品信息不等于构建。
+- `Local Mac` / `127.0.0.1` / 本机 SSH 回环不算 remote Mac。所需远端不在线或尚未配置时明确记录阻塞，不得静默回退到本机构建，也不得把本机交叉编译冒称远端 Windows / Linux 构建。
+- 使用既有已授权远端入口，记录实际执行主机、source commit/tree、目标、命令、原 wait/流收尾、制品 SHA 与 BUILD_INFO。只取回必要产物及不可再生证据；不要把整棵源码、依赖目录或远端构建缓存搬回本机长期保留。
+- 清缓存或清理临时 worktree 后不得自动触发本机重建。保留当前业务引用的原制品/BUILD_INFO/失败证据，未合提交及活跃工作树继续按下述 Git/清理规则保护。
+
 ## Working Copy & Evidence Discipline
 
 **整树副本是禁止的隔离手段**（worktree 现在是推荐手段，见上）。2026-11-20 排查本机 `~/.ai_home/run/`（当时 106G、59 个目录）发现：没有任何产品代码创建它们，全部是会话为了"在干净树上验证构建"手工 `git archive | tar -x` / `rsync` 出来的整棵源码树，再因为"证据要留在 run/"而长期不删。单会话最多在 `run/usage-perf-takeover-20261120/` 里堆了约 20 份 `source-exact-*` 副本。

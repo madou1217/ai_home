@@ -85,8 +85,8 @@ func (s *Service) samplePoolConnections(ctx context.Context) ([]PoolConnectionVi
 		return []PoolConnectionView{}, 0, 0, 0, 0
 	}
 
-	// Build lane port -> accountRef lookup from sing-box.json inbounds if available.
-	laneToAccount := buildLaneAccountMap(s.aiHomeDir, st.Lanes)
+	// Build lane -> accountRef and lane -> listen_port lookups from sing-box.json inbounds if available.
+	laneToAccount, laneToPort := buildLaneMaps(s.aiHomeDir, st.Lanes)
 	enricher := s.currentEnricher()
 	now := time.Now()
 
@@ -102,7 +102,9 @@ func (s *Service) samplePoolConnections(ctx context.Context) ([]PoolConnectionVi
 			startedMS = t.UnixMilli()
 		}
 		lane := extractLaneTag(c.Metadata.Type, c.Chains)
-		accountRef := laneToAccount[strings.ToLower(lane)]
+		laneLower := strings.ToLower(lane)
+		accountRef := laneToAccount[laneLower]
+		lanePort := laneToPort[laneLower]
 		provider := ""
 		if accountRef != "" && enricher != nil {
 			provider = enricher.EnrichAccount(accountRef)
@@ -163,6 +165,7 @@ func (s *Service) samplePoolConnections(ctx context.Context) ([]PoolConnectionVi
 			AccountRef:  accountRef,
 			Provider:    provider,
 			Lane:        lane,
+			LanePort:    lanePort,
 			NodeTag:     nodeTag,
 			NodeID:      nodeID,
 			NodeLabel:   nodeLabel,
@@ -205,11 +208,9 @@ func extractLaneTag(metaType string, chains []string) string {
 	return ""
 }
 
-func buildLaneAccountMap(aiHomeDir string, lanes map[string]string) map[string]string {
-	out := make(map[string]string)
-	if len(lanes) == 0 {
-		return out
-	}
+func buildLaneMaps(aiHomeDir string, lanes map[string]string) (map[string]string, map[string]int) {
+	laneToAcct := make(map[string]string)
+	laneToPort := make(map[string]int)
 	portToAcct := make(map[int]string, len(lanes))
 	for acct, rawURL := range lanes {
 		if idx := strings.LastIndex(rawURL, ":"); idx >= 0 {
@@ -222,7 +223,7 @@ func buildLaneAccountMap(aiHomeDir string, lanes map[string]string) map[string]s
 	}
 	raw, err := os.ReadFile(filepath.Join(aiHomeDir, "run", "egress-pool", "sing-box.json"))
 	if err != nil {
-		return out
+		return laneToAcct, laneToPort
 	}
 	var doc struct {
 		Inbounds []struct {
@@ -231,13 +232,16 @@ func buildLaneAccountMap(aiHomeDir string, lanes map[string]string) map[string]s
 		} `json:"inbounds"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
-		return out
+		return laneToAcct, laneToPort
 	}
 	for _, inb := range doc.Inbounds {
-		if acct, ok := portToAcct[inb.ListenPort]; ok && strings.HasPrefix(inb.Tag, "aih-lane-") {
+		if strings.HasPrefix(inb.Tag, "aih-lane-") && inb.ListenPort > 0 {
 			laneKey := "lane-" + strings.TrimPrefix(inb.Tag, "aih-lane-")
-			out[laneKey] = acct
+			laneToPort[laneKey] = inb.ListenPort
+			if acct, ok := portToAcct[inb.ListenPort]; ok {
+				laneToAcct[laneKey] = acct
+			}
 		}
 	}
-	return out
+	return laneToAcct, laneToPort
 }

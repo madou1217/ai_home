@@ -74,6 +74,7 @@ export interface PoolConnection {
   accountRef: string;
   provider: string;
   lane: string;
+  lanePort?: number;
   nodeTag: string;
   nodeId: string;
   nodeLabel: string;

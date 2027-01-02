@@ -13,7 +13,7 @@ func NewDeskReader(auth Authorizer, home string) (http.Handler, []string, error)
 		return nil, nil, ErrInvalidDependencies
 	}
 	h := &Handler{authorizer: auth, aiHomeDir: home, readOnly: true}
-	paths := []string{DeskPath, DeskHistoryPath, DeskAuditPath, CapabilitiesPath}
+	paths := []string{DeskPath, DeskHistoryPath, DeskAuditPath, DeskInspectPath, CapabilitiesPath}
 	mux := http.NewServeMux()
 	for _, path := range paths {
 		mux.Handle("GET "+path, h)

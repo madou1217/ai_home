@@ -1,16 +1,32 @@
 // 运行态恢复时间的纯格式化：账号徽章、运行时标签与移动端共用同一口径。
+// 与 CLI 保持一致：明确区分「今日/明日/后日」与「凌晨/上午/中午/下午/晚间」，消除跨日与上下午歧义。
+
+function chineseDayPeriod(hour: number): string {
+  if (hour < 6) return '凌晨';
+  if (hour < 11) return '上午';
+  if (hour < 13) return '中午';
+  if (hour < 18) return '下午';
+  return '晚间';
+}
 
 export const formatRuntimeUntil = (value?: number) => {
   const ts = Number(value || 0);
   if (!ts) return '-';
-  if (ts <= Date.now()) return '已恢复';
-  return new Date(ts).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
+  const now = new Date();
+  if (ts <= now.getTime()) return '已恢复';
+  const target = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+  const period = chineseDayPeriod(target.getHours());
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  const diffDays = Math.round((startOfTarget - startOfToday) / 86_400_000);
+
+  if (diffDays === 0) return `今日${period} ${hhmm}`;
+  if (diffDays === 1) return `明日${period} ${hhmm}`;
+  if (diffDays === 2) return `后日${period} ${hhmm}`;
+  return `${pad(target.getMonth() + 1)}-${pad(target.getDate())} ${period} ${hhmm}`;
 };
 
 // 限流/额度类阻塞理应带恢复时间；上游没给时明确说「未提供」，

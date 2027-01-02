@@ -114,6 +114,76 @@ export interface AppDeskGuardLog {
   truncated: boolean;
 }
 
+export interface AppDeskInspectProcess {
+  pid: number;
+  ppid: number;
+  command: string;
+  cpuPct: number;
+  rssBytes: number;
+}
+
+export type AppDeskSocketRouteKind =
+  | 'aih_proxy'
+  | 'bypass'
+  | 'aih_gateway'
+  | 'sys_proxy'
+  | 'external_tun'
+  | 'direct'
+  | 'local_ipc'
+  | 'listen'
+  | (string & {});
+
+export interface AppDeskInspectSocket {
+  pid: number;
+  command: string;
+  proto: string;
+  local: string;
+  remote: string;
+  state: string;
+  routeKind: AppDeskSocketRouteKind;
+  routeLabel: string;
+  routeNote: string;
+}
+
+export interface AppDeskInspectCounts {
+  aihProxy: number;
+  bypass: number;
+  aihGateway: number;
+  sysProxy: number;
+  externalTun: number;
+  direct: number;
+  localIpc: number;
+  listen: number;
+}
+
+export interface AppDeskInspectVerdict {
+  code: string;
+  tone: 'success' | 'danger' | 'warning' | 'info' | 'neutral' | (string & {});
+  title: string;
+  detail: string;
+}
+
+export interface AppDeskInspectLane {
+  lane?: string;
+  port?: number;
+  nodeTag?: string;
+  nodeId?: string;
+  nodeLabel?: string;
+}
+
+/** 单实例进程树与内核套接字路由核验快照（GET /v1/management/webui/apps/desk/inspect）。 */
+export interface AppDeskInspectSnapshot {
+  ok: boolean;
+  sampledAtMs: number;
+  instance: AppDeskInstance;
+  socketSupported: boolean;
+  processes: AppDeskInspectProcess[];
+  sockets: AppDeskInspectSocket[];
+  counts: AppDeskInspectCounts;
+  verdict: AppDeskInspectVerdict;
+  proxyLane?: AppDeskInspectLane;
+}
+
 export interface AppDeskCleanupResult {
   activeInstances: number;
   historyInstances: number;
@@ -440,6 +510,28 @@ export const appDeskAPI = {
       content: typeof data.content === 'string' ? data.content : '',
       truncated: Boolean(data.truncated)
     };
+  },
+
+  /**
+   * 单实例进程树与内核套接字路由核验（0 旁路检测）。
+   * 兼容旧版服务端：若返回 404 / route_not_found 则返回 null，由前端回退到实况流与追踪账本。
+   */
+  async inspect(id: string, sysProxyPort?: string): Promise<AppDeskInspectSnapshot | null> {
+    const qs = new URLSearchParams({ id });
+    if (sysProxyPort) qs.set('sysProxyPort', sysProxyPort);
+    try {
+      const data = await requestDesk<AppDeskInspectSnapshot>('GET', `/inspect?${qs.toString()}`);
+      if (!data?.ok) return null;
+      return {
+        ...data,
+        processes: Array.isArray(data.processes) ? data.processes : [],
+        sockets: Array.isArray(data.sockets) ? data.sockets : []
+      };
+    } catch (error: unknown) {
+      const info = extractAppDeskError(error);
+      if (info.status === 404 || info.code === 'route_not_found') return null;
+      throw error;
+    }
   },
 
   /** 非严格实例：结束后按记住的策略重新启动。 */

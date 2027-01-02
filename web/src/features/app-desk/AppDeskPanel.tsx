@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AutoComplete, Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
 import {
   CheckOutlined,
@@ -8,11 +8,14 @@ import {
   DeleteOutlined,
   DesktopOutlined,
   DisconnectOutlined,
+  EyeOutlined,
   SaveOutlined,
   ExclamationCircleOutlined,
   FileTextOutlined,
   HistoryOutlined,
+  NodeIndexOutlined,
   PoweroffOutlined,
+  RadarChartOutlined,
   ReloadOutlined,
   RocketOutlined,
   StopOutlined,
@@ -38,6 +41,10 @@ import {
 } from './app-desk-api';
 import { cliTerminalHint, cliTerminalLabel, liveCliSummary } from './desk-cli';
 import { useLaunchProfile, type LaunchProxyMode } from './use-launch-profile';
+import AppDeskInspectDrawer from './AppDeskInspectDrawer';
+import { networkTrafficAPI } from '@/features/network-traffic/network-traffic-api';
+import { formatSpeed } from '@/features/network-traffic/network-traffic-presentation';
+import type { NetworkLiveSnapshot } from '@/features/network-traffic/types';
 import './AppDeskPanel.css';
 
 const POLL_INTERVAL_MS = 1500;
@@ -239,8 +246,11 @@ export default function AppDeskPanel() {
 
 function AppDeskWorkspace() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { confirm, isCurrent } = useDeviceOperationScope();
   const [desk, setDesk] = useState<AppDeskView | null>(null);
+  const [liveNet, setLiveNet] = useState<NetworkLiveSnapshot | null>(null);
+  const [inspectInstanceId, setInspectInstanceId] = useState<string>(() => (searchParams.get('inspect') || '').trim());
   const [loading, setLoading] = useState(true);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -410,8 +420,17 @@ function AppDeskWorkspace() {
   useEffect(() => {
     mountedRef.current = true;
     void fetchDesk();
+    const pullLive = () => {
+      if (document.visibilityState !== 'visible') return;
+      void networkTrafficAPI.live()
+        .then((snap) => { if (mountedRef.current) setLiveNet(snap); })
+        .catch(() => {});
+    };
+    pullLive();
+    const liveTimer = window.setInterval(pullLive, 2500);
     return () => {
       mountedRef.current = false;
+      window.clearInterval(liveTimer);
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
       if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -796,9 +815,41 @@ function AppDeskWorkspace() {
       : '';
 
   const openNetworkTraffic = (instance: AppDeskInstance) => {
-    const qs = instance.accountRef ? `&accountRef=${encodeURIComponent(instance.accountRef)}` : '';
-    navigate(`/toolkit?panel=network-traffic${qs}`);
+    const qs = new URLSearchParams({ panel: 'network-traffic' });
+    if (instance.accountRef) qs.set('accountRef', instance.accountRef);
+    const port = extractProxyPort(instance.proxyUrl);
+    if (!instance.accountRef && port) qs.set('search', `:${port}`);
+    navigate(`/toolkit?${qs.toString()}`);
   };
+
+  useEffect(() => {
+    const paramId = (searchParams.get('inspect') || '').trim();
+    if (paramId && paramId !== inspectInstanceId) {
+      setInspectInstanceId(paramId);
+    }
+  }, [searchParams, inspectInstanceId]);
+
+  const closeInspect = useCallback(() => {
+    setInspectInstanceId('');
+    if (searchParams.has('inspect')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('inspect');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const inspectedInstance = useMemo(() => {
+    if (!inspectInstanceId) return null;
+    return instances.find((item) => item.id === inspectInstanceId)
+      || history.find((item) => item.id === inspectInstanceId)
+      || null;
+  }, [inspectInstanceId, instances, history]);
+
+  useEffect(() => {
+    if (inspectInstanceId && !inspectedInstance && history.length === 0 && !historyLoading && (desk?.historyCount ?? 0) > 0) {
+      void fetchHistory();
+    }
+  }, [inspectInstanceId, inspectedInstance, history.length, historyLoading, desk?.historyCount, fetchHistory]);
 
   const renderInstanceRow = (instance: AppDeskInstance, historyMode: boolean) => {
     const checked = !historyMode && selectedSet.has(instance.id);
@@ -869,9 +920,19 @@ function AppDeskWorkspace() {
 
         <div className="app-desk-cell app-desk-cell-app">
           <div className="app-desk-app-title-row">
-            <span className="app-desk-app-name" title={instance.name}>
-              {instance.name}
-            </span>
+            <Tooltip title="查看进程链路与实时请求详情">
+              <button
+                type="button"
+                className="app-desk-app-name-btn"
+                title={instance.name}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setInspectInstanceId(instance.id);
+                }}
+              >
+                {instance.name}
+              </button>
+            </Tooltip>
             {instance.kind ? (
               <span className="app-desk-kind-badge" title={terminal ? cliTerminalHint : undefined}>
                 {terminal || instance.kind}
@@ -1030,6 +1091,18 @@ function AppDeskWorkspace() {
           ) : (
             <span className="app-desk-muted">{instance.proxyMode === 'system' ? '系统网络' : '直连'}</span>
           )}
+          <Tooltip title="查看进程链路、0-旁路核验与 AIH 请求详情">
+            <Button
+              size="small"
+              type="text"
+              aria-label={`查看 ${instance.name} 链路详情`}
+              icon={<EyeOutlined />}
+              onClick={(event) => {
+                event.stopPropagation();
+                setInspectInstanceId(instance.id);
+              }}
+            />
+          </Tooltip>
           {!readOnly && !historyMode && !instance.manual && !guarded ? (
             <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
               <Button
@@ -1213,21 +1286,48 @@ function AppDeskWorkspace() {
             </div>
           </div>
 
-          {proxy?.running && !desk?.proxyError ? (
-            <div className="app-desk-proxy-endpoints">
-              {httpPort ? (
-                <Tooltip title={sanitizeProxyUrl(proxy.httpUrl)}>
-                  <span className="app-desk-endpoint-chip">HTTP :{httpPort}</span>
-                </Tooltip>
-              ) : null}
-              {socksPort ? (
-                <Tooltip title={sanitizeProxyUrl(proxy.socks5Url)}>
-                  <span className="app-desk-endpoint-chip">SOCKS5 :{socksPort}</span>
-                </Tooltip>
-              ) : null}
-              {proxy.pid ? <span className="app-desk-endpoint-chip">PID {proxy.pid}</span> : null}
-            </div>
-          ) : null}
+          <div className="app-desk-proxy-endpoints">
+            {liveNet?.host?.poolRunning ? (
+              <Tooltip title="出口池实时总吞吐与活跃连接数（点击进入实时流量观测）">
+                <button
+                  type="button"
+                  className="app-desk-endpoint-chip app-desk-endpoint-btn"
+                  onClick={() => navigate('/toolkit?panel=network-traffic&tab=live')}
+                >
+                  ↑ {formatSpeed(liveNet.host.uploadBps)} · ↓ {formatSpeed(liveNet.host.downloadBps)} · {liveNet.poolConnections?.length || 0} 流
+                </button>
+              </Tooltip>
+            ) : null}
+            {proxy?.running && !desk?.proxyError ? (
+              <>
+                {httpPort ? (
+                  <Tooltip title={sanitizeProxyUrl(proxy.httpUrl)}>
+                    <span className="app-desk-endpoint-chip">HTTP :{httpPort}</span>
+                  </Tooltip>
+                ) : null}
+                {socksPort ? (
+                  <Tooltip title={sanitizeProxyUrl(proxy.socks5Url)}>
+                    <span className="app-desk-endpoint-chip">SOCKS5 :{socksPort}</span>
+                  </Tooltip>
+                ) : null}
+                {proxy.pid ? <span className="app-desk-endpoint-chip">PID {proxy.pid}</span> : null}
+              </>
+            ) : null}
+            <Button
+              size="small"
+              icon={<NodeIndexOutlined />}
+              onClick={() => navigate('/toolkit?panel=egress-pool')}
+            >
+              出口池
+            </Button>
+            <Button
+              size="small"
+              icon={<RadarChartOutlined />}
+              onClick={() => navigate('/toolkit?panel=network-traffic&tab=live')}
+            >
+              实时流量
+            </Button>
+          </div>
         </div>
 
         <dl className="app-desk-proxy-metrics">
@@ -1700,6 +1800,12 @@ function AppDeskWorkspace() {
           {logLoading ? '读取中…' : logBody || '暂无日志'}
         </pre>
       </Modal>
+      <AppDeskInspectDrawer
+        instance={inspectedInstance}
+        open={Boolean(inspectedInstance)}
+        onClose={closeInspect}
+        selectorLabel={candidates.label}
+      />
     </section>
   );
 }

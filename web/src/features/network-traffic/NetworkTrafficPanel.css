@@ -221,6 +221,33 @@
   border-top: 1px solid var(--hud-line-soft, var(--color-border, rgba(148, 163, 184, 0.16)));
 }
 
+.net-traffic-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent, #38bdf8);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.net-traffic-link-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.net-traffic-link-btn:hover,
+.net-traffic-link-btn:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 @media (max-width: 1180px) {
   .net-traffic-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));

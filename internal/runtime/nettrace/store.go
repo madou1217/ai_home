@@ -277,6 +277,8 @@ func buildWhere(filter QueryFilter, includeCursor bool) (string, []any, error) {
 	case "", "all":
 	case "internal":
 		terms = append(terms, "category LIKE 'internal_%'")
+	case "aih_provider":
+		terms = append(terms, "(provider <> '' OR account_ref <> '' OR category IN ('relay', 'native_cli', 'internal_oauth', 'internal_usage', 'internal_models'))")
 	default:
 		terms = append(terms, "category = ?")
 		args = append(args, strings.ToLower(strings.TrimSpace(filter.Category)))
@@ -302,8 +304,8 @@ func buildWhere(filter QueryFilter, includeCursor bool) (string, []any, error) {
 	}
 	if q := strings.TrimSpace(filter.Search); q != "" {
 		like := "%" + q + "%"
-		terms = append(terms, "(request_id LIKE ? OR target_host LIKE ? OR model LIKE ? OR egress_node_name LIKE ? OR egress_exit_ip LIKE ? OR session_id LIKE ? OR error_code LIKE ?)")
-		args = append(args, like, like, like, like, like, like, like)
+		terms = append(terms, "(request_id LIKE ? OR target_host LIKE ? OR model LIKE ? OR egress_node_name LIKE ? OR egress_node_id LIKE ? OR egress_exit_ip LIKE ? OR egress_proxy LIKE ? OR provider LIKE ? OR session_id LIKE ? OR error_code LIKE ?)")
+		args = append(args, like, like, like, like, like, like, like, like, like, like)
 	}
 	if includeCursor && strings.TrimSpace(filter.Cursor) != "" {
 		rawTS, rawID, ok := strings.Cut(strings.TrimSpace(filter.Cursor), ":")

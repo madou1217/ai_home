@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Input, InputNumber, Segmented, Select, Switch, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -7,6 +8,8 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CopyOutlined,
+  EyeOutlined,
+  RadarChartOutlined,
   ReloadOutlined,
   SearchOutlined,
   StopOutlined,
@@ -39,6 +42,7 @@ import {
 import type { EgressPoolActionResult, EgressPoolEvent, EgressPoolNode } from './types';
 import { useEgressPoolView } from './use-egress-pool-view';
 import { WindowsTunGuardStatus } from './WindowsTunGuardStatus';
+import EgressNodeInspectDrawer from './EgressNodeInspectDrawer';
 import './EgressPoolPanel.css';
 
 const EVENT_ICON: Record<string, JSX.Element> = {
@@ -79,14 +83,35 @@ function shortRef(ref: string) {
   return ref.length > 14 ? `${ref.slice(0, 9)}…${ref.slice(-4)}` : ref;
 }
 
-function NodeIdentity({ node, labels }: { node: EgressPoolNode; labels: Map<string, string> }) {
+function NodeIdentity({
+  node,
+  labels,
+  onInspect
+}: {
+  node: EgressPoolNode;
+  labels: Map<string, string>;
+  onInspect?: (node: EgressPoolNode) => void;
+}) {
   const poolIds = [...new Set(node.poolIds || [])];
   const name = node.label || node.name;
   const address = `${node.protocol} · ${node.server}:${node.port}`;
   return (
     <div className="egress-node-cell">
       <div className="egress-node-heading">
-        <span className="egress-node-label" title={name}>{name}</span>
+        {onInspect ? (
+          <Tooltip title="点击查看节点实时连接与 AIH Provider 请求追踪">
+            <button
+              type="button"
+              className="egress-node-label egress-node-label-btn"
+              title={name}
+              onClick={() => onInspect(node)}
+            >
+              {name}
+            </button>
+          </Tooltip>
+        ) : (
+          <span className="egress-node-label" title={name}>{name}</span>
+        )}
         <Tooltip trigger={['hover', 'focus']} title={poolIds.length ? (
           <div className="egress-pool-list">
             {poolIds.map((id) => <div key={id}>{labels.get(id) || id}</div>)}
@@ -126,12 +151,15 @@ export default function EgressPoolPanel() {
 }
 
 function EgressPoolContent() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const { selection, changeFilters, changePage, view, pageView, nodeCounts, fetchedAt, loading, error, load } = useEgressPoolView(autoRefresh);
   const { poolId, filter, query } = selection;
   const [busy, setBusy] = useState('');
   const [latencyDraft, setLatencyDraft] = useState<number | null | undefined>();
   const [accountLabels, setAccountLabels] = useState<Record<string, string>>({});
+  const [inspectedNode, setInspectedNode] = useState<EgressPoolNode | null>(null);
   // 本地时钟：冷却倒计时按秒走，不必每秒请求服务端。
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -171,6 +199,49 @@ function EgressPoolContent() {
     const remaining = Math.max(0, node.cooldownRemainingMs - elapsed);
     return { ...node, cooldownRemainingMs: remaining, cooling: node.cooling && remaining > 0 };
   }), [nodes, elapsed]);
+
+  // 同步正在观测的节点快照，确保延迟/状态/冷却倒计时在抽屉中实时刷新。
+  const liveInspectedNode = useMemo(() => {
+    if (!inspectedNode) return null;
+    return visibleNodes.find((item) =>
+      (inspectedNode.nodeId && item.nodeId === inspectedNode.nodeId) || item.name === inspectedNode.name
+    ) || inspectedNode;
+  }, [inspectedNode, visibleNodes]);
+
+  // 支持从应用看台 / 流量观测通过 `?panel=egress-pool&node=<nodeId|name>` 无缝直达节点详情抽屉。
+  const deepLinkNode = (searchParams.get('node') || '').trim();
+  useEffect(() => {
+    if (!deepLinkNode) return;
+    const key = deepLinkNode.toLowerCase();
+    const match = (list: EgressPoolNode[]) => list.find((n) =>
+      (n.nodeId && n.nodeId.toLowerCase() === key)
+      || n.name.toLowerCase() === key
+      || (n.label && n.label.toLowerCase() === key)
+    );
+    const localHit = match(visibleNodes);
+    if (localHit) {
+      setInspectedNode(localHit);
+      return;
+    }
+    let cancelled = false;
+    void egressPoolAPI.view({ page: 1, pageSize: 20, query: deepLinkNode })
+      .then((res) => {
+        if (cancelled || !res?.nodes?.length) return;
+        const found = match(res.nodes) || res.nodes[0];
+        if (found) setInspectedNode(found);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [deepLinkNode, visibleNodes]);
+
+  const closeInspectNode = useCallback(() => {
+    setInspectedNode(null);
+    if (searchParams.has('node')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('node');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const activeEntry = nodes.find((node) => isActiveNode(node, activeNode, activeNodeId));
   const activeLabel = status?.ready ? status.activeNodeLabel || activeEntry?.label || activeNode || activeNodeId : '';
   const activeDetail = activeNodeId || activeEntry?.nodeId || activeNode;
@@ -229,7 +300,7 @@ function EgressPoolContent() {
     {
       title: '节点',
       key: 'node',
-      render: (_value, node) => <NodeIdentity node={node} labels={directory.labels} />
+      render: (_value, node) => <NodeIdentity node={node} labels={directory.labels} onInspect={setInspectedNode} />
     },
     {
       title: '状态',
@@ -335,11 +406,19 @@ function EgressPoolContent() {
     {
       title: '全局操作',
       key: 'actions',
-      width: 146,
+      width: 178,
       render: (_value, node) => {
         const manual = node.blocked && node.blockedReason === 'node_blocked_manual';
         return (
           <div className="egress-actions">
+            <Tooltip title="观测该节点的实时连接与 AIH Provider 请求">
+              <Button
+                size="small"
+                icon={<EyeOutlined />}
+                onClick={() => setInspectedNode(node)}
+                aria-label={`观测节点 ${node.label}`}
+              />
+            </Tooltip>
             <Tooltip title={manual ? '全局取消手动关闭，仍受其他拦截策略限制' : '手动关闭：该节点在全部池中停用，重启后仍有效'}>
               <Button
                 size="small"
@@ -432,6 +511,12 @@ function EgressPoolContent() {
             onClick={() => void runAction('probe:all', () => egressPoolAPI.probe(), '全部节点探测完成')}
           >
             全局探测
+          </Button>
+          <Button
+            icon={<RadarChartOutlined />}
+            onClick={() => navigate('/toolkit?panel=network-traffic&tab=live')}
+          >
+            实时流量
           </Button>
           <Button icon={<ReloadOutlined />} loading={loading} disabled={Boolean(busy)} onClick={() => void load(true)}>刷新</Button>
         </div>
@@ -678,6 +763,20 @@ function EgressPoolContent() {
           </div>
         </div>
       ) : null}
+
+      <EgressNodeInspectDrawer
+        node={liveInspectedNode}
+        open={Boolean(liveInspectedNode)}
+        onClose={closeInspectNode}
+        activeNode={activeNode}
+        activeNodeId={activeNodeId}
+        serverNow={serverNow}
+        poolReady={Boolean(status?.ready)}
+        accountLabels={accountLabels}
+        busyKey={busy}
+        onProbe={(target) => void runAction(`probe:${target.nodeId}`, () => egressPoolAPI.probe(target.nodeId), '探测完成')}
+        onSelectGlobal={(target) => void runAction(`select:${target.nodeId}`, () => egressPoolAPI.select(target.nodeId), `全局出口已切到 ${target.label}`)}
+      />
     </section>
   );
 }

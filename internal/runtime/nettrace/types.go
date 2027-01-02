@@ -179,6 +179,7 @@ type PoolConnectionView struct {
 	AccountRef  string   `json:"accountRef"`
 	Provider    string   `json:"provider"`
 	Lane        string   `json:"lane"`
+	LanePort    int      `json:"lanePort,omitempty"`
 	NodeTag     string   `json:"nodeTag"`
 	NodeID      string   `json:"nodeId"`
 	NodeLabel   string   `json:"nodeLabel"`

@@ -37,14 +37,32 @@ export function readToolkitPanel(search?: string): string {
   }
 }
 
+const TRANSIENT_PANEL_PARAMS = [
+  'inspect',
+  'node',
+  'tab',
+  'search',
+  'requestId',
+  'accountRef',
+  'provider',
+  'category',
+  'egressMode'
+];
+
 export function writeToolkitPanel(panel: string): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
+    const prevPanel = url.searchParams.get(TOOLKIT_PANEL_QUERY_KEY) || '';
     if (panel) {
       url.searchParams.set(TOOLKIT_PANEL_QUERY_KEY, panel);
     } else {
       url.searchParams.delete(TOOLKIT_PANEL_QUERY_KEY);
+    }
+    if (prevPanel !== panel) {
+      for (const key of TRANSIENT_PANEL_PARAMS) {
+        url.searchParams.delete(key);
+      }
     }
     window.history.replaceState(
       window.history.state,

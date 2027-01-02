@@ -176,6 +176,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.guardLogs(response, request)
+	case DeskInspectPath:
+		if request.Method != http.MethodGet {
+			response.Header().Set("Allow", http.MethodGet)
+			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+			return
+		}
+		handler.inspectInstance(response, request)
 	case CapabilitiesPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)

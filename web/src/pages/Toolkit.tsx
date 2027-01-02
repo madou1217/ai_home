@@ -95,7 +95,7 @@ export default function Toolkit() {
   }), []);
 
   useEffect(() => {
-    const next = resolveToolkitDeepLink(window.location.search);
+    const next = resolveToolkitDeepLink(location.search || window.location.search);
     if (!next) return;
     setActiveSection(next.section);
     setSecondarySelection((current) => ({ ...current, [next.section]: next.panel }));

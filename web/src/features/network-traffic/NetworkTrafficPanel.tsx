@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Drawer, Empty, Input, Segmented, Select, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
+  DesktopOutlined,
   ExperimentOutlined,
+  NodeIndexOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
@@ -11,6 +13,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import Button from '@/components/ui/AppButton';
+import { appDeskAPI, extractProxyPort, type AppDeskInstance } from '@/features/app-desk/app-desk-api';
 import { accountsAPI } from '@/services/api';
 import type { Account } from '@/types';
 import EgressModeVerifyModal from './EgressModeVerifyModal';
@@ -53,8 +56,9 @@ function sumByCategory(summary: NetworkTrafficSummary, match: (key: string) => b
 }
 
 export default function NetworkTrafficPanel() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<'history' | 'live'>('history');
+  const [tab, setTab] = useState<'history' | 'live'>(() => (params.get('tab') === 'live' ? 'live' : 'history'));
   const [paused, setPaused] = useState(false);
   const [connected, setConnected] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -65,7 +69,7 @@ export default function NetworkTrafficPanel() {
   const [accountRef, setAccountRef] = useState<string | undefined>(params.get('accountRef') || undefined);
   const [egressMode, setEgressMode] = useState<string | undefined>(params.get('egressMode') || undefined);
   const [status, setStatus] = useState<string>('all');
-  const [search, setSearch] = useState<string>(params.get('requestId') || '');
+  const [search, setSearch] = useState<string>(params.get('requestId') || params.get('search') || params.get('node') || '');
 
   const [items, setItems] = useState<NetworkTraceRecord[]>([]);
   const [nextCursor, setNextCursor] = useState('');
@@ -73,8 +77,26 @@ export default function NetworkTrafficPanel() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [live, setLive] = useState<NetworkLiveSnapshot | null>(null);
+  const [runningApps, setRunningApps] = useState<AppDeskInstance[]>([]);
   const [accounts, setAccounts] = useState<Map<string, Account>>(new Map());
   const refreshTimer = useRef<number | null>(null);
+  const openedRequestIdRef = useRef<string>('');
+
+  // 响应从应用看台 / 出口池跳转带来的查询参数（如 ?tab=live / ?search=... / ?accountRef=...）。
+  useEffect(() => {
+    const nextTab = params.get('tab');
+    if (nextTab === 'live' || nextTab === 'history') setTab(nextTab);
+    const nextCat = params.get('category');
+    if (nextCat) setCategory(nextCat);
+    const nextProv = params.get('provider');
+    if (nextProv !== null) setProvider(nextProv || undefined);
+    const nextRef = params.get('accountRef');
+    if (nextRef !== null) setAccountRef(nextRef || undefined);
+    const nextMode = params.get('egressMode');
+    if (nextMode !== null) setEgressMode(nextMode || undefined);
+    const nextSearch = params.get('requestId') || params.get('search') || params.get('node');
+    if (nextSearch) setSearch(nextSearch);
+  }, [params]);
 
   useEffect(() => {
     accountsAPI.list()
@@ -113,8 +135,12 @@ export default function NetworkTrafficPanel() {
 
   const loadLive = useCallback(async () => {
     try {
-      const snap = await networkTrafficAPI.live();
+      const [snap, desk] = await Promise.all([
+        networkTrafficAPI.live(),
+        appDeskAPI.getDesk().catch(() => null)
+      ]);
       setLive(snap);
+      if (desk) setRunningApps((desk.instances || []).filter((i) => i.live));
     } catch {
       // keep previous snapshot
     }
@@ -123,6 +149,17 @@ export default function NetworkTrafficPanel() {
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
+
+  // 通过 `?requestId=...` 从应用看台或出口池跳转过来时，自动展开对应请求详情抽屉一次。
+  useEffect(() => {
+    const targetReqId = (params.get('requestId') || '').trim();
+    if (!targetReqId || openedRequestIdRef.current === targetReqId || items.length === 0) return;
+    const hit = items.find((item) => item.requestId === targetReqId) || (items.length === 1 ? items[0] : null);
+    if (hit) {
+      openedRequestIdRef.current = targetReqId;
+      setSelected(hit);
+    }
+  }, [params, items]);
 
   useEffect(() => {
     void loadLive();
@@ -181,6 +218,38 @@ export default function NetworkTrafficPanel() {
   const relayCount = sumByCategory(summary, (k) => k === 'relay');
   const cliCount = sumByCategory(summary, (k) => k === 'native_cli');
   const internalCount = sumByCategory(summary, (k) => k.startsWith('internal_'));
+  const appByPort = useMemo(() => {
+    const map = new Map<number, AppDeskInstance>();
+    for (const inst of runningApps) {
+      const p = Number(extractProxyPort(inst.proxyUrl));
+      if (p > 0) map.set(p, inst);
+    }
+    return map;
+  }, [runningApps]);
+
+  const liveSearchNeedle = search.trim().toLowerCase();
+  const filteredInFlight = useMemo(() => {
+    const rows = live?.inFlight || [];
+    if (!liveSearchNeedle) return rows;
+    return rows.filter((r) => [
+      r.requestId, r.provider, r.accountRef, r.targetHost, r.endpoint, r.model,
+      r.egressNodeName, r.egressNodeId, r.egressExitIp, r.egressProxy
+    ].join(' ').toLowerCase().includes(liveSearchNeedle));
+  }, [live, liveSearchNeedle]);
+
+  const filteredPoolConnections = useMemo(() => {
+    const rows = live?.poolConnections || [];
+    if (!liveSearchNeedle) return rows;
+    return rows.filter((c) => {
+      const app = c.lanePort ? appByPort.get(c.lanePort) : undefined;
+      return [
+        c.lane, c.lanePort ? `:${c.lanePort}` : '', c.accountRef, c.provider,
+        app?.name || '', c.targetHost, c.destination, c.nodeLabel, c.nodeTag,
+        c.nodeId, c.exitIp, c.region
+      ].join(' ').toLowerCase().includes(liveSearchNeedle);
+    });
+  }, [live, liveSearchNeedle, appByPort]);
+
   const activeCount = (live?.inFlight?.length || 0) + (live?.poolConnections?.length || 0);
   const host = live?.host;
 
@@ -339,15 +408,35 @@ export default function NetworkTrafficPanel() {
 
   const poolConnColumns: ColumnsType<PoolConnection> = [
     {
-      title: '车道 / 账号',
+      title: '发起方 / 车道',
       key: 'acct',
-      width: 165,
-      render: (_v, c) => (
-        <div className="net-traffic-cell-stack">
-          <span className="net-traffic-mono">{c.lane || 'GLOBAL'}</span>
-          <span className="net-traffic-cell-sub">{c.accountRef ? accountLabel(c.accountRef) : '—'}</span>
-        </div>
-      )
+      width: 210,
+      render: (_v, c) => {
+        const app = c.lanePort ? appByPort.get(c.lanePort) : undefined;
+        const acct = c.accountRef ? accountLabel(c.accountRef) : '';
+        return (
+          <div className="net-traffic-cell-stack">
+            {app ? (
+              <Tooltip title="前往应用看台查看该进程链路与 0-旁路核验">
+                <button
+                  type="button"
+                  className="net-traffic-link-btn"
+                  onClick={() => navigate(`/toolkit?panel=app-desk&inspect=${encodeURIComponent(app.id)}`)}
+                >
+                  <DesktopOutlined />
+                  <span>{app.name}</span>
+                </button>
+              </Tooltip>
+            ) : (
+              <span className="net-traffic-mono">{acct || c.provider || c.lane || 'GLOBAL'}</span>
+            )}
+            <span className="net-traffic-cell-sub net-traffic-mono">
+              {c.lane || 'GLOBAL'}{c.lanePort ? ` :${c.lanePort}` : ''}
+              {app && acct ? ` · ${acct}` : ''}
+            </span>
+          </div>
+        );
+      }
     },
     {
       title: '目标地址',
@@ -362,14 +451,30 @@ export default function NetworkTrafficPanel() {
     {
       title: '节点 / 出口 IP',
       key: 'node',
-      render: (_v, c) => (
-        <div className="net-traffic-cell-stack">
-          <span>{c.nodeLabel || c.nodeTag || '—'}</span>
-          <span className="net-traffic-cell-sub net-traffic-mono">
-            {[c.exitIp, c.region].filter(Boolean).join(' · ') || c.chains.join(' → ')}
-          </span>
-        </div>
-      )
+      render: (_v, c) => {
+        const nodeKey = c.nodeId || c.nodeLabel || c.nodeTag;
+        return (
+          <div className="net-traffic-cell-stack">
+            {nodeKey ? (
+              <Tooltip title="前往出口池观测该节点实时流量与 AIH 追踪">
+                <button
+                  type="button"
+                  className="net-traffic-link-btn"
+                  onClick={() => navigate(`/toolkit?panel=egress-pool&node=${encodeURIComponent(nodeKey)}`)}
+                >
+                  <NodeIndexOutlined />
+                  <span>{c.nodeLabel || c.nodeTag || '—'}</span>
+                </button>
+              </Tooltip>
+            ) : (
+              <span>—</span>
+            )}
+            <span className="net-traffic-cell-sub net-traffic-mono">
+              {[c.exitIp, c.region].filter(Boolean).join(' · ') || c.chains.join(' → ')}
+            </span>
+          </div>
+        );
+      }
     },
     {
       title: '上传 / 速度',
@@ -400,6 +505,8 @@ export default function NetworkTrafficPanel() {
     next.delete('accountRef');
     next.delete('egressMode');
     next.delete('requestId');
+    next.delete('search');
+    next.delete('node');
     setParams(next, { replace: true });
   };
 
@@ -497,6 +604,7 @@ export default function NetworkTrafficPanel() {
               onChange={(v) => setCategory(String(v))}
               options={[
                 { value: 'all', label: '全部' },
+                { value: 'aih_provider', label: 'AIH Provider' },
                 { value: 'relay', label: 'Relay 中转' },
                 { value: 'native_cli', label: 'CLI 原生' },
                 { value: 'internal', label: '内部请求' }
@@ -585,20 +693,40 @@ export default function NetworkTrafficPanel() {
         </>
       ) : (
         <>
+          <div className="net-traffic-filters">
+            <Input
+              size="small"
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="筛选实时连接：应用名 / 端口 :56800 / 节点 / 域名 / 出口 IP"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ width: 320 }}
+            />
+            {liveSearchNeedle ? (
+              <>
+                <span className="net-traffic-cell-sub">
+                  命中 {filteredInFlight.length + filteredPoolConnections.length} / {activeCount} 条
+                </span>
+                <Button size="small" type="link" onClick={resetFilters}>清除</Button>
+              </>
+            ) : null}
+          </div>
+
           <div className="net-traffic-section">
             <div className="net-traffic-section-head">
               <span>进行中请求 (aih-server)</span>
-              <span className="net-traffic-cell-sub net-traffic-mono">{live?.inFlight?.length || 0} 条</span>
+              <span className="net-traffic-cell-sub net-traffic-mono">{filteredInFlight.length} 条</span>
             </div>
             <Table<InFlightRequest>
               size="small"
               rowKey="id"
               columns={inFlightColumns}
-              dataSource={live?.inFlight || []}
+              dataSource={filteredInFlight}
               pagination={false}
               tableLayout="fixed"
               scroll={{ x: 860 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无进行中请求" /> }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={liveSearchNeedle ? '当前筛选无匹配进行中请求' : '当前无进行中请求'} /> }}
             />
           </div>
 
@@ -606,18 +734,18 @@ export default function NetworkTrafficPanel() {
             <div className="net-traffic-section-head">
               <span>出口池实时连接 ({host?.poolCore || 'sing-box'})</span>
               <span className="net-traffic-cell-sub net-traffic-mono">
-                {live?.poolConnections?.length || 0} 条 · 总计 ↑ {formatBytes(host?.uploadTotal)} · ↓ {formatBytes(host?.downloadTotal)}
+                {filteredPoolConnections.length} 条 · 总计 ↑ {formatBytes(host?.uploadTotal)} · ↓ {formatBytes(host?.downloadTotal)}
               </span>
             </div>
             <Table<PoolConnection>
               size="small"
               rowKey="id"
               columns={poolConnColumns}
-              dataSource={live?.poolConnections || []}
+              dataSource={filteredPoolConnections}
               pagination={false}
               tableLayout="fixed"
               scroll={{ x: 860 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无出口池活跃连接" /> }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={liveSearchNeedle ? '当前筛选无匹配出口池连接' : '当前无出口池活跃连接'} /> }}
             />
           </div>
         </>
@@ -628,6 +756,21 @@ export default function NetworkTrafficPanel() {
         title="请求线路详情"
         onClose={() => setSelected(null)}
         width="min(520px, 100vw)"
+        extra={
+          selected && (selected.egressNodeId || selected.egressNodeName) ? (
+            <Button
+              size="small"
+              icon={<NodeIndexOutlined />}
+              onClick={() => {
+                const target = selected.egressNodeId || selected.egressNodeName;
+                setSelected(null);
+                navigate(`/toolkit?panel=egress-pool&node=${encodeURIComponent(target)}`);
+              }}
+            >
+              在出口池中查看节点
+            </Button>
+          ) : null
+        }
       >
         {selected ? (
           <dl className="net-traffic-drawer-facts">

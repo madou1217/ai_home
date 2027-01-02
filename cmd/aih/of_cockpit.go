@@ -166,6 +166,7 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 			requestLoad()
 			return nil
 		}
+		ofPrepareNavTransition(runtime.stdout, req)
 		if terminal != nil {
 			terminal.close()
 			terminal = nil

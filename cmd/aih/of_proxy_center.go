@@ -128,7 +128,12 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 		if err != nil || terminal == nil {
 			return err
 		}
-		defer terminal.close()
+		defer func() {
+			if jumpReq != nil {
+				ofPrepareNavTransition(runtime.stdout, *jumpReq)
+			}
+			terminal.close()
+		}()
 
 		if providerTerminalTitleEnabled(runtime) {
 			terminaltitle.Write(runtime.stdout, "aih · 代理出口中枢")

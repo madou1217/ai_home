@@ -274,29 +274,45 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 								model.message = "读取配置失败，请按 r 重试"
 							}
 						case "h":
+							req := ofNavRequest{View: ofViewHome}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+							return runOFNavLoop(ctx, runtime, req)
 						case "a":
+							req := ofNavRequest{View: ofViewAccounts}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+							return runOFNavLoop(ctx, runtime, req)
 						case "w":
+							req := ofNavRequest{View: ofViewSessions}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+							return runOFNavLoop(ctx, runtime, req)
 						case "s":
+							req := ofNavRequest{View: ofViewUsage}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+							return runOFNavLoop(ctx, runtime, req)
 						case "m":
+							req := ofNavRequest{View: ofViewModels}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
+							return runOFNavLoop(ctx, runtime, req)
 						case "p":
+							req := ofNavRequest{View: ofViewApps}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewApps})
+							return runOFNavLoop(ctx, runtime, req)
 						case "g":
+							req := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+							return runOFNavLoop(ctx, runtime, req)
 						case "D":
+							req := ofNavRequest{View: ofViewDoctor}
+							ofPrepareNavTransition(runtime.stdout, req)
 							terminal.close()
-							return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
+							return runOFNavLoop(ctx, runtime, req)
 						}
 					}
 				}
@@ -314,6 +330,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 			model.editing, model.message = false, ""
 			err := view.open(ctx, entry, terminal)
 			if jumpReq, jumped := ofExtractNavJump(err); jumped {
+				ofPrepareNavTransition(runtime.stdout, jumpReq)
 				terminal.close()
 				return runOFNavLoop(ctx, runtime, jumpReq)
 			}

@@ -137,11 +137,14 @@ func runModelsView(ctx context.Context, runtime commandRuntime, invocation model
 	if back {
 		return err
 	}
-	terminal.close()
-	clearTerminalActivityLine()
 	if jumpReq, jumped := ofExtractNavJump(err); jumped {
+		ofPrepareNavTransition(runtime.stdout, jumpReq)
+		terminal.close()
+		clearTerminalActivityLine()
 		return runOFNavLoop(ctx, runtime, jumpReq)
 	}
+	terminal.close()
+	clearTerminalActivityLine()
 	if lookupOrDefault(runtime.lookupEnv, "AIH_KEEP_REPORT", "") == "1" {
 		width, _ = terminalSize(runtime.stdout)
 		if _, writeErr := io.WriteString(runtime.stdout, render(width)); writeErr != nil {

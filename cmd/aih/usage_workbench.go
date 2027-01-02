@@ -65,7 +65,7 @@ func runUsageWorkbench(
 	days int,
 	providerFilter, modelFilter string,
 	borrowed *terminalSession,
-) (*ofNavRequest, error) {
+) (jumpReq *ofNavRequest, retErr error) {
 	if days != 1 && days != 7 && days != 30 {
 		days = 7
 	}
@@ -78,7 +78,12 @@ func runUsageWorkbench(
 			return nil, err
 		}
 		owned = true
-		defer terminal.close()
+		defer func() {
+			if jumpReq != nil {
+				ofPrepareNavTransition(runtime.stdout, *jumpReq)
+			}
+			terminal.close()
+		}()
 	}
 	if providerTerminalTitleEnabled(runtime) {
 		terminaltitle.Write(runtime.stdout, "aih · 用量看板")

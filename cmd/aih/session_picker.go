@@ -858,6 +858,7 @@ func runSessionPicker(
 				if state.jumpReq != nil {
 					req := *state.jumpReq
 					state.jumpReq = nil
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanupTerminal()
 					return runOFNavLoop(ctx, runtime, req)
 				}
@@ -875,6 +876,7 @@ func runSessionPicker(
 				if chosen, closed := state.finder.handleKey(ev.key); closed && chosen != nil {
 					if chosen.Req.View != ofViewSessions {
 						req := chosen.Req
+						ofPrepareNavTransition(runtime.stdout, req)
 						cleanupTerminal()
 						return runOFNavLoop(ctx, runtime, req)
 					}
@@ -912,6 +914,7 @@ func runSessionPicker(
 				}
 				if quickNav != nil {
 					req := *quickNav
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanupTerminal()
 					return runOFNavLoop(ctx, runtime, req)
 				}

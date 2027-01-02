@@ -223,17 +223,24 @@ func ofExtractNavJump(err error) (ofNavRequest, bool) {
 }
 
 // runOFNavLoop 在同一终端进程内无限循环承接跨视图跳转，直到用户主动按 q / Esc / Ctrl+C 退出。
+// 全程持有单一 Alt-Screen 租约，每次切页展示 28fps 流光「AI HOME」过渡页，彻底消除退屏屏闪。
 func runOFNavLoop(ctx context.Context, runtime commandRuntime, firstReq ofNavRequest) error {
 	if !ofNavLoopActive.CompareAndSwap(false, true) {
-		// 已经在外层导航循环中：把跳转请求交回外层循环即可，绝不递归套娃。
+		// 已经在外层导航循环中：立即启动目标过渡页并将跳转请求交回外层循环，绝不递归套娃。
+		ofPrepareNavTransition(runtime.stdout, firstReq)
 		return ofNavJumpError{Req: firstReq}
 	}
 	defer ofNavLoopActive.Store(false)
+
+	releaseAlt := ofAdoptOrHoldAltScreen(runtime.stdout)
+	defer releaseAlt()
 
 	current := &firstReq
 	for current != nil {
 		req := *current
 		current = nil
+		// 若尚未启动过渡页，立即启动 AI HOME 流光过渡加载舞台；首次目标视图 Draw() 会自动原子接管。
+		ofEnsureTransitionRunning(runtime.stdout, req)
 		err := dispatchOFNavInProcess(ctx, runtime, req)
 		if nextReq, jumped := ofExtractNavJump(err); jumped {
 			r := nextReq
@@ -241,6 +248,7 @@ func runOFNavLoop(ctx context.Context, runtime commandRuntime, firstReq ofNavReq
 			continue
 		}
 		if err != nil {
+			ofStopActiveTransitionImmediate()
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || isSilentCode(err) {
 				return err
 			}

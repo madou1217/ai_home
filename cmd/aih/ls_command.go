@@ -78,6 +78,7 @@ func runLSListOnTerminal(ctx context.Context, runtime commandRuntime, options ls
 					if returnToServers {
 						return ofNavJumpError{Req: jumpReq}
 					}
+					ofPrepareNavTransition(runtime.stdout, jumpReq)
 					terminal.close()
 					return runOFNavLoop(ctx, runtime, jumpReq)
 				}

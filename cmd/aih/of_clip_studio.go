@@ -473,7 +473,12 @@ func runClipStudioWithOptions(ctx context.Context, runtime commandRuntime, servi
 		if err != nil || terminal == nil {
 			return err
 		}
-		defer terminal.close()
+		defer func() {
+			if jumpReq != nil {
+				ofPrepareNavTransition(runtime.stdout, *jumpReq)
+			}
+			terminal.close()
+		}()
 
 		if providerTerminalTitleEnabled(runtime) {
 			terminaltitle.Write(runtime.stdout, "aih · 剪贴板工作台")

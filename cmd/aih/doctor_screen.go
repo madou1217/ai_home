@@ -54,6 +54,7 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 	defer ticker.Stop()
 	jumpTo := func(req ofNavRequest) (doctor.Report, bool, error) {
 		cancel()
+		ofPrepareNavTransition(runtime.stdout, req)
 		terminal.close()
 		return doctor.Report{}, true, runOFNavLoop(ctx, runtime, req)
 	}

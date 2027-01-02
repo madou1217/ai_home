@@ -94,7 +94,12 @@ func runOFWorkbench(ctx context.Context, runtime commandRuntime, initial *ofWork
 		if err != nil || terminal == nil {
 			return err
 		}
-		defer terminal.close()
+		defer func() {
+			if jumpReq != nil {
+				ofPrepareNavTransition(runtime.stdout, *jumpReq)
+			}
+			terminal.close()
+		}()
 
 		title := initial.WindowTitle
 		if title == "" {

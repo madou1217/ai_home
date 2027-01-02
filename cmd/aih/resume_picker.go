@@ -213,6 +213,7 @@ func runResumeInteractivePicker(
 	defer spinTicker.Stop()
 
 	jumpTo := func(req ofNavRequest) (*resumeSession, bool, error) {
+		ofPrepareNavTransition(runtime.stdout, req)
 		terminal.close()
 		return nil, true, runOFNavLoop(ctx, runtime, req)
 	}

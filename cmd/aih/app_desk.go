@@ -513,6 +513,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				if state.jumpReq != nil {
 					req := *state.jumpReq
 					state.jumpReq = nil
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
 					return runOFNavLoop(ctx, runtime, req)
 				}
@@ -537,6 +538,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if state.finder != nil && state.finder.open {
 				if chosen, closed := state.finder.handleKey(key); closed && chosen != nil && chosen.Req.View != ofViewApps {
 					req := chosen.Req
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
 					return runOFNavLoop(ctx, runtime, req)
 				}
@@ -612,43 +614,59 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
 			case "h":
 				if !state.help {
+					req := ofNavRequest{View: ofViewHome}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "a":
 				if !state.help {
+					req := ofNavRequest{View: ofViewAccounts}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "w":
 				if !state.help {
+					req := ofNavRequest{View: ofViewSessions}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "s":
 				if !state.help {
+					req := ofNavRequest{View: ofViewUsage}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "m":
 				if !state.help {
+					req := ofNavRequest{View: ofViewModels}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "V":
 				if !state.help {
+					req := ofNavRequest{View: ofViewServers}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewServers})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "g":
 				if !state.help {
+					req := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "D":
 				if !state.help {
+					req := ofNavRequest{View: ofViewDoctor}
+					ofPrepareNavTransition(runtime.stdout, req)
 					cleanup()
-					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
+					return runOFNavLoop(ctx, runtime, req)
 				}
 			case "q", "Q":
 				return nil

@@ -1,0 +1,347 @@
+.stageWrap {
+  position: relative;
+  min-height: calc(100vh - 84px);
+}
+
+.content {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.contentEntering {
+  opacity: 0.9;
+  transform: translateY(5px);
+}
+
+/* 顶部纤细流光进度激光条（2px，克制无干扰） */
+.topLaser {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 980;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 240ms ease;
+}
+
+.topLaserExiting {
+  opacity: 0;
+}
+
+.topLaserBeam {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 68%;
+  background: linear-gradient(90deg, transparent 0%, rgba(34, 211, 238, 0.9) 42%, rgba(129, 140, 248, 0.95) 78%, rgba(244, 114, 182, 0.9) 100%);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.55);
+  animation: aihLaserSweep 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.topLaserIndeterminate {
+  width: 44%;
+  animation: aihLaserLoop 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* 页面级居中过渡幕布：毛玻璃轻覆盖，绝不破坏页面布局，淡出后自动卸载 */
+.veilOverlay {
+  position: fixed;
+  inset: 60px 0 0 0;
+  z-index: 960;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(7, 13, 24, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 1;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.veilExiting {
+  opacity: 0;
+}
+
+.veilChunk {
+  position: relative;
+  min-height: calc(100vh - 140px);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 30px 44px 26px;
+  border-radius: 16px;
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  background: linear-gradient(160deg, rgba(13, 23, 39, 0.92) 0%, rgba(9, 17, 30, 0.96) 100%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(125, 211, 252, 0.16);
+  transform: scale(1);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.veilExiting .card {
+  transform: scale(0.985);
+}
+
+.cubeStage {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.halo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.haloOuter {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.22);
+  stroke-width: 1;
+  stroke-dasharray: 4 6;
+  transform-origin: center;
+  animation: aihSpinSlow 9s linear infinite;
+}
+
+.haloInner {
+  fill: none;
+  stroke: rgba(129, 140, 248, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 14 8;
+  transform-origin: center;
+  animation: aihSpinRev 6s linear infinite;
+}
+
+/* 流光扫影 AI_HOME 主标志（呼应终端 3D 流光 Banner） */
+.wordmark {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.26em;
+  text-indent: 0.26em;
+  line-height: 1.15;
+  background-image: linear-gradient(
+    115deg,
+    #22d3ee 0%,
+    #818cf8 34%,
+    #f0f9ff 50%,
+    #c084fc 66%,
+    #22d3ee 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aihWordmarkSheen 1.4s linear infinite;
+}
+
+/* 青瓷流云水平光轨 */
+.ribbonWrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 240px;
+}
+
+.ornament {
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.65);
+  line-height: 1;
+}
+
+.ribbonTrack {
+  position: relative;
+  flex: 1;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.ribbonComet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 46%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, #22d3ee 45%, #e0f2fe 52%, #818cf8 78%, transparent 100%);
+  animation: aihRibbonGlide 1.25s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.routeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: rgba(226, 232, 240, 0.92);
+}
+
+.routeCode {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(14, 116, 144, 0.22);
+  color: #67e8f9;
+  letter-spacing: 0.06em;
+}
+
+.routeTitle {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.hint {
+  font-size: 12px;
+  color: rgba(148, 163, 184, 0.8);
+  letter-spacing: 0.03em;
+}
+
+/* 浅色宋瓷主题适配 */
+:global([data-theme='light']) .veilOverlay {
+  background: rgba(248, 250, 252, 0.62);
+}
+
+:global([data-theme='light']) .card {
+  border: 1px solid rgba(15, 118, 110, 0.2);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(244, 248, 250, 0.97) 100%);
+  box-shadow:
+    0 20px 54px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+:global([data-theme='light']) .wordmark {
+  background-image: linear-gradient(
+    115deg,
+    #0c4a6e 0%,
+    #0f766e 34%,
+    #38bdf8 50%,
+    #3730a3 68%,
+    #0c4a6e 100%
+  );
+}
+
+:global([data-theme='light']) .haloOuter {
+  stroke: rgba(15, 118, 110, 0.22);
+}
+
+:global([data-theme='light']) .haloInner {
+  stroke: rgba(55, 48, 163, 0.24);
+}
+
+:global([data-theme='light']) .ribbonComet {
+  background: linear-gradient(90deg, transparent 0%, #0f766e 40%, #38bdf8 54%, #3730a3 78%, transparent 100%);
+}
+
+:global([data-theme='light']) .routeRow {
+  color: #1e293b;
+}
+
+:global([data-theme='light']) .routeCode {
+  border-color: rgba(15, 118, 110, 0.28);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+}
+
+:global([data-theme='light']) .hint {
+  color: #64748b;
+}
+
+@keyframes aihWordmarkSheen {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: -140% 50%;
+  }
+}
+
+@keyframes aihRibbonGlide {
+  0% {
+    transform: translateX(-110%);
+  }
+  50% {
+    transform: translateX(130%);
+  }
+  100% {
+    transform: translateX(-110%);
+  }
+}
+
+@keyframes aihLaserSweep {
+  0% {
+    transform: translateX(-35%);
+    width: 32%;
+  }
+  60% {
+    transform: translateX(48%);
+    width: 68%;
+  }
+  100% {
+    transform: translateX(105%);
+    width: 45%;
+  }
+}
+
+@keyframes aihLaserLoop {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes aihSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aihSpinRev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content,
+  .veilOverlay,
+  .card,
+  .topLaser {
+    transition: none !important;
+  }
+  .wordmark,
+  .ribbonComet,
+  .topLaserBeam,
+  .haloOuter,
+  .haloInner {
+    animation: none !important;
+  }
+}

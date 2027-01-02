@@ -1,10 +1,6 @@
-import HudSkeleton from '@/components/ui/HudSkeleton';
+import HudPageTransitionVeil from '@/components/hud/HudRouteTransition';
 
 export default function RouteLoading() {
-  return (
-    <div className="hud-route-loading" data-route-loading="true" aria-hidden="true">
-      <span className="hud-route-loading-bar" />
-      <HudSkeleton variant="route" />
-    </div>
-  );
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : undefined;
+  return <HudPageTransitionVeil mode="chunk" pathname={pathname} />;
 }

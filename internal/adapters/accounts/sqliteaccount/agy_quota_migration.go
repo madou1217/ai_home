@@ -94,21 +94,21 @@ func (store *Store) hasLegacyAgyQuotaRows(ctx context.Context) (bool, error) {
 				LIMIT 1
 			),
 			EXISTS(
-				SELECT 1 FROM account_quota_window_samples s
-				WHERE s.provider_id = 'agy'
-				  AND s.account_ref IN (SELECT account_ref FROM accounts WHERE provider_id = 'agy')
-				  AND s.quota_key IN ('rate_limit:gemini_5h','rate_limit:claude_gpt_5h')
-				  AND s.expected_reset_at_ms > 0
-				  AND EXISTS (
-					SELECT 1 FROM account_quota_window_samples w
-					WHERE w.provider_id = 'agy'
-					  AND w.account_ref = s.account_ref
-					  AND w.quota_key = CASE
-						WHEN s.quota_key = 'rate_limit:claude_gpt_5h' THEN 'rate_limit:claude_gpt_week'
-						ELSE 'rate_limit:gemini_week'
-					  END
-					  AND w.expected_reset_at_ms = s.expected_reset_at_ms
-				  )
+				SELECT 1 FROM (
+					SELECT account_ref,
+					       CASE
+						       WHEN quota_key IN ('rate_limit:claude_gpt_5h','rate_limit:claude_gpt_week') THEN 'claude_gpt'
+						       ELSE 'gemini'
+					       END AS pool,
+					       expected_reset_at_ms
+					FROM account_quota_window_samples
+					WHERE provider_id = 'agy'
+					  AND account_ref IN (SELECT account_ref FROM accounts WHERE provider_id = 'agy')
+					  AND quota_key IN ('rate_limit:gemini_5h','rate_limit:gemini_week','rate_limit:claude_gpt_5h','rate_limit:claude_gpt_week')
+					  AND expected_reset_at_ms > 0
+					GROUP BY account_ref, pool, expected_reset_at_ms
+					HAVING COUNT(DISTINCT quota_key) > 1
+				)
 				LIMIT 1
 			),
 			EXISTS(

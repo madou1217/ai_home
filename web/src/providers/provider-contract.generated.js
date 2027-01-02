@@ -661,7 +661,8 @@ export const PROVIDER_DEFINITIONS = [
     "tagColor": "blue",
     "apiHost": "www.doubao.com",
     "capabilities": [
-      "model_catalog"
+      "model_catalog",
+      "usage_scan"
     ],
     "authOptions": [
       {

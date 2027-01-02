@@ -4211,9 +4211,10 @@
         "tagColor": "blue",
         "apiHost": "www.doubao.com"
       },
-      "gateway": "deprecated",
+      "gateway": "active",
       "capabilities": [
-        "model_catalog"
+        "model_catalog",
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -4412,8 +4413,11 @@
       },
       "relayHosts": {
         "go": {
-          "supported": false,
-          "reason": "豆包当前接入桌面端与官方 CLI 多账号管理，未接入 HTTP 网关推理"
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
         }
       }
     }

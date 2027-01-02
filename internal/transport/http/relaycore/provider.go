@@ -99,6 +99,14 @@ type ResponseTransformer interface {
 	) (handled bool, err error)
 }
 
+// UpstreamExecutor 是可选的上游执行扩展点：适用于不走直接 HTTP 端点、而是通过本机
+// 隔离官方 CLI 进程承接推理的 Provider（例如豆包 doubao-cli 的 stream-json 模式）。
+// 实现该接口的 Provider 产出标准 OpenAI SSE/JSON http.Response，其余账号选择、并发准入、
+// 运行态记账、跨协议桥接与模型用量结算全部复用 relaycore。
+type UpstreamExecutor interface {
+	ExecuteUpstream(request *http.Request) (*http.Response, error)
+}
+
 // RewriteResult 是请求体改写的结论：既给出新请求体，也给出「本次改写丢掉了什么」。
 //
 // 默认实现（不改写）返回 Body 为入参、其余字段零值。

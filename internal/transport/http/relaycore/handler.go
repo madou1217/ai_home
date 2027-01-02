@@ -1025,7 +1025,15 @@ func (handler *Handler) attemptRelay(
 		}
 	}()
 
-	upstreamResponse, err := client.Do(upstream)
+	var (
+		upstreamResponse *http.Response
+		err              error
+	)
+	if executor, ok := provider.(UpstreamExecutor); ok {
+		upstreamResponse, err = executor.ExecuteUpstream(upstream)
+	} else {
+		upstreamResponse, err = client.Do(upstream)
+	}
 	if err != nil || upstreamResponse == nil || upstreamResponse.Body == nil {
 		closeUpstreamResponse(upstreamResponse)
 		retry := err != nil && handler.recordTransportFailure(request.Context(), route, observation, err)

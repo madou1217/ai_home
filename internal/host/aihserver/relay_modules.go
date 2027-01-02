@@ -7,6 +7,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/transport/http/clinerelay"
 	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
+	"github.com/madou1217/ai_home/internal/transport/http/doubaorelay"
 	"github.com/madou1217/ai_home/internal/transport/http/grokrelay"
 	"github.com/madou1217/ai_home/internal/transport/http/kimirelay"
 	"github.com/madou1217/ai_home/internal/transport/http/kirorelay"
@@ -107,6 +108,17 @@ func relayModuleSpecs() []relayModuleSpec {
 			Label:    "kiro",
 			Policy:   kiroRelayTransportPolicy{},
 			Provider: func(relayBuildContext) relaycore.Provider { return kirorelay.NewProvider() },
+		},
+		{
+			ID:     doubaorelay.ProviderID,
+			Label:  "doubao",
+			Policy: doubaoRelayTransportPolicy{},
+			Provider: func(ctx relayBuildContext) relaycore.Provider {
+				return doubaorelay.NewProvider(doubaorelay.Options{
+					AIHomeDir:   ctx.AIHomeDir,
+					HostHomeDir: ctx.HostHomeDir,
+				})
+			},
 		},
 	}
 }

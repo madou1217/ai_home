@@ -233,7 +233,6 @@
     "tagColor": "blue"
   },
   "deprecatedGatewayProviders": [
-    "gemini",
-    "doubao"
+    "gemini"
   ]
 }

@@ -242,6 +242,10 @@ func ScanModelUsageSources(ctx context.Context, opts ScanUsageOptions) (UsageSca
 		})
 	}
 
+	if targetProviders["doubao"] {
+		rawProviders["doubao"] = scanDoubaoProvider(ctx, opts.Store, aiHomeDir)
+	}
+
 	familyProviders := make([]string, 0, 4)
 	for _, p := range codebuddyFamilyProviders {
 		if targetProviders[p] {
@@ -320,7 +324,7 @@ func resolveTargetScanProviders(opts ScanUsageOptions) (map[string]bool, []strin
 func defaultScanProviderIDs() []string {
 	return []string{
 		"agy", "claude", "cline", "codebuddy", "codebuddycn",
-		"codex", "gemini", "grok", "kimi", "kiro",
+		"codex", "doubao", "gemini", "grok", "kimi", "kiro",
 		"opencode", "qoder", "qodercn", "workbuddy", "workbuddycn", "zcode",
 	}
 }

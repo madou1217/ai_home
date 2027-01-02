@@ -123,7 +123,7 @@ func paletteForDark(dark bool) uiPalette {
 }
 
 var osc11RGBRe = regexp.MustCompile("rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
-var osc11AnyRe = regexp.MustCompile("\x1b\\]11;[^\x07\x1b]*(?:\x07|\x1b\\)")
+var osc11AnyRe = regexp.MustCompile(`\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)`)
 
 func hexComponentToByte(h string) float64 {
 	if len(h) == 0 {

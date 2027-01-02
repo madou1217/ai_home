@@ -332,7 +332,7 @@ func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountco
 	for {
 		query, err := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
 		if err != nil {
-			return nil, err
+			return accountapp.AccountOverview{}, err
 		}
 		rows, err := store.ListAccountOverviews(ctx, query)
 		if err != nil {

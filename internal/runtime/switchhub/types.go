@@ -48,11 +48,11 @@ func ResolveAIGOPath() string {
 	return "aih-go"
 }
 
-func buildPopupShellCommand(home, socket, session, paneID string, panePID int, reason string) string {
-	return buildPopupShellCommandArgs(home, socket, session, paneID, strconv.Itoa(panePID), reason)
+func buildPopupShellCommand(home, socket, session, paneID string, panePID int, clientTarget, reason string) string {
+	return buildPopupShellCommandArgs(home, socket, session, paneID, strconv.Itoa(panePID), clientTarget, reason)
 }
 
-func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, reason string) string {
+func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, clientTarget, reason string) string {
 	parts := []string{
 		ResolveAIGOPath(), switchPopupCommand,
 		"--home", home,
@@ -60,6 +60,9 @@ func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, reaso
 		"--session", session,
 		"--pane", paneID,
 		"--pane-pid", panePIDStr,
+	}
+	if strings.TrimSpace(clientTarget) != "" {
+		parts = append(parts, "--client", strings.TrimSpace(clientTarget))
 	}
 	if strings.TrimSpace(reason) != "" {
 		parts = append(parts, "--reason", strings.TrimSpace(reason))
@@ -76,10 +79,10 @@ func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, reaso
 // opener computes a compact popup size matching the live account count so a
 // handful of accounts does not float in a mostly-empty 78% x 74% rectangle.
 func BuildBindingRunShell(home, socket string) string {
-	return buildOpenCommandArgs(home, socket, "#S", "#{pane_id}", "#{pane_pid}")
+	return buildOpenCommandArgs(home, socket, "#S", "#{pane_id}", "#{pane_pid}", "#{client_tty}")
 }
 
-func buildOpenCommandArgs(home, socket, session, paneID, panePIDStr string) string {
+func buildOpenCommandArgs(home, socket, session, paneID, panePIDStr, clientTarget string) string {
 	parts := []string{
 		ResolveAIGOPath(), OpenPopupCommand,
 		"--home", home,
@@ -87,6 +90,7 @@ func buildOpenCommandArgs(home, socket, session, paneID, panePIDStr string) stri
 		"--session", session,
 		"--pane", paneID,
 		"--pane-pid", panePIDStr,
+		"--client", clientTarget,
 	}
 	quoted := make([]string, 0, len(parts))
 	for _, p := range parts {
@@ -121,17 +125,49 @@ func CompactPopupSize(ctx context.Context, home, socket, session string) (int, i
 	return 92, h
 }
 
+// resolvePopupClientTarget picks the tmux client that owns a popup. An explicit
+// client (for example #{client_tty} expanded by a key binding) always wins. When
+// only the session is known, a sole attached client is used so display-popup
+// and toasts never fall back to tmux's server-wide current client.
+func resolvePopupClientTarget(ctx context.Context, socket, session, explicit string) string {
+	if client := strings.TrimSpace(explicit); client != "" {
+		return client
+	}
+	sess := strings.TrimSpace(session)
+	if sess == "" {
+		return ""
+	}
+	out, err := runTmux(ctx, socket, "list-clients", "-t", "="+sess, "-F", "#{client_tty}")
+	if err != nil {
+		return ""
+	}
+	clients := make([]string, 0, 2)
+	for _, line := range strings.Split(out, "\n") {
+		if value := strings.TrimSpace(line); value != "" {
+			clients = append(clients, value)
+		}
+	}
+	if len(clients) == 1 {
+		return clients[0]
+	}
+	return ""
+}
+
 // OpenPopupDirect opens the rounded compact popup on the given client/pane and
 // blocks until it closes (called from __switch-popup-open under run-shell -b).
-func OpenPopupDirect(home, socket, session, paneID string, panePID int, reason string) int {
+func OpenPopupDirect(home, socket, session, paneID string, panePID int, clientTarget, reason string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	w, h := CompactPopupSize(ctx, home, socket, session)
-	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, reason)
+	clientTarget = resolvePopupClientTarget(ctx, socket, session, clientTarget)
+	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, clientTarget, reason)
 	args := []string{
 		"-L", socket, "display-popup", "-E", "-b", "rounded",
 		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
 		"-T", "切号与会话恢复",
+	}
+	if clientTarget != "" {
+		args = append(args, "-c", clientTarget)
 	}
 	if strings.TrimSpace(paneID) != "" {
 		args = append(args, "-t", paneID)
@@ -197,8 +233,9 @@ func StartDisplayPopup(
 ) (*exec.Cmd, error) {
 	pctx, pcancel := context.WithTimeout(context.Background(), time.Second)
 	w, h := CompactPopupSize(pctx, home, socket, session)
+	clientTarget = resolvePopupClientTarget(pctx, socket, session, clientTarget)
 	pcancel()
-	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, reason)
+	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, clientTarget, reason)
 	args := []string{
 		"-L", socket, "display-popup", "-E", "-b", "rounded",
 		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
@@ -274,8 +311,15 @@ func CloseClientPopup(ctx context.Context, socket, clientTarget string) {
 	_, _ = runTmux(ctx, socket, args...)
 }
 
-func sessionToast(socket, session, message string) {
+func sessionToast(socket, session, clientTarget, message string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	_, _ = runTmux(ctx, socket, "display-message", "-d", "4000", "-t", "="+session+":", fmt.Sprintf("[aih] %s", message))
+	args := []string{"display-message", "-d", "4000"}
+	if client := strings.TrimSpace(clientTarget); client != "" {
+		args = append(args, "-c", client)
+	} else if sess := strings.TrimSpace(session); sess != "" {
+		args = append(args, "-t", "="+sess+":")
+	}
+	args = append(args, fmt.Sprintf("[aih] %s", message))
+	_, _ = runTmux(ctx, socket, args...)
 }

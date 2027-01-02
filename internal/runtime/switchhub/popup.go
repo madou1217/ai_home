@@ -24,6 +24,7 @@ type PopupOptions struct {
 	Session  string
 	PaneID   string
 	PanePID  int
+	Client   string
 	Reason   string
 }
 
@@ -515,6 +516,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 	home := strings.TrimSpace(opts.Home)
 	socket := strings.TrimSpace(opts.Socket)
 	session := strings.TrimSpace(opts.Session)
+	clientTarget := resolvePopupClientTarget(ctx, socket, session, opts.Client)
 	paneID := strings.TrimSpace(opts.PaneID)
 	panePID := opts.PanePID
 	if paneID == "" || panePID <= 0 {
@@ -873,7 +875,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			if msg == "" {
 				msg = "切号操作已完成"
 			}
-			sessionToast(socket, session, msg)
+			sessionToast(socket, session, clientTarget, msg)
 			return 0
 		case chunk := <-keyCh:
 			if busy {
@@ -903,7 +905,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 				// Selecting the account already active is a no-op: just close cleanly
 				// without aborting its in-flight streams.
 				if item.Ref != "" && item.Ref == proxySt.Current.AccountRef {
-					sessionToast(socket, session, "当前已是 #"+item.CLIID)
+					sessionToast(socket, session, clientTarget, "当前已是 #"+item.CLIID)
 					return 0
 				}
 				target := item
@@ -949,7 +951,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						continue
 					}
 					if target.Ref != "" && target.Ref == proxySt.Current.AccountRef {
-						sessionToast(socket, session, "当前已是 #"+target.CLIID)
+						sessionToast(socket, session, clientTarget, "当前已是 #"+target.CLIID)
 						return 0
 					}
 					busy = true

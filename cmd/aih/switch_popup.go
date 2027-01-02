@@ -29,6 +29,7 @@ func runSwitchPopupOpenSubcommand(args []string) int {
 	session := fs.String("session", "", "tmux session")
 	paneID := fs.String("pane", "", "tmux pane id")
 	panePID := fs.Int("pane-pid", 0, "tmux pane pid")
+	client := fs.String("client", "", "tmux client tty or name")
 	reason := fs.String("reason", "", "popup reason")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -36,7 +37,7 @@ func runSwitchPopupOpenSubcommand(args []string) int {
 	if strings.TrimSpace(*socket) == "" || strings.TrimSpace(*session) == "" {
 		return 2
 	}
-	return switchhub.OpenPopupDirect(*home, *socket, *session, *paneID, *panePID, *reason)
+	return switchhub.OpenPopupDirect(*home, *socket, *session, *paneID, *panePID, *client, *reason)
 }
 
 func defaultSwitchHome() string {
@@ -58,6 +59,7 @@ func runSwitchPopupSubcommand(args []string) int {
 	session := fs.String("session", "", "tmux session")
 	paneID := fs.String("pane", "", "tmux pane id")
 	panePID := fs.Int("pane-pid", 0, "tmux pane pid")
+	client := fs.String("client", "", "tmux client tty or name")
 	reason := fs.String("reason", "", "popup reason")
 	if err := fs.Parse(args); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "aih: %v\n", err)
@@ -76,6 +78,7 @@ func runSwitchPopupSubcommand(args []string) int {
 		Session:  *session,
 		PaneID:   *paneID,
 		PanePID:  *panePID,
+		Client:   *client,
 		Reason:   *reason,
 	})
 }

@@ -1025,10 +1025,7 @@ func (handler *Handler) attemptRelay(
 		}
 	}()
 
-	var (
-		upstreamResponse *http.Response
-		err              error
-	)
+	var upstreamResponse *http.Response
 	if executor, ok := provider.(UpstreamExecutor); ok {
 		upstreamResponse, err = executor.ExecuteUpstream(upstream)
 	} else {

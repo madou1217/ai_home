@@ -63,7 +63,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providersettings"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
-	"github.com/madou1217/ai_home/internal/runtime/ptyhost"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/permissionlaunch"
 )
@@ -106,8 +105,6 @@ type Options struct {
 	LoginAccount func(ctx context.Context, providerID string) (accountcore.Account, error)
 	// OnRouteResolved reports the resolved relay/native egress route before launching the CLI.
 	OnRouteResolved func(fact LaunchRouteFact)
-	// InputHandle 是可选 PTY 输入注入句柄；由恢复策略编排层创建并传入。
-	InputHandle *ptyhost.InputHandle
 }
 
 // LaunchRouteFact describes the exact traffic path selected for a CLI launch.
@@ -190,7 +187,6 @@ type App struct {
 	// accountSettings 是账号级关键设置覆盖。
 	accountSettings *providersettings.Store
 	lookupEnv       func(string) (string, bool)
-	inputHandle     *ptyhost.InputHandle
 	stderr          io.Writer
 	onRouteResolved func(LaunchRouteFact)
 	resources       []io.Closer
@@ -552,7 +548,6 @@ func New(ctx context.Context, options Options) (*App, error) {
 		app.interactive = interactive
 		app.loginAccount = options.LoginAccount
 		app.onRouteResolved = options.OnRouteResolved
-		app.inputHandle = options.InputHandle
 		app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 		return app, nil
 	}
@@ -574,7 +569,6 @@ func New(ctx context.Context, options Options) (*App, error) {
 	app.interactive = interactive
 	app.loginAccount = options.LoginAccount
 	app.onRouteResolved = options.OnRouteResolved
-	app.inputHandle = options.InputHandle
 	app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 	return app, nil
 }
@@ -938,7 +932,6 @@ func (app *App) run(
 			ExtraEnv:       extraEnv,
 			UnsetEnv:       egressOptions.UnsetEnv,
 			ExtraArguments: accountOverrides.Args,
-			InputHandle:    app.inputHandle,
 		})
 	}
 	runErr := runProvider()

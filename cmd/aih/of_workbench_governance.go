@@ -364,7 +364,8 @@ func runBackupWorkbench(ctx context.Context, runtime commandRuntime, home string
 	if !canRunOFWorkbench(runtime) {
 		return false, nil
 	}
-	buildSpec := func(cfg remotebackup.BackupConfig, st remotebackup.BackupState) *ofWorkbenchSpec {
+	var buildSpec func(cfg remotebackup.BackupConfig, st remotebackup.BackupState) *ofWorkbenchSpec
+	buildSpec = func(cfg remotebackup.BackupConfig, st remotebackup.BackupState) *ofWorkbenchSpec {
 		okCnt, errCnt, pausedCnt := 0, 0, 0
 		items := make([]ofWorkbenchItem, 0, len(cfg.Targets)+1)
 		blocks := make([]ofTone, 0, len(cfg.Targets))
@@ -491,7 +492,8 @@ func runLimitsWorkbench(ctx context.Context, runtime commandRuntime, home string
 	if !canRunOFWorkbench(runtime) {
 		return false, nil
 	}
-	buildSpec := func(cfg concurrency.Config) *ofWorkbenchSpec {
+	var buildSpec func(cfg concurrency.Config) *ofWorkbenchSpec
+	buildSpec = func(cfg concurrency.Config) *ofWorkbenchSpec {
 		items := []ofWorkbenchItem{
 			{
 				ID:       "global:system",

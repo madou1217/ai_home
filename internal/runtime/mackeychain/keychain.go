@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -226,23 +227,101 @@ func (s *Service) EnsureHostReference(ctx context.Context, profileDir, hostHomeD
 	return nil
 }
 
-// isolatedKeychainPaths 返回隔离钥匙串及配套口令文件的绝对路径。
+func isolatedKeychainDirAndBase(canonicalProfile string) (dir, base string) {
+	parent := filepath.Dir(canonicalProfile)
+	base = filepath.Base(canonicalProfile)
+	return filepath.Join(parent, ".keychains"), base
+}
+
+// isolatedKeychainPaths 返回隔离钥匙串旧版固定文件名及配套口令文件的绝对路径。
 //
-// 关键：钥匙串刻意放在 profileDir（伪 HOME）之外的兄弟目录 `.keychains/<profileBase>.keychain-db`！
+// 关键：钥匙串刻意放在 profileDir（伪 HOME）之外的兄弟目录 `.keychains/`！
 // macOS `security default-keychain -s` 会把位于 `$HOME/` 之下的路径自动折叠写成 `~/Library/Keychains/...`；
 // 当某些系统组件按 passwd 真实主目录而非 `$HOME` 展开 `~` 时，就会报错 "A keychain cannot be found"。
 // 放在 `$HOME` 之外可迫使 com.apple.security.plist 始终记录完整绝对路径，彻底消除该弹窗。
 func isolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath string) {
-	parent := filepath.Dir(canonicalProfile)
-	base := filepath.Base(canonicalProfile)
-	dir := filepath.Join(parent, ".keychains")
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
 	return filepath.Join(dir, base+".keychain-db"), filepath.Join(dir, "."+base+".pass")
 }
 
+func isolatedKeychainActivePath(canonicalProfile string) string {
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
+	return filepath.Join(dir, "."+base+".active")
+}
+
 func isolatedKeychainLockPath(canonicalProfile string) string {
-	parent := filepath.Dir(canonicalProfile)
-	base := filepath.Base(canonicalProfile)
-	return filepath.Join(parent, ".keychains", "."+base+".lock")
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
+	return filepath.Join(dir, "."+base+".lock")
+}
+
+func generationKeychainPath(canonicalProfile, tag string) string {
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
+	return filepath.Join(dir, fmt.Sprintf("%s-%s.keychain-db", base, tag))
+}
+
+func contentTagHex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:4])
+}
+
+func randomTagHex() string {
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err == nil {
+		return hex.EncodeToString(buf)
+	}
+	return fmt.Sprintf("%08x", uint32(time.Now().UnixNano()))
+}
+
+func writeActiveKeychain(canonicalProfile, keychainPath string) error {
+	name := filepath.Base(strings.TrimSpace(keychainPath))
+	if name == "" {
+		return nil
+	}
+	return atomicWritePrivateFile(isolatedKeychainActivePath(canonicalProfile), []byte(name+"\n"), 0o600)
+}
+
+// resolveActiveKeychainPath 解析账号当前激活的隔离钥匙串绝对路径。
+//
+// 之所以采用按代际/内容哈希命名的 `<base>-<tag>.keychain-db`（由 `.<base>.active` 指向），
+// 是因为 macOS securityd 会按文件绝对路径在登录会话内存中长期缓存 KeychainDatabase 与主密钥盐；
+// 一旦在同一固定路径覆写不同口令的钥匙串（即便先调用 security delete-keychain），securityd
+// 仍可能沿用旧缓存导致 `unlock-keychain exit=51`。每次新建或导入使用独立文件名可彻底规避该缓存污染。
+func resolveActiveKeychainPath(canonicalProfile string) (keychainPath, passPath string) {
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
+	legacyPath, passPath := isolatedKeychainPaths(canonicalProfile)
+	if raw, err := os.ReadFile(isolatedKeychainActivePath(canonicalProfile)); err == nil {
+		name := strings.TrimSpace(string(raw))
+		if name != "" && !strings.ContainsAny(name, `/\`) &&
+			strings.HasPrefix(name, base+"-") && strings.HasSuffix(name, ".keychain-db") {
+			candidate := filepath.Join(dir, name)
+			if info, statErr := os.Lstat(candidate); statErr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+				return candidate, passPath
+			}
+		}
+	}
+	if info, statErr := os.Lstat(legacyPath); statErr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		return legacyPath, passPath
+	}
+	return "", passPath
+}
+
+func cleanupObsoleteKeychains(canonicalProfile, keepPath string) {
+	dir, base := isolatedKeychainDirAndBase(canonicalProfile)
+	keepClean := ""
+	if strings.TrimSpace(keepPath) != "" {
+		keepClean = filepath.Clean(keepPath)
+	}
+	legacyPath := filepath.Join(dir, base+".keychain-db")
+	if keepClean == "" || filepath.Clean(legacyPath) != keepClean {
+		_ = os.Remove(legacyPath)
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, base+"-*.keychain-db"))
+	for _, match := range matches {
+		if keepClean != "" && filepath.Clean(match) == keepClean {
+			continue
+		}
+		_ = os.Remove(match)
+	}
 }
 
 func legacyIsolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath string) {
@@ -281,31 +360,38 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 		}
 	}
 	canonicalProfile := canonicalizeDir(profileRoot)
-	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
-	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
+	kcDir, _ := isolatedKeychainDirAndBase(canonicalProfile)
+	if err := ensurePrivateDir(kcDir); err != nil {
 		return "", err
 	}
 	release := acquireKeychainLock(isolatedKeychainLockPath(canonicalProfile))
 	defer release()
-	return s.ensureIsolatedLocked(ctx, canonicalProfile, keychainPath, passPath)
+	return s.ensureIsolatedLocked(ctx, canonicalProfile)
 }
 
 // ensureIsolatedLocked 在已持有账号钥匙串文件锁的前提下完成建库、绑定、解锁与无超时配置。
 //
-// 严格顺序保证（macOS Security.framework 关键约束）：
-//  1. 先 list-keychains + default-keychain（仅修改 plist，不触发钥匙串加密头读写）；
-//  2. 先 unlock-keychain（静默解锁，不弹 SecurityAgent 密码框）；
-//  3. 仅在解锁成功之后，且新建库或当前尚未配置 no-timeout 时，才执行 set-keychain-settings；
-//     绝不在锁定状态下调用 set-keychain-settings，避免弹窗或中断写坏钥匙串尾部设置块。
-func (s *Service) ensureIsolatedLocked(ctx context.Context, canonicalProfile, keychainPath, passPath string) (string, error) {
+// 严格顺序与防缓存污染保证（macOS Security.framework 关键约束）：
+//  1. 每次新建/迁移使用独立 `<base>-<tag>.keychain-db` 文件名，规避 securityd 按路径缓存旧主密钥；
+//  2. 先 list-keychains + default-keychain（仅修改 plist，不触发钥匙串加密头读写）；
+//  3. 先 unlock-keychain（静默解锁，不弹 SecurityAgent 密码框）；若遇历史同路径导致的
+//     securityd 缓存污染（exit=51），自动把完整字节迁往新文件名重试一次并自愈；
+//  4. 仅在解锁成功之后，且新建库或当前尚未配置 no-timeout 时，才执行 set-keychain-settings。
+func (s *Service) ensureIsolatedLocked(ctx context.Context, canonicalProfile string) (string, error) {
+	keychainPath, passPath := resolveActiveKeychainPath(canonicalProfile)
+
 	// 自动迁移旧版位于 $HOME/Library/Keychains/aih-account.keychain-db 的隔离钥匙串。
-	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
+	if keychainPath == "" {
 		legacyKC, legacyPass := legacyIsolatedKeychainPaths(canonicalProfile)
 		if info, lerr := os.Lstat(legacyKC); lerr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Size() > 0 && info.Size() <= maxKeychainSnapshotBytes {
 			if rawDB, rerr := os.ReadFile(legacyKC); rerr == nil && len(rawDB) > 0 {
-				_ = atomicWritePrivateFile(keychainPath, rawDB, 0o600)
-				if rawPass, perr := os.ReadFile(legacyPass); perr == nil {
-					_ = atomicWritePrivateFile(passPath, rawPass, 0o600)
+				migrated := generationKeychainPath(canonicalProfile, contentTagHex(rawDB))
+				if atomicWritePrivateFile(migrated, rawDB, 0o600) == nil {
+					if rawPass, perr := os.ReadFile(legacyPass); perr == nil {
+						_ = atomicWritePrivateFile(passPath, rawPass, 0o600)
+					}
+					_ = writeActiveKeychain(canonicalProfile, migrated)
+					keychainPath = migrated
 				}
 			}
 		}
@@ -315,27 +401,53 @@ func (s *Service) ensureIsolatedLocked(ctx context.Context, canonicalProfile, ke
 	profileEnv := withIsolatedHomeEnv(s.baseEnv(), canonicalProfile)
 	created := false
 
-	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
+	if keychainPath == "" {
 		created = true
 		passphrase = ""
+		keychainPath = generationKeychainPath(canonicalProfile, randomTagHex())
 		_ = atomicWritePrivateFile(passPath, []byte("\n"), 0o600)
+		_ = writeActiveKeychain(canonicalProfile, keychainPath)
 		createOut := s.runner().Run(ctx, securityBinaryPath, []string{"create-keychain", "-p", passphrase, keychainPath}, profileEnv, defaultCommandTimeout)
 		if createOut.Err != nil || createOut.ExitCode != 0 {
 			return "", fmt.Errorf("%w: create-keychain exit=%d", ErrIsolatedCreateFailed, createOut.ExitCode)
 		}
-	} else if statErr != nil {
-		return "", fmt.Errorf("%w: %v", ErrIsolatedCreateFailed, statErr)
 	}
 
-	listOut := s.runner().Run(ctx, securityBinaryPath, []string{"list-keychains", "-d", "user", "-s", keychainPath}, profileEnv, defaultCommandTimeout)
-	if listOut.Err != nil || listOut.ExitCode != 0 {
-		return "", fmt.Errorf("%w: list-keychains exit=%d", ErrReferenceFailed, listOut.ExitCode)
+	bindAndUnlock := func(targetKC string) (CommandResult, error) {
+		listOut := s.runner().Run(ctx, securityBinaryPath, []string{"list-keychains", "-d", "user", "-s", targetKC}, profileEnv, defaultCommandTimeout)
+		if listOut.Err != nil || listOut.ExitCode != 0 {
+			return listOut, fmt.Errorf("%w: list-keychains exit=%d", ErrReferenceFailed, listOut.ExitCode)
+		}
+		defaultOut := s.runner().Run(ctx, securityBinaryPath, []string{"default-keychain", "-d", "user", "-s", targetKC}, profileEnv, defaultCommandTimeout)
+		if defaultOut.Err != nil || defaultOut.ExitCode != 0 {
+			return defaultOut, fmt.Errorf("%w: default-keychain exit=%d", ErrReferenceFailed, defaultOut.ExitCode)
+		}
+		return s.runner().Run(ctx, securityBinaryPath, []string{"unlock-keychain", "-p", passphrase, targetKC}, profileEnv, defaultCommandTimeout), nil
 	}
-	defaultOut := s.runner().Run(ctx, securityBinaryPath, []string{"default-keychain", "-d", "user", "-s", keychainPath}, profileEnv, defaultCommandTimeout)
-	if defaultOut.Err != nil || defaultOut.ExitCode != 0 {
-		return "", fmt.Errorf("%w: default-keychain exit=%d", ErrReferenceFailed, defaultOut.ExitCode)
+
+	unlockOut, bindErr := bindAndUnlock(keychainPath)
+	if bindErr != nil {
+		return "", bindErr
 	}
-	unlockOut := s.runner().Run(ctx, securityBinaryPath, []string{"unlock-keychain", "-p", passphrase, keychainPath}, profileEnv, defaultCommandTimeout)
+	// 自愈 macOS securityd 同路径主密钥缓存污染：当已存在文件遭遇 exit=51 时，
+	// 原样复制字节到全新文件名重试一次；若新路径可正常解锁，则原子切换并清理旧污染路径。
+	if !created && unlockOut.ExitCode == 51 {
+		if rawDB, rerr := os.ReadFile(keychainPath); rerr == nil && len(rawDB) > 0 && len(rawDB) <= maxKeychainSnapshotBytes {
+			freshPath := generationKeychainPath(canonicalProfile, randomTagHex())
+			if atomicWritePrivateFile(freshPath, rawDB, 0o600) == nil {
+				retryOut, retryBindErr := bindAndUnlock(freshPath)
+				if retryBindErr == nil && retryOut.Err == nil && retryOut.ExitCode == 0 {
+					_ = writeActiveKeychain(canonicalProfile, freshPath)
+					cleanupObsoleteKeychains(canonicalProfile, freshPath)
+					keychainPath = freshPath
+					unlockOut = retryOut
+				} else {
+					_ = os.Remove(freshPath)
+					_, _ = bindAndUnlock(keychainPath)
+				}
+			}
+		}
+	}
 	if unlockOut.Err != nil || unlockOut.ExitCode != 0 {
 		return "", fmt.Errorf("%w: unlock-keychain exit=%d", ErrIsolatedCreateFailed, unlockOut.ExitCode)
 	}
@@ -402,8 +514,8 @@ func (s *Service) ListServiceAccounts(ctx context.Context, profileDir, service s
 		return nil, nil
 	}
 	canonicalProfile := canonicalizeDir(strings.TrimSpace(profileDir))
-	keychainPath, _ := isolatedKeychainPaths(canonicalProfile)
-	if _, err := os.Stat(keychainPath); err != nil {
+	keychainPath, _ := resolveActiveKeychainPath(canonicalProfile)
+	if keychainPath == "" {
 		legacyKC, _ := legacyIsolatedKeychainPaths(canonicalProfile)
 		if _, lerr := os.Stat(legacyKC); lerr != nil {
 			return nil, nil
@@ -474,8 +586,8 @@ func (s *Service) ExportSnapshot(_ context.Context, profileDir string) (*Keychai
 	if canonicalProfile == "" {
 		return nil, nil
 	}
-	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
-	if _, err := os.Stat(keychainPath); os.IsNotExist(err) {
+	keychainPath, passPath := resolveActiveKeychainPath(canonicalProfile)
+	if keychainPath == "" {
 		keychainPath, passPath = legacyIsolatedKeychainPaths(canonicalProfile)
 	}
 	info, err := os.Lstat(keychainPath)
@@ -524,32 +636,50 @@ func (s *Service) ImportSnapshot(ctx context.Context, profileDir string, snap Ke
 		}
 	}
 	canonicalProfile := canonicalizeDir(profileRoot)
-	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
-	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
+	kcDir, _ := isolatedKeychainDirAndBase(canonicalProfile)
+	_, passPath := isolatedKeychainPaths(canonicalProfile)
+	if err := ensurePrivateDir(kcDir); err != nil {
 		return "", err
 	}
 	release := acquireKeychainLock(isolatedKeychainLockPath(canonicalProfile))
 	defer release()
 
+	// 按内容哈希分配独立代际文件名，避免在已被 macOS securityd 缓存的同路径上覆写导致 exit=51。
+	targetPath := generationKeychainPath(canonicalProfile, contentTagHex(rawDB))
+	if existing, rerr := os.ReadFile(targetPath); rerr == nil && !bytes.Equal(existing, rawDB) {
+		targetPath = generationKeychainPath(canonicalProfile, randomTagHex())
+	}
+
 	if err := atomicWritePrivateFile(passPath, []byte(strings.TrimSpace(snap.Passphrase)+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("%w: write passphrase: %v", ErrIsolatedCreateFailed, err)
 	}
-	if err := atomicWritePrivateFile(keychainPath, rawDB, 0o600); err != nil {
-		return "", fmt.Errorf("%w: write keychain db: %v", ErrIsolatedCreateFailed, err)
+	if _, statErr := os.Stat(targetPath); os.IsNotExist(statErr) {
+		if err := atomicWritePrivateFile(targetPath, rawDB, 0o600); err != nil {
+			return "", fmt.Errorf("%w: write keychain db: %v", ErrIsolatedCreateFailed, err)
+		}
 	}
-	return s.ensureIsolatedLocked(ctx, canonicalProfile, keychainPath, passPath)
+	if err := writeActiveKeychain(canonicalProfile, targetPath); err != nil {
+		return "", fmt.Errorf("%w: write active keychain marker: %v", ErrIsolatedCreateFailed, err)
+	}
+	activePath, err := s.ensureIsolatedLocked(ctx, canonicalProfile)
+	if err != nil {
+		return "", err
+	}
+	cleanupObsoleteKeychains(canonicalProfile, activePath)
+	return activePath, nil
 }
 
-// RemoveIsolated 删除账号投影在兄弟 `.keychains/` 目录下对应的隔离钥匙串、口令与锁文件（幂等）。
+// RemoveIsolated 删除账号投影在兄弟 `.keychains/` 目录下对应的所有隔离钥匙串代际文件、口令、标记与锁文件（幂等）。
 func (s *Service) RemoveIsolated(profileDir string) {
 	if !s.isDarwin() || strings.TrimSpace(profileDir) == "" {
 		return
 	}
 	cleaned := filepath.Clean(strings.TrimSpace(profileDir))
 	canonicalProfile := filepath.Join(canonicalizeDir(filepath.Dir(cleaned)), filepath.Base(cleaned))
-	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
-	_ = os.Remove(keychainPath)
+	_, passPath := isolatedKeychainPaths(canonicalProfile)
+	cleanupObsoleteKeychains(canonicalProfile, "")
 	_ = os.Remove(passPath)
+	_ = os.Remove(isolatedKeychainActivePath(canonicalProfile))
 	_ = os.Remove(isolatedKeychainLockPath(canonicalProfile))
 }
 

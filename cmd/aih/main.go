@@ -332,6 +332,11 @@ func execute(args []string, runtime commandRuntime) int {
 	}
 	if handled, err := runServerConfig(context.Background(), args, runtime); handled {
 		if err != nil {
+			var silent silentExit
+			if errors.As(err, &silent) {
+				return silent.ExitCode()
+			}
+			clearTerminalActivityLine()
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1
 		}
@@ -421,6 +426,7 @@ func executeWithSignals(args []string, runtime commandRuntime, dispatch func(con
 		if errors.As(err, &silent) {
 			return silent.ExitCode()
 		}
+		clearTerminalActivityLine()
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
 		return 1
 	}

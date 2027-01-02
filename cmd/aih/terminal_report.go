@@ -32,10 +32,14 @@ func writeTerminalReport(runtime commandRuntime, render func(int) string) (int, 
 	err = runTerminalReport(context.Background(), runtime, terminal, render, terminalReportOptions{})
 	terminal.close()
 	clearTerminalActivityLine()
-	width, _ = terminalSize(runtime.stdout)
-	n, writeErr := io.WriteString(runtime.stdout, render(width))
-	if writeErr != nil {
-		return n, writeErr
+	n := 0
+	if os.Getenv("AIH_KEEP_REPORT") == "1" {
+		width, _ = terminalSize(runtime.stdout)
+		var writeErr error
+		n, writeErr = io.WriteString(runtime.stdout, render(width))
+		if writeErr != nil {
+			return n, writeErr
+		}
 	}
 	if errors.Is(err, errTerminalInputClosed) {
 		err = nil

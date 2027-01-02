@@ -117,8 +117,17 @@ func ofCardMeta(p pickerPalette, title, meta string, lines []string, width int, 
 }
 
 // ofLayout 把结构标记行排成最终输出；未带标记的行原样保留。
+// 静态滚动输出采用宋式书卷版心收束（最大 108 列，并预留右侧安全余量）且清除行尾多余空格，
+// 防止终端缩放或 East Asian 模糊宽字符导致右边框 ╮│╯ 折行错位。
 func ofLayout(p pickerPalette, width int, lines []string) string {
-	s := newOFScreen(p, width)
+	safeW := width
+	if safeW > 114 {
+		safeW = 114
+	}
+	if safeW > 8 && safeW >= width-1 {
+		safeW = width - 1
+	}
+	s := newOFScreen(p, safeW)
 	out := make([]string, 0, len(lines)+8)
 	type pending struct {
 		title, meta string
@@ -206,7 +215,10 @@ func ofLayout(p pickerPalette, width int, lines []string) string {
 		}
 	}
 	flush()
-	// 去掉尾部空行，保持输出紧凑。
+	// 去掉尾部空行与每行尾随空格，保持输出紧凑且避免终端缩放回流错位。
+	for i := range out {
+		out[i] = strings.TrimRight(out[i], " ")
+	}
 	for len(out) > 0 && strings.TrimSpace(stripANSI(out[len(out)-1])) == "" {
 		out = out[:len(out)-1]
 	}

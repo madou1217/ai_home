@@ -212,7 +212,7 @@ func Run(ctx context.Context, opts Options) error {
 	var restoreOnce sync.Once
 	restoreTerminal := func() {
 		restoreOnce.Do(func() {
-			_, _ = io.WriteString(tuiOut, "\x1b[?25h\x1b[?1049l")
+			_, _ = io.WriteString(tuiOut, "\x1b[?2026l\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[2J\x1b[H\x1b[?25h\x1b[?1049l\r\x1b[K")
 			_ = term.Restore(fd, prevTermState)
 		})
 	}

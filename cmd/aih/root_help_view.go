@@ -112,12 +112,21 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 	h.Block(func(h *cliHUD) {
 		p := h.p
 		avail := ofLayoutAvailWidth(h.width)
-		// 字符画标题：品牌青 → 紫罗兰；右侧三行页头（窄屏折叠为一行）。
-		if avail >= 76 {
+		// 字符画标题：品牌青 → 紫罗兰；右侧三行页头按可用宽度自适应（中屏自动收束文案，窄屏折叠为一行），绝不截断。
+		if avail >= 90 {
 			meta := [3]string{
 				ofBold(p, "统一的 AI 控制面"),
 				ofDimText(p, "多 Provider 网关 · 账号池与额度 · 会话 · 离线手册"),
 				ofInk(p, "●", ofGood) + " " + ofDimText(p, "就绪 · aih 交互导航 · aih <命令> --help 查看子命令"),
+			}
+			for i, line := range cliHeroWordmark {
+				h.Lead(cliGradientText(p, line, cliPrismCyan, cliPrismViolet, true) + "    " + meta[i])
+			}
+		} else if avail >= 70 {
+			meta := [3]string{
+				ofBold(p, "统一的 AI 控制面"),
+				ofDimText(p, "多 Provider 网关 · 账号池与会话"),
+				ofInk(p, "●", ofGood) + " " + ofDimText(p, "就绪 · aih <命令> --help"),
 			}
 			for i, line := range cliHeroWordmark {
 				h.Lead(cliGradientText(p, line, cliPrismCyan, cliPrismViolet, true) + "    " + meta[i])

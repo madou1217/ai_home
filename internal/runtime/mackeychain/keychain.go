@@ -505,6 +505,18 @@ func (s *Service) ImportSnapshot(ctx context.Context, profileDir string, snap Ke
 	return s.EnsureIsolated(ctx, canonicalProfile, hostHomeDir)
 }
 
+// RemoveIsolated 删除账号投影在兄弟 `.keychains/` 目录下对应的隔离钥匙串及口令文件（幂等）。
+func (s *Service) RemoveIsolated(profileDir string) {
+	if !s.isDarwin() || strings.TrimSpace(profileDir) == "" {
+		return
+	}
+	cleaned := filepath.Clean(strings.TrimSpace(profileDir))
+	canonicalProfile := filepath.Join(canonicalizeDir(filepath.Dir(cleaned)), filepath.Base(cleaned))
+	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
+	_ = os.Remove(keychainPath)
+	_ = os.Remove(passPath)
+}
+
 func atomicWritePrivateFile(target string, data []byte, mode os.FileMode) error {
 	tmp := target + ".tmp"
 	if err := os.WriteFile(tmp, data, mode); err != nil {

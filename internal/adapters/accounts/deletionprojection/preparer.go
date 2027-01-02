@@ -15,6 +15,7 @@ import (
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/runtime/mackeychain"
 )
 
 var (
@@ -135,6 +136,9 @@ func (preparer *Preparer) PrepareAccountDeletion(
 		}
 		if err := removeProjectionRoot(root.path); err != nil {
 			return preparationFailure("删除敏感投影", err)
+		}
+		if root.kind == projectionKindAccount {
+			mackeychain.NewDefaultService().RemoveIsolated(root.path)
 		}
 	}
 	return nil

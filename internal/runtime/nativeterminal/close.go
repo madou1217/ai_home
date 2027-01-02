@@ -17,7 +17,7 @@ func CloseAccount(ctx context.Context, home, provider, accountRef string) (Close
 	if ctx == nil || !safePart.MatchString(provider) || !accountRefPattern.MatchString(accountRef) {
 		return result, ErrInvalid
 	}
-	entries, err := List(home)
+	entries, err := ListForAccount(home, provider, accountRef)
 	if err != nil {
 		return result, err
 	}

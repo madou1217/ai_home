@@ -13,7 +13,7 @@ import (
 type NativeTerminalOwner struct{ AIHomeDir string }
 
 func (o NativeTerminalOwner) Inspect(ctx context.Context, a accountcore.Account) ([]accountapp.DeletionBlocker, error) {
-	entries, err := nativeterminal.List(o.AIHomeDir)
+	entries, err := nativeterminal.ListForAccount(o.AIHomeDir, a.ProviderID(), a.Ref().String())
 	if err != nil {
 		return nil, err
 	}

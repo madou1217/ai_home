@@ -324,6 +324,113 @@ func removeEntry(ctx context.Context, home string, entry Entry) error {
 	})
 }
 
+// ListForAccount returns trusted entries owned by this implementation for a single
+// (provider, accountRef) pair. Corrupt or pre-sidecar records belonging to unrelated
+// accounts are ignored so one stale session file never blocks deleting other accounts.
+func ListForAccount(home, provider, accountRef string) ([]Entry, error) {
+	if !safePart.MatchString(provider) || !accountRefPattern.MatchString(accountRef) {
+		return nil, ErrInvalid
+	}
+	targetSocket, err := persistent.DeriveSocket(provider, accountRef)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := registryDir(home)
+	if err != nil {
+		return nil, err
+	}
+	files, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	socketPrefix := targetSocket + "--"
+	out := []Entry{}
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, file.Name())
+		sidecar := filepath.Join(home, "run", "native-terminal-owners", file.Name())
+		prefixMatch := strings.HasPrefix(file.Name(), socketPrefix)
+
+		var entry Entry
+		err := withEntryLock(context.Background(), path, func() error {
+			current, _, readErr := readEntry(path)
+			_, sideErr := os.Lstat(sidecar)
+			hasPrivate := !os.IsNotExist(sideErr)
+
+			belongsToAccount := prefixMatch ||
+				(readErr == nil && current.Provider == provider && current.AccountRef == accountRef) ||
+				(hasPrivate && sidecarMatchesAccount(sidecar, provider, accountRef))
+			if !belongsToAccount {
+				return nil
+			}
+			if readErr != nil {
+				if hasPrivate {
+					return errors.New("native_terminal_registry_untrusted")
+				}
+				return nil // Unknown legacy record: never claim its processes.
+			}
+			if current.Owner != Owner && !hasPrivate {
+				return nil
+			}
+			if !current.trustedOwner || !validEntryAddress(current) || file.Name() != current.Socket+"--"+current.Session+".json" {
+				// 历史遗留且无 sidecar 篡改痕迹的已死记录（supervisor 进程已退出且 tmux 会话不存在）
+				// 不应永久阻断目标账号删除；若进程或会话仍存活仍严格 fail-closed。
+				if !hasPrivate &&
+					current.Owner == Owner &&
+					validEntryAddress(current) &&
+					file.Name() == current.Socket+"--"+current.Session+".json" &&
+					isDeadUntrustedEntry(context.Background(), current) {
+					return nil
+				}
+				return errors.New("native_terminal_registry_untrusted")
+			}
+			entry = current
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if entry.trustedOwner {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+
+func sidecarMatchesAccount(sidecarPath, provider, accountRef string) bool {
+	raw, err := readRegistryFile(sidecarPath)
+	if err != nil {
+		return false
+	}
+	var owner Entry
+	if json.Unmarshal(raw, &owner) != nil {
+		return false
+	}
+	return owner.Provider == provider && owner.AccountRef == accountRef
+}
+
+func isDeadUntrustedEntry(ctx context.Context, entry Entry) bool {
+	if entry.SupervisorPID <= 0 || processAlive(entry.SupervisorPID) {
+		return false
+	}
+	if entry.Mux == "" {
+		return true
+	}
+	if !filepath.IsAbs(entry.Mux) {
+		return false
+	}
+	if _, err := os.Stat(entry.Mux); err != nil {
+		return true
+	}
+	mux := &multiplexer{path: entry.Mux, env: os.Environ()}
+	return !mux.alive(ctx, entry)
+}
+
 // List returns only this implementation's entries; old Node records are untouched.
 func List(home string) ([]Entry, error) {
 	dir, err := registryDir(home)

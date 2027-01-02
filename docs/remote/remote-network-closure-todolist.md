@@ -1,12 +1,14 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-02 10:56:38 CST。owner：Main。
+更新时间：2027-01-02 14:45:09 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
 ## 现在在做什么
 
-已在现有已连接 Edge 的专用窗口中建立37项真实待办，逐项关联本总账文档，并通过完整页面导航重载核实：37项、10已完成/历史限定、27未完成、37文档关联均留存。**用户常用 Edge Default 配置未连接，因此META-01保持未完成（待同步），不声称所有窗口都可见。** 下一工程项W4-06：新的Windows↔Mac native pair入口；此前独立只读预审被工具系统错误中断，不是通过。当前没有新probe或活跃24/48h。
+按 Group 串行推进：当前 **W4-06/07 进行中、W4-08 待真实验收**。新原生 pair 入口的逐 collect 原始流落盘、含数字标签和按角色收尾已独审 SOURCE_ONLY_PASS；首次真实 pair 失败原件保持，不补造缺失流。Darwin/Windows 两制品已在 c85e0d409 资格串行构建，复用时不重标为后来 Main；新 bound 有限独审已收齐（SOURCE_ONLY_PASS/blockers[]）。14:45资源样本 33703047168B，低于既定 35836133376B gate，缺 2133086208B，未启动新 runtime、不降低 floor。资源独立有限盘点已完成，指定范围当前合格可清0B；W7-01 已完成固定Main/C3原件静态缺口核实，不空等、不清同伴 cache。7个分组已在 WebUI实际归类，卡片限量预览4项；原37项仍是10完成/历史限定、27未完成。常用 Edge Default 配置同步仍缺，META-01不勾选；当前无活跃24/48h。
+
+分组执行顺序：W4 → W7 → W8 → W9 → 环境/同步与历史边界复核 → 最终清理；环境硬依赖在对应任务前核实，不以顺序为由空等。每个子项完成后同步真实证据、WebUI任务和本总账。
 
 本清单共 **37 项：10 项已完成或历史限定，27 项未完成**。这是可执行子项计数，不等于完成率或W包签收率。历史限定事项的勾选仅表示保留原签收范围，尤其W2不是本轮完整全平台/生产通过。META-01只有常用Edge配置实际可见并验证留存后才勾选；已连接临时配置窗口的通过不能代替它。
 
@@ -33,14 +35,14 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - [x] W4-03 · 限定完成 · Windows 单次 STUN 与公网 srflx 历史观测
 - [x] W4-04 · 已完成 · 本次源码、文档推送及远端 ref 核验
 - [x] W4-05 · 已完成 · 本次 Windows 私有 TEMP 精确清理并保留日志
-- [ ] W4-06 · 下一项 · 冻结新原生 pair 入口，修正编码与原始流留证
-- [ ] W4-07 · 待处理 · 为新 pair 核最新源码、实际制品、身份和资源预算
+- [ ] W4-06 · 进行中 · 新入口已独审，待原生运行验证收尾
+- [ ] W4-07 · 资源阻塞 · 双目标已资格，复核绑定及严格准入
 - [ ] W4-08 · 待处理 · Windows ↔ Mac 原生 QUIC 双向真实数据验收
 - [ ] W4-09 · 待处理 · 三物理节点、不同 NAT 与全部有序方向矩阵
 - [ ] W4-10 · 待处理 · 同一业务 direct → relay → direct 恢复和续传
 - [ ] W4-11 · 待处理 · 统一产品入口、发现/身份与路径证据
 - [ ] W4-12 · 待验收 · 按原退出条件签收完整 W4
-- [ ] W7-01 · 待处理 · 补齐 IMPORT authority / journal / pager / I_PREP 接入
+- [ ] W7-01 · 已核缺口 · 待 C3 资格与 live IMPORT 产品接入
 - [ ] W7-02 · 待处理 · 超过旧累计上限的容量与长期归档
 - [ ] W7-03 · 待处理 · 迁移与掉电、前后像、崩溃恢复验收
 - [ ] W7-04 · 待处理 · headless 自动采集/粘贴及证书维护
@@ -75,14 +77,14 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 | W4-03 | Main | 限定完成 | native wait0，STUN1尝试/1成功；外层driver编码失败exit1保持。不是QUIC/direct PASS，候选已过期。 |
 | W4-04 | Main | 已完成 | 4f8a17082交付点已push及原ls-remote核对；后续同伴提交另计。 |
 | W4-05 | Main | 已完成 | 原41909/a72ed4 wait0；3个已核SHA文件+2空子目录+空root；本地原件保留。 |
-| W4-06 | Main | 下一项 | 旧2cac和551f scope已消费不得重放；新入口需UTF8/ASCII安全帧、原native/coordinator流落盘和明确收尾，独审后才运行。 |
-| W4-07 | Main | 待处理 | 已完成构建只资格f46daeda；新变更需重新核Main、exact pins、fresh admission/串行budget，不降低floor。 |
+| W4-06 | Main | 进行中 | b154首次pair原outer3474/34c132 exit1/CAPTURE_NAME保持；新29a817fe源码ef174/独审d810c为SOURCE_ONLY_PASS，逐collect私有原始流落盘及角色release仍待运行实际证明。 |
+| W4-07 | Main | 资源阻塞 | 新两制品资格c85e0d409/tree b43658bd；原20625/93ceb2 wait0/双EOFclose。复用原制品及BUILD_INFO不复制、不重标。bound9ea19/独审496774已核通过；每次运行前重核最新Main相关bytes及fresh资源，不降低35836133376B gate/34628173824B floor。 |
 | W4-08 | Main | 待处理 | 同活UDP socket gather/punch/认证QUIC；双向各64KiB及ACK、EOF、close、原wait和独立实际审查。SSH只承载控制。 |
 | W4-09 | Main | 待处理 | 不能把不同私网网段视为不同NAT；Mac/Windows与已配置第三节点逐向实际证明，缺失设备如实记录。 |
 | W4-10 | Main | 待处理 | 限定同操作故障/恢复，保留身份/路径/应用字节与生命周期证据，不用分开的成功拼成连续恢复。 |
 | W4-11 | Main | 待处理 | 让真实业务使用Fabric统一调用及身份/授权边界，不把独立探针等同完整产品接入。 |
 | W4-12 | Main | 待验收 | 前序真实矩阵和异常收尾全部通过并审查，代码提交/push、文档和资源清单一致；目前W4 OPEN。 |
-| W7-01 | Main | 待处理 | 保留已有slice1-11限定成果；核实际产品路径、完整导入授权、日志与分页、I_PREP，不把source/build当全量完成。 |
+| W7-01 | Main | 已核缺口，未完成 | 当前Main仍为C2私有bundle/预测；C3提交2d996c61及十pin/两独审存在但未入Main，原owner临时树已不存在、旧once未消费。I_PREP/live authority/journal/runtime pager仍缺实际接入；先fresh C3整合资格及七CLI，再推进live事务，不能重复实现或偷升业务状态。 |
 | W7-02 | Main | 待处理 | 证明历史完整认证、旧版本明确拒绝、索引/归档策略真实可用；既有批次成绩只在原范围内有效。 |
 | W7-03 | Main | 待处理 | 用真实CLI及运行数据验证一致性、回滚与恢复，保留失败和原件，不新增测试用例。 |
 | W7-04 | Main | 待处理 | 落实真实自动路径、长期运维/证书轮换，不把静态配置或手动执行当自动接入完成。 |
@@ -116,6 +118,16 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - 原本轮证据：`.test-artifacts/closure-continuation-20270102/main/w4-gather/`。其中 `continuation-final-real-state.main.json`、`serial-build-receipt.main.json`、`actual-windows-once/offline-recovery.main.json`、`actual-and-landing-review.faraday.json`、`actual-windows-once/scope-cleanup.actual.main.json`、`final-doc-push-and-ref.main.json`分别记录状态、构建、原字节恢复、独审、清理与远端ref。
 - W4制品资格源码 `f46daeda7e444092c107dd8cd76ba909ae9aee0f`；已核远端交付点 `4f8a17082bd71fa0733a12ceb93f1619a481b4b0`。并行Main后续前进不重标这些制品。
 - Windows单次CLI原native0 / STUN1/1 / 公网srflx成立，但原聚合driver outer1保持，候选过期，不签QUIC/direct/全W4。
+
+### 本轮分组推进的实际状态（1月2日）
+
+- 证据根：`.test-artifacts/grouped-closure-20270102/w4/`。
+- 首次pair `.test-artifacts/grouped-closure-20270102/w4/first-pair-original-failure.main.json` 保留 outer exit1、原生Windows流和缺失Mac/coordinator原始流事实；后续只读 `.test-artifacts/grouped-closure-20270102/w4/first-scope-retirement.actual.main.json` 只证明当前原owner PID不存在/无scope PE/原journal可独占读取，不补原wait或把失败改成PASS。
+- 新source `native-pair-29a817fe-3217-4d42-81d9-698725d96f34/manifest.json` SHA `ef17476c332c7bdf490a86d56d9e227f4e230e09a5cf5f0d80a842e33d4ddcf6`；独审 `source-review.faraday.json` SHA `d810c911c4270d188113b02fc989b67293288b643dd6f90b6401158aa61a357a`，SOURCE_ONLY_PASS/blockers[]。
+- `bound-manifest.json` SHA `9ea19f9f4e01615ac0f360b03279d5ce5a96f525d485abf81f3c742a5f2e9eb5`；绑定原c85两制品和BUILD_INFO，不把后来Main资格加在旧产物上；绑定独审 `bound-review.faraday.json` SHA `49677491032ef359e96d1344d3bdf2adce05d1bd4a644a0c45c390238e71d165`，SOURCE_ONLY_PASS/blockers[]，Main已逐pin复核。资源准入不是新许可层。
+- 资源未达gate不run；Faraday独立有限资源盘点完成：`.test-artifacts/grouped-closure-20270102/resources/current-feasibility.faraday.json` SHA `d6286e936d998ba6595d989f5081ae1b3267fb6c35db0d3bdf082b3eb78d1c63`，指定范围合格可清0B，原制品/BUILD_INFO/两scope仍被引用、共享Go cache缺精确owner释放证明；不是全磁盘永不可清。14:52:44样本32702967808B，缺3133165568B。Darwin/Ramanujan原派发均实际503（无报告），不算已审；Main已接续W7只读核查。没有删除证据、peer cache、运行数据、worktree或branch。W4/W7/W8/W9仍OPEN，24/48h未开始。
+- W7静态核查：`.test-artifacts/grouped-closure-20270102/w7/source-gap-inventory.main.json`。十个C3 Git blobs与原已审manifest完全一致；当前Main仅有其中五路径且都不是C3字节，另五新路径未落地。原C3 source和runner独审均SOURCE_ONLY_PASS，但不包含新build/CLI或live IMPORT。没有丢弃旧commit或按缺失临时目录推断可清。
+- 本轮通过产品UI同步任务名称和原总账文档正文，刷新后核原37任务ID/分组/完成状态/引用及正文哈希；同步原收据 `.test-artifacts/grouped-closure-20270102/actual-grouped-progress-and-ledger-final-v2.main.json`（原保存/刷新/只读回读，正文SHA与本文件一致）；已核37原ID、7原group、10/27状态、所有引用保持及卡片最多4项。不同浏览器配置/服务端同步仍不在已交付范围内。
 
 ## 后续维护纪律
 

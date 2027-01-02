@@ -520,10 +520,11 @@ function DeviceAccounts() {
     const hint = getActivityInstallHint(result);
     if (!hint) return false;
     const label = describeInstallClient(hint);
+    const taskName = actionLabel || '该操作';
     Modal.confirm({
       title: `需要安装 ${label}`,
-      content: `签到需要 ${label} 解密账号凭据。确认后会自动安装，安装完成后继续执行签到。`,
-      okText: '安装并签到',
+      content: `${taskName}需要 ${label} 解密账号凭据。确认后会自动安装，安装完成后继续执行。`,
+      okText: '安装并继续',
       cancelText: '取消',
       onOk: async () => {
         try {
@@ -1467,6 +1468,7 @@ function DeviceAccounts() {
               onConfirmSubscription={handleRefreshUsage}
               isConfirmingSubscription={(record) => Boolean(refreshingUsageAccountRefs[getAccountRef(record)])}
               onCopy={copyAccountEmail}
+              isCliSupported={(record) => Boolean(appEntries) && getAccountAppSupport(record, appEntries, appCapabilities, serverRuntime).cliSupported}
               isDesktopSupported={(record) => Boolean(appEntries) && getAccountAppSupport(record, appEntries, appCapabilities, serverRuntime).desktopSupported}
               onOpenApp={(record) => {
                 if (guardAccountLaunch(record, 'Desktop')) void handleOpenApp(record, 'desktop');

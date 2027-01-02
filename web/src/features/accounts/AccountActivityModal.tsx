@@ -90,7 +90,7 @@ export function AccountActivityModal({
     .map(getActivityInstallHint)
     .find((hint): hint is ActivityInstallHint => hint !== null) || null;
   const installLabel = installHint
-    ? `${providerNames[installHint.appId as keyof typeof providerNames] || installHint.appId} CLI`
+    ? `${(providerNames as Record<string, string>)[installHint.appId] || installHint.appId} ${installHint.kind === 'desktop' ? 'Desktop' : 'CLI'}`
     : '';
 
   return (
@@ -123,7 +123,7 @@ export function AccountActivityModal({
           }}
         >
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {installLabel} 未安装，签到需要它解密账号凭据；
+            {installLabel} 未安装，{title || '当前操作'}需要它解密账号凭据；
             {canRetryAfterInstall ? '安装完成后会自动重试。' : '本批包含已执行账号，安装后保留防抖，不自动重试。'}
           </Typography.Text>
           <Button size="small" type="primary" onClick={() => void onInstallAndRetry(installHint)}>

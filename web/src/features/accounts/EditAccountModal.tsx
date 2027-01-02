@@ -100,7 +100,13 @@ export function EditAccountModal({
               ? [{ required: true, message: '所选协议没有默认接入点，请填写接口地址' }]
               : []}
           >
-            <Input placeholder="https://api.openai.com/v1" className="aih-mono-input" />
+            <Input
+              placeholder={(() => {
+                const host = provider ? getProviderMeta(provider).apiHost : '';
+                return host ? `https://${host}` : '留空使用官方默认地址';
+              })()}
+              className="aih-mono-input"
+            />
           </Form.Item>
           {apiKeyProfile && effectiveAuthMode === 'api-key' ? (
             <>

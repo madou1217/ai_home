@@ -123,8 +123,8 @@ const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresen
     description: '请确认当前 provider 的 CLI 已安装并可从 PATH 访问。',
   },
   provider_runtime_unhealthy: {
-    title: 'Codex CLI 无法启动',
-    description: 'PATH 默认的 Codex CLI 已损坏或不可执行，请修复默认安装后重试。',
+    title: '当前 provider CLI 无法启动',
+    description: 'PATH 默认的 CLI 已损坏或不可执行，请修复默认安装后重试。',
   },
   chat_provider_driver_unavailable: {
     title: '当前 provider 尚不可用',
@@ -143,7 +143,7 @@ const FAILURE_PRESENTATION_BY_CODE: Readonly<Record<string, RuntimeFailurePresen
     description: 'PATH 默认的 Codex CLI 启动后立即退出，请修复默认安装后重试。',
   },
   remote_pool_unavailable: {
-    title: '远端 Codex 账号池暂时不可用',
+    title: '远端账号池暂时不可用',
     description: '远程 Server 的账号池正在冷却或暂时没有可用账号，请稍后重试；本机凭据不一定有问题。',
   },
 };

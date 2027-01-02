@@ -47,7 +47,7 @@ export function turnFailureMessage(failure: FailedTurn, now = Date.now()): strin
     return '此账号的登录凭据已失效，请重新登录后重试。';
   }
   if (/remote_pool_unavailable|no_available_account/i.test(diagnostic)) {
-    return '远端 Codex 账号池暂时不可用，请稍后重试；如果持续出现，请检查远程 Server 配置。';
+    return '账号池暂时不可用（正在冷却或暂无可用账号），请稍后重试；如果使用远端 Server，请检查远端配置。';
   }
   return '本轮执行失败。';
 }

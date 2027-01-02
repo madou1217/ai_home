@@ -1,6 +1,6 @@
 import type { Account, AccountAuthMode, AccountTokenUsage, AccountTokenUsageModel } from '@/types';
 import { formatAccountIssueReason } from '@/utils/account-reasons';
-import { isInternalAccountLabel } from '@/utils/account-labels';
+import { getAccountCopyValue, isInternalAccountLabel } from '@/utils/account-labels';
 import { getAccountRef } from '@/features/accounts/account-model-catalog';
 import { getMinRemainingPct, hasRenderableScopes } from '@/components/account/quota-scopes';
 
@@ -21,11 +21,13 @@ export function getClaudeCredentialMode(record?: Pick<Account, 'authMode' | 'aut
     : 'api-key';
 }
 
-export function canCopyAccountEmail(record: Pick<Account, 'apiKeyMode' | 'email' | 'baseUrl'>) {
+export function canCopyAccountEmail(
+  record: Pick<Account, 'apiKeyMode' | 'email' | 'baseUrl'> & { displayName?: string; accountRef?: string }
+) {
   if (record.apiKeyMode) {
     return true; // API Key 账号始终展示复制按钮
   }
-  return Boolean(String(record.email || '').trim());
+  return Boolean(getAccountCopyValue(record));
 }
 
 export function hasBlockingRuntimeStatus(record: Pick<Account, 'runtimeStatus'>) {

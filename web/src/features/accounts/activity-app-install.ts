@@ -31,7 +31,7 @@ export async function installActivityClient(hint: ActivityInstallHint): Promise<
   }
 }
 
-/** 只有整批目标均在访问上游前缺 CLI，安装后才可自动重试同一批。 */
+/** 只有整批目标均在访问上游前缺对应客户端，安装后才可自动重试同一批。 */
 export function canRetryActivityJobAfterInstall(job: AccountActivityJob | null): boolean {
   return Boolean(job
     && ['succeeded', 'partial', 'failed'].includes(job.status)
@@ -39,5 +39,6 @@ export function canRetryActivityJobAfterInstall(job: AccountActivityJob | null):
     && job.progress.completed === job.progress.total
     && job.results.length === job.progress.total
     && job.results.every((result) => result.status === 'error'
-      && (result.errorCode || result.error || '').split(':', 1)[0].trim() === 'qoder_cli_missing'));
+      && (Boolean(getActivityInstallHint(result))
+        || (result.errorCode || result.error || '').split(':', 1)[0].trim().endsWith('_cli_missing'))));
 }

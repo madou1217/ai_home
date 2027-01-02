@@ -91,7 +91,7 @@ function AppManagerWorkspace({ appIds, embedded = false }: AppManagerProps) {
         ? `${app.name} 已在 Web Terminal 中打开`
         : (response.status === 'already_running' ? `${app.name} 的该账号实例已在运行` : `${app.name} 已启动`));
       if (response.egressWarning) {
-        message.warning(`ZCode 出口未生效：${response.egressWarning}`);
+        message.warning(`账号出口未生效：${response.egressWarning}`);
       }
       await refreshRunningApps();
     } catch (requestFailure: unknown) {

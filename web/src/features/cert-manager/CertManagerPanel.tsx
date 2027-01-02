@@ -280,7 +280,7 @@ export default function CertManagerPanel() {
 
       {!data?.pluginAvailable && data ? (
         <InlineNote tone="warning">
-          插件未启用（{data.error || '请在「插件与资源」启用 aih.cert-manager'}）。
+          插件未启用（{data.error || '请在「插件管理」启用 aih.cert-manager'}）。
         </InlineNote>
       ) : null}
 

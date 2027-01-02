@@ -234,8 +234,8 @@ function DeviceAccounts() {
   const runAccountReward = async (record: Account, actionId: string) => {
     try {
       const result = await accountsAPI.runAccountActivity(record.provider, record.accountRef, actionId);
-      if (result.status === 'claimed') {
-        message.success(`${getAccountPrimaryLabel(record)}：领取成功`);
+      if (result.status === 'claimed' || result.status === 'completed') {
+        message.success(`${getAccountPrimaryLabel(record)}：${result.message || (result.status === 'claimed' ? '领取成功' : '执行完成')}`);
       } else if (result.status === 'already_claimed') {
         message.info(`${getAccountPrimaryLabel(record)}：已经领过了`);
       } else if (result.status === 'nothing_claimable') {

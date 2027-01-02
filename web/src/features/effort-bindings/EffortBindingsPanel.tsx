@@ -369,7 +369,7 @@ export function EffortBindingsPanel() {
               size="small"
               allowClear
               style={{ width: 210 }}
-              placeholder="搜索账号编号 / 邮箱"
+              placeholder="搜索账号编号 / 标识"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="搜索连线目标"

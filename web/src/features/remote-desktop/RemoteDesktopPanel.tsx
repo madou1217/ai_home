@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { history } from '@umijs/max';
 import { useActiveDeviceScope, useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { Card, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography, message } from 'antd';
 import {
@@ -435,8 +436,12 @@ function RemoteDesktopWorkspace() {
   };
 
   const openCertManager = () => {
-    writeToolkitPanel('cert-manager');
-    window.dispatchEvent(new PopStateEvent('popstate'));
+    if (window.location.pathname.endsWith('/toolkit')) {
+      writeToolkitPanel('cert-manager');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      return;
+    }
+    history.push('/plugins?plugin=aih.cert-manager');
   };
 
   return (

@@ -8,6 +8,7 @@ import InlineNote from '@/components/ui/InlineNote';
 import Reveal from '@/components/ui/Reveal';
 import { isSameCommittedIntent, resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import ConfigCodeEditor from '@/components/toolkit/config-editor/ConfigCodeEditor';
+import { getAccountIdentityLabel } from '@/utils/account-labels';
 
 const { Text } = Typography;
 
@@ -211,7 +212,7 @@ export default function AccountConfigFilesModal({ account, onClose, onExport, ex
       open={Boolean(account)}
       onCancel={onClose}
       width={1000}
-      title={account ? `${account.displayName || account.accountRef} 账号配置` : '账号配置'}
+      title={account ? `${getAccountIdentityLabel(account)} 账号配置` : '账号配置'}
       footer={<Button type="primary" onClick={onClose}>关闭</Button>}
     >
       <AccountConfigFilesPanel account={account} onExport={onExport} exporting={exporting} />

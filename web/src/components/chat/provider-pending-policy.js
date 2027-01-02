@@ -1,15 +1,15 @@
+import { PROVIDER_CATALOG } from '../../providers/provider-contract.generated.js';
 import { supportsExternalPending } from './provider-capabilities.js';
 
-const PROVIDER_LABELS = Object.freeze({
-  claude: 'Claude',
+const LEGACY_PROVIDER_LABELS = Object.freeze({
   codex: 'Codex',
-  opencode: 'OpenCode',
-  gemini: 'Gemini',
-  agy: 'Antigravity'
 });
 
 export function getProviderLabel(provider) {
-  return PROVIDER_LABELS[String(provider || '').toLowerCase()] || '模型';
+  const key = String(provider || '').trim().toLowerCase();
+  if (!key) return '模型';
+  if (LEGACY_PROVIDER_LABELS[key]) return LEGACY_PROVIDER_LABELS[key];
+  return PROVIDER_CATALOG[key]?.label || key;
 }
 
 export function getThinkingStatusText(provider) {

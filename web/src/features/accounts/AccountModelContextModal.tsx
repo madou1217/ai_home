@@ -101,24 +101,29 @@ export function AccountModelContextModal({ account, models = [], onClose, embedd
     return undefined;
   }, [account, load]);
 
-  const save = async () => {
+  const save = async (tokensOverride?: number | null) => {
     if (!account || submitting || !editingModel) return;
+    const tokensValue = tokensOverride !== undefined ? tokensOverride : draftTokens;
     setSubmitting(true);
     try {
       const peers = applyToSameType ? selectedPeers : [];
       if (peers.length > 0) {
         await accountsAPI.saveAccountModelContextBulk(account.provider, {
           model: editingModel,
-          tokens: draftTokens,
+          tokens: tokensValue,
           accountRefs: [account.accountRef, ...peers]
         });
-    message.success(`已设置 ${editingModel} 的上下文窗口（含 ${peers.length} 个同类型账号）`);
+        message.success(tokensValue === null
+          ? `已清除 ${editingModel} 的手动上下文窗口（含 ${peers.length} 个同类型账号）`
+          : `已设置 ${editingModel} 的上下文窗口（含 ${peers.length} 个同类型账号）`);
       } else {
         await accountsAPI.saveAccountModelContext(account.provider, account.accountRef, {
           model: editingModel,
-          tokens: draftTokens
+          tokens: tokensValue
         });
-        message.success(`已设置 ${editingModel} 的上下文窗口`);
+        message.success(tokensValue === null
+          ? `已清除 ${editingModel} 的手动上下文窗口`
+          : `已设置 ${editingModel} 的上下文窗口`);
       }
       setEditingModel('');
       setDraftTokens(null);
@@ -220,7 +225,7 @@ export function AccountModelContextModal({ account, models = [], onClose, embedd
                 disabled={!editingModel}
                 onClick={() => {
                   setDraftTokens(null);
-                  void save();
+                  void save(null);
                 }}
               >
                 清除设置

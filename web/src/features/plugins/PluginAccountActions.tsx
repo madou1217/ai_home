@@ -12,6 +12,7 @@ import {
 } from '@/features/accounts/AccountIdentityCell';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
 import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
+import { getProviderMenuLabel } from '@/providers/catalog';
 import ScheduledTasks from '@/pages/ScheduledTasks';
 import type { Account, AccountActivityAction, AccountActivityJob, ActivityParamField, ScheduledTaskEvent, ScheduledTask } from '@/types';
 
@@ -126,13 +127,13 @@ function ExecuteActivity({item,onClose,target}:{item:PluginAction;onClose:()=>vo
       setJob(response.job);
     }catch(e){setError(errorText(e));}finally{setStarting(false);}
   };
-  return <Modal title={item.provider.toUpperCase()+' · '+item.action.label}
+  return <Modal title={getProviderMenuLabel(item.provider)+' · '+item.action.label}
     open width="min(840px, calc(100vw - 24px))" onCancel={close} maskClosable={!running} keyboard={!running} closable={!running}
     footer={<Space><Button disabled={running} onClick={close}>关闭</Button>
       <Button type="primary" disabled={!ready||!selected.length||running||requiredMissing} loading={starting}
         onClick={()=>void run()}>{item.action.readOnly?'查询所选账号':'执行'+item.action.label}（{selected.length}）</Button></Space>}>
     <Space direction="vertical" size={14} style={{width:'100%'}}>
-      <Typography.Text type="secondary">{item.action.description || '选择要执行此动作的账号。'} {item.action.readOnly?'仅查询，不会领取积分。':''}</Typography.Text>
+      <Typography.Text type="secondary">{item.action.description || '选择要执行此动作的账号。'} {item.action.readOnly?'仅只读查询，不会修改账号状态。':''}</Typography.Text>
       <div className="apw-execution-picker">
         <div className="apw-picker-title"><strong>执行账号</strong><span>已选 {selected.length} / {options.length}{Number.isFinite(maxAccounts)&&maxAccounts<options.length?' · 上限 '+maxAccounts:''}</span></div>
         <Input prefix={<SearchOutlined/>} placeholder="搜索账号" aria-label="搜索执行账号" value={search} onChange={e=>setSearch(e.target.value)} allowClear disabled={running}/>
@@ -210,7 +211,7 @@ export default function PluginAccountActions({target,pluginId,actions,loading,on
           <div className="apw-action-title"><span className="apw-plugin-icon">{item.action.readOnly?<SearchOutlined/>:<PlayCircleOutlined/>}</span><div><strong>{item.action.label}</strong>{item.action.readOnly?<div className="apw-muted">只读查询</div>:null}</div></div>
           <p className="apw-action-desc">{item.action.description||item.event?.description||'对所选账号执行此操作'}</p>
           <div className="apw-action-schedule"><ClockCircleOutlined/> <span>{scheduleInfo(item)}</span></div>
-          <div className="apw-action-foot"><span className="apw-action-count">{item.provider.toUpperCase()} · {item.accounts.length} 个账号</span><Space wrap size={8}>
+          <div className="apw-action-foot"><span className="apw-action-count">{getProviderMenuLabel(item.provider)} · {item.accounts.length} 个账号</span><Space wrap size={8}>
             <Button type="primary" size="small" icon={item.action.readOnly?<SearchOutlined/>:<PlayCircleOutlined/>} disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
             {item.event?<Button size="small" icon={<ClockCircleOutlined/>} onClick={()=>setSchedule(item)}>设置定时{item.action.readOnly?'查询':item.action.label}</Button>:null}
           </Space></div>
@@ -218,7 +219,7 @@ export default function PluginAccountActions({target,pluginId,actions,loading,on
       </div>
     </div>
     {execute?<ExecuteActivity target={target} key={execute.provider+':'+execute.action.id} item={execute} onClose={()=>setExecute(null)}/>:null}
-    <Drawer title={schedule?schedule.provider.toUpperCase()+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>{setSchedule(null);onRefresh();}} destroyOnClose>
+    <Drawer title={schedule?getProviderMenuLabel(schedule.provider)+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>{setSchedule(null);onRefresh();}} destroyOnClose>
       {schedule?.event?<ScheduledTasks key={schedule.event.id} scopePluginId={pluginId} scopeEventId={schedule.event.id} autoCreate />:null}
     </Drawer>
   </>;

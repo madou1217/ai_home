@@ -180,11 +180,14 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
         setBusy('');
       }
     };
+    const isDesktopCommander = (pluginId || instance.pluginId) === 'desktop-commander.multi';
     if (action.confirm) {
       confirm({
         title: `${action.label} ${instance.label}`,
         content: action.id === 'remove'
-          ? '将删除该账号的 device.json、MQTT 证书与本地运行目录，不可恢复。'
+          ? (isDesktopCommander
+            ? '将删除该账号的 device.json、MQTT 证书与本地运行目录，不可恢复。'
+            : '将删除该实例的本地状态与运行目录，不可恢复。')
           : action.id === 'stop'
             ? '将结束 ' + instance.label + '（pid ' + (instance.identity?.pid || '—') + '）及其子进程。确认继续？'
             : '将执行「' + action.label + '」，可能影响正在运行的实例。确认继续？',
@@ -538,10 +541,10 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
       </Drawer>
 
       <Modal
-        title="添加账号"
+        title={pluginId === 'desktop-commander.multi' ? '添加账号' : (createAction?.label || '新建实例')}
         open={Boolean(createAction)}
         confirmLoading={busy === 'global:create'}
-        okText="开始登录"
+        okText={pluginId === 'desktop-commander.multi' ? '开始登录' : '确定'}
         cancelText="取消"
         onOk={() => void submitCreate()}
         onCancel={() => setCreateAction(null)}
@@ -549,10 +552,12 @@ function PluginRuntimeWorkspace({ pluginId, embedded = false }: RuntimePanelProp
       >
         <Space direction="vertical" size={10} style={{ width: '100%' }}>
           <Typography.Text type="secondary">
-            会新建一个独立账号并启动设备码登录；随后在浏览器完成授权即可上线。
+            {pluginId === 'desktop-commander.multi'
+              ? '会新建一个独立账号并启动设备码登录；随后在浏览器完成授权即可上线。'
+              : '请输入新实例名称（可留空使用默认名称）。'}
           </Typography.Text>
           <Input
-            placeholder="账号名称（可选，默认使用登录邮箱）"
+            placeholder={pluginId === 'desktop-commander.multi' ? '账号名称（可选，默认使用登录账号）' : '实例名称（可选）'}
             value={createName}
             maxLength={64}
             onChange={(event) => setCreateName(event.target.value)}

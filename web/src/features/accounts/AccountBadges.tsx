@@ -337,14 +337,14 @@ const accountRoleTagStyle: React.CSSProperties = {
   marginInlineEnd: 0
 };
 
-// 账号类型/登录方式（目前 kiro）：只做标签，不参与标题。值由服务端 loginType 下发：
+// 账号类型/登录方式标签：只做标签，不参与标题。值由服务端 loginType 下发：
 // google / github / builder / idc / desktop。
 const ACCOUNT_LOGIN_TYPE_META: Record<string, { color: string; label: string; detail: string }> = {
-  google: { color: 'blue', label: 'Google', detail: 'Kiro 使用 Google 登录' },
-  github: { color: 'default', label: 'GitHub', detail: 'Kiro 使用 GitHub 登录' },
-  builder: { color: 'orange', label: 'Builder', detail: 'Kiro 使用 AWS Builder ID 登录' },
-  idc: { color: 'purple', label: 'IdC', detail: 'Kiro 使用 IAM Identity Center 登录' },
-  desktop: { color: 'cyan', label: 'Desktop', detail: 'Kiro Desktop 登录' }
+  google: { color: 'blue', label: 'Google', detail: '使用 Google 账号登录' },
+  github: { color: 'default', label: 'GitHub', detail: '使用 GitHub 账号登录' },
+  builder: { color: 'orange', label: 'Builder', detail: '使用 AWS Builder ID 登录' },
+  idc: { color: 'purple', label: 'IdC', detail: '使用 IAM Identity Center 登录' },
+  desktop: { color: 'cyan', label: 'Desktop', detail: '使用桌面端登录态' }
 };
 
 export function getAccountLoginTypeMeta(record: Pick<Account, 'loginType'>) {

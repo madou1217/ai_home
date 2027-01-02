@@ -123,7 +123,10 @@ export default function AccountFlowModals({ actions }: { actions: AccountActions
       />
       <AccountAppInstallModal
         open={Boolean(appInstall.prompt)}
-        providerName={installRecord ? (providerNames[installRecord.provider] || installRecord.provider) : ''}
+        providerName={(() => {
+          const targetProvider = appInstall.prompt?.harness || installRecord?.provider || '';
+          return targetProvider ? ((providerNames as Record<string, string>)[targetProvider] || targetProvider) : '';
+        })()}
         kind={appInstall.prompt?.kind || 'desktop'}
         message={appInstall.prompt?.message || ''}
         confirmLoading={appInstall.submitting}
@@ -132,7 +135,10 @@ export default function AccountFlowModals({ actions }: { actions: AccountActions
       />
       <AccountAppInstallResultModal
         open={Boolean(appInstall.result)}
-        providerName={installResultRecord ? (providerNames[installResultRecord.provider] || installResultRecord.provider) : ''}
+        providerName={(() => {
+          const targetProvider = appInstall.result?.prompt.harness || installResultRecord?.provider || '';
+          return targetProvider ? ((providerNames as Record<string, string>)[targetProvider] || targetProvider) : '';
+        })()}
         accountLabel={installResultRecord ? getAccountPrimaryLabel(installResultRecord) : ''}
         kind={appInstall.result?.prompt.kind || 'desktop'}
         job={appInstall.result?.job || null}

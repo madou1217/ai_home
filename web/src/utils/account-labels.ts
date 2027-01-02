@@ -1,10 +1,10 @@
 import type { Account, Provider } from '@/types';
 // Provider 契约由 Go 描述符生成（见 lib/providers/defs/*），前端只消费不维护。
-import { PROVIDER_CATALOG } from '@/providers/provider-contract.generated';
+import { PROVIDER_CATALOG, PROVIDER_IDS } from '@/providers/provider-contract.generated';
 
-// 内部合成展示名（例如 codex-1、claude-2）不出现在 UI 上，展示层统一回落为
-// 真实的身份标签；这里按 Provider 前缀枚举，新增 Provider 需同步补进来。
-const INTERNAL_ACCOUNT_LABEL_RE = /^(agy|codex|gemini|claude|opencode|grok|qoder|qodercn|kimi|kiro|zcode|codebuddy|codebuddycn|workbuddy)-\d+$/i;
+// 内部合成展示名（例如 codex-1、workbuddycn-1、cline-1）不出现在 UI 上，展示层统一回落为
+// 真实的身份标签；直接由契约 PROVIDER_IDS 派生，新增 Provider 不会遗漏。
+const INTERNAL_ACCOUNT_LABEL_RE = new RegExp(`^(${PROVIDER_IDS.join('|')})-\\d+$`, 'i');
 const OPAQUE_UUID_LABEL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // API Key 账号缺少 baseUrl 时的展示回落（默认 API 域名）。
 //
@@ -23,6 +23,29 @@ function resolveDefaultApiHost(provider: Provider | '' | undefined): string {
 export function isInternalAccountLabel(value?: string) {
   const normalized = String(value || '').trim();
   return INTERNAL_ACCOUNT_LABEL_RE.test(normalized) || OPAQUE_UUID_LABEL_RE.test(normalized);
+}
+
+/**
+ * 复制账号身份时使用的原始值：
+ * - API Key 账号复制接口地址（空则回落 accountRef）；
+ * - OAuth 账号优先原始 email（去掉无意义的 `@phone.local` 合成后缀），
+ *   无 email 时回落非内部合成的 displayName（如国内站手机号/用户名）。
+ */
+export function getAccountCopyValue(
+  record: Pick<Account, 'apiKeyMode' | 'email' | 'baseUrl'> & { displayName?: string; accountRef?: string }
+): string {
+  if (record.apiKeyMode) {
+    return String(record.baseUrl || '').trim() || String(record.accountRef || '').trim();
+  }
+  const rawEmail = String(record.email || '').trim();
+  if (rawEmail) {
+    return rawEmail.replace(PHONE_LOCAL_SUFFIX_RE, '');
+  }
+  const rawDisplay = String(record.displayName || '').trim();
+  if (rawDisplay && !isInternalAccountLabel(rawDisplay)) {
+    return rawDisplay.replace(PHONE_LOCAL_SUFFIX_RE, '');
+  }
+  return '';
 }
 
 // z.ai 给手机号账号合成的**内部邮箱后缀**：`<phone>@phone.local`。

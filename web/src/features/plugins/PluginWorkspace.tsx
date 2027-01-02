@@ -124,9 +124,13 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const plugin = new URLSearchParams(location.search).get('plugin') || '';
+    const params = new URLSearchParams(location.search);
+    const plugin = params.get('panel') === 'remote-desktop'
+      ? 'remote-desktop.apps'
+      : (params.get('plugin') || '');
+    const tab = params.get('tab') === 'diagnostics' ? 'diagnostics' : 'features';
     setSelectedId(plugin);
-    setDetailTab('features');
+    setDetailTab(tab);
     setLibraryOpen(false);
   }, [location.search]);
   useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
@@ -284,10 +288,20 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
     }
   };
   const signatureLabel = (plugin?: AihPluginInstalled) => plugin?.signature?.status === 'signed' ? '已签名' : plugin?.signature?.status === 'untrusted' ? '签名未验证' : '未签名';
+  const issuesForGroup = (group: AihPluginGroup) => (doctor?.issues || []).filter((item) => (
+    item.pluginId === group.pluginId
+    || (group.instance?.instanceId && item.instanceId === group.instance.instanceId)
+  ));
   const stateOf = (group: AihPluginGroup) => group.instance?.enabled
     ? contributionsFor(group.pluginId).some(item=>item.active) ? 'running' : 'inactive'
     : 'inactive';
-  const stateText = (group:AihPluginGroup) => stateOf(group)==='running'?'运行中':group.instance?.enabled?'待激活':group.instance?'已停用':'未启用';
+  const stateText = (group:AihPluginGroup) => {
+    if (stateOf(group) === 'running') return '运行中';
+    if (group.instance?.enabled) {
+      return issuesForGroup(group).length > 0 ? '已隔离' : '待激活';
+    }
+    return group.instance ? '已停用' : '未启用';
+  };
   const displayName = (id:string) => {
     const names:Record<string,string> = {
       'aih.codebuddycn.checkin':'CodeBuddyCN 签到',
@@ -329,11 +343,15 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
   const activeActions = selected ? collectPluginActions(selected.pluginId,activityAccounts,activityEvents,activityTasks) : [];
   const enabled = Boolean(instance?.enabled);
   const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);
-  const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
-  const selectedWarnings = (doctor?.warnings||[]).filter(item=>item.pluginId===selected?.pluginId);
+  const selectedIssues = selected ? issuesForGroup(selected) : [];
+  const selectedWarnings = (doctor?.warnings||[]).filter(item=>(
+    item.pluginId===selected?.pluginId
+    || (selected?.instance?.instanceId && item.instanceId === selected.instance.instanceId)
+  ));
   const selectPluginDiagnostics = (pluginId: string) => {
     const url = new URL(window.location.href);
     url.searchParams.set('plugin', pluginId);
+    url.searchParams.set('tab', 'diagnostics');
     url.searchParams.delete('panel');
     url.searchParams.delete('resource');
     history.replace(url.pathname.replace(/^\/ui(?=\/)/, '') + url.search + url.hash);
@@ -379,7 +397,7 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
             {([['all','全部'],['running','运行中'],['inactive','未运行']] as const).map(([key,label])=><button key={key} type="button" className={filter===key?'is-active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
           </div>
           <div className="apw-list">
-            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
+            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{const url=new URL(window.location.href);url.searchParams.set('plugin',group.pluginId);url.searchParams.delete('tab');url.searchParams.delete('panel');url.searchParams.delete('resource');history.replace(url.pathname.replace(/^\/ui(?=\/)/,'')+url.search+url.hash);}}>
               <span className="apw-plugin-icon">{categoryIcon(group.pluginId)}</span>
               <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
               <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
@@ -411,6 +429,8 @@ export default function PluginWorkspace({ target, openMail }: { target: WebUiTra
                   viewActive={detailTab === 'features'}
                   generation={doctor?.runtime?.activeGeneration}
                   contributions={selectedContributions}
+                  issues={selectedIssues}
+                  runtimeDegraded={doctor?.runtime?.state === 'degraded'}
                   activity={<>{activityError?<InlineNote tone="error">{activityError}</InlineNote>:null}<PluginAccountActions key={selected.pluginId} target={boundTarget} pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>}
                   onDiagnostics={()=>setDetailTab('diagnostics')}
                 />}

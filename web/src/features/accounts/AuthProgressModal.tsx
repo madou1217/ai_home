@@ -91,6 +91,17 @@ export function getCallbackUiCopy(provider?: string, authStrategy = ''): Callbac
       autoCompleteWithoutInput: false
     };
   }
+  if (authStrategy === 'oauth-refresh-token') {
+    return {
+      hint: `请粘贴 ${providerLabel} 的 refresh_token 以完成账号导入。`,
+      placeholder: 'refresh_token',
+      submitLabel: '导入账号',
+      emptyWarning: '请粘贴 refresh_token',
+      submitSuccess: 'refresh_token 已提交，正在导入账号',
+      requiresAwaitingCode: false,
+      autoCompleteWithoutInput: false
+    };
+  }
   return {
     // codex / claude / gemini: aih (or the CLI) runs a localhost loopback server.
     // Same machine auto-captures; remote sessions paste the callback URL here.
@@ -682,16 +693,18 @@ export function AuthProgressModal({
             </Card>
           ) : null}
 
-          {addJob.authMode === 'oauth-refresh-token' && (
+          {addJob.authMode === 'oauth-refresh-token' && (() => {
+            const refreshCopy = getCallbackUiCopy(addJob.provider, addJob.authStrategy || 'oauth-refresh-token');
+            return (
             <Card size="small" title="refresh_token 导入" className="hud-panel hud-panel--sm aih-overlay-section">
               {renderAuthDetail('账号', getAuthJobIdentity(addJob, subjectLabel), { copyMessage: '已复制账号' })}
               {addJob.status === 'running' && !addJob.pluginLogin ? (
                 <Space direction="vertical" style={{ width: '100%' }} size="small">
-                  <Text type="secondary" className="aih-overlay-hint">{getCallbackUiCopy(addJob.provider).hint}</Text>
+                  <Text type="secondary" className="aih-overlay-hint">{refreshCopy.hint}</Text>
                   <Input.TextArea
                     value={authCallbackUrl}
                     onChange={(event) => onCallbackUrlChange(event.target.value)}
-                    placeholder={getCallbackUiCopy(addJob.provider).placeholder}
+                    placeholder={refreshCopy.placeholder}
                     autoSize={{ minRows: 2, maxRows: 4 }}
                   />
                   <Button
@@ -700,12 +713,13 @@ export function AuthProgressModal({
                     loading={authCallbackSubmitting}
                     disabled={!canSubmitCallback}
                   >
-                    {getCallbackUiCopy(addJob.provider).submitLabel}
+                    {refreshCopy.submitLabel}
                   </Button>
                 </Space>
               ) : null}
             </Card>
-          )}
+            );
+          })()}
 
           {addJob.authMode === 'oauth-device' && (addJob.userCode || addJob.verificationUri || addJob.verificationUriComplete) && (
             <Card size="small" title="设备码信息" className="hud-panel hud-panel--sm aih-overlay-section">

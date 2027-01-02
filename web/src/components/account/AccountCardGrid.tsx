@@ -27,7 +27,8 @@ import {
   renderAccountVendorTag,
   renderAccountRoleIcons,
 } from '@/features/accounts/AccountBadges';
-import { canCopyAccountEmail, requiresAccountReauth } from '@/features/accounts/account-state';
+import { canCopyAccountEmail, isAccountEnabled, requiresAccountReauth } from '@/features/accounts/account-state';
+import { getFamilyLabel } from '@/providers/catalog';
 import TokenUsageCell from './TokenUsageCell';
 import HudStateView from '@/components/hud/HudStateView';
 import HudSkeleton from '@/components/ui/HudSkeleton';
@@ -68,6 +69,7 @@ interface AccountCardGridProps {
   getMenuItems: (account: Account) => MenuProps['items'];
   onMenuClick: (account: Account, key: string) => void;
   onCopy: (account: Account) => void;
+  isCliSupported?: (account: Account) => boolean;
   isDesktopSupported: (account: Account) => boolean;
   onOpenApp: (account: Account) => void;
   onOpenCli: (account: Account) => void;
@@ -101,6 +103,7 @@ export const AccountCardGrid = memo(function AccountCardGrid({
   onCopy,
   onConfirmSubscription,
   isConfirmingSubscription,
+  isCliSupported,
   isDesktopSupported,
   onOpenApp,
   onOpenCli,
@@ -118,7 +121,7 @@ export const AccountCardGrid = memo(function AccountCardGrid({
         <HudStateView
           compact
           code="NO_ACCOUNTS"
-          title={provider === 'all' ? '暂无已接入账号' : `暂无配置的 ${provider.toUpperCase()} 账号`}
+          title={provider === 'all' ? '暂无已接入账号' : `暂无配置的 ${getFamilyLabel(provider)} 账号`}
           description="点击右上角添加账号或导入凭据即可接入网关调度池。"
         />
       </div>
@@ -267,22 +270,26 @@ export const AccountCardGrid = memo(function AccountCardGrid({
                 </Button>
               ) : (
                 <span className={styles.footerActions}>
-                  <Tooltip title="快速进入 CLI 会话">
-                    <Button
-                      size="small"
-                      icon={<CodeOutlined />}
-                      className={styles.footerBtn}
-                      onClick={() => onOpenCli(acc)}
-                    >
-                      终端
-                    </Button>
-                  </Tooltip>
+                  {(!isCliSupported || isCliSupported(acc)) ? (
+                    <Tooltip title={!acc.configured || !isAccountEnabled(acc) ? '账号未启用或未就绪' : '快速进入 CLI 会话'}>
+                      <Button
+                        size="small"
+                        icon={<CodeOutlined />}
+                        className={styles.footerBtn}
+                        disabled={!acc.configured || !isAccountEnabled(acc)}
+                        onClick={() => onOpenCli(acc)}
+                      >
+                        终端
+                      </Button>
+                    </Tooltip>
+                  ) : null}
                   {isDesktopSupported(acc) ? (
-                    <Tooltip title="拉起官方桌面 App">
+                    <Tooltip title={!acc.configured || !isAccountEnabled(acc) ? '账号未启用或未就绪' : '拉起官方桌面 App'}>
                       <Button
                         size="small"
                         icon={<DesktopOutlined />}
                         className={styles.footerBtn}
+                        disabled={!acc.configured || !isAccountEnabled(acc)}
                         onClick={() => onOpenApp(acc)}
                       >
                         客户端

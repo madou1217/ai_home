@@ -72,11 +72,12 @@ import type {
 } from '@/services/account-management/types.ts';
 import ProviderIcon, { providerNames } from '@/components/chat/ProviderIcon';
 import { InlineNote } from '@/components/ui/InlineNote';
-import { AuthJobStatusPanel, getAuthJobLogText } from '@/features/accounts/AuthProgressModal';
-import { PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
+import { AuthJobStatusPanel, getAuthJobLogText, getCallbackUiCopy } from '@/features/accounts/AuthProgressModal';
+import { getProviderMeta, PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
 import UsageSnapshotCell from '@/components/account/UsageSnapshotCell';
 import TokenUsageCell from '@/components/account/TokenUsageCell';
 import {
+  getAccountCopyValue,
   getAccountIdentityLabel,
   getAccountSecondaryIdentity,
   isInternalAccountLabel
@@ -112,34 +113,6 @@ const MODEL_POLICY_OPTIONS: Array<{ label: string; value: AccountModelManualPoli
   { label: '强制启用', value: 'force_enable' },
   { label: '强制停用', value: 'force_disable' }
 ];
-
-type CallbackUiCopy = {
-  hint: string;
-  placeholder: string;
-  submitLabel: string;
-  emptyWarning: string;
-  submitSuccess: string;
-};
-
-// Codex 和 Claude 共用浏览器 OAuth + 手动回调地址的收口。
-function getCallbackUiCopy(provider?: string): CallbackUiCopy {
-  if (provider === 'zcode') {
-    return {
-      hint: '授权完成后浏览器会跳到 zcode://oauth/callback。把地址栏里的完整地址（或 ?code=…&state=…）复制到这里提交；该登录不依赖本机协议处理器。',
-      placeholder: '粘贴 zcode://oauth/callback?code=…&state=…',
-      submitLabel: '提交回调',
-      emptyWarning: '请粘贴回调地址',
-      submitSuccess: '回调已提交，正在确认授权结果'
-    };
-  }
-  return {
-    hint: '同一台机器会自动接收回调；如果是远端访问，浏览器停在回调页或显示无法连接时，把地址栏完整地址粘贴到这里。只有本次授权链接的 state 才会被接受。',
-    placeholder: '粘贴完整回调地址，或只粘贴 ?code=...&state=...',
-    submitLabel: '提交回调',
-    emptyWarning: '请粘贴回调地址',
-    submitSuccess: '回调已提交，正在确认授权结果'
-  };
-}
 
 const SUB2API_TEMPLATE = JSON.stringify({
   type: 'sub2api-data',
@@ -694,11 +667,8 @@ export default function Accounts() {
     };
   }, [location.search]);
 
-  const copyAccountEmail = React.useCallback(async (record: Pick<Account, 'apiKeyMode' | 'email' | 'baseUrl' | 'accountRef'>) => {
-    if (!canCopyAccountEmail(record)) return;
-    const text = record.apiKeyMode
-      ? (String(record.baseUrl || '').trim() || record.accountRef)
-      : String(record.email || '').trim();
+  const copyAccountEmail = React.useCallback(async (record: Pick<Account, 'apiKeyMode' | 'email' | 'displayName' | 'baseUrl' | 'accountRef'>) => {
+    const text = getAccountCopyValue(record);
     if (!text) return;
     try {
       await writeClipboardText(text);
@@ -1470,6 +1440,7 @@ export default function Accounts() {
     provider: Provider;
     accountRef: string;
     authMode: AccountAuthMode;
+    authStrategy?: string;
     authorizationUrl?: string;
     redirectUri?: string;
     callbackCaptureStatus?: string;
@@ -1492,6 +1463,7 @@ export default function Accounts() {
       provider: result.provider,
       accountRef: result.accountRef,
       authMode: result.authMode,
+      authStrategy: result.authStrategy,
       status: 'running',
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -1530,7 +1502,7 @@ export default function Accounts() {
 
   const handleSubmitBrowserCallback = async () => {
     if (!addJob || addJob.status !== 'running') return;
-    const copy = getCallbackUiCopy(addJob.provider);
+    const copy = getCallbackUiCopy(addJob.provider, addJob.authStrategy);
     const callbackUrl = authCallbackUrl.trim();
     if (!callbackUrl) {
       message.warning(copy.emptyWarning);
@@ -1557,7 +1529,9 @@ export default function Accounts() {
 
   const canSubmitBrowserCallback = React.useMemo(() => {
     if (!addJob || addJob.status !== 'running') return false;
-    return Boolean(authCallbackUrl.trim());
+    if (!authCallbackUrl.trim()) return false;
+    if (!getCallbackUiCopy(addJob.provider, addJob.authStrategy).requiresAwaitingCode) return true;
+    return addJob.authProgressState === 'awaiting_code';
   }, [addJob, authCallbackUrl]);
 
   const handleOpenAddAccountModal = React.useCallback(() => {
@@ -1604,27 +1578,27 @@ export default function Accounts() {
       const existingJobId = error?.response?.data?.jobId;
       if (code === 'oauth_job_already_running' && existingJobId) {
         try {
-          const retry = await accountsAPI.add({
-            ...requestPayload,
-            replaceExisting: true
-          });
           setModalVisible(false);
-          form.resetFields();
-          if (retry.jobId) {
-            openAuthProgressFromResult(retry, 'add', 'OAuth 授权');
-          }
-          message.warning('检测到上一次未完成授权，已自动替换旧作业并重新开始');
+          await openExistingAuthProgress(
+            existingJobId,
+            '检测到当前仍有未完成授权，已为你打开当前进度',
+            'add'
+          );
           return;
-        } catch (_retryError) {
+        } catch (_openError) {
           try {
+            const retry = await accountsAPI.add({
+              ...requestPayload,
+              replaceExisting: true
+            });
             setModalVisible(false);
-            await openExistingAuthProgress(
-              existingJobId,
-              '检测到当前仍有未完成授权，已为你打开当前进度',
-              'add'
-            );
+            form.resetFields();
+            if (retry.jobId) {
+              openAuthProgressFromResult(retry, 'add', 'OAuth 授权');
+            }
+            message.warning('检测到上一次未完成授权，已自动替换旧作业并重新开始');
             return;
-          } catch (_innerError) {
+          } catch (_retryError) {
             // fall through
           }
         }
@@ -1788,6 +1762,8 @@ export default function Accounts() {
                       if (provider && accountRef) {
                         query.set('provider', provider);
                         query.set('accountRef', accountRef);
+                      } else {
+                        query.set('scope', 'job');
                       }
                       navigate(`/browser?${query.toString()}`);
                     } catch (_error) {
@@ -2649,7 +2625,12 @@ export default function Accounts() {
             label="接口地址"
             extra="自定义反代或网关地址；留空表示恢复 Provider 官方地址。"
           >
-            <Input placeholder="https://api.openai.com/v1" />
+            <Input
+              placeholder={(() => {
+                const host = editingAccount?.provider ? getProviderMeta(editingAccount.provider).apiHost : '';
+                return host ? `https://${host}` : '留空使用官方默认地址';
+              })()}
+            />
           </Form.Item>
       </ModalForm>
 
@@ -2790,12 +2771,19 @@ export default function Accounts() {
               </Card>
             )}
 
-            {addJob.authMode === 'oauth-browser' && (
+            {addJob.authMode === 'oauth-browser' && (() => {
+              const jobIdentity = getAuthJobIdentity(addJob);
+              const isEmailIdentity = jobIdentity.includes('@');
+              const callbackCopy = getCallbackUiCopy(addJob.provider, addJob.authStrategy);
+              const nativeCliAutoComplete = Boolean(
+                callbackCopy.autoCompleteWithoutInput && addJob.authProgressState !== 'awaiting_code'
+              );
+              return (
               <Card size="small" title="浏览器授权" className="hud-panel hud-panel--sm aih-overlay-section">
                 {renderAuthDetail(
-                  '邮箱',
-                  getAuthJobIdentity(addJob),
-                  { copyMessage: '已复制邮箱' }
+                  isEmailIdentity ? '邮箱' : '账号',
+                  jobIdentity,
+                  { copyMessage: isEmailIdentity ? '已复制邮箱' : '已复制账号' }
                 )}
                 {renderAuthDetail(
                   '授权链接',
@@ -2805,14 +2793,17 @@ export default function Accounts() {
                 {addJob.callbackCaptureStatus ? (
                   <InlineNote
                     className="auth-progress-capture-note"
-                    tone={addJob.callbackCaptureStatus === 'unavailable' ? 'warning' : 'info'}
-                    description={addJob.callbackCaptureStatus === 'unavailable'
-                      ? (addJob.callbackCaptureError || '请授权后把浏览器地址栏里的完整回调地址粘贴到下方。')
-                      : (addJob.callbackListeningUrl || addJob.redirectUri || '等待浏览器授权回调。')}
+                    tone={addJob.callbackCaptureStatus === 'listening' ? 'info' : 'warning'}
+                    description={addJob.callbackCaptureStatus === 'listening'
+                      ? (addJob.callbackListeningUrl || addJob.redirectUri || '等待浏览器授权回调。')
+                      : (addJob.callbackCaptureError
+                        || (addJob.callbackCaptureStatus === 'manual_only'
+                          ? '授权完成后浏览器会跳到一个本机应用地址，aih 收不到。请把浏览器地址栏里的完整地址复制粘贴到下方。'
+                          : '请授权后把浏览器地址栏里的完整回调地址粘贴到下方。'))}
                   >
-                    {addJob.callbackCaptureStatus === 'unavailable'
-                      ? '本地自动接收不可用'
-                      : '本地自动接收已启动'}
+                    {addJob.callbackCaptureStatus === 'listening'
+                      ? '本地自动接收已启动'
+                      : (addJob.callbackCaptureStatus === 'manual_only' ? '需要手动粘贴回调地址' : '本地自动接收不可用')}
                   </InlineNote>
                 ) : null}
                 {authSessionFlow && addJob.status === 'running' ? (
@@ -2824,26 +2815,33 @@ export default function Accounts() {
                   </InlineNote>
                 ) : null}
                 {addJob.status === 'running' && !authSessionFlow ? (
-                  <Space direction="vertical" style={{ width: '100%' }} size="small">
-                    <Text type="secondary" className="aih-overlay-hint">{getCallbackUiCopy(addJob.provider).hint}</Text>
-                    <Input.TextArea
-                      value={authCallbackUrl}
-                      onChange={(event) => setAuthCallbackUrl(event.target.value)}
-                      placeholder={getCallbackUiCopy(addJob.provider).placeholder}
-                      autoSize={{ minRows: 2, maxRows: 4 }}
-                    />
-                    <Button
-                      type="primary"
-                      onClick={handleSubmitBrowserCallback}
-                      loading={authCallbackSubmitting}
-                      disabled={!canSubmitBrowserCallback}
-                    >
-                      {getCallbackUiCopy(addJob.provider).submitLabel}
-                    </Button>
-                  </Space>
+                  nativeCliAutoComplete ? (
+                    <InlineNote tone="info" description={callbackCopy.hint}>
+                      无需粘贴回调，浏览器完成登录后自动完成
+                    </InlineNote>
+                  ) : (
+                    <Space direction="vertical" style={{ width: '100%' }} size="small">
+                      <Text type="secondary" className="aih-overlay-hint">{callbackCopy.hint}</Text>
+                      <Input.TextArea
+                        value={authCallbackUrl}
+                        onChange={(event) => setAuthCallbackUrl(event.target.value)}
+                        placeholder={callbackCopy.placeholder}
+                        autoSize={{ minRows: 2, maxRows: 4 }}
+                      />
+                      <Button
+                        type="primary"
+                        onClick={handleSubmitBrowserCallback}
+                        loading={authCallbackSubmitting}
+                        disabled={!canSubmitBrowserCallback}
+                      >
+                        {callbackCopy.submitLabel}
+                      </Button>
+                    </Space>
+                  )
                 ) : null}
               </Card>
-            )}
+              );
+            })()}
 
             <Collapse
               size="small"

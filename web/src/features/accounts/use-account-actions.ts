@@ -27,7 +27,6 @@ import { providerNames } from '@/components/chat/ProviderIcon';
 import { getProviderMeta, PROVIDER_AUTH_OPTIONS } from '@/providers/catalog';
 import {
   applyAccountTokenUsageDelta,
-  canCopyAccountEmail,
   canEditAccountConfig,
   canEditAccountRoutingRules,
   canRestoreAccountScheduling,
@@ -60,6 +59,7 @@ import type {
 import type { UseModelCatalogResult } from '@/features/accounts/useModelCatalog';
 import { getAuthJobIdentity, getCallbackUiCopy } from '@/features/accounts/AuthProgressModal';
 import { getAccountPrimaryLabel } from '@/features/accounts/AccountBadges';
+import { getAccountCopyValue } from '@/utils/account-labels';
 import {
   confirmOccupiedAccountDeletion,
   isAccountOccupiedError
@@ -350,11 +350,8 @@ export function useAccountActions({
     React.useCallback((path: string) => setCliWorkdir(path), [])
   );
 
-  const copyAccountEmail = React.useCallback(async (record: Pick<Account, 'apiKeyMode' | 'email' | 'baseUrl' | 'accountRef'>) => {
-    if (!canCopyAccountEmail(record)) return;
-    const text = record.apiKeyMode
-      ? (String(record.baseUrl || '').trim() || record.accountRef)
-      : String(record.email || '').trim();
+  const copyAccountEmail = React.useCallback(async (record: Pick<Account, 'apiKeyMode' | 'email' | 'displayName' | 'baseUrl' | 'accountRef'>) => {
+    const text = getAccountCopyValue(record);
     if (!text) return;
     try {
       await writeClipboardText(text);

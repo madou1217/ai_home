@@ -5,6 +5,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { Account, WebUiModelsResponse } from '@/types';
 import { getAccountModelProbe } from '@/features/accounts/account-model-catalog';
+import { getProviderMeta, getProviderMenuLabel } from '@/providers/catalog';
+import { getAccountIdentityLabel } from '@/utils/account-labels';
 import { routingAPI } from '@/services/api';
 import type { RoutingWeightCandidate, RoutingWeightsResponse } from '@/services/api';
 
@@ -80,9 +82,17 @@ export default function RoutingWeightsDrawer({
   }, [accounts]);
 
   const providerOptions = useMemo(
-    () => providers.map((id) => ({ label: id, value: id })),
+    () => providers.map((id) => ({ label: getProviderMenuLabel(id), value: id })),
     [providers]
   );
+
+  const accountByRef = useMemo(() => {
+    const map = new Map<string, Account>();
+    for (const account of accounts) {
+      if (account.accountRef) map.set(account.accountRef, account);
+    }
+    return map;
+  }, [accounts]);
 
   const modelOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -97,10 +107,12 @@ export default function RoutingWeightsDrawer({
   }, [accounts, modelCatalog, provider]);
   const modelOptionsKey = modelOptions.join('\u0000');
 
-  // 打开时还原到当前 Provider 页签；模型默认取该 Provider 的第一个已探测模型。
+  // 打开时还原到当前 Provider（或同家族成员）页签；模型默认取该 Provider 的第一个已探测模型。
   useEffect(() => {
     if (!open) return;
-    const preferred = providers.includes(defaultProvider) ? defaultProvider : (providers[0] || '');
+    const preferred = providers.includes(defaultProvider)
+      ? defaultProvider
+      : (providers.find((id) => getProviderMeta(id).family === defaultProvider) || providers[0] || '');
     setProvider(preferred);
   }, [open, defaultProvider, providers]);
 
@@ -144,15 +156,21 @@ export default function RoutingWeightsDrawer({
       title: '账号',
       dataIndex: 'email',
       key: 'account',
-      render: (_value: string, record) => (
+      render: (_value: string, record) => {
+        const matched = accountByRef.get(record.accountRef);
+        const displayLabel = matched
+          ? getAccountIdentityLabel(matched)
+          : (record.email || record.accountRef);
+        return (
         <div>
-          <div>{record.email || record.accountRef}</div>
+          <div>{displayLabel}</div>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {record.cliAccountId == null ? '' : `#${record.cliAccountId} · `}
             {record.accountRef.slice(-6)}
           </Typography.Text>
         </div>
-      )
+        );
+      }
     },
     {
       title: '剩余额度',

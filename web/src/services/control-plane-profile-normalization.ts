@@ -37,6 +37,7 @@ import type {
   ControlPlaneProfileConnectionMode,
   ControlPlaneProfileState,
   ControlPlaneProfile,
+  ControlPlaneServerInfo,
   ServerAuthorizationState,
   ServerRoute,
 } from '@/types';
@@ -718,6 +719,41 @@ export function logicalProfileName(name: string): string {
   return stripped || trimmed;
 }
 
+export function normalizeServerInfo(value: unknown): ControlPlaneServerInfo | null {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : null;
+  if (!source) return null;
+  const info: ControlPlaneServerInfo = {};
+  const strKeys = [
+    'os', 'osFamily', 'osName', 'osVersion', 'arch', 'hostname',
+    'goVersion', 'aihVersion', 'gitCommit', 'aiHomeDir', 'backend',
+    'strategy', 'providerMode', 'proxyUrlMasked', 'modelCacheSync',
+    'mcpBridgeSharing', 'relayPortMode', 'concurrencySummary'
+  ] as const;
+  for (const key of strKeys) {
+    const val = normalizeText(source[key], 256);
+    if (val) info[key] = val;
+  }
+  const numKeys = [
+    'cpuCount', 'memoryTotalBytes', 'memoryProcessBytes', 'goroutines', 'pid',
+    'startedAtMs', 'uptimeSec', 'modelsCached', 'providerCount', 'totalRequests',
+    'port', 'modelsProbeAccounts', 'maxAttempts', 'largePasteChars'
+  ] as const;
+  for (const key of numKeys) {
+    const val = Number(source[key]);
+    if (Number.isFinite(val) && val > 0) info[key] = val;
+  }
+  const sr = Number(source.successRate);
+  if (Number.isFinite(sr) && sr > 0) info.successRate = sr;
+  const boolKeys = [
+    'openNetwork', 'goCoreEnabled', 'proxyConfigured', 'windowActivation',
+    'upstream429RetryEnabled', 'apiKeyConfigured', 'managementKeyConfigured'
+  ] as const;
+  for (const key of boolKeys) {
+    if (typeof source[key] === 'boolean') info[key] = source[key] as boolean;
+  }
+  return Object.keys(info).length > 0 ? info : null;
+}
+
 export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
   const source = value && typeof value === 'object' ? value as Partial<ControlPlaneProfile> : null;
   if (!source) return null;
@@ -787,6 +823,7 @@ export function normalizeProfile(value: unknown): ControlPlaneProfile | null {
     lastAccountsSyncAt: Math.max(0, Number(source.lastAccountsSyncAt) || 0),
     lastSessionsSyncAt: Math.max(0, Number(source.lastSessionsSyncAt) || 0),
     descriptor,
+    serverInfo: normalizeServerInfo(source.serverInfo),
     lastCheckedAt: Math.max(0, Number(source.lastCheckedAt) || 0),
     lastError,
     createdAt: Math.max(0, Number(source.createdAt) || now),

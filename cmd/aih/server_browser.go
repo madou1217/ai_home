@@ -15,29 +15,60 @@ import (
 
 type serverBrowserEntry struct {
 	id, name, endpoint string
+	stableServerID     string
+	managementKey      string
 	local, active      bool
 	keyConfigured      bool
+	routeCount         int
+	cachedInfo         map[string]any
 }
 
-type serverBrowserModel struct {
-	entries  []serverBrowserEntry
-	selected int
-	query    string
-	editing  bool
-	message  string
-	pageSize int
-	navHits  []ofNavDockHit
-	finder   *ofFinderModel
-	hits     []serverBrowserHit
+type serverProbeResult struct {
+	seq  int
+	key  string
+	data *ofServerTelemetry
 }
 
 type serverBrowserHit struct{ x, y, width, height, index int }
+type serverDetailTabHit struct{ x, y, width, tab int }
+type serverActionHit struct {
+	x, y, width int
+	action      string
+}
+
+type serverBrowserModel struct {
+	entries      []serverBrowserEntry
+	selected     int
+	query        string
+	editing      bool
+	message      string
+	messageTone  ofTone
+	pageSize     int
+	detailTab    int // 0: 系统概览, 1: 运行配置, 2: 通道与能力
+	frame        int
+	telemetry    map[string]*ofServerTelemetry
+	probeSeq     int
+	probingCount int
+	navHits      []ofNavDockHit
+	finder       *ofFinderModel
+	hits         []serverBrowserHit
+	detailHits   []serverDetailTabHit
+	actionHits   []serverActionHit
+}
 
 func (m *serverBrowserModel) filtered() []serverBrowserEntry {
 	out := make([]serverBrowserEntry, 0, len(m.entries))
 	query := strings.ToLower(strings.TrimSpace(m.query))
 	for _, entry := range m.entries {
-		if query == "" || strings.Contains(strings.ToLower(entry.name+" "+entry.id+" "+entry.endpoint), query) {
+		if query == "" {
+			out = append(out, entry)
+			continue
+		}
+		hay := strings.ToLower(entry.name + " " + entry.id + " " + entry.endpoint + " " + entry.stableServerID)
+		if t := m.telemetry[ofServerProbeKey(entry)]; t != nil && t.System != nil {
+			hay += " " + strings.ToLower(t.System.OSName+" "+t.System.OSFamily+" "+t.System.Hostname+" "+t.System.Arch+" "+t.System.AIHVersion)
+		}
+		if strings.Contains(hay, query) {
 			out = append(out, entry)
 		}
 	}
@@ -71,14 +102,32 @@ func (m *serverBrowserModel) reload(ctx context.Context, home string) error {
 	if err != nil {
 		return err
 	}
+	if m.telemetry == nil {
+		m.telemetry = map[string]*ofServerTelemetry{}
+	}
 	m.entries = []serverBrowserEntry{{name: "本机", endpoint: "本地账号库", local: true}}
 	active := textValueFromMap(store, "activeProfileId")
 	for _, profile := range profileList(store) {
 		id := textValueFromMap(profile, "id")
-		m.entries = append(m.entries, serverBrowserEntry{
-			id: id, name: textValueFromMap(profile, "name"), endpoint: textValueFromMap(profile, "endpoint"),
-			active: id == active, keyConfigured: strings.TrimSpace(textValueFromMap(profile, "managementKey")) != "",
-		})
+		mgmtKey := strings.TrimSpace(textValueFromMap(profile, "managementKey"))
+		routes, _ := profile["routes"].([]any)
+		cachedInfo, _ := profile["serverInfo"].(map[string]any)
+		entry := serverBrowserEntry{
+			id:             id,
+			name:           textValueFromMap(profile, "name"),
+			endpoint:       textValueFromMap(profile, "endpoint"),
+			stableServerID: textValueFromMap(profile, "stableServerId"),
+			managementKey:  mgmtKey,
+			active:         id == active,
+			keyConfigured:  mgmtKey != "",
+			routeCount:     maxInt(1, len(routes)),
+			cachedInfo:     cachedInfo,
+		}
+		m.entries = append(m.entries, entry)
+		key := ofServerProbeKey(entry)
+		if _, exists := m.telemetry[key]; !exists && len(cachedInfo) > 0 {
+			m.telemetry[key] = ofBuildTelemetryFromCachedInfo(cachedInfo)
+		}
 	}
 	m.selected = 0
 	for i, entry := range m.filtered() {
@@ -88,6 +137,33 @@ func (m *serverBrowserModel) reload(ctx context.Context, home string) error {
 		}
 	}
 	return nil
+}
+
+func (m *serverBrowserModel) startProbes(ctx context.Context, home string, ch chan<- serverProbeResult) {
+	m.probeSeq++
+	seq := m.probeSeq
+	m.probingCount = len(m.entries)
+	if m.telemetry == nil {
+		m.telemetry = map[string]*ofServerTelemetry{}
+	}
+	for _, entry := range m.entries {
+		e := entry
+		key := ofServerProbeKey(e)
+		if cur := m.telemetry[key]; cur != nil {
+			cp := *cur
+			cp.Probing = true
+			m.telemetry[key] = &cp
+		} else {
+			m.telemetry[key] = &ofServerTelemetry{Probing: true}
+		}
+		go func() {
+			res := ofProbeServerNode(ctx, home, e)
+			select {
+			case ch <- serverProbeResult{seq: seq, key: key, data: res}:
+			case <-ctx.Done():
+			}
+		}()
+	}
 }
 
 // serverBrowserView keeps selection, input and screen ownership shared while
@@ -116,9 +192,10 @@ func runServerBrowser(ctx context.Context, home string, runtime commandRuntime, 
 	})
 }
 
-// Navigation only: no activation, probe, mutation or refresh; one terminal owner.
+// Interactive Server Telemetry & Configuration Studio; supports live async probes,
+// switching active default profile, and drilling straight into accounts/models.
 func runServerViewBrowser(ctx context.Context, home string, runtime commandRuntime, view serverBrowserView) error {
-	model := &serverBrowserModel{pageSize: 1}
+	model := &serverBrowserModel{pageSize: 1, telemetry: map[string]*ofServerTelemetry{}}
 	if err := model.reload(ctx, home); err != nil {
 		return err
 	}
@@ -130,6 +207,12 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 		return fmt.Errorf("当前终端不支持交互选择，请使用 %s", view.example)
 	}
 	defer terminal.close()
+
+	probeCtx, cancelProbes := context.WithCancel(ctx)
+	defer cancelProbes()
+	probeCh := make(chan serverProbeResult, 32)
+	model.startProbes(probeCtx, home, probeCh)
+
 	draw := func() error {
 		width, height := terminalSize(runtime.stdout)
 		return terminal.screen.Draw(buildServerBrowserFrame(model, view, width, height), width, height)
@@ -137,7 +220,29 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 	if err := draw(); err != nil {
 		return err
 	}
-	ticker := time.NewTicker(lsTickInterval)
+
+	setActiveSelected := func() {
+		entries := model.filtered()
+		if model.selected >= len(entries) {
+			return
+		}
+		entry := entries[model.selected]
+		if entry.local {
+			model.message = "本机模式通过 aih ls 直接读取本地库，无需设为远端默认"
+			model.messageTone = ofTonePink
+			return
+		}
+		if _, err := webuicontrolplaneapi.SetActiveProfile(ctx, home, entry.id); err != nil {
+			model.message = "设为默认失败：" + lsCleanLine(err.Error())
+			model.messageTone = ofToneWarn
+			return
+		}
+		_ = model.reload(ctx, home)
+		model.message = "已将「" + entry.name + "」设为默认 Server"
+		model.messageTone = ofToneGood
+	}
+
+	ticker := time.NewTicker(120 * time.Millisecond)
 	defer ticker.Stop()
 	width, height := terminalSize(runtime.stdout)
 	for {
@@ -147,6 +252,13 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 			return ctx.Err()
 		case <-terminal.signals:
 			return nil
+		case res := <-probeCh:
+			if res.seq == model.probeSeq {
+				model.telemetry[res.key] = res.data
+				if model.probingCount > 0 {
+					model.probingCount--
+				}
+			}
 		case ev, open := <-terminal.input:
 			if !open || ev.err != nil {
 				return nil
@@ -184,10 +296,46 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 								}
 							}
 						} else {
-							for _, hit := range model.hits {
-								if mouse.y >= hit.y && mouse.y < hit.y+hit.height && mouse.x >= hit.x && mouse.x < hit.x+hit.width {
-									model.selected, openSelected = hit.index, true
+							handled := false
+							for _, dt := range model.detailHits {
+								if mouse.y == dt.y && mouse.x >= dt.x && mouse.x < dt.x+dt.width {
+									model.detailTab = dt.tab
+									handled = true
 									break
+								}
+							}
+							if !handled {
+								for _, act := range model.actionHits {
+									if mouse.y == act.y && mouse.x >= act.x && mouse.x < act.x+act.width {
+										handled = true
+										switch act.action {
+										case "open":
+											openSelected = true
+										case "activate":
+											setActiveSelected()
+										case "refresh":
+											_ = model.reload(ctx, home)
+											model.startProbes(probeCtx, home, probeCh)
+											model.message = "正在重新探测全部 Server…"
+											model.messageTone = ofTonePink
+										case "config":
+											model.detailTab = 1
+										}
+										break
+									}
+								}
+							}
+							if !handled {
+								for _, hit := range model.hits {
+									if mouse.y >= hit.y && mouse.y < hit.y+hit.height && mouse.x >= hit.x && mouse.x < hit.x+hit.width {
+										if model.selected == hit.index {
+											openSelected = true
+										} else {
+											model.selected = hit.index
+											model.message = ""
+										}
+										break
+									}
 								}
 							}
 						}
@@ -244,24 +392,22 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 					}
 				case "ctrl-u":
 					model.query, model.selected = "", 0
-				case "tab", "shift-tab":
-					n := len(model.filtered())
-					if n > 0 {
-						delta := 1
-						if ev.key == "shift-tab" {
-							delta = -1
-						}
-						model.selected = (model.selected + delta + n) % n
-						model.message = ""
-					}
+				case "tab":
+					model.detailTab = (model.detailTab + 1) % 3
+				case "shift-tab":
+					model.detailTab = (model.detailTab + 2) % 3
 				case "up":
 					model.move(-1)
 				case "down":
 					model.move(1)
-				case "pgup", "left":
-					model.move(-model.pageSize)
-				case "pgdown", "right":
-					model.move(model.pageSize)
+				case "pgup":
+					model.move(-maxInt(1, model.pageSize))
+				case "pgdown":
+					model.move(maxInt(1, model.pageSize))
+				case "left":
+					model.detailTab = (model.detailTab + 2) % 3
+				case "right":
+					model.detailTab = (model.detailTab + 1) % 3
 				case "home":
 					model.move(-len(model.entries))
 				case "end":
@@ -271,10 +417,26 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 						model.appendQuery(ev.key)
 					} else {
 						switch ev.key {
+						case "j":
+							model.move(1)
+						case "k":
+							model.move(-1)
+						case "1":
+							model.detailTab = 0
+						case "2", "c":
+							model.detailTab = 1
+						case "3":
+							model.detailTab = 2
+						case "f", "*":
+							setActiveSelected()
 						case "r":
-							model.message = ""
+							model.message = "正在刷新并探测全部 Server…"
+							model.messageTone = ofTonePink
 							if err := model.reload(ctx, home); err != nil {
 								model.message = "读取配置失败，请按 r 重试"
+								model.messageTone = ofToneWarn
+							} else {
+								model.startProbes(probeCtx, home, probeCh)
 							}
 						case "h":
 							req := ofNavRequest{View: ofViewHome}
@@ -322,10 +484,13 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 			}
 		case <-ticker.C:
 			nextWidth, nextHeight := terminalSize(runtime.stdout)
-			if nextWidth == width && nextHeight == height {
+			resized := nextWidth != width || nextHeight != height
+			width, height = nextWidth, nextHeight
+			if model.probingCount > 0 {
+				model.frame++
+			} else if !resized {
 				continue
 			}
-			width, height = nextWidth, nextHeight
 		}
 		entries := model.filtered()
 		if openSelected && model.selected < len(entries) {
@@ -346,6 +511,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 			}
 			if err != nil {
 				model.message = serverBrowserError(err)
+				model.messageTone = ofToneWarn
 			}
 			width, height = terminalSize(runtime.stdout)
 		}

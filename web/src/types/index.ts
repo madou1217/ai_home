@@ -1797,6 +1797,49 @@ export interface ServerRoute {
   updatedAt: number;
 }
 
+export interface ControlPlaneServerInfo {
+  os?: string;
+  osFamily?: string;
+  osName?: string;
+  osVersion?: string;
+  arch?: string;
+  hostname?: string;
+  cpuCount?: number;
+  memoryTotalBytes?: number;
+  memoryProcessBytes?: number;
+  goroutines?: number;
+  goVersion?: string;
+  aihVersion?: string;
+  gitCommit?: string;
+  pid?: number;
+  startedAtMs?: number;
+  aiHomeDir?: string;
+  backend?: string;
+  strategy?: string;
+  providerMode?: string;
+  uptimeSec?: number;
+  modelsCached?: number;
+  providerCount?: number;
+  totalRequests?: number;
+  successRate?: number;
+  port?: number;
+  openNetwork?: boolean;
+  goCoreEnabled?: boolean;
+  proxyConfigured?: boolean;
+  proxyUrlMasked?: string;
+  modelCacheSync?: string;
+  modelsProbeAccounts?: number;
+  windowActivation?: boolean;
+  mcpBridgeSharing?: string;
+  relayPortMode?: string;
+  maxAttempts?: number;
+  largePasteChars?: number;
+  upstream429RetryEnabled?: boolean;
+  concurrencySummary?: string;
+  apiKeyConfigured?: boolean;
+  managementKeyConfigured?: boolean;
+}
+
 export interface ControlPlaneProfile {
   id: string;
   /** Stable logical Server identity; unlike endpoint it does not change with the selected route. */
@@ -1823,6 +1866,7 @@ export interface ControlPlaneProfile {
   lastAccountsSyncAt: number;
   lastSessionsSyncAt: number;
   descriptor: ControlPlaneDescriptor | null;
+  serverInfo?: ControlPlaneServerInfo | null;
   lastCheckedAt: number;
   lastError: string;
   createdAt: number;

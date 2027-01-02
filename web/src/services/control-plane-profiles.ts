@@ -11,6 +11,7 @@ import type {
   ControlPlaneProfileConnectionMode,
   ControlPlaneProfileState,
   ControlPlaneProfile,
+  ControlPlaneServerInfo,
   ServerAuthorizationState,
   ServerRoute
 } from '@/types';
@@ -53,6 +54,7 @@ import {
   normalizeProfile,
   normalizeProfileConnectionMode,
   normalizeProfileNodes,
+  normalizeServerInfo,
   normalizeText,
   resolveControlPlaneProfileEndpointInput,
   resolveServerAuthorizationState,
@@ -983,6 +985,7 @@ export interface ControlPlaneProfileSaveInput {
   connectionMode?: ControlPlaneProfileConnectionMode;
   broker?: ControlPlaneProfileBroker | null;
   descriptor?: ControlPlaneDescriptor | null;
+  serverInfo?: ControlPlaneServerInfo | null;
   state?: ControlPlaneProfileState;
   managementKey?: string;
   managementKeyConfigured?: boolean;
@@ -1049,6 +1052,7 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
       || existingStableServerId
       || endpointDerivedStableServerId;
   const descriptor = normalizeAnyDescriptor(input.descriptor) || existing?.descriptor || null;
+  const serverInfo = normalizeServerInfo(input.serverInfo) || existing?.serverInfo || null;
   const lastError = normalizeText(input.lastError || '', 512);
   const nodes = input.nodes === undefined ? (existing?.nodes || []) : normalizeProfileNodes(input.nodes);
   const routeLabel = normalizeText(input.routeLabel, 120)
@@ -1119,6 +1123,7 @@ export function saveControlPlaneProfile(input: ControlPlaneProfileSaveInput): Co
     lastAccountsSyncAt: Math.max(0, Number(input.lastAccountsSyncAt === undefined ? existing?.lastAccountsSyncAt : input.lastAccountsSyncAt) || 0),
     lastSessionsSyncAt: Math.max(0, Number(input.lastSessionsSyncAt === undefined ? existing?.lastSessionsSyncAt : input.lastSessionsSyncAt) || 0),
     descriptor,
+    serverInfo,
     lastCheckedAt: descriptor ? now : (existing?.lastCheckedAt || 0),
     lastError,
     createdAt: existing?.createdAt || now,
@@ -1552,7 +1557,93 @@ interface ControlPlaneRouteProbe {
     activeAccounts: number;
     schedulableAccounts: number;
   } | null;
+  serverInfo: ControlPlaneServerInfo | null;
   error: string;
+}
+
+function extractServerInfoFromStatus(status: Record<string, unknown> | null | undefined): ControlPlaneServerInfo | null {
+  if (!status || typeof status !== 'object') return null;
+  const sys = status.system && typeof status.system === 'object' ? status.system as Record<string, unknown> : {};
+  const cfg = status.config && typeof status.config === 'object' ? status.config as Record<string, unknown> : {};
+  const providersObj = status.providers && typeof status.providers === 'object'
+    ? status.providers as Record<string, unknown>
+    : null;
+  const providerCount = providersObj ? Object.keys(providersObj).length : undefined;
+  return normalizeServerInfo({
+    ...cfg,
+    ...sys,
+    backend: status.backend,
+    strategy: status.strategy,
+    providerMode: status.providerMode,
+    uptimeSec: status.uptimeSec,
+    modelsCached: status.modelsCached,
+    providerCount,
+    totalRequests: status.totalRequests,
+    successRate: status.successRate
+  });
+}
+
+export async function fetchControlPlaneServerLiveInfo(
+  profile: ControlPlaneProfile,
+  options: ControlPlaneRequestOptions = {}
+): Promise<ControlPlaneServerInfo | null> {
+  const client = createProfileApiClient(profile, options);
+  const status = await client.getJson('/v0/management/status', {
+    requireManagementKey: true,
+    httpErrorPrefix: 'control_plane_status_http'
+  }) as Record<string, unknown>;
+  let info = extractServerInfoFromStatus(status);
+  // 兼容旧版远端 Server：若 status 未携带 config 摘要，补充拉取公开配置接口。
+  if (info && info.port === undefined && !info.modelCacheSync) {
+    try {
+      const cfgResp = await client.getJson('/v1/management/webui/server-config', {
+        requireManagementKey: true,
+        httpErrorPrefix: 'control_plane_server_config_http'
+      }) as { config?: Record<string, unknown> };
+      const c = cfgResp?.config;
+      if (c && typeof c === 'object') {
+        const retry = c.upstream429Retry && typeof c.upstream429Retry === 'object'
+          ? c.upstream429Retry as Record<string, unknown>
+          : {};
+        info = normalizeServerInfo({
+          ...info,
+          port: c.port,
+          openNetwork: c.openNetwork,
+          goCoreEnabled: c.goCoreEnabled,
+          proxyConfigured: Boolean(String(c.proxyUrl || '').trim()),
+          proxyUrlMasked: c.proxyUrl,
+          modelCacheSync: c.modelCacheSync,
+          modelsProbeAccounts: c.modelsProbeAccounts,
+          windowActivation: c.windowActivation,
+          mcpBridgeSharing: c.mcpBridgeSharing,
+          relayPortMode: c.relayPortMode,
+          maxAttempts: c.maxAttempts,
+          largePasteChars: c.largePasteChars,
+          upstream429RetryEnabled: Boolean(retry.enabled),
+          apiKeyConfigured: c.apiKeyConfigured,
+          managementKeyConfigured: c.managementKeyConfigured
+        }) || info;
+      }
+    } catch (_err) {
+      // 忽略旧版配置接口不可达
+    }
+  }
+  if (info) {
+    saveControlPlaneProfile({
+      id: profile.id,
+      name: profile.name,
+      stableServerId: profile.stableServerId,
+      endpoint: profile.endpoint,
+      routes: profile.routes,
+      activeRouteId: profile.activeRouteId,
+      descriptor: profile.descriptor,
+      serverInfo: info,
+      state: profile.state,
+      managementKey: profile.managementKey,
+      managementKeyConfigured: profile.managementKeyConfigured
+    });
+  }
+  return info;
 }
 
 async function probeControlPlaneRoute(
@@ -1567,8 +1658,9 @@ async function probeControlPlaneRoute(
     const status = await client.getJson('/v0/management/status', {
       requireManagementKey: true,
       httpErrorPrefix: 'control_plane_status_http'
-    }) as { totalAccounts?: number; activeAccounts?: number };
+    }) as Record<string, unknown>;
     const rttMs = Math.max(1, Date.now() - startedAt);
+    const serverInfo = extractServerInfoFromStatus(status);
     let accounts: Array<{ schedulableStatus?: string }> = [];
     try {
       const payload = await client.getJson('/v0/management/accounts', {
@@ -1596,6 +1688,7 @@ async function probeControlPlaneRoute(
         activeAccounts: Number(status?.activeAccounts) || 0,
         schedulableAccounts: accounts.filter((account) => account.schedulableStatus === 'schedulable').length
       },
+      serverInfo,
       error: ''
     };
   } catch (error) {
@@ -1613,6 +1706,7 @@ async function probeControlPlaneRoute(
         updatedAt: now
       },
       metrics: null,
+      serverInfo: null,
       error: message
     };
   }
@@ -1672,8 +1766,9 @@ export async function refreshControlPlaneDeviceState(profile: ControlPlaneProfil
     }
   });
   const activeRoute = selection.route || succeeded[0].route;
-  const metrics = succeeded.find((probe) => probe.route.id === activeRoute.id)?.metrics
-    || succeeded[0].metrics;
+  const activeProbe = succeeded.find((probe) => probe.route.id === activeRoute.id) || succeeded[0];
+  const metrics = activeProbe?.metrics || null;
+  const serverInfo = activeProbe?.serverInfo || profile.serverInfo || null;
   let stableServerId = profile.stableServerId;
   try {
     const nodes = await fetchControlPlaneDeviceNodes(
@@ -1697,6 +1792,7 @@ export async function refreshControlPlaneDeviceState(profile: ControlPlaneProfil
     routes,
     activeRouteId: activeRoute.id,
     descriptor: profile.descriptor,
+    serverInfo,
     state: 'ready',
     managementKey: profile.managementKey,
     managementKeyConfigured: profile.managementKeyConfigured,

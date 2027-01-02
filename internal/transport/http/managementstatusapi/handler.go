@@ -20,6 +20,7 @@ type Snapshot struct {
 	RouteCount            int            `json:"-"`
 	InferenceCatalogReady bool           `json:"-"`
 	InferenceCatalogStale bool           `json:"-"`
+	System                any            `json:"-"`
 }
 
 type Source interface{ Snapshot() Snapshot }
@@ -54,7 +55,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			active += count
 		}
 	}
-	writeJSON(response, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"ok":                      true,
 		"backend":                 snapshot.Backend,
 		"provider_mode":           snapshot.ProviderMode,
@@ -67,7 +68,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		"route_count":             snapshot.RouteCount,
 		"inference_catalog_ready": snapshot.InferenceCatalogReady,
 		"inference_catalog_stale": snapshot.InferenceCatalogStale,
-	})
+	}
+	if snapshot.System != nil {
+		payload["system"] = snapshot.System
+	}
+	writeJSON(response, http.StatusOK, payload)
 }
 
 func writeJSON(response http.ResponseWriter, status int, body any) {

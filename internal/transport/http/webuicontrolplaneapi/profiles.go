@@ -627,7 +627,51 @@ func normalizeProfile(value any, previous map[string]any) (map[string]any, bool)
 			record["descriptor"] = descriptor
 		}
 	}
+	if serverInfo := normalizeServerInfo(firstNonEmpty(source["serverInfo"], prior["serverInfo"])); serverInfo != nil {
+		record["serverInfo"] = serverInfo
+	}
 	return record, true
+}
+
+func normalizeServerInfo(value any) map[string]any {
+	source := object(value)
+	if len(source) == 0 {
+		return nil
+	}
+	out := map[string]any{}
+	for _, key := range []string{
+		"os", "osFamily", "osName", "osVersion", "arch", "hostname",
+		"goVersion", "aihVersion", "gitCommit", "backend", "strategy", "providerMode",
+		"aiHomeDir", "proxyUrlMasked", "modelCacheSync", "mcpBridgeSharing", "relayPortMode", "concurrencySummary",
+	} {
+		if v := text(source[key], 256); v != "" {
+			out[key] = v
+		}
+	}
+	for _, key := range []string{
+		"cpuCount", "memoryTotalBytes", "memoryProcessBytes", "goroutines", "pid",
+		"uptimeSec", "startedAtMs", "modelsCached", "providerCount", "totalRequests",
+		"port", "modelsProbeAccounts", "maxAttempts", "largePasteChars",
+	} {
+		if n := number(source[key]); n > 0 {
+			out[key] = n
+		}
+	}
+	if sr := floatValue(source["successRate"]); sr > 0 {
+		out["successRate"] = sr
+	}
+	for _, key := range []string{
+		"openNetwork", "goCoreEnabled", "proxyConfigured", "windowActivation",
+		"upstream429RetryEnabled", "apiKeyConfigured", "managementKeyConfigured",
+	} {
+		if _, exists := source[key]; exists {
+			out[key] = boolValue(source[key])
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func asAnyList(value any) []any {
@@ -752,6 +796,9 @@ func mergeProfileRecords(left, right map[string]any) map[string]any {
 	merged["routes"] = routes
 	merged["activeRouteId"] = activeRouteID
 	merged["endpoint"] = endpoint
+	if merged["serverInfo"] == nil && secondary["serverInfo"] != nil {
+		merged["serverInfo"] = secondary["serverInfo"]
+	}
 	createdAt := number(left["createdAt"])
 	if secondaryCreated := number(right["createdAt"]); secondaryCreated > 0 && (createdAt == 0 || secondaryCreated < createdAt) {
 		createdAt = secondaryCreated

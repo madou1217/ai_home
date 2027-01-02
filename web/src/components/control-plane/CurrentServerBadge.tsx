@@ -1,9 +1,10 @@
 import { Tag, Tooltip } from 'antd';
 import { CloudServerOutlined, DesktopOutlined } from '@ant-design/icons';
 import { useActiveServerContext } from '@/services/server-context';
+import { resolveServerOSFamily, ServerPlatformIcon } from './ServerPlatformBadge';
 import styles from './ControlPlaneProfileSelect.module.css';
 
-/* 顶部当前 server 徽标（R1）：始终显示"数据来自哪台 server"，远端用醒目色，避免看串数据。 */
+/* 顶部当前 server 徽标（R1）：始终显示"数据来自哪台 server"，附带宿主平台图标与版本提示。 */
 export default function CurrentServerBadge() {
   const ctx = useActiveServerContext();
   if (!ctx.profile) {
@@ -13,20 +14,40 @@ export default function CurrentServerBadge() {
       </Tooltip>
     );
   }
+  const info = ctx.profile.serverInfo;
+  const osFamily = resolveServerOSFamily(info);
+  const verSuffix = info?.aihVersion ? ` v${info.aihVersion.replace(/^v/i, '')}` : '';
+  const detailTitle = [
+    ctx.isLocal ? '本机 Server' : `远端 Server：${ctx.endpoint}`,
+    info?.osName ? `${info.osName}${info.arch ? ` (${info.arch})` : ''}` : '',
+    info?.aihVersion ? `AIH v${info.aihVersion.replace(/^v/i, '')}` : '',
+    info?.hostname || ''
+  ].filter(Boolean).join(' · ');
+
   if (ctx.isLocal) {
+    const icon = osFamily !== 'unknown'
+      ? <ServerPlatformIcon family={osFamily} size={12} />
+      : <DesktopOutlined />;
     return (
-      <Tag icon={<DesktopOutlined />} color="default" className={styles.badge}>本机</Tag>
+      <Tooltip title={detailTitle}>
+        <Tag icon={icon} color="default" className={styles.badge}>
+          本机{verSuffix}
+        </Tag>
+      </Tooltip>
     );
   }
   const shortName = ctx.displayName;
+  const remoteIcon = osFamily !== 'unknown'
+    ? <ServerPlatformIcon family={osFamily} size={12} />
+    : <CloudServerOutlined />;
   return (
-    <Tooltip title={`数据来自远端 server：${ctx.endpoint}`}>
+    <Tooltip title={detailTitle}>
       <Tag
-        icon={<CloudServerOutlined />}
+        icon={remoteIcon}
         color="processing"
         className={`${styles.badge} ${styles.badgeRemote}`}
       >
-        远端 · {shortName}
+        远端 · {shortName}{verSuffix}
       </Tag>
     </Tooltip>
   );

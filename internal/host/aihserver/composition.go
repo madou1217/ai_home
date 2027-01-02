@@ -1348,7 +1348,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 				accounts:   accountCountsByProvider(catalog, store),
 			}
 		},
-		strategy: selectionStrategy,
+		strategy:  selectionStrategy,
+		aiHomeDir: aiHomeDir,
+		startedAt: time.Now(),
 	})
 	if err != nil {
 		_ = inference.Close()

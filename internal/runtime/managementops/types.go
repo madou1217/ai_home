@@ -111,6 +111,8 @@ type StatusResponse struct {
 	TimeoutRate            float64                   `json:"timeoutRate"`
 	TotalRequests          uint64                    `json:"totalRequests"`
 	UptimeSec              int64                     `json:"uptimeSec"`
+	System                 *ServerSystemInfo         `json:"system,omitempty"`
+	Config                 *ServerConfigSummary      `json:"config,omitempty"`
 }
 
 // GatewayWindow pins both the time filter and the committed journal rows.

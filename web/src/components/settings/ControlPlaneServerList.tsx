@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Card, Dropdown, Modal, Space } from 'antd';
-import { DeleteOutlined, EditOutlined, ExportOutlined, KeyOutlined, LinkOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExportOutlined, InfoCircleOutlined, KeyOutlined, LinkOutlined, MoreOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { isControlPlaneManagementKeyConfigured } from '@/services/control-plane-profiles';
@@ -12,6 +12,12 @@ import {
 } from '@/components/control-plane/server-list-presentation';
 import type { ServerRouteRow } from '@/services/server-route-presentation';
 import ServerRouteChip from '@/components/control-plane/ServerRouteChip';
+import {
+  resolveServerOSFamily,
+  ServerPlatformIcon,
+  ServerTelemetryDrawer,
+  ServerTelemetryStrip
+} from '@/components/control-plane/ServerPlatformBadge';
 import './ControlPlaneServerList.css';
 
 interface ControlPlaneServerListProps {
@@ -74,6 +80,7 @@ function ServerCardActions({
   checking,
   onSelect,
   onRefresh,
+  onInspect,
   onRemove,
   onAuthorize,
   onRemoveRoute
@@ -83,6 +90,7 @@ function ServerCardActions({
   checking: boolean;
   onSelect: (profileId: string) => void;
   onRefresh: (profile: ControlPlaneProfile) => void;
+  onInspect: (profile: ControlPlaneProfile) => void;
   onRemove: (profileId: string) => void;
   onAuthorize: (profile: ControlPlaneProfile) => void;
   onRemoveRoute: (profileId: string, routeId: string) => void;
@@ -105,6 +113,13 @@ function ServerCardActions({
             rel="noopener noreferrer"
           >
             打开
+          </Button>
+          <Button
+            size="small"
+            icon={<InfoCircleOutlined />}
+            onClick={() => onInspect(profile)}
+          >
+            系统与配置
           </Button>
           {active ? (
             <span className="cp-current-badge">当前生效</span>
@@ -158,7 +173,9 @@ export default function ControlPlaneServerList({
   onAuthorize,
   onRemoveRoute
 }: ControlPlaneServerListProps) {
+  const [inspectingProfile, setInspectingProfile] = useState<ControlPlaneProfile | null>(null);
   return (
+    <>
     <div className="cp-server-list aih-stagger">
       {rows.map((row) => {
         const { profile, authorizationPending } = row;
@@ -170,6 +187,7 @@ export default function ControlPlaneServerList({
           authorizationPending
         });
         const name = row.logicalName || profile.name || profile.endpoint;
+        const osFamily = resolveServerOSFamily(profile.serverInfo);
         return (
           <Card
             key={row.stableServerId}
@@ -187,6 +205,7 @@ export default function ControlPlaneServerList({
                     detail={profile.lastError || undefined}
                     compact
                   />
+                  {osFamily !== 'unknown' && <ServerPlatformIcon family={osFamily} size={15} />}
                   <span className="cp-server-card-name" title={name}>{name}</span>
                   {!authorizationPending && isControlPlaneManagementKeyConfigured(profile) && (
                     <span className="cp-key-configured">Key 已保存</span>
@@ -206,12 +225,17 @@ export default function ControlPlaneServerList({
                   checking={checking}
                   onSelect={onSelect}
                   onRefresh={onRefresh}
+                  onInspect={setInspectingProfile}
                   onRemove={onRemove}
                   onAuthorize={onAuthorize}
                   onRemoveRoute={onRemoveRoute}
                 />
               </div>
             </div>
+
+            {!authorizationPending && profile.serverInfo && (
+              <ServerTelemetryStrip info={profile.serverInfo} />
+            )}
 
             {row.routes.length > 0 && (
               <div className="cp-route-row">
@@ -236,5 +260,11 @@ export default function ControlPlaneServerList({
         );
       })}
     </div>
+    <ServerTelemetryDrawer
+      profile={inspectingProfile}
+      open={Boolean(inspectingProfile)}
+      onClose={() => setInspectingProfile(null)}
+    />
+    </>
   );
 }

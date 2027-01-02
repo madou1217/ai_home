@@ -124,6 +124,8 @@ func (s *ManagementService) statusFrom(ctx context.Context, rows []ManagementAcc
 		TimeoutRate:            metrics.TimeoutRate,
 		TotalRequests:          metrics.TotalRequests,
 		UptimeSec:              uptime,
+		System:                 CollectLocalSystemInfo(s.aiHomeDir, s.startedAt),
+		Config:                 CollectLocalConfigSummary(ctx, s.aiHomeDir, s.host, s.port, s.apiKeyConfigured),
 	}
 }
 

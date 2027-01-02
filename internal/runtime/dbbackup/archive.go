@@ -59,7 +59,7 @@ func (s *Service) Create(ctx context.Context, opts CreateOptions) (Manifest, err
 	}
 	free := availableDiskBytes(root)
 	if free > 0 {
-		required := settings.MinFreeGB*1024*1024*1024 + info.Size()
+		required := int64(settings.MinFreeGB)*1024*1024*1024 + info.Size()
 		if free < required {
 			return Manifest{}, fmt.Errorf("备份空间不足：当前可用 %.1f GiB，建议至少保留 %.0f GiB + 库大小（请先清理磁盘再备份）", float64(free)/(1<<30), float64(settings.MinFreeGB)+(float64(info.Size())/(1<<30)))
 		}
@@ -175,7 +175,7 @@ func (s *Service) Verify(ctx context.Context, id string, onStage func(string)) (
 		return Manifest{}, err
 	}
 	if manifest.CompressedSHA256 != "" && !strings.EqualFold(gzSHA, manifest.CompressedSHA256) {
-		_ = s.markVerifyState(dir, manifest, "corrupt")
+		_, _ = s.markVerifyState(dir, manifest, "corrupt")
 		return Manifest{}, errors.New("备份压缩包 SHA-256 与清单不一致，文件已损坏")
 	}
 
@@ -188,18 +188,18 @@ func (s *Service) Verify(ctx context.Context, id string, onStage func(string)) (
 	tmpDB := filepath.Join(tmpDir, "verify.sqlite")
 	rawSHA, err := gunzipToFile(filepath.Join(dir, FileName), tmpDB)
 	if err != nil {
-		_ = s.markVerifyState(dir, manifest, "corrupt")
+		_, _ = s.markVerifyState(dir, manifest, "corrupt")
 		return Manifest{}, fmt.Errorf("解压备份失败: %w", err)
 	}
 	if !strings.EqualFold(rawSHA, manifest.SHA256) {
-		_ = s.markVerifyState(dir, manifest, "corrupt")
+		_, _ = s.markVerifyState(dir, manifest, "corrupt")
 		return Manifest{}, errors.New("解压后数据库 SHA-256 与清单不一致")
 	}
 
 	stage("执行完整性校验 (integrity_check)")
 	_, checkErr := checkSQLiteIntegrityContext(ctx, tmpDB)
 	if checkErr != nil {
-		_ = s.markVerifyState(dir, manifest, "corrupt")
+		_, _ = s.markVerifyState(dir, manifest, "corrupt")
 		return Manifest{}, fmt.Errorf("备份完整性校验失败: %w", checkErr)
 	}
 	updated, _ := s.markVerifyState(dir, manifest, "verified")

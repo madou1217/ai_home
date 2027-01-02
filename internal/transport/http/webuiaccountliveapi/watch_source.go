@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 // accountWatchEvent 是事件源产出的最小事实：账号数据库发生了写入。
@@ -56,7 +58,7 @@ func (source *idleAccountWatchSource) Close() error {
 // -shm 是 SQLite 读事务也会改写的共享内存文件，必须忽略，否则读快照本身
 // 会触发下一轮重建，形成自激循环。
 type fsnotifyAccountWatchSource struct {
-	watcher *fsnotify.Watcher
+	watcher *safewatch.Watcher
 	events  chan accountWatchEvent
 
 	mu      sync.Mutex
@@ -66,7 +68,7 @@ type fsnotifyAccountWatchSource struct {
 }
 
 func newFsnotifyAccountWatchSource() (accountWatchSource, error) {
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := safewatch.NewWatcher()
 	if err != nil {
 		return nil, err
 	}

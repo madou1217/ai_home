@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 const inboxSignalName = "inbox.changed"
@@ -26,8 +28,8 @@ func (s *Store) signalInboxChange() {
 
 // watchInboxChanges watches the directory rather than an inode, since each
 // commit replaces the marker. Failure/overflow falls back to reconciliation.
-func (s *Store) watchInboxChanges() (*fsnotify.Watcher, error) {
-	w, err := fsnotify.NewWatcher()
+func (s *Store) watchInboxChanges() (*safewatch.Watcher, error) {
+	w, err := safewatch.NewWatcher()
 	if err != nil {
 		return nil, err
 	}

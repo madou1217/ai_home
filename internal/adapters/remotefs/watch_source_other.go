@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/fsnotify/fsnotify"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 func nativeWatchProfile() string {
@@ -22,7 +22,7 @@ func nativeWatchProfile() string {
 }
 
 type notifyWatchSource struct {
-	*fsnotify.Watcher
+	*safewatch.Watcher
 	events     chan nativeWatchEvent
 	stop, done chan struct{}
 	once       sync.Once
@@ -30,7 +30,7 @@ type notifyWatchSource struct {
 }
 
 func newNativeWatchSource(_ string) (nativeWatchSource, error) {
-	w, err := fsnotify.NewBufferedWatcher(watchRingLimit)
+	w, err := safewatch.NewBufferedWatcher(watchRingLimit)
 	if err != nil {
 		return nil, err
 	}

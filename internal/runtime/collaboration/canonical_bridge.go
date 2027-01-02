@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/madou1217/ai_home/internal/runtime/safewatch"
 )
 
 // CanonicalQueue is the existing runtime's queue port. It never starts a
@@ -55,7 +57,7 @@ func (s *Store) BridgeCanonical(ctx context.Context, m Member, sessionID string,
 		return err
 	}
 	// Watch before first inbox snapshot to avoid an arrival race.
-	var watcher *fsnotify.Watcher
+	var watcher *safewatch.Watcher
 	var events <-chan fsnotify.Event
 	var watchErrors <-chan error
 	if watch {

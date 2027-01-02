@@ -130,6 +130,13 @@ func IsSession(arguments []string) bool {
 	return command == "" || command == "run"
 }
 
+// IsInteractive 报告这次参数是否启动交互式 TUI（无子命令）；只有 TUI 会
+// 重放旧会话历史，输出侧限流检测必须先等用户真正提交模型消息。
+func IsInteractive(arguments []string) bool {
+	command, _ := sessionCommand(arguments)
+	return command == ""
+}
+
 // sessionCommand 返回首个位置参数（子命令或目录）及其下标；没有位置参数时返回空。
 // 跳过带值旗标的值，避免把 --prompt/--session 的值当成子命令。
 func sessionCommand(arguments []string) (string, int) {

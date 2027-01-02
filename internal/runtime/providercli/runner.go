@@ -127,6 +127,9 @@ type Runner struct {
 	extraUnsetEnv []string
 	// outputTap 是本次启动的输出旁路回调；nil 表示不观察。
 	outputTap func(string)
+	// outputTapRequiresInput 为真时，交互式 TUI 必须等用户提交过模型消息后
+	// 才允许输出旁路触发（避免把 resume 回放的旧限流文案记到当前账号）。
+	outputTapRequiresInput bool
 	// Inherit only the private Gemini directory lease, never credentials.
 	inheritedFiles []*os.File
 }
@@ -189,6 +192,9 @@ type RunOptions struct {
 	ExtraArguments []string
 	// OutputTap 旁路观察子进程输出（已去 ANSI）；用于识别上游限流等信号，不改变字节流。
 	OutputTap func(string)
+	// OutputTapRequiresInput 要求交互式 TUI 先由用户提交一条模型消息，输出旁路
+	// 才开始识别限流信号；用于避免 resume 历史回放触发误报。
+	OutputTapRequiresInput bool
 }
 
 // Run 执行一次官方 CLI；不附加额外环境。
@@ -221,6 +227,7 @@ func (runner *Runner) RunWithOptions(
 	clone.extraArgs = append([]string(nil), options.ExtraArguments...)
 	clone.extraUnsetEnv = append([]string(nil), options.UnsetEnv...)
 	clone.outputTap = options.OutputTap
+	clone.outputTapRequiresInput = options.OutputTapRequiresInput
 	return clone.run(ctx, plan, arguments)
 }
 
@@ -528,8 +535,13 @@ func (runner *Runner) runProviderProcess(
 	arguments []string,
 	environment []string,
 ) error {
+	var tap *outputTap
 	if runner.outputTap != nil {
-		tap := &outputTap{tap: runner.outputTap}
+		interactivePTY := runner.interactive && runner.ptyStarter != nil
+		tap = &outputTap{
+			tap:                runner.outputTap,
+			requiresModelInput: runner.outputTapRequiresInput && interactivePTY,
+		}
 		clone := *runner
 		clone.stdout = newOutputTapWriter(runner.stdout, tap)
 		clone.stderr = newOutputTapWriter(runner.stderr, tap)
@@ -543,11 +555,21 @@ func (runner *Runner) runProviderProcess(
 		runner.applyClaudePreflight()
 	}
 	if runner.interactive && runner.ptyStarter != nil {
+		var wrap func(io.Writer) io.Writer
 		if bridge := newProviderClipboardInput(ctx, providerID, runtime.GOOS, runner.environ(), environment, runner.stdout, runner.stderr); bridge != nil {
 			defer bridge.Close()
-			return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, bridge.Wrap)
+			wrap = bridge.Wrap
 		}
-		return runner.runInteractiveDirect(ctx, path, arguments, environment)
+		if tap != nil && tap.requiresModelInput {
+			base := wrap
+			wrap = func(writer io.Writer) io.Writer {
+				if base != nil {
+					writer = base(writer)
+				}
+				return tap.inputWriter(writer)
+			}
+		}
+		return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, wrap)
 	}
 	process, err := runner.processes.Start(ctx, processSpec{
 		path:       path,

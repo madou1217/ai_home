@@ -855,11 +855,15 @@ func (app *App) run(
 	var outputTap func(string)
 	var limitFired atomic.Bool
 	var tapAccountRef string
+	outputTapRequiresInput := false
 	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") && opencodecli.IsSession(launchArguments) {
 		if native, ok := plan.Native(); ok {
 			accountRef := native.AccountRef().String()
 			accountID := native.CLIAccountID().Int64()
 			tapAccountRef = accountRef
+			// 交互式 TUI 启动时会回放 resume 历史的旧限流文案；必须等用户提交
+			// 真实模型消息后才开始识别，避免把旧记录误记到本次切换的账号上。
+			outputTapRequiresInput = opencodecli.IsInteractive(launchArguments)
 			outputTap = func(string) {
 				limitFired.Store(true)
 				until := time.Now().Add(freelimit.DefaultCooldown)
@@ -943,10 +947,11 @@ func (app *App) run(
 	}
 	runProvider := func() error {
 		return app.runner.RunWithOptions(ctx, plan, launchArguments, providercli.RunOptions{
-			ExtraEnv:       extraEnv,
-			UnsetEnv:       egressOptions.UnsetEnv,
-			ExtraArguments: accountOverrides.Args,
-			OutputTap:      outputTap,
+			ExtraEnv:               extraEnv,
+			UnsetEnv:               egressOptions.UnsetEnv,
+			ExtraArguments:         accountOverrides.Args,
+			OutputTap:              outputTap,
+			OutputTapRequiresInput: outputTapRequiresInput,
 		})
 	}
 	runErr := runProvider()

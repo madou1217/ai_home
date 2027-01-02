@@ -77,7 +77,21 @@ func colorFGBGBackground(s string) ([3]int, bool) {
 	return [3]int{}, false
 }
 
+func envThemeOverrideBackground() ([3]int, bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AIH_TUI_THEME"))) {
+	case "light":
+		return [3]int{248, 249, 251}, true
+	case "dark":
+		return [3]int{14, 18, 26}, true
+	default:
+		return [3]int{}, false
+	}
+}
+
 func setPickerTerminalBackground(bg [3]int, ok bool) {
+	if c, ov := envThemeOverrideBackground(); ov {
+		bg, ok = c, true
+	}
 	if !ok {
 		if c, okC := colorFGBGBackground(os.Getenv("COLORFGBG")); okC {
 			bg, ok = c, true
@@ -101,6 +115,9 @@ func pickerBackgroundResolved() bool {
 }
 
 func currentPickerBackground() ([3]int, bool) {
+	if c, ov := envThemeOverrideBackground(); ov {
+		return c, relLuminance(c) > 0.42
+	}
 	pickerBGState.RLock()
 	rgb, set := pickerBGState.rgb, pickerBGState.set
 	pickerBGState.RUnlock()

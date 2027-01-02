@@ -353,6 +353,30 @@ func runResumeInteractivePicker(
 								return nil, true, err
 							}
 							continue
+						case action == "tab:prev":
+							if len(model.providers) > 1 {
+								model.tab = (model.tab - 1 + len(model.providers)) % len(model.providers)
+								model.cardPage, model.offset = 0, 0
+								model.growStart = time.Now()
+								model.ensureSelection()
+								requestSelectedPreview()
+							}
+							if err := draw(); err != nil {
+								return nil, true, err
+							}
+							continue
+						case action == "tab:next":
+							if len(model.providers) > 1 {
+								model.tab = (model.tab + 1) % len(model.providers)
+								model.cardPage, model.offset = 0, 0
+								model.growStart = time.Now()
+								model.ensureSelection()
+								requestSelectedPreview()
+							}
+							if err := draw(); err != nil {
+								return nil, true, err
+							}
+							continue
 						case strings.HasPrefix(action, "tab:"):
 							var idx int
 							_, _ = fmt.Sscanf(action, "tab:%d", &idx)
@@ -821,77 +845,97 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 	if hereCount > 0 {
 		stats = append(stats, ofStat{dot: ofGood, words: fmt.Sprintf("本项目 %d", hereCount)})
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewResume, "", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewResume, "", s.avail, 3, 2)
 	m.navHits = navHits
 	lines := []string{
 		s.row(ofTopBar(p, s.avail, "历史续聊", stats)),
 		s.row(navLine),
+		s.row(ruleLine),
 	}
 
-	// Row 3: 标题 + 右侧「仅看本项目 / 全部项目」切换胶囊
-	dirBtnText := fmt.Sprintf("◇ 全部项目 · 本项目 %d  f", hereCount)
-	dirTone := ofDeep
-	if m.onlyCurrentDir {
-		dirBtnText = fmt.Sprintf("◆ 仅看本项目: %s  f", ofCut(cwdName, 16))
-		dirTone = ofGood
-	}
-	rightPill := ofPill(p, dirBtnText, dirTone)
-	if m.toast != "" && now.Before(m.toastUntil) {
-		rightPill = ofPill(p, "· "+ofCut(m.toast, maxInt(16, s.avail/2)), ofGood)
-	} else {
-		rw := ofSize(rightPill)
-		m.hits = append(m.hits, terminalActionHit{x: 3 + s.avail - rw, y: 3, width: rw, action: "toggle-dir"})
-	}
-	lines = append(lines, s.row(ofEnds(ofBold(p, "历史续聊工作室 · Resume Studio"), rightPill, s.avail)))
-
-	// Row 4: 副标题 + 右侧可点击 [ 分栏 ] 卡片 v 切换
+	// Row 4: L1 主标题 + 精炼索引摘要（左） | 本项目筛选芯片 + 分段视图开关（右，消除双行冗余）
+	row4Y := len(lines) + 1
 	totalIdx := maxInt(len(m.sessions), m.indexStats.TotalIndexed)
-	sub := fmt.Sprintf("索引共 %s 条 · 展示近期 %d 条 · Enter / 双击立即续聊", formatCommaInt64(int64(totalIdx)), len(visible))
 	useCards := m.cardMode && s.avail >= 74 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
-	modeSwitch := ""
-	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
-		sBtn := ofDimText(p, " 分栏 ")
-		cBtn := ofDimText(p, " 卡片 ")
-		if !useCards {
-			sBtn = ofPill(p, "分栏", ofPink)
-		} else {
-			cBtn = ofPill(p, "卡片", ofPink)
-		}
-		modeSwitch = sBtn + " " + cBtn + " " + ofDimText(p, "v")
-		totW := ofSize(modeSwitch)
-		sW, cW := ofSize(sBtn), ofSize(cBtn)
-		sx := 3 + s.avail - totW
-		m.hits = append(m.hits,
-			terminalActionHit{x: sx, y: 4, width: sW, action: "mode-studio"},
-			terminalActionHit{x: sx + sW + 1, y: 4, width: cW + 2, action: "mode-cards"},
-		)
-	}
-	lines = append(lines, s.row(ofEnds(ofDimText(p, ofCut(sub, maxInt(16, s.avail-ofSize(modeSwitch)-2))), modeSwitch, s.avail)))
 
-	// Row 5: Provider 标签页 + 搜索输入条
-	var tabParts []string
-	tx := 3
-	for i, prov := range m.providers {
-		lbl := fmt.Sprintf("全部 %d", len(m.sessions))
-		if prov != "" {
-			lbl = fmt.Sprintf("%s %d", ofBrandOf(prov).name, m.providerCounts[prov])
-		}
-		text := ofDimText(p, " "+lbl+" ")
-		if i == m.tab {
-			text = ofPill(p, lbl, ofPink)
-		}
-		sw := ofSize(text)
-		if tx+sw <= 3+s.avail {
-			m.hits = append(m.hits, terminalActionHit{x: tx, y: 5, width: sw, action: fmt.Sprintf("tab:%d", i)})
-			tx += sw + 2
-			tabParts = append(tabParts, text)
-		}
+	headLeft := ofHeroInk(p, "历史续聊") + "  " + ofWhisperText(p, fmt.Sprintf("索引 %s · 近期 %d · Enter 续聊", formatCommaInt64(int64(totalIdx)), len(visible)))
+	if m.toast != "" && now.Before(m.toastUntil) {
+		headLeft = ofHeroInk(p, "历史续聊") + "  " + ofPill(p, "✓ "+ofCut(m.toast, maxInt(16, s.avail/2)), ofGood)
 	}
-	tabLine := strings.Join(tabParts, "  ")
+
+	rightControls := ""
+	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
+		dirChip := ofFilterChip{
+			Icon:   "◇",
+			Label:  fmt.Sprintf("全部项目 · 本项目 %d f", hereCount),
+			Action: "toggle-dir",
+			Active: false,
+			RGB:    ofGood,
+		}
+		if m.onlyCurrentDir {
+			dirChip.Icon = "◆"
+			dirChip.Label = fmt.Sprintf("仅看本项目: %s f", ofCut(cwdName, 14))
+			dirChip.Active = true
+		}
+		modeIdx := 0
+		if useCards {
+			modeIdx = 1
+		}
+		modeStr, modeHits := ofRenderModeSwitch(
+			p,
+			[2]ofModeOpt{
+				{Icon: "◫", Label: "分栏", Action: "mode-studio"},
+				{Icon: "⊞", Label: "卡片", Action: "mode-cards"},
+			},
+			modeIdx, "v", 3+s.avail, row4Y,
+		)
+		modeW := ofSize(modeStr)
+		chips := []ofFilterChip{dirChip}
+		chipStr, _ := ofRenderFilterChips(p, chips, 0, row4Y)
+		chipW := ofSize(chipStr)
+		chipStartX := 3 + s.avail - modeW - 2 - chipW
+		chipStr, chipHits := ofRenderFilterChips(p, chips, chipStartX, row4Y)
+		m.hits = append(m.hits, chipHits...)
+		m.hits = append(m.hits, modeHits...)
+		rightControls = chipStr + "  " + modeStr
+	}
+	lines = append(lines, s.row(ofEnds(headLeft, rightControls, s.avail)))
+
+	// Row 5: Provider 分段筛选轨道（带厂商徽记 + 超宽 ‹ › 滑动） / 搜索输入条
+	row5Y := len(lines) + 1
+	var tabLine string
 	if m.editing {
-		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-26))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认 · Esc 清空"), s.avail)
-	} else if m.query != "" {
-		tabLine = ofEnds(tabLine, ofDimText(p, "筛选 ")+ofBold(p, ofCut(m.query, 24)), s.avail)
+		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-26))+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 确认 · Esc 清空"), s.avail)
+	} else {
+		rightHint := ofWhisperText(p, "/ 搜索 · Tab 切厂商")
+		if m.query != "" {
+			rightHint = ofDimText(p, "筛选 ") + ofHeroInk(p, ofCut(m.query, 20)) + " " + ofWhisperText(p, "Esc")
+		}
+		railW := s.avail - ofSize(rightHint) - 2
+		if railW < 36 {
+			rightHint = ""
+			railW = s.avail
+		}
+		tabItems := make([]ofTabItem, 0, len(m.providers))
+		for _, prov := range m.providers {
+			if prov == "" {
+				tabItems = append(tabItems, ofTabItem{Label: "全部", Count: fmt.Sprint(len(m.sessions)), HasCount: true})
+				continue
+			}
+			b := ofBrandOf(prov)
+			tabItems = append(tabItems, ofTabItem{
+				Key:      prov,
+				Icon:     b.sign,
+				IconRGB:  b.color,
+				HasIcon:  true,
+				Label:    b.name,
+				Count:    fmt.Sprint(m.providerCounts[prov]),
+				HasCount: true,
+			})
+		}
+		railStr, railHits := ofRenderTabRail(p, tabItems, m.tab, railW, 3, row5Y, "tab")
+		m.hits = append(m.hits, railHits...)
+		tabLine = ofEnds(railStr, rightHint, s.avail)
 	}
 	lines = append(lines, s.row(tabLine))
 

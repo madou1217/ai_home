@@ -493,9 +493,9 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	if m.snap.sidebar.SessionsQuiet > 0 {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 安静", m.snap.sidebar.SessionsQuiet), hot: true})
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewHome, "", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewHome, "", s.avail, 3, 2)
 	m.navHits = navHits
-	top := []string{s.row(ofTopBar(p, s.avail, "Cockpit", stats)), s.row(navLine)}
+	top := []string{s.row(ofTopBar(p, s.avail, "Cockpit", stats)), s.row(navLine), s.row(ruleLine)}
 
 	mainX := 3
 	if s.side > 0 {

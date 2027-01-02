@@ -111,33 +111,37 @@ func (m *usageWorkbenchModel) frame(width, height int, now time.Time) []string {
 	if m.loading || m.scanning {
 		stats = append(stats, ofStat{dot: ofWarn, words: "同步中", hot: true})
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewUsage, "", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewUsage, "", s.avail, 3, 2)
 	m.navHits = navHits
-	top := []string{s.row(ofTopBar(p, s.avail, "用量看板", stats)), s.row(navLine)}
+	top := []string{s.row(ofTopBar(p, s.avail, "用量看板", stats)), s.row(navLine), s.row(ruleLine)}
 
 	mainX := 3
 	if s.side > 0 {
 		mainX += s.side + 2
 	}
 
-	// 页头：标题 + 周期切换胶囊 + 子页 Tab
-	periodPill := ofPill(p, "d "+m.periodTitle()+" › "+m.nextPeriodTitle(), ofPink)
+	// Row 4: L1 主标题 + 精炼数据源摘要 + 周期切换芯片（消除双行冗余）
+	headY := len(top) + 1
+	tabY := len(top) + 2
+	periodChip := ofSolidChip(p, "d "+m.periodTitle()+" › "+m.nextPeriodTitle(), ofPink)
+	periodRight := periodChip
 	if m.scanNote != "" {
-		periodPill = ofDimText(p, m.scanNote) + "  " + periodPill
+		periodRight = ofWhisperText(p, m.scanNote) + "  " + periodChip
 	}
+	periodW := ofSize(periodChip)
 	m.hits = append(m.hits, terminalActionHit{
-		x:      mainX + s.main - ofSize(ofPill(p, "d "+m.periodTitle()+" › "+m.nextPeriodTitle(), ofPink)),
-		y:      3,
-		width:  ofSize(ofPill(p, "d "+m.periodTitle()+" › "+m.nextPeriodTitle(), ofPink)),
+		x:      mainX + s.main - periodW,
+		y:      headY,
+		width:  periodW,
 		action: "period",
 	})
 
-	subText := "本机实时聚合 · 不依赖远程服务"
+	subText := "本机聚合"
 	if m.provider != "" {
-		subText = "Provider: " + m.provider + " · " + subText
+		subText = m.provider + " · 本机聚合"
 	}
 	if m.snap.LatestHourMS > 0 {
-		subText += " · 数据至 " + time.UnixMilli(m.snap.LatestHourMS).In(now.Location()).Format("01-02 15:00")
+		subText += " · 至 " + time.UnixMilli(m.snap.LatestHourMS).In(now.Location()).Format("01-02 15:00")
 	}
 	if m.loading {
 		subText = ofSpinner(p, m.animFrame) + " 正在读取用量投影…"
@@ -145,28 +149,31 @@ func (m *usageWorkbenchModel) frame(width, height int, now time.Time) []string {
 		subText = ofSpinner(p, m.animFrame) + " " + m.scanNote
 	}
 
-	tabNames := []string{"概览", "模型", "会话", "额度"}
-	tabParts := make([]string, 0, len(tabNames))
-	tx := mainX
-	for i, name := range tabNames {
-		text := ofDimText(p, " "+name+" ")
-		if usageWorkbenchTab(i) == m.tab {
-			text = ofPill(p, name, ofPink)
-		}
-		m.hits = append(m.hits, terminalActionHit{x: tx, y: 5, width: ofSize(text), action: fmt.Sprintf("tab-%d", i)})
-		tx += ofSize(text) + 2
-		tabParts = append(tabParts, text)
+	tabItems := []ofTabItem{
+		{Label: "概览"},
+		{Label: "模型"},
+		{Label: "会话"},
+		{Label: "额度"},
 	}
-	tabLine := strings.Join(tabParts, "  ")
+	var tabLine string
 	if m.editing {
-		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.main-26))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认  Esc 清空"), s.main)
-	} else if m.query != "" {
-		tabLine += "   " + ofDimText(p, "筛选 ") + ofBold(p, m.query)
+		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.main-26))+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 确认  Esc 清空"), s.main)
+	} else {
+		qBadge := ""
+		if m.query != "" {
+			qBadge = ofDimText(p, "筛选 ") + ofHeroInk(p, ofCut(m.query, 18))
+		}
+		railW := s.main - ofSize(qBadge)
+		if qBadge != "" {
+			railW -= 2
+		}
+		railStr, railHits := ofRenderTabRail(p, tabItems, int(m.tab), railW, mainX, tabY, "tab")
+		m.hits = append(m.hits, railHits...)
+		tabLine = ofEnds(railStr, qBadge, s.main)
 	}
 
 	head := []string{
-		ofEnds(ofBold(p, "用量看板"), periodPill, s.main),
-		ofDimText(p, ofCut(subText, s.main)),
+		ofEnds(ofHeroInk(p, "用量看板")+"  "+ofWhisperText(p, ofCut(subText, maxInt(12, s.main-ofSize(periodRight)-14))), periodRight, s.main),
 		tabLine,
 		"",
 	}

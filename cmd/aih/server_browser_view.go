@@ -23,13 +23,13 @@ func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, widt
 		{dot: ofPink, words: fmt.Sprintf("%d 个连接", len(entries))},
 		{dot: ofDim, words: view.scope},
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewServers, "", inner, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewServers, "", inner, 3, 2)
 	m.navHits = navHits
 	lines := []string{
 		row(ofTopBar(p, inner, "Server", stats)),
 		row(navLine),
-		"",
-		row(ofEnds(ofBold(p, "选择 Server"), ofPill(p, view.content, ofPink), inner)),
+		row(ruleLine),
+		row(ofEnds(ofHeroInk(p, "选择 Server"), ofPill(p, view.content, ofPink), inner)),
 	}
 	query := ofDimText(p, "↑↓ / Tab 选择 · Enter / 点击卡片查看 · / 筛选")
 	if m.editing {

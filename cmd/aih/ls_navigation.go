@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -129,35 +128,34 @@ func (m *lsScreenModel) filteredGroups() []lsGroup {
 }
 
 func (m *lsScreenModel) tabsLine(p pickerPalette, width, x, y int) string {
-	parts := make([]string, 0, len(lsTabs))
-	total := 0
+	items := make([]ofTabItem, 0, len(lsTabs))
+	origIdx := make([]int, 0, len(lsTabs))
+	activePos := 0
 	for i, tab := range lsTabs {
 		if !m.tabSupported(i) {
 			continue
 		}
-		total += ofSize(tab.label) + 4
-	}
-	if total > width {
-		label := "‹ " + lsTabs[m.tab].label + " ›"
-		m.hits = append(m.hits, lsHit{x: x, y: y, width: minInt(width, ofSize(label)), action: "next-tab"})
-		return ofEnds(ofPill(p, label, ofPink), ofDimText(p, "Tab 切换"), width)
-	}
-	used := 0
-	for i, tab := range lsTabs {
-		if !m.tabSupported(i) {
-			continue
-		}
-		label := " " + tab.label + " "
 		if i == m.tab {
-			label = ofPill(p, tab.label, ofPink)
-		} else {
-			label = ofDimText(p, label)
+			activePos = len(items)
 		}
-		m.hits = append(m.hits, lsHit{x: x + used, y: y, width: ofSize(label), tab: i, action: "tab"})
-		used += ofSize(label) + 2
-		parts = append(parts, label)
+		items = append(items, ofTabItem{Label: tab.label})
+		origIdx = append(origIdx, i)
 	}
-	return strings.Join(parts, "  ")
+	rail, railHits := ofRenderTabRail(p, items, activePos, width, x, y, "lstab")
+	for _, rh := range railHits {
+		switch rh.action {
+		case "lstab:prev":
+			m.hits = append(m.hits, lsHit{x: rh.x, y: rh.y, width: rh.width, action: "prev-tab"})
+		case "lstab:next":
+			m.hits = append(m.hits, lsHit{x: rh.x, y: rh.y, width: rh.width, action: "next-tab"})
+		default:
+			var pos int
+			if _, err := fmt.Sscanf(rh.action, "lstab:%d", &pos); err == nil && pos >= 0 && pos < len(origIdx) {
+				m.hits = append(m.hits, lsHit{x: rh.x, y: rh.y, width: rh.width, tab: origIdx[pos], action: "tab"})
+			}
+		}
+	}
+	return rail
 }
 
 func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) string {
@@ -250,6 +248,8 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) st
 			m.cardPage = 0
 			m.freeScroll = false
 			m.growStart = time.Now()
+		case "prev-tab":
+			m.changeTab(-1)
 		case "next-tab":
 			m.changeTab(1)
 		case "prev-page":

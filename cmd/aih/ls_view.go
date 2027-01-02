@@ -420,16 +420,16 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 			origin = "状态未同步 · 本机"
 		}
 	}
-	var navRow string
+	var navRow, ruleRow string
 	if m.returnToServers {
 		detail := strings.TrimPrefix(origin, "Server · ")
 		var backW int
-		navRow, m.navHits, backW = ofRenderNavDockWithBack(p, "‹ Server", detail, s.avail, 3, 2)
+		navRow, ruleRow, m.navHits, backW = ofRenderNavDockWithBackRule(p, "‹ Server", detail, s.avail, 3, 2)
 		m.hits = append(m.hits, lsHit{x: 3, y: 2, width: backW, action: "back-servers"})
 	} else {
-		navRow, m.navHits = ofRenderNavDock(p, ofViewAccounts, "", s.avail, 3, 2)
+		navRow, ruleRow, m.navHits = ofRenderNavDockWithRule(p, ofViewAccounts, "", s.avail, 3, 2)
 	}
-	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(navRow)}
+	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(navRow), s.row(ruleRow)}
 
 	layout := resolveLSViewFor(flat, s.main)
 	tableOuterW := layout.outerW
@@ -471,13 +471,15 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	if s.side > 0 {
 		mainStartX += s.side + 2
 	}
-	third := m.tabsLine(p, s.main, mainStartX, 5)
+	headRowY := len(top) + 1
+	tabRowY := len(top) + 2
+	third := m.tabsLine(p, s.main, mainStartX, tabRowY)
 	switch {
 	case m.editing:
 		query := truncateInputTail(m.query, maxInt(4, s.main-30))
-		third = ofEnds(ofInk(p, "❯", ofPink)+" "+query+ofInk(p, "▏", ofPink), ofDimText(p, "enter 保留  esc 清空"), s.main)
+		third = ofEnds(ofInk(p, "❯", ofPink)+" "+query+ofInk(p, "▏", ofPink), ofWhisperText(p, "enter 保留  esc 清空"), s.main)
 	case strings.TrimSpace(m.query) != "":
-		third = ofDimText(p, "筛选 ") + ofInk(p, "❯", ofPink) + " " + ofBold(p, lsCleanLine(m.query))
+		third = ofDimText(p, "筛选 ") + ofInk(p, "❯", ofPink) + " " + ofHeroInk(p, lsCleanLine(m.query))
 	}
 	if m.toast != "" && now.Before(m.toastUntil) {
 		pill = ofPill(p, "· "+m.toast, ofGood)
@@ -485,23 +487,22 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	useCards := !m.tableMode && s.main >= 62 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
 	modeHint := ""
 	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.main >= 62 {
-		cardBtn := ofDimText(p, " 卡片 ")
-		listBtn := ofDimText(p, " 列表 ")
-		if useCards {
-			cardBtn = ofPill(p, "卡片", ofPink)
-		} else {
-			listBtn = ofPill(p, "列表", ofPink)
+		modeIdx := 0
+		if !useCards {
+			modeIdx = 1
 		}
-		vKey := ofDimText(p, "v")
-		modeHint = cardBtn + " " + listBtn + " " + vKey
-		totalW := ofSize(modeHint)
-		cardW := ofSize(cardBtn)
-		listW := ofSize(listBtn)
-		startX := mainStartX + s.main - totalW
-		m.hits = append(m.hits,
-			lsHit{x: startX, y: 4, width: cardW, action: "mode-cards"},
-			lsHit{x: startX + cardW + 1, y: 4, width: listW + 2, action: "mode-table"},
+		var modeHits []terminalActionHit
+		modeHint, modeHits = ofRenderModeSwitch(
+			p,
+			[2]ofModeOpt{
+				{Icon: "⊞", Label: "卡片", Action: "mode-cards"},
+				{Icon: "☰", Label: "列表", Action: "mode-table"},
+			},
+			modeIdx, "v", mainStartX+s.main, headRowY,
 		)
+		for _, mh := range modeHits {
+			m.hits = append(m.hits, lsHit{x: mh.x, y: mh.y, width: mh.width, action: mh.action})
+		}
 	}
 	columns := ""
 	if !useCards && layout.meters > 0 && !m.help && !m.detail && (m.finder == nil || !m.finder.open) {
@@ -517,7 +518,11 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		}
 		columns = ofEnds(colBar, ofDimText(p, "状态 · 恢复")+"  ", tableOuterW)
 	}
-	head := []string{ofEnds(ofBold(p, "账号"), pill, s.main), ofEnds(ofDimText(p, sub), modeHint, s.main), third}
+	titleLeft := ofHeroInk(p, "账号") + "  " + ofWhisperText(p, sub)
+	if pill != "" {
+		titleLeft += "  " + pill
+	}
+	head := []string{ofEnds(titleLeft, modeHint, s.main), third}
 	if columns != "" {
 		head = append(head, columns)
 	} else {
@@ -708,7 +713,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	m.footerHits = footHits
 	foot := []string{s.row(""), s.row(footBar)}
 
-	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, mid, ok, active, throttled, errs, disabled)
+	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, mid, len(top)+1, ok, active, throttled, errs, disabled)
 	mainLines := append(append([]string(nil), head...), window...)
 	out := append(append([]string(nil), top...), s.compose(mainLines, mid, ofBrandSignature(p, ""))...)
 	out = append(out, foot...)
@@ -718,7 +723,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	return out, offset, room
 }
 
-func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, availRows int, ok, active, throttled, errs, disabled int) []string {
+func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, availRows, sideStartY int, ok, active, throttled, errs, disabled int) []string {
 	if width <= 0 {
 		return nil
 	}
@@ -733,13 +738,13 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, ava
 			}
 		}
 		if hasAny {
-			m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, action: "open-usage"})
+			m.hits = append(m.hits, lsHit{x: 3, y: sideStartY + len(lines), width: width, action: "open-usage"})
 			lines = append(lines, ofHeading(p, "USAGE · 7D", "s", width, false))
 			if m.usageWeekLabel != "" {
 				lines = append(lines, " "+ofDimText(p, ofCut(m.usageWeekLabel, width-1)))
 			}
 			for _, row := range ofCurve(p, m.usageDays7, maxInt(10, width-2), 3, ofDeep, ofPink, 1.0, 0) {
-				m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, action: "open-usage"})
+				m.hits = append(m.hits, lsHit{x: 3, y: sideStartY + len(lines), width: width, action: "open-usage"})
 				lines = append(lines, " "+row)
 			}
 			lines = append(lines, "")
@@ -771,9 +776,9 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, ava
 		}
 		name := " " + ofNamed(p, g.provider, "", false)
 		if m.provider == g.provider {
-			name = ofPill(p, ofBrandOf(g.provider).name, ofPink)
+			name = ofSolidChip(p, ofBrandOf(g.provider).name, ofPink)
 		}
-		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, provider: g.provider, action: "provider"})
+		m.hits = append(m.hits, lsHit{x: 3, y: sideStartY + len(lines), width: width, provider: g.provider, action: "provider"})
 		lines = append(lines, ofEnds(name, styled, width))
 	}
 	lines = append(lines, "", ofHeading(p, "状态", "", width, false))
@@ -800,9 +805,9 @@ func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, ava
 		}
 		label := " " + it.sign + " " + it.label
 		if m.tab == index+1 {
-			label = ofPill(p, it.label, ofPink)
+			label = ofSolidChip(p, it.label, ofPink)
 		}
-		m.hits = append(m.hits, lsHit{x: 3, y: 3 + len(lines), width: width, tab: index + 1, action: "tab"})
+		m.hits = append(m.hits, lsHit{x: 3, y: sideStartY + len(lines), width: width, tab: index + 1, action: "tab"})
 		lines = append(lines, ofEnds(label, n, width))
 	}
 	return lines

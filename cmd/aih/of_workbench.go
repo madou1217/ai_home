@@ -245,6 +245,28 @@ func runOFWorkbench(ctx context.Context, runtime commandRuntime, initial *ofWork
 						}
 						if action := terminalHitAction(model.hits, mouse); action != "" {
 							switch {
+							case action == "tab:prev":
+								if len(model.spec.Tabs) > 1 {
+									model.tab = (model.tab - 1 + len(model.spec.Tabs)) % len(model.spec.Tabs)
+									model.selected, model.offset, model.detailOffset = 0, 0, 0
+									model.freeScroll = false
+									model.growStart = time.Now()
+								}
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "tab:next":
+								if len(model.spec.Tabs) > 1 {
+									model.tab = (model.tab + 1) % len(model.spec.Tabs)
+									model.selected, model.offset, model.detailOffset = 0, 0, 0
+									model.freeScroll = false
+									model.growStart = time.Now()
+								}
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
 							case strings.HasPrefix(action, "tab:"):
 								var idx int
 								_, _ = fmt.Sscanf(action, "tab:%d", &idx)
@@ -606,11 +628,11 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 	if m.refreshing {
 		stats = append(stats, ofStat{dot: ofPink, words: "刷新中", hot: true})
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewCommand, m.spec.PageName, s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, m.spec.PageName, s.avail, 3, 2)
 	m.navHits = navHits
-	out := []string{s.row(ofTopBar(p, s.avail, m.spec.PageName, stats)), s.row(navLine)}
+	out := []string{s.row(ofTopBar(p, s.avail, m.spec.PageName, stats)), s.row(navLine), s.row(ruleLine)}
 
-	// 页头：标题 + 状态色带 / toast
+	// Row 4: L1 主标题 + 精炼副标题 + 右侧状态色带 / toast
 	rightHead := ""
 	if m.toast != "" && now.Before(m.toastUntil) {
 		rightHead = ofPill(p, "✓ "+m.toast, ofGood)
@@ -621,45 +643,40 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 	if heading == "" {
 		heading = m.spec.PageName
 	}
-	out = append(out, s.row(ofEnds(ofBold(p, heading), rightHead, s.avail)))
+	headLeft := ofHeroInk(p, heading)
 	if strings.TrimSpace(m.spec.Subtitle) != "" {
-		out = append(out, s.row(ofDimText(p, ofCut(m.spec.Subtitle, s.avail))))
+		subBudget := maxInt(10, s.avail-ofSize(headLeft)-ofSize(rightHead)-4)
+		headLeft += "  " + ofWhisperText(p, ofCut(m.spec.Subtitle, subBudget))
 	}
+	out = append(out, s.row(ofEnds(headLeft, rightHead, s.avail)))
 
-	// 搜索行或 Tab 筛选行
+	// Row 5: 搜索行或分段 Tab 筛选轨道
 	switch {
 	case m.editing:
 		q := truncateInputTail(m.query, maxInt(8, s.avail-30))
-		out = append(out, s.row(ofEnds(ofInk(p, "❯", ofPink)+" "+q+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认 · Esc 清空"), s.avail)))
+		out = append(out, s.row(ofEnds(ofInk(p, "❯", ofPink)+" "+q+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 确认 · Esc 清空"), s.avail)))
 	case strings.TrimSpace(m.query) != "":
-		out = append(out, s.row(ofEnds(ofDimText(p, "筛选 ")+ofInk(p, "❯", ofPink)+" "+ofBold(p, m.query), ofDimText(p, fmt.Sprintf("%d 项 · Esc 清空", len(visible))), s.avail)))
+		out = append(out, s.row(ofEnds(ofDimText(p, "筛选 ")+ofInk(p, "❯", ofPink)+" "+ofHeroInk(p, m.query), ofWhisperText(p, fmt.Sprintf("%d 项 · Esc 清空", len(visible))), s.avail)))
 	case len(m.spec.Tabs) > 1:
 		tabY := len(out) + 1
-		tx := 3
-		parts := make([]string, 0, len(m.spec.Tabs))
-		for i, tb := range m.spec.Tabs {
+		railItems := make([]ofTabItem, 0, len(m.spec.Tabs))
+		for _, tb := range m.spec.Tabs {
 			cnt := 0
 			for _, it := range m.spec.Items {
 				if tb.Key == "" || strings.EqualFold(it.Category, tb.Key) {
 					cnt++
 				}
 			}
-			lbl := tb.Label
+			it := ofTabItem{Label: tb.Label}
 			if cnt > 0 || tb.Key == "" {
-				lbl = fmt.Sprintf("%s %d", tb.Label, cnt)
+				it.Count = fmt.Sprint(cnt)
+				it.HasCount = true
 			}
-			var seg string
-			if i == m.tab {
-				seg = ofPill(p, lbl, ofPink)
-			} else {
-				seg = ofDimText(p, " "+lbl+" ")
-			}
-			sw := ofSize(seg)
-			m.hits = append(m.hits, terminalActionHit{x: tx, y: tabY, width: sw, action: fmt.Sprintf("tab:%d", i)})
-			tx += sw + 1
-			parts = append(parts, seg)
+			railItems = append(railItems, it)
 		}
-		out = append(out, s.row(strings.Join(parts, " ")))
+		railStr, railHits := ofRenderTabRail(p, railItems, m.tab, s.avail, 3, tabY, "tab")
+		m.hits = append(m.hits, railHits...)
+		out = append(out, s.row(railStr))
 	}
 
 	// 可选 KPI 瓦片行

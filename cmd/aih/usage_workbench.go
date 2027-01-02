@@ -274,25 +274,39 @@ func runUsageWorkbench(
 							return nil, err
 						}
 						continue
-					case action == "tab-0":
+					case action == "tab:prev":
+						model.tab = usageWorkbenchTab((int(model.tab) + 3) % 4)
+						model.offset, model.help, model.growStart = 0, false, time.Now()
+						if err := draw(); err != nil {
+							return nil, err
+						}
+						continue
+					case action == "tab:next":
+						model.tab = usageWorkbenchTab((int(model.tab) + 1) % 4)
+						model.offset, model.help, model.growStart = 0, false, time.Now()
+						if err := draw(); err != nil {
+							return nil, err
+						}
+						continue
+					case action == "tab:0" || action == "tab-0":
 						model.tab, model.offset, model.help, model.growStart = usageTabOverview, 0, false, time.Now()
 						if err := draw(); err != nil {
 							return nil, err
 						}
 						continue
-					case action == "tab-1":
+					case action == "tab:1" || action == "tab-1":
 						model.tab, model.offset, model.help = usageTabModels, 0, false
 						if err := draw(); err != nil {
 							return nil, err
 						}
 						continue
-					case action == "tab-2":
+					case action == "tab:2" || action == "tab-2":
 						model.tab, model.offset, model.help = usageTabSessions, 0, false
 						if err := draw(); err != nil {
 							return nil, err
 						}
 						continue
-					case action == "tab-3":
+					case action == "tab:3" || action == "tab-3":
 						model.tab, model.offset, model.help, model.growStart = usageTabLimits, 0, false, time.Now()
 						if err := draw(); err != nil {
 							return nil, err

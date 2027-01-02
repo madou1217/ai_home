@@ -73,9 +73,9 @@ func buildSessionScreen(state *pickerState, labels map[string]string, width, hei
 	if counts.waiting > 0 {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 待你处理", counts.waiting), hot: true})
 	}
-	navLine, navHits := ofRenderNavDock(p, ofViewSessions, "", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewSessions, "", s.avail, 3, 2)
 	state.navHits = navHits
-	top := []string{s.row(ofTopBar(p, s.avail, "会话雷达", stats)), s.row(navLine)}
+	top := []string{s.row(ofTopBar(p, s.avail, "会话雷达", stats)), s.row(navLine), s.row(ruleLine)}
 
 	head := ssMainHead(p, state, s.main, len(base), len(visible))
 	var body []string

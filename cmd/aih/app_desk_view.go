@@ -52,18 +52,41 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		stats = append(stats, ofStat{dot: ofDeep, words: "↓" + formatNetBytes(state.traffic.TotalIn)})
 	}
 
-	navLine, navHits := ofRenderNavDock(p, ofViewApps, "", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewApps, "", s.avail, 3, 2)
 	state.navHits = navHits
 	lines := []string{
 		s.row(ofTopBar(p, s.avail, "应用看台", stats)),
 		s.row(navLine),
+		s.row(ruleLine),
 	}
 
-	// Row 3: 标题 + 可点击实时出口节点/延迟胶囊（点击直达 proxy pool）
-	leadRight := ofDimText(p, "本机代理未运行 · 点击配置")
+	// Row 4: L1 主标题 + 可点击实时出口节点胶囊（左） | 分段视图开关（右，零重复计数）
+	row4Y := len(lines) + 1
+	useCards := !state.tableMode && s.avail >= 74 && !state.help && !state.detail && (state.finder == nil || !state.finder.open)
+	modeSwitch := ""
+	if !state.help && !state.detail && (state.finder == nil || !state.finder.open) && s.avail >= 74 {
+		modeIdx := 0
+		if !useCards {
+			modeIdx = 1
+		}
+		var modeHits []terminalActionHit
+		modeSwitch, modeHits = ofRenderModeSwitch(
+			p,
+			[2]ofModeOpt{
+				{Icon: "⊞", Label: "卡片", Action: "mode-cards"},
+				{Icon: "☰", Label: "列表", Action: "mode-table"},
+			},
+			modeIdx, "v", 3+s.avail, row4Y,
+		)
+		state.actionHits = append(state.actionHits, modeHits...)
+	}
+
+	titleStr := ofHeroInk(p, "应用与代理看台")
+	egressBadge := ofWhisperText(p, "本机代理未运行")
+	egressClickable := false
 	if egressLbl != "" {
 		pillText := "◎ " + egressLbl
-		if state.pool.ActiveProtocol != "" && s.avail >= 96 {
+		if state.pool.ActiveProtocol != "" && s.avail >= 112 {
 			pillText += " · " + state.pool.ActiveProtocol
 		}
 		if egressRTT > 0 {
@@ -77,7 +100,8 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		} else if egressRTT >= 750 {
 			tone = ofPink
 		}
-		leadRight = ofPill(p, ofCut(pillText, maxInt(16, s.avail/2)), tone)
+		egressBadge = ofPill(p, ofCut(pillText, maxInt(16, s.avail-ofSize(titleStr)-ofSize(modeSwitch)-6)), tone)
+		egressClickable = true
 	}
 	if state.toast != "" && now.Before(state.toastUntil) {
 		tone := ofGood
@@ -89,79 +113,47 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		case ansiDim:
 			tone = ofDim
 		}
-		leadRight = ofPill(p, "· "+ofCut(state.toast, maxInt(16, s.avail/2)), tone)
+		egressBadge = ofPill(p, "· "+ofCut(state.toast, maxInt(16, s.avail/2)), tone)
+		egressClickable = false
 	} else if state.busy != "" {
 		lbl := map[string]string{"renew": "续约上游中…", "kill": "结束进程中…"}[state.busy]
-		leadRight = ofPill(p, ofSpinner(p, state.frame)+" "+lbl, ofPink)
+		egressBadge = ofPill(p, ofSpinner(p, state.frame)+" "+lbl, ofPink)
+		egressClickable = false
 	}
-	if egressLbl != "" && state.busy == "" && !(state.toast != "" && now.Before(state.toastUntil)) {
-		rw := ofSize(leadRight)
+	if egressClickable {
+		bx := 3 + ofSize(titleStr) + 2
+		bw := ofSize(egressBadge)
 		state.actionHits = append(state.actionHits, terminalActionHit{
-			x: 3 + s.avail - rw, y: 3, width: rw, action: "open-proxy-pool",
+			x: bx, y: row4Y, width: bw, action: "open-proxy-pool",
 		})
 	}
-	lines = append(lines, s.row(ofEnds(ofBold(p, "应用与代理看台"), leadRight, s.avail)))
+	lines = append(lines, s.row(ofEnds(titleStr+"  "+egressBadge, modeSwitch, s.avail)))
 
-	// Row 4: 副标题 + 可点击 [ 卡片 ] 列表 v 切换
-	sub := fmt.Sprintf("%d 运行中 · %d 走代理 · %d 直连", live, proxiedTotal, directTotal)
-	if state.pool.NodeCount > 0 {
-		sub += fmt.Sprintf(" · 代理池 %d/%d 可用", state.pool.HealthyNodes, state.pool.NodeCount)
-	}
-	if state.historyCount > 0 {
-		sub += fmt.Sprintf(" · 历史 %d", state.historyCount)
-	}
-	useCards := !state.tableMode && s.avail >= 74 && !state.help && !state.detail && (state.finder == nil || !state.finder.open)
-	modeSwitch := ""
-	if !state.help && !state.detail && (state.finder == nil || !state.finder.open) && s.avail >= 74 {
-		cBtn := ofDimText(p, " 卡片 ")
-		lBtn := ofDimText(p, " 列表 ")
-		if useCards {
-			cBtn = ofPill(p, "卡片", ofPink)
-		} else {
-			lBtn = ofPill(p, "列表", ofPink)
-		}
-		modeSwitch = cBtn + " " + lBtn + " " + ofDimText(p, "v")
-		totW := ofSize(modeSwitch)
-		cW, lW := ofSize(cBtn), ofSize(lBtn)
-		sx := 3 + s.avail - totW
-		state.actionHits = append(state.actionHits,
-			terminalActionHit{x: sx, y: 4, width: cW, action: "mode-cards"},
-			terminalActionHit{x: sx + cW + 1, y: 4, width: lW + 2, action: "mode-table"},
-		)
-	}
-	lines = append(lines, s.row(ofEnds(ofDimText(p, ofCut(sub, maxInt(16, s.avail-ofSize(modeSwitch)-2))), modeSwitch, s.avail)))
-
-	// Row 5: 筛选 Tab / 搜索输入条
-	tabLabels := []string{
-		fmt.Sprintf("全部 %d", len(state.instances)),
-		fmt.Sprintf("代理 %d", proxiedTotal),
-		fmt.Sprintf("直连 %d", directTotal),
-	}
+	// Row 5: 分段筛选轨道 / 搜索输入条
+	row5Y := len(lines) + 1
 	var tabRow string
 	if state.editing {
-		tabRow = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(state.query, maxInt(6, s.avail-28))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认 · Esc 清空"), s.avail)
+		tabRow = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(state.query, maxInt(6, s.avail-28))+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 确认 · Esc 清空"), s.avail)
 	} else {
-		var parts []string
-		tx := 3
-		for i, lbl := range tabLabels {
-			seg := ofDimText(p, " "+lbl+" ")
-			if i == state.filterTab {
-				seg = ofPill(p, lbl, ofPink)
-			}
-			sw := ofSize(seg)
-			state.actionHits = append(state.actionHits, terminalActionHit{x: tx, y: 5, width: sw, action: fmt.Sprintf("tab-%d", i)})
-			tx += sw + 2
-			parts = append(parts, seg)
-		}
-		leftTabs := strings.Join(parts, "  ")
+		rightHint := ofWhisperText(p, "Tab 筛选 · 双击/Enter 详情 · / 搜索")
 		if state.query != "" {
-			leftTabs += "   " + ofDimText(p, "筛选 ") + ofBold(p, ofCut(state.query, 20))
+			rightHint = ofDimText(p, "筛选 ") + ofHeroInk(p, ofCut(state.query, 20)) + " " + ofWhisperText(p, "Esc")
+		} else if s.avail < 96 {
+			rightHint = ofWhisperText(p, "Tab 筛选 · / 搜索")
 		}
-		rightHint := ofDimText(p, "Tab 筛选 · 双击/Enter 详情 · / 搜索")
-		if s.avail < 86 {
-			rightHint = ofDimText(p, "Tab 筛选 · / 搜索")
+		railW := s.avail - ofSize(rightHint) - 2
+		if railW < 28 {
+			rightHint = ""
+			railW = s.avail
 		}
-		tabRow = ofEnds(leftTabs, rightHint, s.avail)
+		railItems := []ofTabItem{
+			{Label: "全部", Count: fmt.Sprint(len(state.instances)), HasCount: true},
+			{Label: "代理", Count: fmt.Sprint(proxiedTotal), HasCount: true},
+			{Label: "直连", Count: fmt.Sprint(directTotal), HasCount: true},
+		}
+		railStr, railHits := ofRenderTabRail(p, railItems, state.filterTab, railW, 3, row5Y, "tab")
+		state.actionHits = append(state.actionHits, railHits...)
+		tabRow = ofEnds(railStr, rightHint, s.avail)
 	}
 	lines = append(lines, s.row(tabRow))
 

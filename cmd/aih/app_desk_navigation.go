@@ -144,15 +144,25 @@ func (state *appDeskState) handleMouse(ev terminalMouseEvent) string {
 				state.growStart = time.Now()
 			}
 			return ""
-		case action == "tab-0":
+		case action == "tab:prev":
+			state.filterTab = (state.filterTab + 2) % 3
+			state.cardPage, state.offset, state.detail, state.help, state.growStart = 0, 0, false, false, time.Now()
+			state.clampSelection()
+			return ""
+		case action == "tab:next":
+			state.filterTab = (state.filterTab + 1) % 3
+			state.cardPage, state.offset, state.detail, state.help, state.growStart = 0, 0, false, false, time.Now()
+			state.clampSelection()
+			return ""
+		case action == "tab:0" || action == "tab-0":
 			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 0, 0, 0, false, false, time.Now()
 			state.clampSelection()
 			return ""
-		case action == "tab-1":
+		case action == "tab:1" || action == "tab-1":
 			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 1, 0, 0, false, false, time.Now()
 			state.clampSelection()
 			return ""
-		case action == "tab-2":
+		case action == "tab:2" || action == "tab-2":
 			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 2, 0, 0, false, false, time.Now()
 			state.clampSelection()
 			return ""

@@ -13,8 +13,8 @@ import (
 // 深色终端直接使用参考色值；浅色终端经 adaptForeground 校准对比度。每行显示宽度严格 <= 指定宽度。
 
 var (
-	ofText  = [3]int{236, 236, 241}
-	ofDim   = [3]int{146, 146, 160}
+	ofText  = [3]int{222, 228, 238}
+	ofDim   = [3]int{130, 140, 158}
 	ofPink  = [3]int{34, 211, 238}
 	ofDeep  = [3]int{168, 85, 247}
 	ofGood  = [3]int{127, 209, 160}
@@ -51,9 +51,9 @@ func ofRGB(p pickerPalette, rgb [3]int) [3]int {
 	}
 	switch rgb {
 	case ofText, ofWhite:
-		return [3]int{28, 34, 44} // 松烟墨
+		return [3]int{38, 46, 58} // 松烟正文墨（略柔于 L1 深墨标题）
 	case ofDim:
-		return [3]int{102, 112, 126} // 淡墨灰
+		return [3]int{114, 125, 142} // 淡墨退后灰（与主指标拉开视觉字号感）
 	case ofPink:
 		return [3]int{14, 116, 144} // 天青靛
 	case ofDeep:
@@ -411,17 +411,17 @@ type ofStat struct {
 	hot   bool
 }
 
-// ofTopBar：左上 ■ 品牌 + 暗色页名，右上 ● 状态点计数（参考首屏顶栏）。
+// ofTopBar：左上 ◆ AI HOME 品牌 + 轻语页名，右上 ● 状态点计数（层级清晰、不与主标题抢戏）。
 func ofTopBar(p pickerPalette, width int, page string, stats []ofStat) string {
 	left := cliGradientText(p, "◆ AI HOME", ofPink, ofDeep, true)
 	if page != "" {
-		left += " " + ofDimText(p, page)
+		left += " " + ofWhisperText(p, page)
 	}
 	parts := make([]string, 0, len(stats))
 	for _, s := range stats {
-		words := s.words
+		words := ofInk(p, s.words, ofText)
 		if s.hot {
-			words = ofInk(p, words, ofWarn)
+			words = ofBold(p, ofInk(p, s.words, ofWarn))
 		}
 		parts = append(parts, ofInk(p, "●", s.dot)+" "+words)
 	}

@@ -50,33 +50,41 @@ var ofNavDockCatalog = []ofNavDockItem{
 	{View: ofViewResume, Label: "续聊", Key: "", Req: ofNavRequest{View: ofViewResume}, Priority: 2},
 }
 
-// ofRenderNavDock 渲染第 2 行全局可点击导航菜单，右侧固定放 `☰ 全部菜单 Ctrl+K`。
-func ofRenderNavDock(p pickerPalette, active ofViewID, activePageName string, width, startX, y int) (string, []ofNavDockHit) {
+// ofRenderNavDockWithRule 渲染 2 行建筑感全局导航栏：
+//   Row y   : 干净清爽的无杂音顶栏标签（激活项以 ◆ + 粗体深墨/纯白凸显，右侧克制 `≡ 菜单 ^K`）
+//   Row y+1 : 横贯整屏的素瓷细线（─），并在当前激活标签正下方精准绘制加粗高亮重线（━━━）
+func ofRenderNavDockWithRule(p pickerPalette, active ofViewID, activePageName string, width, startX, y int) (string, string, []ofNavDockHit) {
 	if width < 28 {
-		return "", nil
+		return "", "", nil
 	}
-	menuLabel := "☰ 菜单 Ctrl+K"
+	menuLabel := "≡ 菜单 ^K"
 	if width < 72 {
-		menuLabel = "☰ 菜单"
+		menuLabel = "≡ 菜单"
 	}
-	menuPill := ofPill(p, menuLabel, ofDeep)
-	menuW := ofSize(menuPill)
+	menuBtn := ofGhostChip(p, menuLabel)
+	menuW := ofSize(menuBtn)
 	maxLeft := width - menuW - 2
 	if maxLeft < 10 {
-		return ofEnds("", menuPill, width), []ofNavDockHit{{x: startX + width - menuW, y: y, width: menuW, IsFinder: true}}
+		return ofEnds("", menuBtn, width), ofRuleLine(p, width), []ofNavDockHit{{x: startX + width - menuW, y: y, width: menuW, IsFinder: true}}
 	}
 
 	maxPrio := 2
-	if width < 108 {
+	if width < 102 {
 		maxPrio = 1
 	}
-	if width < 76 {
+	if width < 70 {
 		maxPrio = 0
+	}
+
+	gapW := 3
+	if width < 118 {
+		gapW = 2
 	}
 
 	var hits []ofNavDockHit
 	var parts []string
 	used := 0
+	activeStart, activeEnd := -1, -1
 	for _, item := range ofNavDockCatalog {
 		if item.Priority > maxPrio {
 			continue
@@ -87,28 +95,24 @@ func ofRenderNavDock(p pickerPalette, active ofViewID, activePageName string, wi
 		}
 		var seg string
 		if isActive {
-			lbl := item.Label
-			if item.Key != "" && width >= 92 {
-				lbl += " " + item.Key
-			}
-			seg = ofPill(p, lbl, ofPink)
+			seg = ofInk(p, "◆", ofPink) + " " + ofHeroInk(p, item.Label)
 		} else {
-			if item.Key != "" && width >= 92 {
-				seg = ofInk(p, item.Label, ofText) + " " + ofDimText(p, item.Key)
-			} else {
-				seg = ofDimText(p, item.Label)
-			}
+			seg = ofRaw(p, item.Label, ofNavIdleRGB(p))
 		}
 		sw := ofSize(seg)
 		gap := 0
 		if len(parts) > 0 {
-			gap = 2
+			gap = gapW
 		}
 		if used+gap+sw > maxLeft {
 			continue
 		}
 		if gap > 0 {
 			used += gap
+		}
+		if isActive {
+			activeStart = used
+			activeEnd = used + sw
 		}
 		hits = append(hits, ofNavDockHit{
 			x:     startX + used,
@@ -127,23 +131,48 @@ func ofRenderNavDock(p pickerPalette, active ofViewID, activePageName string, wi
 		width:    menuW,
 		IsFinder: true,
 	})
-	return ofEnds(strings.Join(parts, "  "), menuPill, width), hits
+	navLine := ofEnds(strings.Join(parts, strings.Repeat(" ", gapW)), menuBtn, width)
+
+	// 构建横贯细线 + 精准激活重线 ━━━
+	var ruleLine string
+	if activeStart >= 0 && activeEnd > activeStart && activeEnd <= width {
+		barStart := activeStart
+		barEnd := activeEnd
+		if barEnd < width {
+			barEnd++
+		}
+		leftLen := barStart
+		barLen := barEnd - barStart
+		rightLen := maxInt(0, width-barEnd)
+		ruleLine = ofRaw(p, strings.Repeat("─", leftLen), ofLineRGB(p)) +
+			ofBold(p, ofInk(p, strings.Repeat("━", barLen), ofPink)) +
+			ofRaw(p, strings.Repeat("─", rightLen), ofLineRGB(p))
+	} else {
+		ruleLine = ofRuleLine(p, width)
+	}
+	return navLine, ruleLine, hits
 }
 
-// ofRenderNavDockWithBack 用于从 Server 下钻进入的只读子屏（保留左侧 ‹ Server 返回，右侧仍提供 ☰ 菜单 Ctrl+K）。
-func ofRenderNavDockWithBack(p pickerPalette, backLabel, detail string, width, startX, y int) (string, []ofNavDockHit, int) {
-	back := ofInk(p, backLabel, ofPink)
+// ofRenderNavDock 兼容单行调用方，保持完全一致的清爽标签与克制菜单按钮样式。
+func ofRenderNavDock(p pickerPalette, active ofViewID, activePageName string, width, startX, y int) (string, []ofNavDockHit) {
+	navLine, _, hits := ofRenderNavDockWithRule(p, active, activePageName, width, startX, y)
+	return navLine, hits
+}
+
+// ofRenderNavDockWithBackRule 用于从 Server 下钻进入的子屏（返回按钮 + 精准底线 + 右侧克制菜单）。
+func ofRenderNavDockWithBackRule(p pickerPalette, backLabel, detail string, width, startX, y int) (string, string, []ofNavDockHit, int) {
+	back := ofBold(p, ofInk(p, backLabel, ofPink))
 	backW := ofSize(back)
-	menuLabel := "☰ 菜单 Ctrl+K"
+	menuLabel := "≡ 菜单 ^K"
 	if width < 72 {
-		menuLabel = "☰ 菜单"
+		menuLabel = "≡ 菜单"
 	}
-	menuPill := ofPill(p, menuLabel, ofDeep)
-	menuW := ofSize(menuPill)
+	menuBtn := ofGhostChip(p, menuLabel)
+	menuW := ofSize(menuBtn)
 	midW := maxInt(0, width-backW-menuW-4)
 	left := back
 	if detail != "" && midW > 6 {
-		left += "  " + ofDimText(p, ofCut(detail, midW))
+		left += "  " + ofWhisperText(p, "·") + "  " + ofDimText(p, ofCut(detail, midW))
 	}
 	hits := []ofNavDockHit{{
 		x:        startX + width - menuW,
@@ -151,7 +180,15 @@ func ofRenderNavDockWithBack(p pickerPalette, backLabel, detail string, width, s
 		width:    menuW,
 		IsFinder: true,
 	}}
-	return ofEnds(left, menuPill, width), hits, backW
+	rule := ofBold(p, ofInk(p, strings.Repeat("━", minInt(width, backW)), ofPink)) +
+		ofRaw(p, strings.Repeat("─", maxInt(0, width-backW)), ofLineRGB(p))
+	return ofEnds(left, menuBtn, width), rule, hits, backW
+}
+
+// ofRenderNavDockWithBack 兼容单行调用方。
+func ofRenderNavDockWithBack(p pickerPalette, backLabel, detail string, width, startX, y int) (string, []ofNavDockHit, int) {
+	navLine, _, hits, backW := ofRenderNavDockWithBackRule(p, backLabel, detail, width, startX, y)
+	return navLine, hits, backW
 }
 
 func ofMatchNavDockHit(hits []ofNavDockHit, ev terminalMouseEvent) (*ofNavDockHit, bool) {

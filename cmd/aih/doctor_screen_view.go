@@ -46,32 +46,38 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		}
 	}
 	statusBar := ofBlocks(p, blockTones, minInt(inner, 64))
-	navLine, navHits := ofRenderNavDock(p, ofViewDoctor, "", inner, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewDoctor, "", inner, 3, 2)
 	m.navHits = navHits
-	lines := []string{row(ofTopBar(p, inner, "Doctor", stats)), row(navLine), row(ofEnds(state, statusBar, inner))}
-	tabParts := []string{}
-	x := 3
-	for i, title := range []string{"全部", "需留意", "通过"} {
-		text := " " + title + " "
-		if i == m.tab {
-			text = ofPill(p, title, ofPink)
-		} else {
-			text = ofDimText(p, text)
-		}
-		if !m.editing {
-			m.hits = append(m.hits, terminalActionHit{x, 4, ofSize(text), fmt.Sprintf("tab-%d", i)})
-		}
-		tabParts = append(tabParts, text)
-		x += ofSize(text) + 2
+	lines := []string{
+		row(ofTopBar(p, inner, "Doctor", stats)),
+		row(navLine),
+		row(ruleLine),
+		row(ofEnds(ofHeroInk(p, "环境诊断")+"  "+ofDimText(p, state), statusBar, inner)),
 	}
-	tabs := strings.Join(tabParts, "  ")
+	tabY := len(lines) + 1
+	var tabs string
 	if m.editing {
-		tabs = ofInk(p, "⌕ ", ofPink) + truncateInputTail(m.query, maxInt(1, inner-4)) + ofInk(p, "▏", ofPink)
-	} else if m.query != "" {
-		tabs += "  " + ofDimText(p, "⌕ "+m.query)
+		tabs = ofEnds(ofInk(p, "⌕ ", ofPink)+truncateInputTail(m.query, maxInt(1, inner-24))+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 保留 · Esc 清空"), inner)
+	} else {
+		qBadge := ""
+		if m.query != "" {
+			qBadge = ofDimText(p, "⌕ ") + ofHeroInk(p, ofCut(m.query, 20))
+		}
+		railW := inner - ofSize(qBadge)
+		if qBadge != "" {
+			railW -= 2
+		}
+		railItems := []ofTabItem{
+			{Label: "全部", Count: fmt.Sprint(len(m.checks)), HasCount: true},
+			{Label: "需留意", Count: fmt.Sprint(warn + fail), HasCount: true},
+			{Label: "通过", Count: fmt.Sprint(pass), HasCount: true},
+		}
+		railStr, railHits := ofRenderTabRail(p, railItems, m.tab, railW, 3, tabY, "tab")
+		m.hits = append(m.hits, railHits...)
+		tabs = ofEnds(railStr, qBadge, inner)
 	}
 	lines = append(lines, row(tabs))
-	room := maxInt(2, height-9) // reserve 2 rows for card borders
+	room := maxInt(2, height-len(lines)-5) // reserve 2 rows for card borders + 3 rows for note/blank/footer
 	visible := m.visible()
 	selected := m.selection(visible)
 	if len(visible) > 0 {
@@ -101,7 +107,7 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 			text = terminalHighlight(text, m.query, p)
 		}
 		list[line] = ofPick(sel, ofCut(text, listWidth))
-		m.rowHits[6+line] = check.id
+		m.rowHits[len(lines)+2+line] = check.id
 	}
 	if len(visible) == 0 {
 		msg := "此状态暂无检查项"

@@ -33,10 +33,13 @@ type ofCardSpec struct {
 	Lines    func(innerWidth int) []string
 }
 
-// ofTileSpec 描述一张双行 KPI 数值瓦片。
+// ofTileSpec 描述一张层级分明的 KPI 数值瓦片：
+// 顶部退后眉标（Title）+ 可选右侧微标（Meta）→ 中段 L1 高对比粗体主数值（Value）+ 可选右置微图表（Right）→ 底部退后副说明（Sub）。
 type ofTileSpec struct {
 	Title    string
+	Meta     string
 	Value    string
+	Right    string
 	Sub      string
 	Tone     ofTone
 	ValueRGB [3]int
@@ -188,16 +191,21 @@ func ofTileRow(p pickerPalette, width int, tiles []ofTileSpec) []string {
 	makeSpec := func(t ofTileSpec) ofCardSpec {
 		return ofCardSpec{
 			Title: t.Title,
+			Meta:  t.Meta,
 			Tone:  t.Tone,
 			Lines: func(w int) []string {
-				val := ofBold(p, t.Value)
+				val := ofHeroInk(p, t.Value)
 				if t.HasColor {
 					val = ofBold(p, ofInk(p, t.Value, t.ValueRGB))
 				}
-				if strings.TrimSpace(t.Sub) == "" {
-					return []string{ofCut(val, w)}
+				row1 := ofCut(val, w)
+				if strings.TrimSpace(t.Right) != "" {
+					row1 = ofEnds(val, t.Right, w)
 				}
-				return []string{ofCut(val, w), ofCut(t.Sub, w)}
+				if strings.TrimSpace(t.Sub) == "" {
+					return []string{row1}
+				}
+				return []string{row1, ofCut(t.Sub, w)}
 			},
 		}
 	}

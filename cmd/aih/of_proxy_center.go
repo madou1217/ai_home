@@ -479,9 +479,29 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 								continue
 							case action == "cycle-sort":
 								key = "o"
-							case strings.HasPrefix(action, "tab-"):
+							case action == "tab:prev":
+								model.tab = (model.tab + 4) % 5
+								model.cardPage, model.offset, model.detail, model.help, model.growStart = 0, 0, false, false, time.Now()
+								model.ensureSelection()
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "tab:next":
+								model.tab = (model.tab + 1) % 5
+								model.cardPage, model.offset, model.detail, model.help, model.growStart = 0, 0, false, false, time.Now()
+								model.ensureSelection()
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case strings.HasPrefix(action, "tab:") || strings.HasPrefix(action, "tab-"):
 								var ti int
-								_, _ = fmt.Sscanf(action, "tab-%d", &ti)
+								if strings.HasPrefix(action, "tab:") {
+									_, _ = fmt.Sscanf(action, "tab:%d", &ti)
+								} else {
+									_, _ = fmt.Sscanf(action, "tab-%d", &ti)
+								}
 								model.tab, model.cardPage, model.offset, model.detail, model.help, model.growStart = ti, 0, 0, false, false, time.Now()
 								model.ensureSelection()
 								if err := draw(); err != nil {
@@ -987,102 +1007,92 @@ func (m *proxyCenterModel) frame(width, height int, now time.Time) []string {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 冷却", cooling), hot: true})
 	}
 
-	navLine, navHits := ofRenderNavDock(p, ofViewCommand, "代理池", s.avail, 3, 2)
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, "代理池", s.avail, 3, 2)
 	m.navHits = navHits
 	lines := []string{
 		s.row(ofTopBar(p, s.avail, "代理池", stats)),
 		s.row(navLine),
+		s.row(ruleLine),
 	}
 
-	// Row 3: 标题 + 右侧当前全局出口 / 动作提示胶囊
-	rightPill := ofDimText(p, "未选定全局出口")
+	// Row 4: L1 主标题 + 全局出口胶囊（左） | 地区码 · 排序 · 分段视图开关（右，零重复标题与计数）
+	row4Y := len(lines) + 1
+	useCards := !m.tableMode && s.avail >= 74 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
+	rightControls := ""
+	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
+		chips := []ofFilterChip{
+			{Label: "地区码 R", Action: "open-regions", Active: false, RGB: ofPink},
+			{Label: m.sortLabel() + " o", Action: "cycle-sort", Active: m.sortMode != 0, RGB: ofDeep},
+		}
+		modeIdx := 0
+		if !useCards {
+			modeIdx = 1
+		}
+		modeStr, modeHits := ofRenderModeSwitch(
+			p,
+			[2]ofModeOpt{
+				{Icon: "⊞", Label: "卡片", Action: "mode-cards"},
+				{Icon: "☰", Label: "列表", Action: "mode-table"},
+			},
+			modeIdx, "v", 3+s.avail, row4Y,
+		)
+		modeW := ofSize(modeStr)
+		chipsStr, _ := ofRenderFilterChips(p, chips, 0, row4Y)
+		chipsW := ofSize(chipsStr)
+		chipsStartX := 3 + s.avail - modeW - 2 - chipsW
+		chipsStr, chipHits := ofRenderFilterChips(p, chips, chipsStartX, row4Y)
+		m.actionHits = append(m.actionHits, chipHits...)
+		m.actionHits = append(m.actionHits, modeHits...)
+		rightControls = chipsStr + "  " + modeStr
+	}
+
+	statusBadge := ofWhisperText(p, "未选定全局出口")
 	if m.snap.ActiveNodeLabel != "" {
 		lbl := "★ " + m.snap.ActiveNodeLabel
-		if m.snap.ActiveProtocol != "" && s.avail >= 96 {
+		if m.snap.ActiveProtocol != "" && s.avail >= 112 {
 			lbl += " · " + m.snap.ActiveProtocol
 		}
 		if m.snap.ActiveLatencyMS > 0 {
 			lbl += fmt.Sprintf(" · %dms", m.snap.ActiveLatencyMS)
 		}
-		rightPill = ofPill(p, ofCut(lbl, maxInt(18, s.avail/2)), ofGood)
+		statusBadge = ofPill(p, ofCut(lbl, maxInt(16, s.avail-ofSize(rightControls)-20)), ofGood)
 	}
 	if m.busy != "" {
-		rightPill = ofPill(p, ofSpinner(p, m.animFrame)+" "+ofCut(m.busy, maxInt(18, s.avail/2)), ofPink)
+		statusBadge = ofPill(p, ofSpinner(p, m.animFrame)+" "+ofCut(m.busy, maxInt(16, s.avail/2)), ofPink)
 	} else if m.toast != "" && now.Before(m.toastUntil) {
 		rgb, _ := ofToneRGB(m.toastTone)
-		rightPill = ofPill(p, ofCut(m.toast, maxInt(18, s.avail/2)), rgb)
+		statusBadge = ofPill(p, ofCut(m.toast, maxInt(16, s.avail/2)), rgb)
 	}
-	lines = append(lines, s.row(ofEnds(ofBold(p, "代理出口中枢 · Proxy Pool"), rightPill, s.avail)))
+	headLeft := ofHeroInk(p, "代理出口中枢") + "  " + statusBadge
+	lines = append(lines, s.row(ofEnds(headLeft, rightControls, s.avail)))
 
-	// Row 4: 副标题 + 右侧可点击控件（地区码 ↗ · 排序 o · [ 卡片 ] 列表 v）
-	sub := fmt.Sprintf("%d 个池 · %d 可用 · %d 冷却 · %d 拦截", maxInt(1, m.snap.PoolCount), healthy, cooling, blocked)
-	if m.snap.HasEngineNet && (m.snap.EngineIn+m.snap.EngineOut > 0) {
-		sub += fmt.Sprintf(" · 引擎 ↓%s ↑%s", formatNetBytes(m.snap.EngineIn), formatNetBytes(m.snap.EngineOut))
-	}
-	useCards := !m.tableMode && s.avail >= 74 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
-	rightControls := ""
-	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
-		regBtn := ofDimText(p, "地区码 R")
-		sortBtn := ofPill(p, m.sortLabel()+" o", ofDeep)
-		cBtn := ofDimText(p, " 卡片 ")
-		lBtn := ofDimText(p, " 列表 ")
-		if useCards {
-			cBtn = ofPill(p, "卡片", ofPink)
-		} else {
-			lBtn = ofPill(p, "列表", ofPink)
-		}
-		vKey := ofDimText(p, "v")
-		rightControls = regBtn + "  " + sortBtn + "  " + cBtn + " " + lBtn + " " + vKey
-		totW := ofSize(rightControls)
-		sx := 3 + s.avail - totW
-		rW := ofSize(regBtn)
-		sW := ofSize(sortBtn)
-		cW := ofSize(cBtn)
-		lW := ofSize(lBtn)
-		m.actionHits = append(m.actionHits,
-			terminalActionHit{x: sx, y: 4, width: rW, action: "open-regions"},
-			terminalActionHit{x: sx + rW + 2, y: 4, width: sW, action: "cycle-sort"},
-			terminalActionHit{x: sx + rW + 2 + sW + 2, y: 4, width: cW, action: "mode-cards"},
-			terminalActionHit{x: sx + rW + 2 + sW + 2 + cW + 1, y: 4, width: lW + 2, action: "mode-table"},
-		)
-	}
-	lines = append(lines, s.row(ofEnds(ofDimText(p, ofCut(sub, maxInt(16, s.avail-ofSize(rightControls)-2))), rightControls, s.avail)))
-
-	// Row 5: 状态 Tab / 搜索输入条
-	tabNames := []string{
-		fmt.Sprintf("全部 %d", total),
-		fmt.Sprintf("可用 %d", healthy),
-		fmt.Sprintf("活跃车道 %d", laneNodes),
-		fmt.Sprintf("冷却 %d", cooling),
-		fmt.Sprintf("拦截 %d", blocked),
-	}
+	// Row 5: 分段状态筛选轨道 / 搜索输入条
+	row5Y := len(lines) + 1
 	var tabLine string
 	if m.editing {
-		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-28))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认 · Esc 清空"), s.avail)
+		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-28))+ofInk(p, "▏", ofPink), ofWhisperText(p, "Enter 确认 · Esc 清空"), s.avail)
 	} else {
-		var parts []string
-		tx := 3
-		for i, lbl := range tabNames {
-			seg := ofDimText(p, " "+lbl+" ")
-			if i == m.tab {
-				seg = ofPill(p, lbl, ofPink)
-			}
-			sw := ofSize(seg)
-			if tx+sw <= 3+s.avail {
-				m.actionHits = append(m.actionHits, terminalActionHit{x: tx, y: 5, width: sw, action: fmt.Sprintf("tab-%d", i)})
-				tx += sw + 2
-				parts = append(parts, seg)
-			}
-		}
-		leftTabs := strings.Join(parts, "  ")
+		hint := ofWhisperText(p, "Enter 切换全局出口 · t 实测延迟 · d 详情")
 		if m.query != "" {
-			leftTabs += "   " + ofDimText(p, "筛选 ") + ofBold(p, ofCut(m.query, 18))
+			hint = ofDimText(p, "筛选 ") + ofHeroInk(p, ofCut(m.query, 18)) + " " + ofWhisperText(p, "Esc")
+		} else if s.avail < 110 {
+			hint = ofWhisperText(p, "Enter 切出口 · t 测速")
 		}
-		hint := ofDimText(p, "Enter 切换全局出口 · t 实测延迟 · d 详情")
-		if s.avail < 104 {
-			hint = ofDimText(p, "Enter 切出口 · t 测速")
+		railBudget := s.avail - ofSize(hint) - 2
+		if railBudget < 32 {
+			hint = ""
+			railBudget = s.avail
 		}
-		tabLine = ofEnds(leftTabs, hint, s.avail)
+		railItems := []ofTabItem{
+			{Label: "全部", Count: fmt.Sprint(total), HasCount: true},
+			{Label: "可用", Count: fmt.Sprint(healthy), HasCount: true},
+			{Label: "活跃车道", Count: fmt.Sprint(laneNodes), HasCount: true},
+			{Label: "冷却", Count: fmt.Sprint(cooling), HasCount: true},
+			{Label: "拦截", Count: fmt.Sprint(blocked), HasCount: true},
+		}
+		railStr, railHits := ofRenderTabRail(p, railItems, m.tab, railBudget, 3, row5Y, "tab")
+		m.actionHits = append(m.actionHits, railHits...)
+		tabLine = ofEnds(railStr, hint, s.avail)
 	}
 	lines = append(lines, s.row(tabLine))
 

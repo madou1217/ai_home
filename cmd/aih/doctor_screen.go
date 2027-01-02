@@ -152,8 +152,17 @@ func runDoctorScreen(ctx context.Context, runtime commandRuntime, options doctor
 							}
 						}
 					} else if action := terminalHitAction(model.hits, mouse); action != "" {
-						if strings.HasPrefix(action, "tab-") {
-							model.tab, _ = strconv.Atoi(strings.TrimPrefix(action, "tab-"))
+						if action == "tab:prev" {
+							model.tab = (model.tab + 2) % 3
+							model.follow, model.detailOffset = false, 0
+							model.move(0, false)
+						} else if action == "tab:next" {
+							model.tab = (model.tab + 1) % 3
+							model.follow, model.detailOffset = false, 0
+							model.move(0, false)
+						} else if strings.HasPrefix(action, "tab:") || strings.HasPrefix(action, "tab-") {
+							raw := strings.TrimPrefix(strings.TrimPrefix(action, "tab:"), "tab-")
+							model.tab, _ = strconv.Atoi(raw)
 							model.follow, model.detailOffset = false, 0
 							model.move(0, false)
 						} else {

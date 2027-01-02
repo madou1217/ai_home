@@ -12,8 +12,9 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/harnessrun"
 )
 
-// A read-only workbench borrows one terminal, never launches a model, and has no
-// mutation/default-selection dependency. Enter means inspect, not execute.
+// runModelsBrowser：只读模型目录工作室。
+// 绝不启动模型、绝不修改默认配置；支持一等公民 Provider 分段直选（点击 / Tab / 1-9 / [ ]）、
+// 多选能力筛选芯片（视觉 / 推理 / 生图）、分栏/卡片双视图、极速搜索与一键复制 ID / 调用命令。
 func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *terminalSession, result harnessrun.ModelsList, origin *serverReadOrigin, back bool) error {
 	model := newModelsBrowser(result, origin, back)
 	copyCtx, stopCopy := context.WithCancel(ctx)
@@ -26,6 +27,28 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 	if err := draw(); err != nil {
 		return err
 	}
+	copyValue := func(label, value string) {
+		if model.copying {
+			return
+		}
+		if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			model.notice = "内容含控制字符，未复制；可检查 --json 原始目录"
+			model.noticeUntil = time.Now().Add(3 * time.Second)
+			return
+		}
+		model.copying = true
+		go func(lbl, val string) {
+			notice := "已复制" + lbl + "  " + lsCleanLine(val)
+			if err := copyTerminalText(copyCtx, val); err != nil {
+				notice = err.Error()
+			}
+			select {
+			case copies <- notice:
+			case <-copyCtx.Done():
+			}
+		}(label, value)
+	}
+
 	for {
 		key := ""
 		select {
@@ -34,7 +57,9 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 		case <-terminal.signals:
 			return errTerminalInputClosed
 		case notice := <-copies:
-			model.copying, model.notice = false, notice
+			model.copying = false
+			model.notice = notice
+			model.noticeUntil = time.Now().Add(3 * time.Second)
 		case ev, open := <-terminal.input:
 			if !open || ev.err != nil {
 				return errTerminalInputClosed
@@ -55,7 +80,15 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 					if model.finder != nil && model.finder.open {
 						continue
 					}
-					if model.overlay != "" || width >= 100 && mouse.x >= 3+minInt(62, maxInt(38, (width-5)/2))+3 {
+					if model.overlay != "" {
+						model.moveDetail(mouse.wheel * 3)
+					} else if model.cardMode && model.cardTotalPages > 1 {
+						if mouse.wheel > 0 {
+							model.stepCardPage(1)
+						} else {
+							model.stepCardPage(-1)
+						}
+					} else if model.splitX > 0 && mouse.x >= model.splitX {
 						model.moveDetail(mouse.wheel * 3)
 					} else {
 						model.move(mouse.wheel, false)
@@ -91,28 +124,77 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 					switch {
 					case action == "back-servers":
 						return nil
-					case strings.HasPrefix(action, "tab:"):
-						index, _ := strconv.Atoi(strings.TrimPrefix(action, "tab:"))
-						if index >= 0 && index < len(model.tabs) {
-							model.changeTab(index - model.tab)
+					case action == "prov:prev":
+						model.changeProviderTab(-1)
+					case action == "prov:next":
+						model.changeProviderTab(1)
+					case strings.HasPrefix(action, "prov:"):
+						idx, err := strconv.Atoi(strings.TrimPrefix(action, "prov:"))
+						if err == nil {
+							model.setProviderTab(idx)
+						}
+					case action == "cap-vision":
+						model.toggleVision()
+					case action == "cap-reasoning":
+						model.toggleReasoning()
+					case action == "cap-image-out":
+						model.toggleImageOut()
+					case action == "cycle-sort":
+						model.cycleSort()
+					case action == "mode-studio":
+						if model.cardMode {
+							model.cardMode = false
+							model.detailOffset = 0
+							model.growStart = time.Now()
+						}
+					case action == "mode-cards":
+						if !model.cardMode {
+							model.cardMode = true
+							model.detailOffset = 0
+							model.growStart = time.Now()
+						}
+					case action == "prev-page":
+						if model.cardMode {
+							model.stepCardPage(-1)
+						} else {
+							model.move(-maxInt(1, model.pageSize), false)
+						}
+					case action == "next-page":
+						if model.cardMode {
+							model.stepCardPage(1)
+						} else {
+							model.move(maxInt(1, model.pageSize), false)
+						}
+					case action == "copy-cmd":
+						if selected := model.selection(); selected != nil {
+							copyValue("调用命令", modelQuickLaunchCmd(*selected))
 						}
 					case action != "":
 						key = modelsBrowserActionKey(action)
-					case mouse.y == height-1 && mouse.x >= 3 && mouse.x < width-2:
-						fraction := maxInt(0, minInt(mouse.x-3, width-6))
-						if model.overlay != "" {
-							model.moveDetail(fraction*maxInt(0, model.detailTotal-model.room)/maxInt(1, width-6) - model.detailOffset)
-						} else {
-							model.move(fraction*maxInt(0, len(model.visible)-1)/maxInt(1, width-6)-model.selected, false)
+					case model.overlay == "" && model.cardMode:
+						for _, ch := range model.cardHits {
+							if mouse.x >= ch.x && mouse.x < ch.x+ch.width && mouse.y >= ch.y && mouse.y < ch.y+ch.height {
+								if ch.index >= 0 && ch.index < len(model.visible) {
+									next := model.items[model.visible[ch.index]].model.ID
+									elapsed := time.Since(model.lastClickAt)
+									if next == model.lastClick && elapsed >= 50*time.Millisecond && elapsed <= 420*time.Millisecond {
+										key = "enter"
+									}
+									model.selected, model.lastClick, model.lastClickAt, model.detailOffset = ch.index, next, time.Now(), 0
+								}
+								break
+							}
 						}
 					case model.overlay == "":
-						if index, ok := model.rowHits[mouse.y]; ok && mouse.x >= 3 && (width < 100 || mouse.x < 3+minInt(62, maxInt(38, (width-5)/2))) {
-							next := model.items[model.visible[index]].model.ID
-							elapsed := time.Since(model.lastClickAt)
-							if next == model.lastClick && elapsed >= 50*time.Millisecond && elapsed <= 400*time.Millisecond {
-								key = "enter"
+						if index, ok := model.rowHits[mouse.y]; ok && mouse.x >= 3 && (model.splitX == 0 || mouse.x < model.splitX) {
+							if index >= 0 && index < len(model.visible) {
+								next := model.items[model.visible[index]].model.ID
+								elapsed := time.Since(model.lastClickAt)
+								if next == model.lastClick && elapsed >= 50*time.Millisecond && elapsed <= 420*time.Millisecond {
+									key = "enter"
+								}
+								model.selected, model.lastClick, model.lastClickAt, model.detailOffset = index, next, time.Now(), 0
 							}
-							model.selected, model.lastClick, model.lastClickAt, model.detailOffset = index, next, time.Now(), 0
 						}
 					}
 				}
@@ -121,12 +203,14 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 			}
 		case <-ticker.C:
 			w, h := terminalSize(runtime.stdout)
+			_, growing := ofGrowFactor(model.growStart, time.Now())
 			if w != width || h != height {
 				width, height = w, h
-			} else if at, _ := model.motion.position(time.Now()); at == model.paintOffset && (!model.copying || !terminalMotionEnabled()) {
+			} else if at, _ := model.motion.position(time.Now()); at == model.paintOffset && !growing && (!model.copying || !terminalMotionEnabled()) {
 				continue
 			}
 		}
+
 		if key == "ctrl-y" {
 			model.editing = false
 		}
@@ -180,8 +264,8 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 			case "q", "Q", "esc":
 				if overlay {
 					model.overlay, model.detailOffset = "", 0
-				} else if key == "esc" && model.query != "" {
-					model.search("")
+				} else if key == "esc" && model.hasAnyFilter() {
+					model.resetFilters()
 				} else {
 					return nil
 				}
@@ -200,39 +284,78 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 					model.overlay = "help"
 				}
 				model.detailOffset = 0
-			case "tab", "shift-tab":
-				delta := 1
-				if key == "shift-tab" {
-					delta = -1
+			case "v", "V":
+				if !overlay {
+					model.cardMode = !model.cardMode
+					model.detailOffset = 0
+					model.growStart = time.Now()
 				}
-				model.changeTab(delta)
+			case "i", "I":
+				model.toggleVision()
+			case "r", "R":
+				model.toggleReasoning()
+			case "g", "G":
+				if model.totalImageOut > 0 {
+					model.toggleImageOut()
+				}
+			case "o", "O":
+				model.cycleSort()
+			case "tab", "]":
+				model.changeProviderTab(1)
+			case "shift-tab", "[":
+				model.changeProviderTab(-1)
+			case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+				idx := int(key[0] - '0')
+				if idx < len(model.providerTabs) {
+					model.setProviderTab(idx)
+				}
 			case "up", "k":
 				if overlay {
 					model.moveDetail(-1)
+				} else if model.cardMode && model.gridCols == 2 {
+					model.move(-2, false)
 				} else {
 					model.move(-1, false)
 				}
 			case "down", "j":
 				if overlay {
 					model.moveDetail(1)
+				} else if model.cardMode && model.gridCols == 2 {
+					model.move(2, false)
 				} else {
 					model.move(1, false)
 				}
-			case "n":
-				model.move(1, true)
-			case "N":
-				model.move(-1, true)
-			case "pgup", "left":
+			case "left":
 				if overlay {
 					model.moveDetail(-model.room)
+				} else if model.cardMode {
+					model.move(-1, false)
 				} else {
-					model.move(-model.pageSize, false)
+					model.move(-maxInt(1, model.pageSize), false)
 				}
-			case "pgdown", "right", " ":
+			case "right":
 				if overlay {
 					model.moveDetail(model.room)
+				} else if model.cardMode {
+					model.move(1, false)
 				} else {
-					model.move(model.pageSize, false)
+					model.move(maxInt(1, model.pageSize), false)
+				}
+			case "pgup":
+				if overlay {
+					model.moveDetail(-model.room)
+				} else if model.cardMode {
+					model.stepCardPage(-1)
+				} else {
+					model.move(-maxInt(1, model.pageSize), false)
+				}
+			case "pgdown", " ":
+				if overlay {
+					model.moveDetail(model.room)
+				} else if model.cardMode {
+					model.stepCardPage(1)
+				} else {
+					model.move(maxInt(1, model.pageSize), false)
 				}
 			case "home":
 				if overlay {
@@ -246,31 +369,17 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 				} else {
 					model.move(len(model.visible), false)
 				}
+			case "n":
+				model.move(1, true)
+			case "N":
+				model.move(-1, true)
 			case "y", "ctrl-y":
-				if selected := model.selection(); selected != nil && !model.copying {
-					// Public IDs are data, never shell fragments. Reject control characters
-					// instead of silently copying a normalized/different identifier.
-					value := selected.ID
-					if strings.IndexFunc(value, unicode.IsControl) >= 0 {
-						model.notice = "模型 ID 含控制字符，未复制；可检查 --json 原始目录"
-						break
-					}
-					model.copying = true
-					go func(value string) {
-						notice := "已复制模型 ID  " + lsCleanLine(value)
-						if err := copyTerminalText(copyCtx, value); err != nil {
-							notice = err.Error()
-						}
-						select {
-						case copies <- notice:
-						case <-copyCtx.Done():
-						}
-					}(value)
+				if selected := model.selection(); selected != nil {
+					copyValue("模型 ID", selected.ID)
 				}
-			default:
-				if len([]rune(key)) == 1 {
-					model.overlay, model.editing = "", true
-					model.search(terminalAppendQuery(model.query, key))
+			case "c", "C":
+				if selected := model.selection(); selected != nil {
+					copyValue("调用命令", modelQuickLaunchCmd(*selected))
 				}
 			}
 		}
@@ -281,5 +390,18 @@ func runModelsBrowser(ctx context.Context, runtime commandRuntime, terminal *ter
 }
 
 func modelsBrowserActionKey(action string) string {
-	return map[string]string{"detail": "enter", "copy": "y", "search": "/", "help": "?", "quit": "quit", "close-overlay": "esc", "next-tab": "tab", "commit-query": "enter", "clear-query": "ctrl-u", "cancel-query": "esc", "interrupt": "ctrl-c"}[action]
+	return map[string]string{
+		"detail":        "enter",
+		"copy":          "y",
+		"search":        "/",
+		"help":          "?",
+		"quit":          "quit",
+		"close-overlay": "esc",
+		"next-tab":      "tab",
+		"toggle-view":   "v",
+		"commit-query":  "enter",
+		"clear-query":   "ctrl-u",
+		"cancel-query":  "esc",
+		"interrupt":     "ctrl-c",
+	}[action]
 }

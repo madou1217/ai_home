@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // MonitorOptions controls the background stall watcher.
@@ -278,6 +279,13 @@ func runMonitorTick(
 				opts.Logger("stallwatch: 会话 %s/%s 疑似卡住（turn=%s run=%s 原因=%s）", sock, entry.Session, res.TurnState, res.RunState, why)
 			}
 
+			if !sessionread.IsCodebuddyFamilyProvider(entry.Provider) {
+				// Only CodeBuddy family has verified run-state busy liveness;
+				// other providers still have the manual C-b a popup shortcut.
+				res.Skipped = "autopopup_non_codebuddy_disabled"
+				results = append(results, res)
+				continue
+			}
 			if !openPopups || !opts.AutoPopup {
 				res.Skipped = "autopopup_disabled"
 				results = append(results, res)

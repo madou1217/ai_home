@@ -1,6 +1,7 @@
 package switchhub
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,13 +48,17 @@ func ResolveAIGOPath() string {
 }
 
 func buildPopupShellCommand(home, socket, session, paneID string, panePID int, reason string) string {
+	return buildPopupShellCommandArgs(home, socket, session, paneID, strconv.Itoa(panePID), reason)
+}
+
+func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, reason string) string {
 	parts := []string{
 		ResolveAIGOPath(), switchPopupCommand,
 		"--home", home,
 		"--socket", socket,
 		"--session", session,
 		"--pane", paneID,
-		"--pane-pid", strconv.Itoa(panePID),
+		"--pane-pid", panePIDStr,
 	}
 	if strings.TrimSpace(reason) != "" {
 		parts = append(parts, "--reason", strings.TrimSpace(reason))
@@ -68,11 +73,9 @@ func buildPopupShellCommand(home, socket, session, paneID string, panePID int, r
 // BuildBindingRunShell builds the run-shell -b argument for keybindings.
 // tmux expands #{pane_id} / #S inside run-shell before invoking /bin/sh.
 func BuildBindingRunShell(home, socket string) string {
-	popupCmd := buildPopupShellCommand(
-		home, socket, "#S", "#{pane_id}", 0, "",
+	popupCmd := buildPopupShellCommandArgs(
+		home, socket, "#S", "#{pane_id}", "#{pane_pid}", "",
 	)
-	// pane-pid placeholder is expanded by tmux below.
-	popupCmd = strings.ReplaceAll(popupCmd, "--pane-pid '0'", "--pane-pid '#{pane_pid}'")
 	inner := strings.Join([]string{
 		shellQuote("tmux"), shellQuote("-L"), shellQuote(socket),
 		shellQuote("display-popup"), shellQuote("-E"),
@@ -88,8 +91,17 @@ func runTmux(ctx context.Context, socket string, args ...string) (string, error)
 	defer cancel()
 	full := append([]string{"-L", socket}, args...)
 	cmd := exec.CommandContext(timeoutCtx, "tmux", full...)
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail != "" {
+			return strings.TrimSpace(string(out)), fmt.Errorf("%w: %s", err, detail)
+		}
+		return strings.TrimSpace(string(out)), err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // EnsureKeybinding binds prefix+a (and A when free) to the switch popup on an
@@ -106,10 +118,8 @@ func EnsureKeybinding(ctx context.Context, socket, home string) bool {
 	bound := false
 	for _, key := range []string{defaultPopupKeyA, defaultPopupKeyAlt} {
 		current, err := runTmux(ctx, socket, "list-keys", "-T", "prefix", key)
-		if err != nil && current == "" {
-			continue
-		}
-		if current != "" && !strings.Contains(current, switchPopupCommand) {
+		// Unbound prefix keys exit non-zero with "unknown key"; bind those.
+		if err == nil && current != "" && !strings.Contains(current, switchPopupCommand) {
 			continue
 		}
 		if _, bindErr := runTmux(ctx, socket, "bind-key", "-T", "prefix", key, "run-shell", "-b", runShell); bindErr == nil {

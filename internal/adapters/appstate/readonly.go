@@ -42,20 +42,15 @@ func DatabasePath(aiHomeDir string) (string, error) {
 	return filepath.Join(absolute, DatabaseFileName), nil
 }
 
-// OpenReadOnly 以只读方式打开数据库；数据库不存在时返回 os.ErrNotExist。
+// OpenReadOnly 以只读方式打开数据库（带 WAL 锁协调与 busy_timeout）。
+// 绝不回落 immutable=1：immutable 连接绕过 -shm 锁，在后台 checkpoint 把 WAL 页
+// 写回主库文件时会读到撕裂页，返回瞬态的 file is not a database / malformed / 522。
+// 离线副本若确需 immutable，由离线工具在自有静态文件上显式开启，不在通用读取路径使用。
 func OpenReadOnly(ctx context.Context, databasePath string) (*sql.DB, error) {
 	if err := businessdb.CheckReady(ctx, databasePath); err != nil {
 		return nil, err
 	}
-	db, err := openAndPing(ctx, databasePath, false)
-	if err == nil {
-		return db, nil
-	}
-	// 有 -wal 时不能按 immutable 打开：会读不到未合并的页。
-	if _, statErr := os.Stat(databasePath + "-wal"); statErr == nil {
-		return nil, err
-	}
-	return openAndPing(ctx, databasePath, true)
+	return openAndPing(ctx, databasePath, false)
 }
 
 // OpenLiveReader opens one reusable, query-only connection to a running

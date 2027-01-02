@@ -12,6 +12,7 @@ import PageHeaderActions from '@/components/ui/PageHeaderActions';
 import BasicSettingsSection from '@/features/settings/BasicSettingsSection';
 import ServiceSettingsSection from '@/features/settings/ServiceSettingsSection';
 import ControlPlaneSettingsSection from '@/features/settings/ControlPlaneSettingsSection';
+import DatabaseBackupSection from '@/features/settings/DatabaseBackupSection';
 import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
 import { useControlPlaneProfilesState } from '@/features/settings/use-settings-data';
 import ModelAliases from './ModelAliases';
@@ -32,7 +33,8 @@ export type SettingsSectionKey =
   | 'api-keys'
   | 'concurrency'
   | 'control-planes'
-  | 'ssh-hosts';
+  | 'ssh-hosts'
+  | 'database-backup';
 
 interface SettingsProps {
   section?: SettingsSectionKey;
@@ -101,6 +103,11 @@ const SETTINGS_PAGE_META = {
     code: 'SSH',
     title: 'SSH 开发机',
     description: '管理 SSH 连接与远端开发工作区。'
+  },
+  'database-backup': {
+    code: 'DATA',
+    title: '数据库备份',
+    description: '统一管理 aih.db 压缩备份、健康检查、保留策略与一键恢复。'
   }
 } as const;
 
@@ -112,7 +119,8 @@ const SETTINGS_TAB_KEYS: ReadonlyArray<SettingsSectionKey> = [
   'upstream-errors',
   'failure-semantics',
   'api-keys',
-  'concurrency'
+  'concurrency',
+  'database-backup'
 ];
 
 const Settings = (props: SettingsProps) => {
@@ -251,6 +259,11 @@ const DeviceSettings = ({ section }: SettingsProps) => {
       label: 'SSH 开发机',
       children: <SshHostsPanel setActions={setExtraActions} />,
       actions: extraActions
+    },
+    {
+      key: 'database-backup',
+      label: '数据库备份',
+      children: <DatabaseBackupSection />
     }
   ];
 

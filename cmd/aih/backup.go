@@ -22,6 +22,7 @@ var backupConfigCommands = map[string]bool{
 	"enable": true, "disable": true, "config": true, "show": true,
 	"run": true, "test": true, "status": true, "restore": true, "recover": true,
 	"snapshot": true, "verify-snapshot": true, "restore-snapshot": true,
+	"db": true,
 }
 
 func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) error {
@@ -38,6 +39,8 @@ func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return err
 	}
 	switch command {
+	case "db":
+		return runBackupDB(ctx, home, arguments[1:], runtime)
 	case "add":
 		return backupAdd(home, arguments[1:], runtime)
 	case "list", "ls":
@@ -274,9 +277,10 @@ func parseBackupTokens(arguments []string) ([]string, map[string]string, error) 
 		"--password-env": true, "--strategy": true, "--interval": true,
 		"--debounce": true, "--enabled": true, "--owner": true,
 		"--recovery-token": true, "--attempt-token": true,
-		"--out": true, "--dir": true, "--target": true,
+		"--out": true, "--dir": true, "--target": true, "--note": true,
+		"--keep": true, "--auto": true, "--max-count": true,
 	}
-	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true, "--json": true}
+	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true, "--json": true, "--yes": true}
 	positionals := make([]string, 0)
 	flags := map[string]string{}
 	for index := 0; index < len(arguments); index++ {
@@ -307,8 +311,12 @@ func parseBackupTokens(arguments []string) ([]string, map[string]string, error) 
 func writeBackupUsage(output io.Writer) {
 	output, helpDone := ofHelpOutput(output)
 	defer helpDone()
-	_, _ = fmt.Fprintln(output, "AIH Backup - 账号导出 / 导入 / 远程自动备份")
+	_, _ = fmt.Fprintln(output, "AIH Backup - 本地数据库备份管理 / 账号导出 / 远程自动备份")
 	_, _ = fmt.Fprintln(output)
+	_, _ = fmt.Fprintln(output, "本地数据库备份（推荐，统一受管目录、自动保留策略、WebUI「设置 → 数据库备份」同步可用）:")
+	writeBackupDBUsage(output)
+	_, _ = fmt.Fprintln(output)
+	_, _ = fmt.Fprintln(output, "远程备份与 DR 快照（原有命令）:")
 	_, _ = fmt.Fprintln(output, "用法:")
 	_, _ = fmt.Fprintln(output, "  aih backup add <user@host> [选项]")
 	_, _ = fmt.Fprintln(output, "  aih backup list")

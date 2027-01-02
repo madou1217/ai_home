@@ -3,14 +3,10 @@ package appstate
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/businessdb"
-	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
-
-	_ "modernc.org/sqlite"
 )
 
 // Execer 是 *sql.DB、*sql.Conn 与 *sql.Tx 共有的写入能力。
@@ -61,7 +57,7 @@ func WriteKV(ctx context.Context, databasePath string, key string, value string,
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"); err != nil {
+	if err := businessdb.EnsureAppKVTable(ctx, db, databasePath); err != nil {
 		return err
 	}
 	return WriteRawKV(ctx, db, key, value, updatedAt)
@@ -74,34 +70,16 @@ func DeleteKV(ctx context.Context, databasePath string, key string) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"); err != nil {
+	if err := businessdb.EnsureAppKVTable(ctx, db, databasePath); err != nil {
 		return err
 	}
 	_, err = DeleteRawKV(ctx, db, key)
 	return err
 }
 
-// OpenWritable 以 rwc + busy_timeout 打开 app-state.db。
+// OpenWritable 以统一 rwc + BEGIN IMMEDIATE + busy_timeout 打开 aih.db。
 func OpenWritable(ctx context.Context, databasePath string) (*sql.DB, error) {
-	if err := businessdb.CheckReady(ctx, databasePath); err != nil {
-		return nil, err
-	}
-	fileURL := sqlitefile.URL(databasePath)
-	query := fileURL.Query()
-	query.Set("mode", "rwc")
-	query.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMS))
-	fileURL.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", fileURL.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return businessdb.OpenWritable(ctx, databasePath)
 }
 
 // UpdateKV 在 BEGIN IMMEDIATE 事务里读改写一行 app_kv；mutate 返回新值。
@@ -113,7 +91,7 @@ func UpdateKV(ctx context.Context, databasePath string, key string, mutate func(
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)"); err != nil {
+	if err := businessdb.EnsureAppKVTable(ctx, db, databasePath); err != nil {
 		return err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -143,24 +121,5 @@ func UpdateKV(ctx context.Context, databasePath string, key string, mutate func(
 // OpenWritableImmediate opens a writer whose transactions acquire the SQLite
 // write reservation before reading, avoiding deferred read-to-write upgrades.
 func OpenWritableImmediate(ctx context.Context, databasePath string) (*sql.DB, error) {
-	if err := businessdb.CheckReady(ctx, databasePath); err != nil {
-		return nil, err
-	}
-	fileURL := sqlitefile.URL(databasePath)
-	query := fileURL.Query()
-	query.Set("mode", "rwc")
-	query.Set("_txlock", "immediate")
-	query.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMS))
-	fileURL.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", fileURL.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return businessdb.OpenWritable(ctx, databasePath)
 }

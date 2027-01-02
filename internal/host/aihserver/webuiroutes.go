@@ -1415,6 +1415,11 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			Handler: accountQuotaStats,
 		})
 	}
+	dbBackupRoutes, dbBackupErr := buildWebUIDBBackupRoutes(dependencies)
+	if dbBackupErr != nil {
+		return nil, dbBackupErr
+	}
+	routes = append(routes, dbBackupRoutes...)
 	watchWSRoutes, err := buildWebUIWatchWSRoutes(dependencies, routes)
 	if err != nil {
 		return nil, err

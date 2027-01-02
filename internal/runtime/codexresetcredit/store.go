@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +12,7 @@ import (
 
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/adapters/businessdb"
 )
 
 const (
@@ -708,21 +707,5 @@ func getOperationInTx(ctx context.Context, tx *sql.Tx, operationID string) (*Ope
 }
 
 func openImmediateSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
-	fileURL := sqlitefile.URL(dbPath)
-	q := fileURL.Query()
-	q.Set("mode", "rwc")
-	q.Set("_txlock", "immediate")
-	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", 5000))
-	fileURL.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", fileURL.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return businessdb.OpenWritable(ctx, dbPath)
 }

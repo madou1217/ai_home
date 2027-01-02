@@ -2,6 +2,7 @@ import '@/components/settings/settings-shared.css';
 import '@/pages/Settings.css';
 import { useSettingsScope } from '@/features/settings/use-upstream-429-settings-scope';
 import ServiceSettingsSection from '@/features/settings/ServiceSettingsSection';
+import DatabaseBackupSection from '@/features/settings/DatabaseBackupSection';
 import ClientKeys from '@/pages/ClientKeys';
 import FailureSemantics from '@/pages/FailureSemantics';
 import ConcurrencyLimits from '@/pages/ConcurrencyLimits';
@@ -15,7 +16,7 @@ import BasicSettingsPanel from './settings/BasicSettingsPanel';
 import UpstreamErrorMappingsPanel from './settings/UpstreamErrorMappingsPanel';
 import styles from './settings/MobileSettings.module.css';
 
-const SETTINGS_TAB_KEYS = ['basic', 'service', 'api-keys', 'concurrency', 'aliases', 'upstream-errors', 'failure-semantics'] as const;
+const SETTINGS_TAB_KEYS = ['basic', 'service', 'api-keys', 'concurrency', 'aliases', 'upstream-errors', 'failure-semantics', 'database-backup'] as const;
 type SettingsTab = typeof SETTINGS_TAB_KEYS[number];
 
 const TABS = [
@@ -25,7 +26,8 @@ const TABS = [
   { key: 'concurrency', label: '限流与并发' },
   { key: 'aliases', label: '网关模型别名' },
   { key: 'upstream-errors', label: '上游错误映射' },
-  { key: 'failure-semantics', label: '失败与冷却' }
+  { key: 'failure-semantics', label: '失败与冷却' },
+  { key: 'database-backup', label: '数据库备份' }
 ];
 
 /**
@@ -40,7 +42,7 @@ export default function MobileSettings(_props: MobilePageProps) {
   const panels = {
     basic: BasicSettingsPanel, service: ServiceSettingsSection, aliases: AliasesPanel,
     'api-keys': ClientKeys, concurrency: ConcurrencyLimits, 'upstream-errors': UpstreamErrorMappingsPanel,
-    'failure-semantics': FailureSemantics
+    'failure-semantics': FailureSemantics, 'database-backup': DatabaseBackupSection
   };
   const Panel = panels[tab];
   return (

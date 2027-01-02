@@ -13,16 +13,19 @@
 // 聊天会话、事件流、账号数据都不在这个脚本的范围内。
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { getBusinessDatabasePath } = require('../lib/server/business-database');
 const { resolveAiHomeDir } = require('../lib/runtime/aih-home');
 
 function parseArgs(argv) {
   const options = { days: 90, apply: false, vacuum: false, db: '' };
+  // confirmStopped 声明操作者已确认服务停止；检测到运行中的 server 时仍会拒绝。
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--apply') options.apply = true;
     else if (arg === '--vacuum') options.vacuum = true;
+    else if (arg === '--confirm-stopped') options.confirmStopped = true;
     else if (arg === '--days') options.days = Number(argv[++i]);
     else if (arg.startsWith('--days=')) options.days = Number(arg.slice(7));
     else if (arg === '--db') options.db = argv[++i];
@@ -47,6 +50,27 @@ if (!fs.existsSync(dbPath)) {
 
 const cutoff = Date.now() - options.days * DAY_MS;
 const cutoffIso = new Date(cutoff).toISOString();
+// 运行中的 server 与 VACUUM / 大批量 DELETE 并发会触发排他与检查点互踩（曾导致库损坏）。
+// 这里在真正写入前做存活检查：server 运行中一律拒绝 --apply / --vacuum。
+function assertServerStoppedForWrite() {
+  const runtimeFile = path.join(path.dirname(dbPath), 'run', 'go-server-runtime.json');
+  let pid = 0;
+  try {
+    const raw = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+    pid = Number(raw && raw.pid) || 0;
+  } catch (_) {}
+  let alive = false;
+  if (pid > 0) {
+    try { process.kill(pid, 0); alive = true; } catch (error) { alive = Boolean(error && error.code === 'EPERM'); }
+  }
+  if (alive) {
+    console.error(`[prune-usage] 检测到 aih-server 正在运行 (pid=${pid})，拒绝在运行期执行 DELETE/VACUUM。`);
+    console.error('[prune-usage] 请先停止服务再离线裁剪；在线备份请用 aih backup db create（VACUUM INTO，不阻塞写者）。');
+    process.exit(1);
+  }
+}
+if (options.apply) assertServerStoppedForWrite();
+
 const sizeBefore = fs.statSync(dbPath).size;
 const db = new DatabaseSync(dbPath, { readOnly: !options.apply });
 

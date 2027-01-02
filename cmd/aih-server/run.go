@@ -23,6 +23,7 @@ import (
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/agentinstructions"
+	"github.com/madou1217/ai_home/internal/runtime/dbbackup"
 	"github.com/madou1217/ai_home/internal/runtime/distributioninstall"
 	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
@@ -159,6 +160,12 @@ func run(
 	if err := drbackup.CheckRestoreGeneration(config.aiHomeDir, config.restoreGeneration); err != nil {
 		return err
 	}
+	// 受管数据库恢复：在持有独占 writer 租约且尚未打开 aih.db 前原子应用已校验暂存副本。
+	if applied, backupID, restoreErr := dbbackup.ApplyPendingRestoreIfNeeded(config.aiHomeDir); restoreErr != nil {
+		log.Printf("[dbbackup] 暂存恢复未应用（保留原库启动）: %v", restoreErr)
+	} else if applied {
+		log.Printf("[dbbackup] 已在开库前应用校验通过的备份 %s", backupID)
+	}
 	if databasePath, pathErr := appstate.DatabasePath(config.aiHomeDir); pathErr == nil {
 		if _, identityErr := appstate.EnsureServerIdentity(ctx, databasePath); identityErr != nil {
 			log.Printf("stable server identity unavailable: %v", identityErr)
@@ -234,6 +241,8 @@ func run(
 	if err != nil {
 		return err
 	}
+	stopDBBackupScheduler := dbbackup.StartScheduler(ctx, config.aiHomeDir)
+	defer stopDBBackupScheduler()
 	var releaseIdentity func()
 	var inferenceListener net.Listener
 	defer func() {

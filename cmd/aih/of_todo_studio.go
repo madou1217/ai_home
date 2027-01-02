@@ -357,6 +357,7 @@ func runTodoAddCLI(store *todolist.Store, args []string, runtime commandRuntime)
 	priority := ""
 	note := ""
 	done := false
+	jsonOut := false
 	var titleParts []string
 
 	for i := 0; i < len(args); i++ {
@@ -382,6 +383,8 @@ func runTodoAddCLI(store *todolist.Store, args []string, runtime commandRuntime)
 			workspace = strings.TrimSpace(args[i])
 		case arg == "--done":
 			done = true
+		case arg == "--json":
+			jsonOut = true
 		default:
 			titleParts = append(titleParts, arg)
 		}
@@ -410,6 +413,13 @@ func runTodoAddCLI(store *todolist.Store, args []string, runtime commandRuntime)
 		return err
 	}
 	t := created[0]
+	if jsonOut {
+		return writeJSONStdout(runtime, map[string]any{
+			"ok":   true,
+			"id":   t.ID,
+			"task": t,
+		})
+	}
 	_, _ = fmt.Fprintf(runtime.stdout, "✓ 已添加待办：%s (%s)\n", t.Title, shortSessionID(t.ID))
 	return nil
 }

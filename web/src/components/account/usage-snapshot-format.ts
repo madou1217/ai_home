@@ -1,3 +1,5 @@
+import { formatChineseClockTime } from '../runtime/runtime-reset';
+
 export function formatWindowDuration(windowMinutes: number | null | undefined, fallbackWindow = '') {
   const minutesValue = Number(windowMinutes);
   if (!Number.isFinite(minutesValue) || minutesValue <= 0) return String(fallbackWindow || '').trim();
@@ -71,14 +73,7 @@ export function formatResetIn(
 }
 
 export function formatResetAt(resetAtMs: number | null | undefined) {
-  const timestamp = Number(resetAtMs);
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
-
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return '';
-
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return formatChineseClockTime(resetAtMs ?? undefined);
 }
 
 function formatCompactUnit(value: number) {

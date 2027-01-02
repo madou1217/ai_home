@@ -123,8 +123,15 @@ export default function AppDeskInspectDrawer({
   const activeInstance = inspectSnap?.instance || instance;
   const instPort = extractProxyPort(activeInstance?.proxyUrl);
 
+  const instanceRef = useRef<AppDeskInstance | null>(instance);
+  instanceRef.current = instance;
+  const instPortRef = useRef(instPort);
+  instPortRef.current = instPort;
+
   const fetchAll = useCallback(async (quiet = false) => {
     if (!instanceId || !open) return;
+    const currentInstance = instanceRef.current;
+    const currentPort = instPortRef.current;
     const seq = ++requestSeqRef.current;
     if (!quiet) setLoading(true);
     try {
@@ -142,13 +149,13 @@ export default function AppDeskInspectDrawer({
         return undefined;
       });
 
-      const providerGuess = instance ? inferProviderId(instance) : '';
-      const traceQuery = instance?.accountRef
-        ? { accountRef: instance.accountRef, limit: 60 }
+      const providerGuess = currentInstance ? inferProviderId(currentInstance) : '';
+      const traceQuery = currentInstance?.accountRef
+        ? { accountRef: currentInstance.accountRef, limit: 60 }
         : providerGuess
           ? { provider: providerGuess, limit: 60 }
-          : instPort
-            ? { search: `:${instPort}`, limit: 60 }
+          : currentPort
+            ? { search: `:${currentPort}`, limit: 60 }
             : { limit: 40 };
 
       const [inspectRes, traceRes] = await Promise.all([
@@ -169,8 +176,8 @@ export default function AppDeskInspectDrawer({
       if (traceRes) {
         const rows = traceRes.items || [];
         // 若实例无 accountRef 也无 provider，只保留与该实例代理端口匹配的追踪记录，避免混入无关流量。
-        if (!instance?.accountRef && !providerGuess && instPort) {
-          setTraces(rows.filter((r) => extractProxyPort(r.egressProxy) === instPort));
+        if (!currentInstance?.accountRef && !providerGuess && currentPort) {
+          setTraces(rows.filter((r) => extractProxyPort(r.egressProxy) === currentPort));
         } else {
           setTraces(rows);
         }
@@ -180,7 +187,7 @@ export default function AppDeskInspectDrawer({
         setLoading(false);
       }
     }
-  }, [instanceId, open, instance, instPort]);
+  }, [instanceId, open]);
 
   useEffect(() => {
     mountedRef.current = true;

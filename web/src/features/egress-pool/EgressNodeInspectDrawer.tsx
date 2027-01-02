@@ -100,13 +100,16 @@ export default function EgressNodeInspectDrawer({
   const seqRef = useRef(0);
 
   const nodeKey = node ? (node.nodeId || node.name) : '';
+  const nodeRef = useRef<EgressPoolNode | null>(node);
+  nodeRef.current = node;
 
   const fetchData = useCallback(async (quiet = false) => {
-    if (!open || !node) return;
+    const currentNode = nodeRef.current;
+    if (!open || !currentNode) return;
     const seq = ++seqRef.current;
     if (!quiet) setLoading(true);
     try {
-      const searchHint = node.nodeId || node.label || node.name;
+      const searchHint = currentNode.nodeId || currentNode.label || currentNode.name;
       const [live, traceRes, desk] = await Promise.all([
         networkTrafficAPI.live().catch(() => null),
         networkTrafficAPI.list({ search: searchHint, limit: 120 }).catch(() => null),
@@ -117,8 +120,8 @@ export default function EgressNodeInspectDrawer({
       if (desk) setRunningApps((desk.instances || []).filter((i) => i.live));
 
       let list = traceRes?.items || [];
-      if (list.length === 0 && node.label && searchHint !== node.label) {
-        const byLabel = await networkTrafficAPI.list({ search: node.label, limit: 120 }).catch(() => null);
+      if (list.length === 0 && currentNode.label && searchHint !== currentNode.label) {
+        const byLabel = await networkTrafficAPI.list({ search: currentNode.label, limit: 120 }).catch(() => null);
         if (!mountedRef.current || seq !== seqRef.current) return;
         list = byLabel?.items || [];
       }
@@ -126,15 +129,15 @@ export default function EgressNodeInspectDrawer({
         // 回退拉最近 120 条并做精确节点匹配（兼容旧服务端 search 字段不含 nodeId 的场景）。
         const recent = await networkTrafficAPI.list({ limit: 120 }).catch(() => null);
         if (!mountedRef.current || seq !== seqRef.current) return;
-        list = (recent?.items || []).filter((rec) => matchesNodeTrace(rec, node));
+        list = (recent?.items || []).filter((rec) => matchesNodeTrace(rec, currentNode));
       } else {
-        list = list.filter((rec) => matchesNodeTrace(rec, node));
+        list = list.filter((rec) => matchesNodeTrace(rec, currentNode));
       }
       setTraces(list);
     } finally {
       if (mountedRef.current && seq === seqRef.current) setLoading(false);
     }
-  }, [open, node]);
+  }, [open, nodeKey]);
 
   useEffect(() => {
     mountedRef.current = true;

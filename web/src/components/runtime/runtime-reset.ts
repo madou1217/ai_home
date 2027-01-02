@@ -9,12 +9,12 @@ function chineseDayPeriod(hour: number): string {
   return '晚间';
 }
 
-export const formatRuntimeUntil = (value?: number) => {
+export const formatChineseClockTime = (value?: number) => {
   const ts = Number(value || 0);
-  if (!ts) return '-';
-  const now = new Date();
-  if (ts <= now.getTime()) return '已恢复';
+  if (!Number.isFinite(ts) || ts <= 0) return '';
   const target = new Date(ts);
+  if (!Number.isFinite(target.getTime())) return '';
+  const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const hhmm = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
   const period = chineseDayPeriod(target.getHours());
@@ -27,6 +27,13 @@ export const formatRuntimeUntil = (value?: number) => {
   if (diffDays === 1) return `明日${period} ${hhmm}`;
   if (diffDays === 2) return `后日${period} ${hhmm}`;
   return `${pad(target.getMonth() + 1)}-${pad(target.getDate())} ${period} ${hhmm}`;
+};
+
+export const formatRuntimeUntil = (value?: number) => {
+  const ts = Number(value || 0);
+  if (!ts) return '-';
+  if (ts <= Date.now()) return '已恢复';
+  return formatChineseClockTime(ts) || '-';
 };
 
 // 限流/额度类阻塞理应带恢复时间；上游没给时明确说「未提供」，

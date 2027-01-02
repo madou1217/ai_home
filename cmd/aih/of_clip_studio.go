@@ -284,7 +284,7 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		if len(rawLines) > maxLines {
 			boxLines = append(boxLines, "", ofDimText(p, fmt.Sprintf("… 余下 %d 行已折叠（执行 `aih clip paste %s` 获取完整原文）", len(rawLines)-maxLines, shortID)))
 		}
-		for _, cl := range ofCard(p, "", boxLines, h.inner, ofToneDim) {
+		for _, cl := range boxLines {
 			h.Row(cl)
 		}
 	}

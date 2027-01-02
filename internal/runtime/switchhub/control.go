@@ -28,11 +28,12 @@ type AccountSummary struct {
 }
 
 type ProxyStatus struct {
-	OK        bool           `json:"ok"`
-	PID       int            `json:"pid"`
-	ProxyKind string         `json:"proxy_kind"`
-	Current   AccountSummary `json:"current"`
-	Inflight  int            `json:"inflight"`
+	OK              bool           `json:"ok"`
+	PID             int            `json:"pid"`
+	ProxyKind       string         `json:"proxy_kind"`
+	Current         AccountSummary `json:"current"`
+	Inflight        int            `json:"inflight"`
+	CooldownWaiters int            `json:"cooldown_waiters"`
 }
 
 type SwitchOutcome struct {
@@ -42,6 +43,7 @@ type SwitchOutcome struct {
 	To                AccountSummary `json:"to"`
 	CancelledInflight int            `json:"cancelled_inflight"`
 	WokeCooldown      bool           `json:"woke_cooldown"`
+	CooldownWaiters   int            `json:"cooldown_waiters"`
 }
 
 type controlDescriptor struct {
@@ -161,6 +163,9 @@ type AccountItem struct {
 	ResetIn       string
 	CooldownUntil time.Time
 	CooldownKind  string
+	Blocked       bool
+	BlockLabel    string
+	BlockReason   string
 }
 
 func accountPoolFor(provider string) []string {
@@ -254,8 +259,31 @@ func ListAccounts(ctx context.Context, home, provider string) ([]AccountItem, er
 		cRows.Close()
 	}
 
+	blocks := make(map[string]struct{ label, reason string })
+	if bRows, bErr := db.QueryContext(ctx,
+		"SELECT account_ref, kind, reason, MAX(until_ms) FROM account_runtime_blocks WHERE until_ms > ? GROUP BY account_ref",
+		nowMS); bErr == nil {
+		for bRows.Next() {
+			var ref, kind, reason string
+			var untilMS int64
+			if sErr := bRows.Scan(&ref, &kind, &reason, &untilMS); sErr == nil {
+				label := "已封锁"
+				if kind == "reauthentication_required" {
+					label = "需重登"
+				}
+				blocks[ref] = struct{ label, reason string }{label, reason}
+			}
+		}
+		bRows.Close()
+	}
+
 	for idx := range items {
 		item := &items[idx]
+		if b, ok := blocks[item.Ref]; ok {
+			item.Blocked = true
+			item.BlockLabel = b.label
+			item.BlockReason = b.reason
+		}
 		if cd, ok := cooldowns[item.Ref]; ok {
 			item.CooldownUntil = cd.until
 			item.CooldownKind = cd.kind

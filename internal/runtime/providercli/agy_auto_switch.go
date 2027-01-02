@@ -1000,6 +1000,9 @@ func (proxy *agyAutoSwitchProxy) switchOrWaitAfterFailure(
 		return true, nil
 	}
 	if !earliest.IsZero() {
+		if cur := proxy.currentAccount(); cur.ref != "" && proxy.manualCore.hasBypass(cur.ref.String(), proxy.now()) {
+			return true, nil
+		}
 		wait := earliest.Sub(proxy.now())
 		if wait > agyAutoSwitchMaxWait {
 			proxy.logf(
@@ -1388,6 +1391,8 @@ func (proxy *agyAutoSwitchProxy) recordSuccess(account agyAutoSwitchAccount, mod
 }
 
 func (proxy *agyAutoSwitchProxy) waitUntil(ctx context.Context, until time.Time) error {
+	proxy.manualCore.waiterEnter()
+	defer proxy.manualCore.waiterExit()
 	wait := until.Sub(proxy.now())
 	if wait < time.Second {
 		wait = time.Second

@@ -387,6 +387,9 @@ func (proxy *codebuddyAutoSwitchProxy) switchOrWaitAfterFailure(
 		return true, nil
 	}
 	if !earliest.IsZero() {
+		if cur := proxy.currentAccount(); cur.ref != "" && proxy.manualCore.hasBypass(cur.ref.String(), proxy.now()) {
+			return true, nil
+		}
 		proxy.logf(
 			"CodeBuddy 家族账号均在限流冷却中，等待至 %s 后重试",
 			earliest.Local().Format("01-02 15:04:05"),
@@ -886,6 +889,8 @@ func (proxy *codebuddyAutoSwitchProxy) rateLimitUntil(
 }
 
 func (proxy *codebuddyAutoSwitchProxy) waitUntil(ctx context.Context, until time.Time) error {
+	proxy.manualCore.waiterEnter()
+	defer proxy.manualCore.waiterExit()
 	wait := until.Sub(proxy.now())
 	if wait < time.Second {
 		wait = time.Second

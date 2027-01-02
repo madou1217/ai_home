@@ -92,7 +92,9 @@ func formatAccountLine(item AccountItem, isCurrent bool) string {
 	if strings.TrimSpace(item.Plan) != "" {
 		mid += "  " + strings.TrimSpace(item.Plan)
 	}
-	if item.CooldownUntil.After(time.Now()) {
+	if item.Blocked {
+		mid += "  [" + item.BlockLabel + "]"
+	} else if item.CooldownUntil.After(time.Now()) {
 		mid += "  [冷却至 " + item.CooldownUntil.Local().Format("15:04") + "]"
 	}
 	return mid
@@ -252,6 +254,9 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		if opts.Reason == "stall" {
 			lines = append(lines, "提示: 检测到会话运行中但长时间无 token 输出，疑似账号/上游卡住。")
 		}
+		if proxyOK {
+			lines = append(lines, fmt.Sprintf("代理状态: 在途请求 %d，冷却等待 %d", proxySt.Inflight, proxySt.CooldownWaiters))
+		}
 		lines = append(lines, "──────── 选择账号（↑/↓ 或 j/k）────────")
 
 		maxRows := h - len(lines) - 4
@@ -364,6 +369,12 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 					continue
 				}
 				item := accounts[sel]
+				if item.Blocked {
+					status = "该账号" + item.BlockLabel + "（认证失效，需重新登录），不能切号，请选择其它账号"
+					confirmR = false
+					render()
+					continue
+				}
 				if confirmR || !proxyOK {
 					if confirmR {
 						confirmR = false
@@ -413,6 +424,11 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			case "u":
 				if proxyOK && sel >= 0 && sel < len(accounts) {
 					target := accounts[sel]
+					if target.Blocked {
+						status = "该账号" + target.BlockLabel + "，不可切号"
+						render()
+						continue
+					}
 					busy = true
 					status = "正在仅切换账号（不中断当前请求）..."
 					render()
@@ -429,6 +445,11 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 				}
 			case "R":
 				if sel >= 0 && sel < len(accounts) {
+					if accounts[sel].Blocked {
+						status = "该账号" + accounts[sel].BlockLabel + "，不可切号"
+						render()
+						continue
+					}
 					if confirmR {
 						startFallback(accounts[sel])
 					} else {

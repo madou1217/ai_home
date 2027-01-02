@@ -33,7 +33,7 @@ const (
 	manualControlTokenHeader = "X-Aih-Control-Token"
 	manualControlStatusPath  = "/__aih/switch-control/status"
 	manualControlSwitchPath  = "/__aih/switch-control/switch"
-	manualBypassDuration     = 10 * time.Second
+	manualBypassDuration     = 15 * time.Second
 )
 
 var errAutoSwitchManualWake = errors.New("manual account switch wake")
@@ -137,24 +137,51 @@ type manualControlCore struct {
 	wakeCh      chan struct{}
 	bypassUntil time.Time
 	bypassRef   string
+	waiters     int
 	inflight    inflightTracker
+}
+
+func (c *manualControlCore) wakeChannelLocked() chan struct{} {
+	if c.wakeCh == nil {
+		c.wakeCh = make(chan struct{})
+	}
+	return c.wakeCh
 }
 
 func (c *manualControlCore) wakeChannel() chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.wakeCh == nil {
-		c.wakeCh = make(chan struct{}, 1)
-	}
-	return c.wakeCh
+	return c.wakeChannelLocked()
 }
 
+// signalWake closes the current wake channel and replaces it, waking EVERY
+// goroutine currently sleeping in cooldown waitUntil (not just one).
 func (c *manualControlCore) signalWake() {
-	ch := c.wakeChannel()
-	select {
-	case ch <- struct{}{}:
-	default:
+	c.mu.Lock()
+	ch := c.wakeChannelLocked()
+	c.wakeCh = make(chan struct{})
+	close(ch)
+	c.mu.Unlock()
+}
+
+func (c *manualControlCore) waiterEnter() {
+	c.mu.Lock()
+	c.waiters++
+	c.mu.Unlock()
+}
+
+func (c *manualControlCore) waiterExit() {
+	c.mu.Lock()
+	if c.waiters > 0 {
+		c.waiters--
 	}
+	c.mu.Unlock()
+}
+
+func (c *manualControlCore) waiterCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.waiters
 }
 
 func (c *manualControlCore) setBypass(ref string, until time.Time) {
@@ -190,6 +217,7 @@ type manualSwitchOutcome struct {
 	To                autoSwitchAccountSummary `json:"to"`
 	CancelledInflight int                      `json:"cancelled_inflight"`
 	WokeCooldown      bool                     `json:"woke_cooldown"`
+	CooldownWaiters   int                      `json:"cooldown_waiters"`
 }
 
 type manualAccountSwitchProxy interface {
@@ -199,6 +227,7 @@ type manualAccountSwitchProxy interface {
 	manualProxyKind() string
 	manualCurrentSummary() autoSwitchAccountSummary
 	manualInflightCount() int
+	manualCooldownWaiters() int
 	switchManualAccount(ctx context.Context, ref string, cancelInflight bool) (manualSwitchOutcome, error)
 }
 
@@ -274,11 +303,12 @@ func (h *manualControlHTTPHandler) ServeHTTP(writer http.ResponseWriter, req *ht
 			return
 		}
 		writeManualControlJSON(writer, http.StatusOK, map[string]any{
-			"ok":         true,
-			"pid":        os.Getpid(),
-			"proxy_kind": h.proxy.manualProxyKind(),
-			"current":    h.proxy.manualCurrentSummary(),
-			"inflight":   h.proxy.manualInflightCount(),
+			"ok":               true,
+			"pid":              os.Getpid(),
+			"proxy_kind":       h.proxy.manualProxyKind(),
+			"current":          h.proxy.manualCurrentSummary(),
+			"inflight":         h.proxy.manualInflightCount(),
+			"cooldown_waiters": h.proxy.manualCooldownWaiters(),
 		})
 	case manualControlSwitchPath:
 		if !h.authorize(writer, req) {
@@ -379,6 +409,10 @@ func (proxy *codebuddyAutoSwitchProxy) manualInflightCount() int {
 	return proxy.manualCore.inflight.count()
 }
 
+func (proxy *codebuddyAutoSwitchProxy) manualCooldownWaiters() int {
+	return proxy.manualCore.waiterCount()
+}
+
 func (proxy *codebuddyAutoSwitchProxy) switchManualAccount(ctx context.Context, accountRef string, cancelInflight bool) (manualSwitchOutcome, error) {
 	ref := accountcore.AccountRef(strings.TrimSpace(accountRef))
 	row, err := findOverviewByRef(ctx, proxy.store, ref)
@@ -435,6 +469,7 @@ func (proxy *codebuddyAutoSwitchProxy) switchManualAccount(ctx context.Context, 
 		To:                autoSwitchAccountSummary{AccountRef: target.ref.String(), AccountID: target.displayID, ProviderID: target.providerID},
 		CancelledInflight: cancelled,
 		WokeCooldown:      woke,
+		CooldownWaiters:   proxy.manualCore.waiterCount(),
 	}, nil
 }
 
@@ -453,6 +488,10 @@ func (proxy *agyAutoSwitchProxy) manualCurrentSummary() autoSwitchAccountSummary
 
 func (proxy *agyAutoSwitchProxy) manualInflightCount() int {
 	return proxy.manualCore.inflight.count()
+}
+
+func (proxy *agyAutoSwitchProxy) manualCooldownWaiters() int {
+	return proxy.manualCore.waiterCount()
 }
 
 func (proxy *agyAutoSwitchProxy) switchManualAccount(ctx context.Context, accountRef string, cancelInflight bool) (manualSwitchOutcome, error) {
@@ -502,5 +541,6 @@ func (proxy *agyAutoSwitchProxy) switchManualAccount(ctx context.Context, accoun
 		To:                autoSwitchAccountSummary{AccountRef: target.ref.String(), AccountID: target.displayID, ProviderID: target.providerID},
 		CancelledInflight: cancelled,
 		WokeCooldown:      true,
+		CooldownWaiters:   proxy.manualCore.waiterCount(),
 	}, nil
 }

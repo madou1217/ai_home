@@ -76,89 +76,9 @@ func renderResumeListHUD(runtime commandRuntime, sessions []resumeSession, cwd s
 	return true
 }
 
-// renderClipShowHUD：aih clip show <id|#idx> 详情视图。
+// renderClipShowHUD：aih clip show <id|#idx> 详情视图（委派宋瓷美学详版）。
 func renderClipShowHUD(runtime commandRuntime, item clipboard.Item, content clipboard.Content) bool {
-	h, ok := newCLIHUD(runtime, "剪贴板详情", "")
-	if !ok {
-		return false
-	}
-	p := h.p
-	kindRGB := [3]int{120, 180, 255}
-	switch item.Kind {
-	case clipboard.KindLink:
-		kindRGB = ofPink
-	case clipboard.KindImage:
-		kindRGB = cliPrismCyan
-	case clipboard.KindFile:
-		kindRGB = ofGood
-	}
-	topRight := ofPill(p, strings.ToUpper(string(item.Kind)), kindRGB)
-	if item.Pinned {
-		topRight = ofInk(p, "★", ofWarn) + "  " + topRight
-	}
-	h.lines[0] = ofTopMark("剪贴板详情", topRight)
-	shortID := item.ID
-	if len(shortID) > 12 {
-		shortID = shortID[:12]
-	}
-	h.Lead(ofBold(p, "记录 "+shortID) + "  " + ofDimText(p, formatClipBytes(item.ByteSize)+" · "+item.MIME))
-
-	h.Section("元信息", "")
-	h.KV("ID", item.ID, 10)
-	h.KV("类型", string(item.Kind)+" ("+item.MIME+")", 10)
-	h.KV("大小", fmt.Sprintf("%d bytes (%s)", item.ByteSize, formatClipBytes(item.ByteSize)), 10)
-	h.KV("SHA-256", ofDimText(p, ofCut(item.SHA256, maxInt(8, h.inner-12))), 10)
-	h.KV("置顶", ofBoolText(p, item.Pinned), 10)
-	h.KV("出现次数", fmt.Sprint(item.SeenCount), 10)
-	h.KV("创建", ofDimText(p, time.UnixMilli(item.CreatedAtMs).Local().Format("2006-01-02 15:04:05")), 10)
-	h.KV("最近", ofDimText(p, time.UnixMilli(item.LastSeenAtMs).Local().Format("2006-01-02 15:04:05")), 10)
-	if item.SourceDevice != "" {
-		h.KV("设备", item.SourceDevice, 10)
-	}
-	if item.SourceApp != "" {
-		h.KV("应用", item.SourceApp, 10)
-	}
-	if item.Width > 0 && item.Height > 0 {
-		h.KV("尺寸", fmt.Sprintf("%dx%d", item.Width, item.Height), 10)
-	}
-	if content.AbsoluteBlobPath != "" {
-		h.KV("文件", ofDimText(p, ofCut(ofTildePath(content.AbsoluteBlobPath), maxInt(8, h.inner-12))), 10)
-	}
-	if len(item.Files) > 0 {
-		h.Section(fmt.Sprintf("文件, %d", len(item.Files)), "")
-		for _, f := range item.Files {
-			h.Row(ofCut(ofTildePath(f), h.inner))
-		}
-	}
-	if item.Kind == clipboard.KindText || item.Kind == clipboard.KindLink {
-		text := strings.ReplaceAll(string(content.Data), "\r\n", "\n")
-		rawLines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-		h.Section("内容", ofDimText(p, fmt.Sprintf("%d 行", len(rawLines))))
-		const maxLines = 40
-		shown := 0
-		for _, raw := range rawLines {
-			for _, w := range ofWrap(raw, h.inner) {
-				if shown >= maxLines {
-					break
-				}
-				h.Row(ofInk(p, w, ofText))
-				shown++
-			}
-			if shown >= maxLines {
-				break
-			}
-		}
-		if len(rawLines) > maxLines {
-			h.Row(ofDimText(p, fmt.Sprintf("… 还有 %d 行（aih clip paste %s 获取全文）", len(rawLines)-maxLines, shortID)))
-		}
-	}
-	h.KeycapFooter([][2]string{
-		{"aih clip paste " + shortID, "输出原文"},
-		{"aih clip ls", "历史列表"},
-		{"aih clip pick", "交互选择"},
-	})
-	h.WriteTo(runtime.stdout)
-	return true
+	return renderClipShowSongPorcelain(runtime, item, content)
 }
 
 // renderFailurePolicyHitsHUD：aih failure-policy hits 视图。

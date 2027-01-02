@@ -20,7 +20,7 @@ func renderServerStatusHUD(
 	pid int,
 ) bool {
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	h, ok := newCLIHUD(runtime, "AI HOME · SERVER STATUS", baseURL)
+	h, ok := newCLIHUD(runtime, "服务状态", baseURL)
 	if !ok {
 		return false
 	}
@@ -71,7 +71,7 @@ func renderServerStatusHUD(
 }
 
 func renderServerProfilesHUD(runtime commandRuntime, profiles []map[string]any, active string) bool {
-	h, ok := newCLIHUD(runtime, "AI HOME · SERVER PROFILES", fmt.Sprintf("%d 个配置", len(profiles)))
+	h, ok := newCLIHUD(runtime, "Server 配置", fmt.Sprintf("%d 个配置", len(profiles)))
 	if !ok {
 		return false
 	}

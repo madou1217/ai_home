@@ -181,9 +181,9 @@ func lsAccountCardSpec(
 		Selected: selected,
 		Tone:     tone,
 		Lines: func(w int) []string {
-			// 第 1 行：厂商徽标 + 名称 + #ID  ...  右侧状态 / 套餐
+			// 第 1 行：宋瓷厂商印章 + 名称 + #ID  ...  右侧状态 / 套餐
 			idText := ofDimText(p, "#"+strconv.FormatInt(a.Account.CLIAccountID, 10))
-			leftHead := sign + " " + ofMark(p, a.Account.Provider) + " " + ofBold(p, brand.name) + " " + idText
+			leftHead := sign + " " + ofBrandBadge(p, a.Account.Provider) + " " + ofBold(p, brand.name) + " " + idText
 			rightHead := statusText
 			if rightHead == "" {
 				if a.PlanLabel != "" {

@@ -21,8 +21,8 @@ import (
 // 的自适应 HUD 视图渲染层。所有函数仅在彩色 TTY 下返回 true。
 
 func renderAccountDetailHUD(runtime commandRuntime, account aihaccount.AccountView) bool {
-	title := "AI HOME · ACCOUNT PROFILE"
-	meta := fmt.Sprintf("%s:%d", account.ProviderID, account.CLIAccountID)
+	title := "账号资料"
+	meta := fmt.Sprintf("%s #%d", ofBrandOf(account.ProviderID).name, account.CLIAccountID)
 	h, ok := newCLIHUD(runtime, title, meta)
 	if !ok {
 		return false
@@ -71,117 +71,15 @@ func renderAccountUsageHUD(runtime commandRuntime, refreshed bool, result manage
 }
 
 func renderClipStatusHUD(runtime commandRuntime, status clipboard.Status) bool {
-	meta := fmt.Sprintf("%s · %s", status.Platform, status.DeviceName)
-	h, ok := newCLIHUD(runtime, "AI HOME · LUMEN CLIPBOARD", meta)
-	if !ok {
-		return false
-	}
-
-	capVal, capTone := "PAUSED", cliToneWarn
-	if !status.Capture.Supported {
-		capVal, capTone = "UNSUPPORTED", cliToneErr
-	} else if status.Capture.Running {
-		capVal, capTone = "RUNNING", cliToneOK
-	} else if status.Capture.Enabled {
-		capVal, capTone = "ENABLED", cliToneSky
-	}
-	syncVal, syncTone := "OFF", cliToneNeutral
-	if status.Sync.Enabled {
-		syncVal, syncTone = "ENCRYPTED", cliToneAccent
-	}
-	h.MetricDeck([]cliMetricCard{
-		{Icon: "●", Label: "CAPTURE", Value: capVal, Tone: capTone},
-		{Icon: "◈", Label: "SYNC", Value: syncVal, Tone: syncTone},
-		{Icon: "◆", Label: "ITEMS", Value: fmt.Sprint(status.ItemCount), Tone: cliToneSky},
-		{Icon: "★", Label: "PINNED", Value: fmt.Sprint(status.PinnedCount), Tone: cliToneViolet},
-	})
-
-	h.Section("设备与密钥", "")
-	pairs := []cliKV{
-		{Key: "PLATFORM", Value: h.Paint(status.Platform, cliToneNeutral, false)},
-		{Key: "DEVICE", Value: h.Paint(status.DeviceName, cliToneNeutral, true)},
-		{Key: "DEVICE ID", Value: h.p.dim(status.DeviceID)},
-		{Key: "SYNC TARGET", Value: h.Paint(defaultDash(status.Sync.TargetProfileID), cliToneAccent, false)},
-	}
-	if status.KeyFingerprint != "" {
-		pairs = append(pairs, cliKV{Key: "KEY FP", Value: h.Paint(status.KeyFingerprint, cliToneViolet, false)})
-	}
-	if status.Capture.Reason != "" {
-		pairs = append(pairs, cliKV{Key: "CAPTURE NOTE", Value: h.Paint(status.Capture.Reason, cliToneWarn, false)})
-	}
-	h.KVGrid(pairs)
-	h.Footer("aih clip ls", "aih clip pick", "aih clip status --json")
-	h.WriteTo(runtime.stdout)
-	return true
+	return renderClipStatusSongPorcelain(runtime, status)
 }
 
 func renderClipListHUD(runtime commandRuntime, items []clipboard.Item, kind clipboard.Kind) bool {
-	meta := fmt.Sprintf("%d 条记录", len(items))
-	if kind != "" {
-		meta = string(kind) + " · " + meta
-	}
-	h, ok := newCLIHUD(runtime, "AI HOME · LUMEN HISTORY", meta)
-	if !ok {
-		return false
-	}
-	if len(items) == 0 {
-		h.Empty("(no clipboard items)")
-		h.Footer("aih clip status", "aih clip copy")
-		h.WriteTo(runtime.stdout)
-		return true
-	}
-
-	now := time.Now()
-	idxW, pinW, kindW, ageW, sizeW := 9, 2, 8, 8, 8
-	prevW := maxInt(12, h.inner-idxW-pinW-kindW-ageW-sizeW-10)
-	h.Row(lsCell(h.p.dim("REF"), idxW) + "  " +
-		lsCell("", pinW) + "  " +
-		lsCell(h.p.dim("KIND"), kindW) + "  " +
-		lsCell(h.p.dim("AGE"), ageW) + "  " +
-		usageRightPad(h.p.dim("SIZE"), sizeW) + "  " +
-		lsCell(h.p.dim("PREVIEW"), prevW))
-	h.Divider()
-
-	for i, item := range items {
-		shortID := item.ID
-		if len(shortID) > 8 {
-			shortID = shortID[:8]
-		}
-		ref := "#" + strconv.Itoa(i+1)
-		if kind != "" {
-			ref = shortID
-		}
-		pin := "  "
-		if item.Pinned {
-			pin = h.Paint("★ ", cliToneWarn, true)
-		}
-		kindTone := cliToneSky
-		switch item.Kind {
-		case clipboard.KindLink:
-			kindTone = cliToneAccent
-		case clipboard.KindImage:
-			kindTone = cliToneViolet
-		case clipboard.KindFile:
-			kindTone = cliToneOK
-		}
-		preview := lsCleanLine(item.Preview)
-		if preview == "" {
-			preview = "—"
-		}
-		h.ZebraRow(i, lsCell(h.Paint(ref, cliToneAccent, false), idxW)+"  "+
-			pin+"  "+
-			lsCell(h.Badge(strings.ToUpper(string(item.Kind)), kindTone), kindW)+"  "+
-			lsCell(h.p.dim(formatRelativeTime(now, item.LastSeenAtMs)), ageW)+"  "+
-			usageRightPad(h.p.dim(formatClipBytes(item.ByteSize)), sizeW)+"  "+
-			lsCell(h.Paint(preview, cliToneNeutral, false), prevW))
-	}
-	h.Footer("aih clip show #1", "aih clip paste #1", "aih clip pick")
-	h.WriteTo(runtime.stdout)
-	return true
+	return renderClipListSongPorcelain(runtime, items, kind)
 }
 
 func renderLimitsHUD(runtime commandRuntime, config concurrency.Config) bool {
-	h, ok := newCLIHUD(runtime, "AI HOME · CONCURRENCY LIMITS", "OFFLINE CONFIG")
+	h, ok := newCLIHUD(runtime, "并发限额", "离线配置")
 	if !ok {
 		return false
 	}
@@ -228,7 +126,7 @@ func renderClientKeysHUD(runtime commandRuntime, keys []coreclientkeys.Key) bool
 			active++
 		}
 	}
-	h, ok := newCLIHUD(runtime, "AI HOME · CLIENT API KEYS", fmt.Sprintf("%d total · %d active", len(keys), active))
+	h, ok := newCLIHUD(runtime, "客户端 API 密钥", fmt.Sprintf("共 %d 个 · 活跃 %d", len(keys), active))
 	if !ok {
 		return false
 	}
@@ -286,7 +184,7 @@ func renderPluginListHUD(runtime commandRuntime, result map[string]any) bool {
 			enabledCount++
 		}
 	}
-	h, ok := newCLIHUD(runtime, "AI HOME · PLUGINS", fmt.Sprintf("%d pkg · %d inst", len(installed), len(instances)))
+	h, ok := newCLIHUD(runtime, "插件管理", fmt.Sprintf("%d 包 · %d 实例", len(installed), len(instances)))
 	if !ok {
 		return false
 	}
@@ -342,7 +240,7 @@ func renderPluginListHUD(runtime commandRuntime, result map[string]any) bool {
 
 func renderPluginDoctorHUD(runtime commandRuntime, result map[string]any) bool {
 	rev := numberText(result["revision"])
-	h, ok := newCLIHUD(runtime, "AI HOME · PLUGIN DOCTOR", "revision "+rev)
+	h, ok := newCLIHUD(runtime, "插件体检", "版本 "+rev)
 	if !ok {
 		return false
 	}
@@ -401,7 +299,7 @@ func renderPluginDoctorHUD(runtime commandRuntime, result map[string]any) bool {
 }
 
 func renderProxyPoolHUD(runtime commandRuntime, view *managementproxy.PoolPage) bool {
-	h, ok := newCLIHUD(runtime, "AI HOME · PROXY POOL", fmt.Sprintf("%d pools · %d nodes", len(view.Pools), len(view.Nodes)))
+	h, ok := newCLIHUD(runtime, "代理出口池", fmt.Sprintf("%d 池 · %d 节点", len(view.Pools), len(view.Nodes)))
 	if !ok {
 		return false
 	}
@@ -500,7 +398,7 @@ func renderProxyRegionsHUD(
 	if candidatesAvailable {
 		meta = fmt.Sprintf("%d 个可用候选", candidateCount)
 	}
-	h, ok := newCLIHUD(runtime, "AI HOME · PROXY REGIONS", meta)
+	h, ok := newCLIHUD(runtime, "代理地区码", meta)
 	if !ok {
 		return false
 	}

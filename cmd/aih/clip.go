@@ -42,9 +42,31 @@ func (p cliClipboardProbe) Transports() []clipboard.TransportStatus {
 }
 
 func runClip(ctx context.Context, arguments []string, runtime commandRuntime) error {
-	if len(arguments) == 0 || isClipHelp(arguments[0]) {
+	if len(arguments) > 0 && isClipHelp(arguments[0]) {
 		writeClipUsage(runtime.stdout)
 		return nil
+	}
+	if len(arguments) == 0 {
+		if !canRunOFWorkbench(runtime) {
+			writeClipUsage(runtime.stdout)
+			return nil
+		}
+		homeDir, err := resolveClipboardAIHomeDir(runtime)
+		if err != nil {
+			return err
+		}
+		store, err := clipboardstore.Open(ctx, homeDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = store.Close() }()
+		service, err := clipboard.NewService(store, store.Blobs(), time.Now)
+		if err != nil {
+			return err
+		}
+		sysIO := clipboardio.NewSystem()
+		service.SetRuntimeProbe(cliClipboardProbe{capability: sysIO.Probe()})
+		return runClipStudio(ctx, runtime, service, sysIO, "")
 	}
 	subcommand := strings.ToLower(strings.TrimSpace(arguments[0]))
 	rest := arguments[1:]
@@ -88,7 +110,7 @@ func runClip(ctx context.Context, arguments []string, runtime commandRuntime) er
 
 	switch subcommand {
 	case "ls", "list":
-		return runClipList(ctx, service, rest, runtime)
+		return runClipList(ctx, service, sysIO, rest, runtime)
 	case "show":
 		return runClipShow(ctx, service, rest, runtime)
 	case "paste":
@@ -96,6 +118,9 @@ func runClip(ctx context.Context, arguments []string, runtime commandRuntime) er
 	case "copy":
 		return runClipCopy(ctx, service, sysIO, homeDir, rest, runtime)
 	case "pick", "ui":
+		if canRunOFWorkbench(runtime) && !hasStdoutFlag(rest) {
+			return runClipStudio(ctx, runtime, service, sysIO, parseClipKindFlag(rest))
+		}
 		return runClipPick(ctx, service, sysIO, rest, runtime)
 	case "pin":
 		return runClipPin(ctx, service, rest, runtime)
@@ -131,16 +156,43 @@ func resolveClipboardAIHomeDir(runtime commandRuntime) (string, error) {
 	return home, nil
 }
 
-func runClipList(ctx context.Context, service *clipboard.Service, args []string, runtime commandRuntime) error {
+func hasStdoutFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--stdout" || a == "--json" {
+			return true
+		}
+	}
+	return false
+}
+
+func parseClipKindFlag(args []string) clipboard.Kind {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--kind" && i+1 < len(args) {
+			if k, err := clipboard.ParseKind(args[i+1]); err == nil {
+				return k
+			}
+		} else if strings.HasPrefix(args[i], "--kind=") {
+			if k, err := clipboard.ParseKind(strings.TrimPrefix(args[i], "--kind=")); err == nil {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+func runClipList(ctx context.Context, service *clipboard.Service, sysIO clipboardio.Writer, args []string, runtime commandRuntime) error {
 	limit := 20
 	var kind clipboard.Kind
 	jsonOutput := false
+	interactive := false
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--json":
 			jsonOutput = true
+		case arg == "-i", arg == "--interactive":
+			interactive = true
 		case arg == "--limit" && i+1 < len(args):
 			i++
 			parsed, err := strconv.Atoi(strings.TrimSpace(args[i]))
@@ -172,6 +224,9 @@ func runClipList(ctx context.Context, service *clipboard.Service, args []string,
 		}
 	}
 
+	if interactive && !jsonOutput && canRunOFWorkbench(runtime) {
+		return runClipStudio(ctx, runtime, service, sysIO, kind)
+	}
 	items, err := service.List(ctx, clipboard.ListFilter{
 		Limit: limit,
 		Kind:  kind,
@@ -327,7 +382,7 @@ func runClipShow(ctx context.Context, service *clipboard.Service, args []string,
 		return writeClipJSON(runtime.stdout, payload)
 	}
 
-	if renderClipShowHUD(runtime, item, content) {
+	if renderClipShowSongPorcelain(runtime, item, content) {
 		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "ID:        %s\n", item.ID)
@@ -849,7 +904,7 @@ func runClipStatus(ctx context.Context, service *clipboard.Service, args []strin
 	if jsonOutput {
 		return writeClipJSON(runtime.stdout, status)
 	}
-	if renderClipStatusHUD(runtime, status) {
+	if renderClipStatusSongPorcelain(runtime, status) {
 		return nil
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "Platform: %s\n", status.Platform)

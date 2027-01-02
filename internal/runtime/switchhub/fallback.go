@@ -254,7 +254,7 @@ func RestartPaneWithAccount(
 	if err := os.Rename(tmpReg, regPath); err != nil {
 		return err
 	}
-	if hasReceipt || !strings.Contains(newCmd, "AIH_TMUX_EXEC=1") {
+	if hasReceipt == nil || !strings.Contains(newCmd, "AIH_TMUX_EXEC=1") {
 		// OpenTmuxReceipt rejects non-empty receipt files (size != 0).
 		if err := writeEmptyReceipt(receiptPath); err != nil {
 			return err

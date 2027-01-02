@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 var lsTabs = []struct{ key, label string }{
@@ -27,6 +28,55 @@ func (m *lsScreenModel) changeTab(delta int) {
 	}
 	m.offset = 0
 	m.help = false
+	m.detail = false
+	m.growStart = time.Now()
+}
+
+func (m *lsScreenModel) flatAccounts() []*lsAccount {
+	groups := m.filteredGroups()
+	out := make([]*lsAccount, 0, 32)
+	for _, g := range groups {
+		out = append(out, g.accounts...)
+	}
+	return out
+}
+
+func (m *lsScreenModel) ensureSelection(accounts []*lsAccount) int {
+	if len(accounts) == 0 {
+		m.selectedKey = ""
+		return -1
+	}
+	for i, a := range accounts {
+		if lsAccountKey(a) == m.selectedKey {
+			return i
+		}
+	}
+	m.selectedKey = lsAccountKey(accounts[0])
+	return 0
+}
+
+func (m *lsScreenModel) selectedAccount(accounts []*lsAccount) *lsAccount {
+	idx := m.ensureSelection(accounts)
+	if idx < 0 || idx >= len(accounts) {
+		return nil
+	}
+	return accounts[idx]
+}
+
+func (m *lsScreenModel) moveSelection(delta int) {
+	accounts := m.flatAccounts()
+	if len(accounts) == 0 {
+		return
+	}
+	idx := m.ensureSelection(accounts)
+	next := idx + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(accounts) {
+		next = len(accounts) - 1
+	}
+	m.selectedKey = lsAccountKey(accounts[next])
 }
 
 func (m *lsScreenModel) filteredGroups() []lsGroup {
@@ -94,6 +144,12 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 	if ev.button != 0 {
 		return
 	}
+	if m.finder != nil && m.finder.open {
+		if idx, ok := m.finder.rowHits[ev.y]; ok {
+			m.finder.selected = idx
+		}
+		return
+	}
 	for _, hit := range m.hits {
 		if ev.y != hit.y || ev.x < hit.x || ev.x >= hit.x+hit.width {
 			continue
@@ -105,6 +161,8 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 			m.tab = hit.tab
 			m.offset = 0
 			m.help = false
+			m.detail = false
+			m.growStart = time.Now()
 		case "provider":
 			if m.provider == hit.provider {
 				m.provider = ""
@@ -112,6 +170,12 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 				m.provider = hit.provider
 			}
 			m.offset = 0
+			m.detail = false
+			m.growStart = time.Now()
+		case "toggle-view":
+			m.tableMode = !m.tableMode
+			m.offset = 0
+			m.growStart = time.Now()
 		case "next-tab":
 			m.changeTab(1)
 		case "prev-page":
@@ -120,6 +184,23 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 			m.offset += maxInt(1, m.pageSize)
 		}
 		return
+	}
+	if !m.detail && !m.help {
+		for _, card := range m.cardHits {
+			if ev.y >= card.y && ev.y < card.y+card.height && ev.x >= card.x && ev.x < card.x+card.width {
+				now := time.Now()
+				if card.key == m.lastClickKey && now.Sub(m.lastClickAt) >= 50*time.Millisecond && now.Sub(m.lastClickAt) <= 450*time.Millisecond {
+					m.selectedKey = card.key
+					m.detail = true
+					m.offset = 0
+				} else {
+					m.selectedKey = card.key
+				}
+				m.lastClickKey = card.key
+				m.lastClickAt = now
+				return
+			}
+		}
 	}
 }
 

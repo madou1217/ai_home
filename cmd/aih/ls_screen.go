@@ -27,11 +27,27 @@ type lsScreenModel struct {
 	tab             int
 	provider        string
 	hits            []lsHit
+	cardHits        []lsCardHit
 	data            *lsData
 	activities      map[string]lsActivity
+	usageByAccount  map[string]ofAccountUsageSeries
+	usageDays7      []float64
+	usageWeekLabel  string
+	usageLoaded     bool
 	query           string
 	editing         bool
 	help            bool
+	detail          bool
+	tableMode       bool
+	selectedKey     string
+	gridCols        int
+	lastClickKey    string
+	lastClickAt     time.Time
+	toast           string
+	toastUntil      time.Time
+	growStart       time.Time
+	finder          *ofFinderModel
+	jumpTarget      *ofNavRequest
 	offset          int
 	scrollStart     int
 	scrollEnd       int
@@ -577,6 +593,12 @@ func lsIdentityCell(p pickerPalette, a *lsAccount, rotation int) string {
 
 func lsShortThrottle(badge string) string {
 	raw := strings.TrimSpace(strings.Trim(badge, "[]"))
+	if idx := strings.Index(raw, " 至 "); idx >= 0 {
+		when := strings.TrimSpace(raw[idx+len(" 至 "):])
+		if when != "" {
+			return "限流至 " + when
+		}
+	}
 	idx := strings.LastIndex(raw, " ")
 	if idx < 0 || idx+1 >= len(raw) {
 		return raw

@@ -1005,11 +1005,7 @@ func formatLSClock(until time.Time, now time.Time) string {
 	if until.IsZero() {
 		return ""
 	}
-	clock := until.Format("15:04")
-	if until.Year() == now.Year() && until.YearDay() == now.YearDay() {
-		return clock
-	}
-	return until.Format("01-02 15:04")
+	return formatChineseDayPeriodClock(until, now)
 }
 
 func lsRuntimeStatusFor(account accountlistread.Account, now time.Time) lsRuntimeStatus {

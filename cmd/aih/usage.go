@@ -87,6 +87,27 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 	if (options.command == "session" || options.command == "session-detail") && options.sessionID == "" {
 		return true, errors.New("session-detail 需要 --session-id")
 	}
+	// 交互式 TTY 默认直接打开毫秒级 OpenFactory 用量工作台（不阻塞 12s 全库扫描）；
+	// 显式 --json / --from / --to / session-detail / 非 TTY / AIH_PAGER=0 保留原有精确查询路径。
+	if !options.json && options.from == "" && options.to == "" &&
+		options.command != "session" && options.command != "session-detail" &&
+		terminalInteractive(runtime.stdin, runtime.stdout) && readEnv(runtime.lookupEnv, "AIH_PAGER") != "0" {
+		initialTab := usageTabOverview
+		switch options.command {
+		case "models", "cost-by-model", "by-model":
+			initialTab = usageTabModels
+		case "sessions":
+			initialTab = usageTabSessions
+		}
+		req, wbErr := runUsageWorkbench(ctx, runtime, home, initialTab, 7, options.provider, options.model, nil)
+		if wbErr != nil {
+			return true, wbErr
+		}
+		if req != nil {
+			return true, dispatchCockpitStandaloneJump(ctx, runtime, *req)
+		}
+		return true, nil
+	}
 	query, err := managementops.ParseUsageQuery(
 		options.from, options.to, options.provider, options.model, options.sessionID,
 		options.limit, options.scan, time.Now(),
@@ -345,6 +366,9 @@ func printUsageSessionDetail(
 }
 
 func formatTokenCount(value int64) string {
+	if value >= 1_000_000_000 {
+		return fmt.Sprintf("%.2fB", float64(value)/1_000_000_000)
+	}
 	if value >= 1_000_000 {
 		return fmt.Sprintf("%.2fM", float64(value)/1_000_000)
 	}

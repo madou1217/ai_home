@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -74,6 +75,11 @@ func runLSListOnTerminal(ctx context.Context, runtime commandRuntime, options ls
 				return nil
 			}
 			if handled, animErr := runLSAnimated(ctx, runtime, basic, load, aiHomeDir, palette, terminal, returnToServers); handled {
+				var jump lsNavJumpError
+				if !returnToServers && errors.As(animErr, &jump) {
+					terminal.close()
+					return dispatchCockpitStandaloneJump(ctx, runtime, jump.req)
+				}
 				return animErr
 			}
 		}

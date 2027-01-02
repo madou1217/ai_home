@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
@@ -64,8 +65,8 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 	if err != nil {
 		return true, err
 	}
-	attachResumePreviews(ctx, sessions, home, runtime)
 	if options.json {
+		attachResumePreviews(ctx, sessions, home, runtime)
 		encoded, err := json.MarshalIndent(map[string]any{"ok": true, "sessions": sessions}, "", "  ")
 		if err != nil {
 			return true, err
@@ -78,23 +79,39 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return true, &cliExitError{code: 1}
 	}
 	cwd, _ := os.Getwd()
-	if !renderResumeListHUD(runtime, sessions, cwd) {
-		_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36m[aih]\x1b[0m 选择要续聊的会话（回车 = 第一条，q 退出）：")
-		_, _ = fmt.Fprintln(runtime.stdout)
-		_, _ = fmt.Fprintln(runtime.stdout, formatResumeList(sessions, cwd))
-		_, _ = fmt.Fprintln(runtime.stdout)
-		_, _ = fmt.Fprint(runtime.stdout, "> ")
+	var picked *resumeSession
+	if terminalInteractive(runtime.stdin, runtime.stdout) && readEnv(runtime.lookupEnv, "AIH_TUI") != "0" {
+		chosen, handled, pickErr := runResumeInteractivePicker(ctx, runtime, home, sessions, cwd, options)
+		if handled {
+			if pickErr != nil {
+				return true, pickErr
+			}
+			if chosen == nil {
+				return true, nil
+			}
+			picked = chosen
+		}
 	}
-	reader := bufio.NewReader(runtime.stdin)
-	answer, _ := reader.ReadString(byte(10))
-	answer = strings.TrimSpace(answer)
-	if strings.EqualFold(answer, "q") {
-		return true, nil
-	}
-	picked := pickResumeSession(sessions, answer)
 	if picked == nil {
-		_, _ = fmt.Fprintln(runtime.stderr, "[aih] 没有匹配的会话")
-		return true, &cliExitError{code: 1}
+		attachResumePreviews(ctx, sessions, home, runtime)
+		if !renderResumeListHUD(runtime, sessions, cwd) {
+			_, _ = fmt.Fprintln(runtime.stdout, "\x1b[36m[aih]\x1b[0m 选择要续聊的会话（回车 = 第一条，q 退出）：")
+			_, _ = fmt.Fprintln(runtime.stdout)
+			_, _ = fmt.Fprintln(runtime.stdout, formatResumeList(sessions, cwd))
+			_, _ = fmt.Fprintln(runtime.stdout)
+			_, _ = fmt.Fprint(runtime.stdout, "> ")
+		}
+		reader := bufio.NewReader(runtime.stdin)
+		answer, _ := reader.ReadString(byte(10))
+		answer = strings.TrimSpace(answer)
+		if strings.EqualFold(answer, "q") {
+			return true, nil
+		}
+		picked = pickResumeSession(sessions, answer)
+		if picked == nil {
+			_, _ = fmt.Fprintln(runtime.stderr, "[aih] 没有匹配的会话")
+			return true, &cliExitError{code: 1}
+		}
 	}
 	launchArgs := []string{picked.Provider}
 	if options.account != "" {
@@ -332,18 +349,32 @@ func pickResumeSession(sessions []resumeSession, answer string) *resumeSession {
 }
 
 func attachResumePreviews(ctx context.Context, sessions []resumeSession, home string, runtime commandRuntime) {
+	if len(sessions) == 0 {
+		return
+	}
 	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
 	if hostHome == "" {
 		hostHome, _ = runtime.userHomeDir()
 	}
 	options := sessionread.Options{HostHomeDir: hostHome, AIHomeDir: home}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for index := range sessions {
-		snapshot, err := sessionread.ReadMessagesSnapshot(ctx, options, sessions[index].Provider, sessions[index].ID, sessions[index].ProjectDirName)
-		if err != nil {
-			continue
+		if ctx.Err() != nil {
+			break
 		}
-		sessions[index].Preview = resumePreviewFromMessages(snapshot.Messages)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer func() { <-sem; wg.Done() }()
+			snapshot, err := sessionread.ReadMessagesSnapshot(ctx, options, sessions[i].Provider, sessions[i].ID, sessions[i].ProjectDirName)
+			if err != nil {
+				return
+			}
+			sessions[i].Preview = resumePreviewFromMessages(snapshot.Messages)
+		}(index)
 	}
+	wg.Wait()
 }
 
 var resumeHTMLTag = regexp.MustCompile("<[^>]+>")
@@ -381,5 +412,5 @@ func writeResumeHelp(runtime commandRuntime) {
 	_, _ = fmt.Fprintln(runtime.stdout, "  aih resume --account 2        指定账号（默认账号可续聊任意会话）")
 	_, _ = fmt.Fprintln(runtime.stdout, "  aih resume --json             只输出候选，不启动（给脚本用）")
 	_, _ = fmt.Fprintln(runtime.stdout)
-	_, _ = fmt.Fprintln(runtime.stdout, "选择方式：输入编号 / id 前缀 / 关键词后回车；直接回车取第一条；q 退出。")
+	_, _ = fmt.Fprintln(runtime.stdout, "交互按键：↑↓ 选择 · Tab 切换 Provider · / 搜索 · y 复制续聊命令 · Enter 续聊 · q 退出。")
 }

@@ -90,30 +90,109 @@ func lsWindowsOf(a *lsAccount) lsWindowPair {
 type lsViewLayout struct {
 	identity, plan, meter, end int
 	meters                     int
+	hasShort                   bool
+	outerW                     int
 }
 
-func resolveLSView(inner int) lsViewLayout {
-	l := lsViewLayout{plan: 9, end: 10}
-	fixed := 2 + 6 + l.plan + l.end + 1
+// resolveLSViewFor 按当前可见账号的真实内容动态分配列宽（疏密有致、绝不出现无意义的空列与中间大段空白）：
+// 1. 若当前全部账号均无 5 小时窗口（如 CodeBuddy / CodeBuddy CN），自动省去空 5h 列，把宽度留给清晰的周期进度条与完整恢复时间；
+// 2. 身份列按实际最长身份自适应（[16, 30]），绝不把超宽终端的空白全部塞进身份列造成视觉割裂；
+// 3. 超宽屏下卡片外宽收束至自然的宋式版心宽度（外留余白、内无空洞）。
+func resolveLSViewFor(accounts []*lsAccount, maxOuter int) lsViewLayout {
+	maxInner := maxInt(20, maxOuter-4)
+	hasShort := false
+	hasPlan := false
+	maxIdent := 14
+	maxEnd := 10
+	for _, a := range accounts {
+		w := lsWindowsOf(a)
+		if w.short != nil {
+			hasShort = true
+		}
+		if a.PlanLabel != "" || a.APIKeyMode {
+			hasPlan = true
+		}
+		identW := displayWidth(lsPlainIdentity(a))
+		if identW > maxIdent {
+			maxIdent = identW
+		}
+		if len(a.Throttle) > 0 {
+			if tw := displayWidth(lsShortThrottle(a.Throttle[0])); tw > maxEnd {
+				maxEnd = tw
+			}
+		} else if a.RuntimeBlocked || a.QuotaStatus == "exhausted" {
+			if maxEnd < 10 {
+				maxEnd = 10
+			}
+		}
+	}
+
+	l := lsViewLayout{
+		hasShort: hasShort,
+		end:      minInt(24, maxInt(10, maxEnd+1)),
+	}
+	if hasPlan && maxInner >= 76 {
+		l.plan = 9
+	}
+	// 行内前缀固定占用：2 (游标) + 2 (状态点) + 6 (#ID) + 2 (右侧间隔)
+	const leadFixed = 2 + 2 + 6 + 2
+
 	switch {
-	case inner >= 92:
+	case hasShort && maxInner >= 92:
 		l.meters = 2
-		l.meter = maxInt(6, minInt(12, (inner-fixed-24)/2-6))
-	case inner >= 70:
+		l.identity = minInt(28, maxInt(16, maxIdent+3))
+		rem := maxInner - leadFixed - l.identity - l.plan - l.end
+		each := (rem - 2) / 2
+		l.meter = maxInt(6, minInt(14, each-6))
+	case maxInner >= 64:
 		l.meters = 1
-		l.meter = 8
+		l.identity = minInt(30, maxInt(16, maxIdent+3))
+		rem := maxInner - leadFixed - l.identity - l.plan - l.end
+		l.meter = maxInt(8, minInt(22, rem-6))
+		if l.meter < 8 {
+			l.plan = 0
+			rem = maxInner - leadFixed - l.identity - l.end
+			l.meter = maxInt(6, minInt(18, rem-6))
+		}
 	default:
 		l.meters = 0
 		l.plan = 0
+		l.identity = maxInt(10, maxInner-leadFixed-l.end)
 	}
-	l.identity = inner - fixed - l.meters*(l.meter+6)
-	if l.plan == 0 {
-		l.identity += 9
+
+	// 计算自然版心宽度：窄屏铺满，超宽屏收束到舒适阅读宽度（外留余白，内不空洞）
+	naturalInner := leadFixed + l.identity + l.plan + l.meters*(l.meter+6) + l.end
+	if naturalInner > maxInner {
+		shrink := naturalInner - maxInner
+		cutIdent := minInt(shrink, maxInt(0, l.identity-12))
+		l.identity -= cutIdent
+		shrink -= cutIdent
+		if shrink > 0 && l.meters > 0 {
+			per := (shrink + l.meters - 1) / l.meters
+			l.meter = maxInt(6, l.meter-per)
+		}
+		naturalInner = maxInner
 	}
-	if l.identity < 10 {
-		l.identity = 10
-	}
+	l.outerW = minInt(maxOuter, maxInt(minInt(maxOuter, 68), naturalInner+4))
 	return l
+}
+
+func lsPlainIdentity(a *lsAccount) string {
+	if a == nil {
+		return ""
+	}
+	if a.APIKeyMode {
+		if h := lsHost(a.BaseURL); h != "" {
+			return lsCleanLine(h)
+		}
+		return lsCleanLine(a.Account.DisplayName)
+	}
+	for _, s := range []string{a.Account.Email, a.Account.DisplayName} {
+		if strings.TrimSpace(s) != "" {
+			return lsCleanLine(s)
+		}
+	}
+	return "未识别身份"
 }
 
 func lsMeterCell(p pickerPalette, v *float64, provider string, cells int) string {
@@ -231,6 +310,8 @@ func lsViewRow(p pickerPalette, l lsViewLayout, a *lsAccount, activity lsActivit
 			w := lsWindowsOf(a)
 			if l.meters == 2 {
 				row += lsMeterCell(p, w.short, a.Account.Provider, l.meter) + " " + lsMeterCell(p, w.long, a.Account.Provider, l.meter) + " "
+			} else if !l.hasShort && w.long != nil {
+				row += lsMeterCell(p, w.long, a.Account.Provider, l.meter) + " "
 			} else {
 				worst := w.long
 				if w.short != nil && (worst == nil || *w.short < *worst) {
@@ -245,15 +326,28 @@ func lsViewRow(p pickerPalette, l lsViewLayout, a *lsAccount, activity lsActivit
 
 func lsViewHelp(p pickerPalette, width int, back, remote bool) []string {
 	keys := []pickerKeyLabel{
-		{"Tab / Shift Tab", "切换状态页"}, {"鼠标", "点击状态、Provider，滚轮滚动"}, {"← →", "翻页"}, {"↑ ↓", "逐行滚动"}, {"pgup pgdn", "翻页"}, {"home end", "到顶 / 到底"}, {"/", "筛选账号、套餐、状态"},
-		{"enter", "保留筛选并退出输入"}, {"esc", "清空筛选，或退出"}, {"ctrl u", "清空筛选词"}, {"r", "立即刷新"},
-		{"?", "打开 / 关闭本页"}, {"q", "退出"},
+		{"↑ ↓ ← →", "选择账号卡片 / 行"},
+		{"Enter", "打开 / 关闭账号详情"},
+		{"v", "切换卡片网格 / 紧凑表格"},
+		{"y", "复制当前选中账号引用"},
+		{"Tab / Shift Tab", "切换状态筛选"},
+		{"鼠标", "单击选卡片、双击详情、滚轮滚动"},
+		{"pgup pgdn", "翻页"},
+		{"home end", "首个 / 末个账号"},
+		{"/", "筛选账号、套餐、状态"},
+		{"Ctrl+K", "打开全局快速跳转 / 查找"},
+		{"enter", "保留筛选并退出输入"},
+		{"esc", "关闭详情 / 清空筛选 / 退出"},
+		{"ctrl u", "清空筛选词"},
+		{"r", "立即刷新"},
+		{"?", "打开 / 关闭本页"},
+		{"q", "退出"},
 	}
 	if back {
 		for i := range keys {
 			switch keys[i].key {
 			case "esc":
-				keys[i].label = "清空筛选，或返回 Server"
+				keys[i].label = "关闭详情 / 清空筛选 / 返回 Server"
 			case "q":
 				keys[i].label = "返回 Server"
 			}
@@ -263,7 +357,7 @@ func lsViewHelp(p pickerPalette, width int, back, remote bool) []string {
 	for _, k := range keys {
 		lines = append(lines, ofPad(ofInk(p, k.key, ofText), 18)+ofDimText(p, k.label))
 	}
-	note := "首帧只读本地账号索引，凭据与额度在后台补算。"
+	note := "首帧只读本地账号索引，7 日用量波形与额度在后台补算。"
 	if remote {
 		note = "只读 Server 快照；r 重读缓存，不触发上游刷新。"
 	}
@@ -285,8 +379,12 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	p := newPickerPalette()
 	s := newOFScreen(p, width)
 	m.hits = nil
+	m.cardHits = nil
 	groups := m.filteredGroups()
+	flat := m.flatAccounts()
+	m.ensureSelection(flat)
 	ok, active, throttled, errs, disabled, total := lsCountSummary(m)
+	grow, _ := ofGrowFactor(m.growStart, now)
 
 	stats := []ofStat{{dot: ofGood, words: fmt.Sprintf("%d 可用", ok)}}
 	if active > 0 {
@@ -323,8 +421,9 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	}
 	top := []string{s.row(ofTopBar(p, s.avail, "账号", stats)), s.row(breadcrumb)}
 
-	inner := s.main - 4
-	layout := resolveLSView(inner)
+	layout := resolveLSViewFor(flat, s.main)
+	tableOuterW := layout.outerW
+	inner := maxInt(20, tableOuterW-4)
 
 	// 页头：标题 + 最紧张账号提示 / 副标题 / 筛选 / 列头。
 	pill := ""
@@ -358,12 +457,11 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	} else if !m.loadedAt.IsZero() {
 		sub += " · 同步 " + m.loadedAt.Format("15:04:05")
 	}
-	third := m.tabsLine(p, s.main, 3+s.side+func() int {
-		if s.side > 0 {
-			return 2
-		}
-		return 0
-	}(), 5)
+	mainStartX := 3
+	if s.side > 0 {
+		mainStartX += s.side + 2
+	}
+	third := m.tabsLine(p, s.main, mainStartX, 5)
 	switch {
 	case m.editing:
 		query := truncateInputTail(m.query, maxInt(4, s.main-30))
@@ -371,75 +469,153 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	case strings.TrimSpace(m.query) != "":
 		third = ofDimText(p, "筛选 ") + ofInk(p, "❯", ofPink) + " " + ofBold(p, lsCleanLine(m.query))
 	}
+	if m.toast != "" && now.Before(m.toastUntil) {
+		pill = ofPill(p, "· "+m.toast, ofGood)
+	}
+	useCards := !m.tableMode && s.main >= 62 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
+	modeHint := ""
+	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) {
+		modeLabel := "卡片"
+		if !useCards {
+			modeLabel = "列表"
+		}
+		modeHint = ofDimText(p, "v "+modeLabel)
+		m.hits = append(m.hits, lsHit{x: mainStartX + s.main - ofSize(modeHint), y: 4, width: ofSize(modeHint), action: "toggle-view"})
+	}
 	columns := ""
-	if layout.meters > 0 && !m.help {
-		lead := strings.Repeat(" ", 2+2+6+layout.identity+layout.plan)
+	if !useCards && layout.meters > 0 && !m.help && !m.detail && (m.finder == nil || !m.finder.open) {
+		// 精确对齐卡片内容：2(左框+空) + 2(游标) + 2(状态点+空) + 6(#ID) + identity + plan
+		lead := strings.Repeat(" ", 2+2+2+6+layout.identity+layout.plan)
+		var colBar string
 		if layout.meters == 2 {
-			columns = lead + ofPad(ofDimText(p, "5 小时"), layout.meter+6) + ofDimText(p, "周期")
+			colBar = lead + ofPad(ofDimText(p, "5 小时"), layout.meter+6) + ofDimText(p, "周期")
+		} else if !layout.hasShort {
+			colBar = lead + ofDimText(p, "周期额度")
 		} else {
-			columns = lead + ofDimText(p, "最紧窗口")
+			colBar = lead + ofDimText(p, "最紧窗口")
 		}
+		columns = ofEnds(colBar, ofDimText(p, "状态 · 恢复")+"  ", tableOuterW)
 	}
-	head := []string{ofEnds(ofBold(p, "账号"), pill, s.main), ofDimText(p, sub), third, columns}
+	head := []string{ofEnds(ofBold(p, "账号"), pill, s.main), ofEnds(ofDimText(p, sub), modeHint, s.main), third}
+	if columns != "" {
+		head = append(head, columns)
+	} else {
+		head = append(head, "")
+	}
 
-	// 主体：每个 Provider 一张卡片。
+	// 主体：全局查找 / 键位帮助 / 账号详情 / OpenFactory 卡片网格 / 紧凑表格。
 	body := make([]string, 0, 64)
-	if m.help {
-		body = append(body, lsViewHelp(p, s.main, m.returnToServers, m.data.Source != nil)...)
-	} else if len(groups) == 0 {
-		msg := "当前范围暂无账号"
-		if strings.TrimSpace(m.query) != "" {
-			msg = "没有匹配「" + truncateDisplay(m.query, 28) + "」的账号，esc 清空筛选"
-		}
-		body = append(body, ofCard(p, "", []string{ofDimText(p, msg)}, s.main, ofToneDim)...)
-	}
-	baseByProvider := make(map[string]int)
-	for _, a := range lsBaseAccounts(m.data) {
-		baseByProvider[a.Account.Provider]++
-	}
-	for gi, group := range groups {
-		if m.help {
-			break
-		}
-		if gi > 0 {
-			body = append(body, "")
-		}
-		tone := ofToneDim
-		lines := make([]string, 0, len(group.accounts))
-		for _, a := range group.accounts {
-			activity := lsAccountActivity(a, m.activities)
-			if b := lsStatusBucket(a, activity); b == "error" {
-				tone = ofToneWarn
+	keepFrom, keepTo := -1, -1
+	var cardRanges map[string][2]int
+	m.gridCols = 1
+	switch {
+	case m.finder != nil && m.finder.open:
+		body = m.finder.render(p, s.main, maxInt(10, height-len(top)-len(head)-2), len(top)+len(head)+1)
+	case m.help:
+		body = lsViewHelp(p, s.main, m.returnToServers, m.data.Source != nil)
+	case m.detail:
+		body = lsDetailView(p, m, m.selectedAccount(flat), s.main, now)
+	case useCards:
+		body, keepFrom, keepTo, cardRanges, m.gridCols = lsRenderAccountCards(p, m, flat, s.main, grow, now)
+	default:
+		if len(groups) == 0 {
+			msg := "当前范围暂无账号"
+			if strings.TrimSpace(m.query) != "" {
+				msg = "没有匹配「" + truncateDisplay(m.query, 28) + "」的账号，Esc 清空筛选"
 			}
-			lines = append(lines, lsViewRow(p, layout, a, activity, lsRotationFor(a, m.rotationStart, now), m.animFrame, inner))
-			lines = append(lines, lsResetRows(p, a, inner, now)...)
+			body = append(body, ofCard(p, "", []string{ofDimText(p, msg)}, s.main, ofToneDim)...)
 		}
-		if len(lines) == 0 {
-			lines = append(lines, ofDimText(p, "该分组暂无可见账号"))
+		baseByProvider := make(map[string]int)
+		for _, a := range lsBaseAccounts(m.data) {
+			baseByProvider[a.Account.Provider]++
 		}
-		count := fmt.Sprintf(", %d", len(group.accounts))
-		if strings.TrimSpace(m.query) != "" {
-			count = fmt.Sprintf(", %d / %d", len(group.accounts), baseByProvider[group.provider])
+		for gi, group := range groups {
+			if gi > 0 {
+				body = append(body, "")
+			}
+			tone := ofToneDim
+			lines := make([]string, 0, len(group.accounts)*2)
+			cardStart := len(body)
+			for _, a := range group.accounts {
+				activity := lsAccountActivity(a, m.activities)
+				if b := lsStatusBucket(a, activity); b == "error" {
+					tone = ofToneWarn
+				}
+				sel := lsAccountKey(a) == m.selectedKey
+				rowStart := cardStart + 1 + len(lines)
+				rowLine := ofCursor(p, sel) + lsViewRow(p, layout, a, activity, lsRotationFor(a, m.rotationStart, now), m.animFrame, maxInt(12, inner-2))
+				lines = append(lines, ofPick(sel, rowLine))
+				resets := lsResetRows(p, a, inner, now)
+				for _, r := range resets {
+					lines = append(lines, ofCut(r, inner))
+				}
+				rowEnd := cardStart + len(lines)
+				if sel {
+					keepFrom, keepTo = rowStart, rowEnd
+				}
+			}
+			if len(lines) == 0 {
+				lines = append(lines, ofDimText(p, "该分组暂无可见账号"))
+			}
+			count := fmt.Sprintf(", %d", len(group.accounts))
+			if strings.TrimSpace(m.query) != "" {
+				count = fmt.Sprintf(", %d / %d", len(group.accounts), baseByProvider[group.provider])
+			}
+			title := ofNamed(p, group.provider, "", true) + ofDimText(p, count)
+			body = append(body, ofCard(p, title, lines, tableOuterW, tone)...)
 		}
-		title := ofNamed(p, group.provider, "", true) + ofDimText(p, count)
-		body = append(body, ofCard(p, title, lines, s.main, tone)...)
 	}
 
-	keys := []ofKey{{"Tab", "状态"}, {"↑↓", "滚动"}, {"←→", "翻页"}, {"/", "筛选"}, {"r", "刷新"}, {"?", "键位"}, {"q", "退出"}}
+	keys := []ofKey{{"↑↓←→", "选择"}, {"Enter", "详情"}, {"v", "卡片/列表"}, {"Tab", "状态"}, {"/", "筛选"}, {"y", "复制"}, {"Ctrl+K", "跳转"}, {"?", "键位"}, {"q", "退出"}}
 	switch {
+	case m.finder != nil && m.finder.open:
+		keys = []ofKey{{"↑↓", "选择"}, {"Enter", "跳转"}, {"Esc", "关闭查找"}}
+	case m.detail:
+		keys = []ofKey{{"↑↓", "滚动"}, {"y", "复制引用"}, {"Esc", "返回列表"}, {"q", "退出"}}
 	case m.help:
 		keys = []ofKey{{"esc", "返回"}, {"?", "关闭"}, {"q", "退出"}}
 	case m.editing:
 		keys = []ofKey{{"enter", "保留筛选"}, {"ctrl u", "清空"}, {"esc", "清空并退出"}}
 	}
-	if m.returnToServers && !m.editing {
+	if m.returnToServers && !m.editing && !m.detail && (m.finder == nil || !m.finder.open) {
 		keys[len(keys)-1] = ofKey{"q / Esc", "返回 Server"}
 	}
 
 	mid := height - len(top) - 2
 	room := maxInt(1, mid-len(head))
-	window, offset := ofWindow(body, room, m.offset, -1, -1)
+	window, offset := ofWindow(body, room, m.offset, keepFrom, keepTo)
 	m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
+	if useCards && len(cardRanges) > 0 {
+		halfW := (s.main - ofCardGap) / 2
+		for idx, a := range flat {
+			k := lsAccountKey(a)
+			rg, ok := cardRanges[k]
+			if !ok {
+				continue
+			}
+			visStart := maxInt(rg[0], offset)
+			visEnd := minInt(rg[1], offset+len(window)-1)
+			if visEnd < visStart {
+				continue
+			}
+			x := mainStartX
+			w := s.main
+			if m.gridCols == 2 {
+				w = halfW
+				if idx%2 == 1 {
+					x = mainStartX + halfW + ofCardGap
+					w = s.main - halfW - ofCardGap
+				}
+			}
+			m.cardHits = append(m.cardHits, lsCardHit{
+				x:      x,
+				y:      len(top) + len(head) + (visStart - offset) + 1,
+				width:  w,
+				height: visEnd - visStart + 1,
+				key:    k,
+			})
+		}
+	}
 	right := now.Format("15:04")
 	if len(body) > room {
 		right = lsPageLabel(offset, room, len(body))
@@ -448,7 +624,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	}
 	foot := []string{s.row(""), s.row(ofFoot(p, keys, right, s.avail))}
 
-	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, ok, active, throttled, errs, disabled)
+	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, mid, ok, active, throttled, errs, disabled)
 	mainLines := append(append([]string(nil), head...), window...)
 	out := append(append([]string(nil), top...), s.compose(mainLines, mid, ofBrandSignature(p, ""))...)
 	out = append(out, foot...)
@@ -458,14 +634,39 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	return out, offset, room
 }
 
-func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width int, ok, active, throttled, errs, disabled int) []string {
+func lsSideLines(p pickerPalette, m *lsScreenModel, groups []lsGroup, width, availRows int, ok, active, throttled, errs, disabled int) []string {
 	if width <= 0 {
 		return nil
 	}
-	lines := []string{ofHeading(p, "PROVIDER", "可用", width, false)}
+	lines := make([]string, 0, 28)
+	// 本机模式：顶部附带 OpenFactory 风格近 7 日迷你 Braille 用量波形
+	if m.data.Source == nil && availRows >= 28 && len(m.usageDays7) > 0 {
+		hasAny := false
+		for _, v := range m.usageDays7 {
+			if v > 0 {
+				hasAny = true
+				break
+			}
+		}
+		if hasAny {
+			lines = append(lines, ofHeading(p, "USAGE · 7D", "s", width, false))
+			if m.usageWeekLabel != "" {
+				lines = append(lines, " "+ofDimText(p, ofCut(m.usageWeekLabel, width-1)))
+			}
+			for _, row := range ofCurve(p, m.usageDays7, maxInt(10, width-2), 3, ofDeep, ofPink, 1.0, 0) {
+				lines = append(lines, " "+row)
+			}
+			lines = append(lines, "")
+		}
+	}
+	lines = append(lines, ofHeading(p, "PROVIDER", "可用", width, false))
+	maxProv := 10
+	if availRows < 28 {
+		maxProv = 7
+	}
 	for i, g := range groups {
-		if i >= 12 {
-			lines = append(lines, ofDimText(p, fmt.Sprintf("   还有 %d 家", len(groups)-12)))
+		if i >= maxProv {
+			lines = append(lines, ofDimText(p, fmt.Sprintf("   还有 %d 家", len(groups)-maxProv)))
 			break
 		}
 		avail := 0

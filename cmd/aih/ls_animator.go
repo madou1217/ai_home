@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,12 +53,15 @@ func runLSAnimated(
 	screen, inputCh := terminal.screen, terminal.input
 
 	width, height := terminalSize(runtime.stdout)
+	nowInit := time.Now()
 	model := &lsScreenModel{
 		data:            data,
 		returnToServers: returnToServers,
 		activities:      make(map[string]lsActivity),
-		rotationStart:   time.Now(),
-		loadedAt:        time.Now(),
+		usageByAccount:  make(map[string]ofAccountUsageSeries),
+		rotationStart:   nowInit,
+		loadedAt:        nowInit,
+		growStart:       nowInit,
 		syncing:         load != nil,
 	}
 
@@ -71,8 +76,25 @@ func runLSAnimated(
 
 	refreshCh := make(chan lsLoadResult, 1)
 	actCh := make(chan map[string]lsActivity, 1)
+	usageCh := make(chan ofFastUsageSnapshot, 1)
+	copyCh := make(chan string, 1)
 	refreshInFlight := false
 	actInFlight := false
+	usageInFlight := false
+
+	requestUsage := func() {
+		if usageInFlight || data.Source != nil || strings.TrimSpace(aiHomeDir) == "" {
+			return
+		}
+		usageInFlight = true
+		go func() {
+			snap := loadFastUsageSnapshot(ctx, aiHomeDir, 7, "", "", time.Now())
+			select {
+			case usageCh <- snap:
+			case <-ctx.Done():
+			}
+		}()
+	}
 
 	requestRefresh := func() {
 		if load == nil || refreshInFlight {
@@ -105,16 +127,20 @@ func runLSAnimated(
 		}()
 	}
 
-	// 首帧先用只读索引立刻画出来，再后台补额度/凭据镜像与请求中活动。
+	// 首帧先用只读索引立刻画出来，再后台补额度/凭据镜像、7 日真实用量波形与请求中活动。
 	draw()
 	if paintErr != nil {
 		return true, paintErr
 	}
 	requestRefresh()
 	requestActivity()
+	requestUsage()
 
-	ticker := time.NewTicker(lsTickInterval)
+	// 40ms 周期支撑 300ms 入场缓动，静止后零字节输出。
+	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
+	animTick := time.NewTicker(lsTickInterval)
+	defer animTick.Stop()
 	refreshEvery := lsRefreshInterval
 	if data.Source != nil {
 		refreshEvery = 10 * time.Second
@@ -170,11 +196,36 @@ func runLSAnimated(
 				model.activities = acts
 			}
 			draw()
+		case snap := <-usageCh:
+			usageInFlight = false
+			model.usageLoaded = true
+			if len(snap.ByAccount) > 0 {
+				model.usageByAccount = snap.ByAccount
+			}
+			if len(snap.DailyTotal) > 0 {
+				model.usageDays7 = snap.DailyTotal
+				if snap.TotalFresh > 0 {
+					model.usageWeekLabel = formatTokenCount(snap.TotalFresh) + " 新 · " + formatTokenCount(snap.TotalCache) + " 缓存"
+				} else if snap.TotalTokens > 0 {
+					model.usageWeekLabel = formatTokenCount(snap.TotalTokens) + " tokens · 7天"
+				}
+			}
+			model.growStart = time.Now()
+			draw()
+		case msg := <-copyCh:
+			model.toast = msg
+			model.toastUntil = time.Now().Add(3 * time.Second)
+			draw()
 		case ev, open := <-inputCh:
 			if !open || ev.err != nil {
 				return true, errTerminalInputClosed
 			}
 			if ev.pasted {
+				if model.finder != nil && model.finder.open {
+					model.finder.appendPaste(ev.text)
+					draw()
+					continue
+				}
 				// 括号粘贴只在筛选输入态进搜索词；非输入态整体忽略，绝不触发 q 等快捷键。
 				if model.editing {
 					appendQuery(ev.text)
@@ -193,15 +244,50 @@ func runLSAnimated(
 			if ev.key == "" {
 				continue
 			}
-			switch ev.key {
-			case "ctrl-c":
+			if ev.key == "ctrl-c" {
 				return true, lsExitCode(130)
+			}
+			if model.finder != nil && model.finder.open {
+				if chosen, closed := model.finder.handleKey(ev.key); closed {
+					if chosen != nil {
+						if chosen.Req.View == ofViewAccounts && chosen.Req.Server == "" {
+							model.provider = chosen.Req.Provider
+							if chosen.Req.AccountRef != "" {
+								model.selectedKey = chosen.Req.Provider + ":" + chosen.Req.AccountRef
+							}
+							model.detail = false
+							model.offset = 0
+						} else {
+							req := chosen.Req
+							model.jumpTarget = &req
+							return true, lsNavJumpError{req: req}
+						}
+					}
+				}
+				draw()
+				continue
+			}
+			switch ev.key {
+			case "ctrl-k":
+				p := newPickerPalette()
+				items := lsBuildFinderItems(p, model)
+				model.finder = newOFFinder(items)
+				model.editing = false
+				model.help = false
 			case "enter":
 				if model.editing {
 					model.editing = false
+				} else if model.help {
+					model.help = false
+				} else {
+					model.detail = !model.detail
+					model.offset = 0
 				}
 			case "esc":
 				switch {
+				case model.detail:
+					model.detail = false
+					model.offset = 0
 				case model.help:
 					model.help = false
 				case model.editing:
@@ -227,6 +313,7 @@ func runLSAnimated(
 					appendQuery("/")
 				} else {
 					model.help = false
+					model.detail = false
 					model.editing = true
 				}
 			case "?":
@@ -234,7 +321,32 @@ func runLSAnimated(
 					appendQuery("?")
 				} else {
 					model.help = !model.help
+					model.detail = false
 					model.offset = 0
+				}
+			case "v", "V":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					model.tableMode = !model.tableMode
+					model.offset = 0
+					model.growStart = time.Now()
+				}
+			case "y", "Y":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+					ref := acc.Account.Provider + " " + strconv.FormatInt(acc.Account.CLIAccountID, 10)
+					go func(text string) {
+						msg := "已复制 " + text
+						if err := copyTerminalText(ctx, text); err != nil {
+							msg = "复制失败"
+						}
+						select {
+						case copyCh <- msg:
+						case <-ctx.Done():
+						}
+					}(ref)
 				}
 			case "backspace":
 				if model.editing && model.query != "" {
@@ -247,22 +359,83 @@ func runLSAnimated(
 			case "ctrl-u":
 				model.query = ""
 				model.offset = 0
-			case "up":
-				model.offset--
-			case "down":
-				model.offset++
+			case "up", "k":
+				if ev.key == "k" && model.editing {
+					appendQuery(ev.key)
+				} else if model.detail || model.help {
+					model.offset--
+				} else {
+					step := 1
+					if !model.tableMode && model.gridCols == 2 {
+						step = 2
+					}
+					model.moveSelection(-step)
+				}
+			case "down", "j":
+				if ev.key == "j" && model.editing {
+					appendQuery(ev.key)
+				} else if model.detail || model.help {
+					model.offset++
+				} else {
+					step := 1
+					if !model.tableMode && model.gridCols == 2 {
+						step = 2
+					}
+					model.moveSelection(step)
+				}
+			case "left", "h":
+				if ev.key == "h" && model.editing {
+					appendQuery(ev.key)
+				} else if !model.editing {
+					if model.detail {
+						model.detail = false
+						model.offset = 0
+					} else if !model.tableMode && model.gridCols == 2 {
+						model.moveSelection(-1)
+					} else {
+						model.offset -= maxInt(1, model.pageSize)
+					}
+				}
+			case "right", "l":
+				if ev.key == "l" && model.editing {
+					appendQuery(ev.key)
+				} else if !model.editing {
+					if !model.tableMode && model.gridCols == 2 {
+						model.moveSelection(1)
+					} else {
+						model.offset += maxInt(1, model.pageSize)
+					}
+				}
 			case "pgup":
-				model.offset -= maxInt(1, model.pageSize)
+				if model.detail || model.help {
+					model.offset -= maxInt(1, model.pageSize)
+				} else {
+					model.moveSelection(-maxInt(2, model.gridCols*2))
+				}
 			case "pgdown":
-				model.offset += maxInt(1, model.pageSize)
+				if model.detail || model.help {
+					model.offset += maxInt(1, model.pageSize)
+				} else {
+					model.moveSelection(maxInt(2, model.gridCols*2))
+				}
 			case "home":
-				model.offset = 0
+				if model.detail || model.help {
+					model.offset = 0
+				} else if flat := model.flatAccounts(); len(flat) > 0 {
+					model.selectedKey = lsAccountKey(flat[0])
+					model.offset = 0
+				}
 			case "end":
-				model.offset = model.scrollTotal
+				if model.detail || model.help {
+					model.offset = model.scrollTotal
+				} else if flat := model.flatAccounts(); len(flat) > 0 {
+					model.selectedKey = lsAccountKey(flat[len(flat)-1])
+				}
 			case "r":
 				if !model.editing {
 					model.syncing = true
 					requestRefresh()
+					requestUsage()
 				}
 			case "tab", "shift-tab":
 				if !model.editing {
@@ -271,14 +444,6 @@ func runLSAnimated(
 						delta = -1
 					}
 					model.changeTab(delta)
-				}
-			case "left", "right":
-				if !model.editing {
-					delta := 1
-					if ev.key == "left" {
-						delta = -1
-					}
-					model.offset += delta * maxInt(1, model.pageSize)
 				}
 			case "other":
 			default:
@@ -294,6 +459,15 @@ func runLSAnimated(
 				draw()
 				continue
 			}
+			if _, growing := ofGrowFactor(model.growStart, time.Now()); growing {
+				draw()
+				continue
+			}
+			if model.toast != "" && !time.Now().Before(model.toastUntil) {
+				model.toast = ""
+				draw()
+			}
+		case <-animTick.C:
 			needDraw := false
 			if terminalMotionEnabled() && (hasActiveAccount() || model.syncing) {
 				model.animFrame++
@@ -315,4 +489,31 @@ func runLSAnimated(
 			requestActivity()
 		}
 	}
+}
+
+// lsNavJumpError 携带从 Ctrl+K 全局查找触发的跨视图跳转请求。
+type lsNavJumpError struct{ req ofNavRequest }
+
+func (e lsNavJumpError) Error() string { return "" }
+
+func lsBuildFinderItems(p pickerPalette, m *lsScreenModel) []ofFinderItem {
+	snap := ofSidebarSummary{}
+	for _, a := range lsBaseAccounts(m.data) {
+		snap.AccountsTotal++
+		if b := lsStatusBucket(a, lsAccountActivity(a, m.activities)); b == "ok" || b == "active" {
+			snap.AccountsOK++
+		}
+		w := lsWindowsOf(a)
+		worst := w.long
+		if w.short != nil && (worst == nil || *w.short < *worst) {
+			worst = w.short
+		}
+		snap.Accounts = append(snap.Accounts, ofSidebarAccountItem{
+			Provider:   a.Account.Provider,
+			Label:      fmt.Sprintf("#%d %s", a.Account.CLIAccountID, lsCleanLine(a.Account.Email)),
+			AccountRef: a.Account.AccountRef,
+			RemainPct:  worst,
+		})
+	}
+	return buildDefaultFinderItems(p, snap, nil)
 }

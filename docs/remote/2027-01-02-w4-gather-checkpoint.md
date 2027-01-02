@@ -46,10 +46,18 @@
 - W4仍缺完整真实QUIC/direct、relay恢复、双向加密业务、三节点/不同NAT矩阵。不能由STUN成功推定防火墙、链路或全W4已修复。
 - W7完整容量/IMPORT产品接入、W8真实持续24/48h、W9 OS/backend/签名/服务/生产门保持各自未完成状态。
 - 第二台AWS地址仍未实证；原live一台不算两台。未增加认证探测或扫描。
-- 原一次claim已消费，不重放；保留本地原件及远端scope，精确清理必须以实际收齐和独立核对为前提，不批量删除测试证据或peer缓存。
+- 原一次claim已消费，不重放；本地原件保持，远端scope已在独立核对后精确清理（见§5），不批量删除测试证据或peer缓存。
 
 ## 4. 原件
 
 新证据根：`.test-artifacts/closure-continuation-20270102/main/w4-gather/`。
 
 关键文件：`integration.main.json`、`candidate-manifest-v5.main.json`、`source-and-build-entry-review-v5.faraday.json`、两目标 `BUILD_INFO.json`、`serial-build-receipt.main.json`、`actual-runtime-binding.main.json`、`bound-driver-manifest.main.json`、`bound-driver-source-review.faraday.json`、`actual-windows-once/offline-recovery.main.json`。运行时原件仍在精确scope `/private/tmp/aih-w4-windows-gather-551f5eda-d1f5-4c75-98e2-d259d1478536/`，其路径和SHA由恢复收据引用；不改写原result。
+
+## 5. 后续实际交付与精确收尾
+
+五源码及初版本文已通过 Main 安全FF落地至 `d281d0dd384676ba2665f497d9fb45295ff98f75`，`git push` 原session26579/cbced5 exit0，`ls-remote` 原session40226/6cb5f6 exit0、远端main exact同SHA。主索引仍空；原6个peer dirty及2个已知untracked文件逐字节保持。已审源码及本文以外没有带入。这不改变制品仍绑定资格源码 `f46daeda…` 的事实；后续本文补充提交亦不得重标制品来源。
+
+本次远端scope已收尾：只读inventory原session7269/0e3ef3 exit0，确认恰3files、2空子目录、scope进程0；981B远端journal已完整保存到本地，SHA `4317661a51e4da5b30a8ac2040e6e9aba01f94ed2efd04c74523fbe0e3948856`。经过精确清理源码独审后，原session41909/a72ed4 exit0，删除3个已核SHA文件、2个空子目录及空root；原stdout确认 `scopeRemoved=true`。没有递归删除、扩大范围或重试。合计59,836,553B为已删除文件的apparent bytes，不声称Mac磁盘释放了该数值。stderr222B标准OpenSSH升级提示原样保留，不作生产安全通过。
+
+清理只针对本次受保护Windows TEMP scope；本地原始result/claim/transport captures、失败、offline恢复、原冻driver及所有旧证据未改写/删除，worktree/branch亦未删除。v1清理命令因过长未执行，实际使用独审v2。原包装器exit1与所有全局未完成边界保持。新增收据 `actual-windows-once/scope-inventory.actual.main.json`、`actual-windows-once/cleanup-source-review.faraday.json`、`actual-windows-once/scope-cleanup.actual.main.json`、`push-and-ref.main.json`。

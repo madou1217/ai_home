@@ -4212,7 +4212,9 @@
         "apiHost": "www.doubao.com"
       },
       "gateway": "deprecated",
-      "capabilities": [],
+      "capabilities": [
+        "model_catalog"
+      ],
       "authOptions": [
         {
           "value": "desktop-profile",
@@ -4396,6 +4398,10 @@
           {
             "base": "home",
             "path": "Library/Application Support/doubao_cli"
+          },
+          {
+            "base": "home",
+            "path": "Library/.iphonems"
           },
           {
             "base": "home",

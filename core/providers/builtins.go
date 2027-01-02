@@ -1681,6 +1681,7 @@ func builtinDoubao() Definition {
 				{Base: ArtifactBaseHome, Path: "Library/Preferences/com.apple.security.plist"},
 				{Base: ArtifactBaseHome, Path: "Library/Application Support/Doubao"},
 				{Base: ArtifactBaseHome, Path: "Library/Application Support/doubao_cli"},
+				{Base: ArtifactBaseHome, Path: "Library/.iphonems"},
 				{Base: ArtifactBaseHome, Path: ".aih-runtime"},
 			},
 			AttachmentSubdir: defaultAttachmentSubdir(),
@@ -1689,7 +1690,7 @@ func builtinDoubao() Definition {
 		RelayHosts: map[string]RelayHost{
 			RelayHostGo: {Supported: false, Reason: "豆包当前接入桌面端与官方 CLI 多账号管理，未接入 HTTP 网关推理"},
 		},
-		Capabilities: []Capability{},
+		Capabilities: []Capability{CapabilityModelCatalog},
 		AuthOptions: []AuthOption{
 			authOption(AuthModeDesktopProfile, "豆包桌面端独立账号", "立即创建隔离的豆包桌面端账号位，支持同时多开多个 Doubao.app 窗口，独立钥匙串与登录态互不干扰。"),
 			authOptionWithStrategy(AuthModeOAuthBrowser, "native-cli", "豆包 App 扫码登录（doubao-cli）", "调用官方 doubao-cli 生成登录二维码，使用豆包移动端扫码确认；支持多账号终端与桌面端隔离。"),

@@ -27,6 +27,7 @@ import (
 	clinemodelcatalog "github.com/madou1217/ai_home/internal/adapters/cline/modelcatalog"
 	codebuddyfamilymodelcatalog "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/modelcatalog"
 	codexresponses "github.com/madou1217/ai_home/internal/adapters/codex/responses"
+	doubaomodelcatalog "github.com/madou1217/ai_home/internal/adapters/doubao/modelcatalog"
 	geminimodelcatalog "github.com/madou1217/ai_home/internal/adapters/gemini/modelcatalog"
 	kiromodelcatalog "github.com/madou1217/ai_home/internal/adapters/kiro/modelcatalog"
 	openaicompatmodelcatalog "github.com/madou1217/ai_home/internal/adapters/openaicompat/modelcatalog"
@@ -74,6 +75,7 @@ func modelProviderModules() []modelProviderModule {
 		{id: "codebuddy-family", build: buildCodebuddyFamilyModelProviders},
 		{id: "qoder", build: buildQoderModelProviders},
 		{id: "cline", build: buildClineModelProvider},
+		{id: "doubao", build: buildDoubaoModelProvider},
 	}
 }
 
@@ -236,6 +238,15 @@ func buildQoderModelProviders(context modelProviderContext) ([]accountapp.Provid
 // cline 是静态规范清单（不联网、不依赖客户端），与 Node 的 KNOWN_CLINE_MODELS 同源。
 func buildClineModelProvider(modelProviderContext) ([]accountapp.ProviderModelDiscoverer, error) {
 	return []accountapp.ProviderModelDiscoverer{clinemodelcatalog.New()}, nil
+}
+
+// doubao 通过官方 doubao-cli (`doubao model list --json`) 在账号隔离投影里发现实时模型目录与推理强度。
+func buildDoubaoModelProvider(context modelProviderContext) ([]accountapp.ProviderModelDiscoverer, error) {
+	source := doubaomodelcatalog.New(context.aiHomeDir)
+	if registrar, ok := context.modalityRegistrar.(modelmetadata.ModelFactsRegistrar); ok {
+		source.WithModelFacts(registrar)
+	}
+	return []accountapp.ProviderModelDiscoverer{source}, nil
 }
 
 // buildModelProviderSources 迭代注册表，按注册顺序产出全部目录源。

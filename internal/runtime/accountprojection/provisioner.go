@@ -23,6 +23,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/application/providerruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/runtime/mackeychain"
 	"github.com/madou1217/ai_home/internal/runtime/sharedcache"
 	"github.com/madou1217/ai_home/internal/runtime/spacegc"
 )
@@ -168,6 +169,16 @@ func (provisioner *Provisioner) Prepare(
 		return appprojection.Result{}, err
 	}
 	if policy.Mode == appprojection.ModeFakeHome {
+		// macOS 伪 HOME 投影若缺少 com.apple.security.plist，终端内任意依赖 Security.framework
+		// 的工具（git/gh/curl/Electron/CLI）都会反复弹 "A keychain cannot be found"。
+		// 若 Materializer 尚未写入专属隔离钥匙串配置（如 Doubao 的 ModeIsolated），统一自动
+		// 绑定宿主登录钥匙串绝对路径，彻底根除所有 Provider 伪 HOME 的钥匙串丢失弹窗。
+		if runtime.GOOS == "darwin" {
+			secPlist := filepath.Join(root, "Library", "Preferences", "com.apple.security.plist")
+			if _, statErr := os.Stat(secPlist); os.IsNotExist(statErr) {
+				_ = mackeychain.NewDefaultService().EnsureHostReference(ctx, root, request.HostHomeDir)
+			}
+		}
 		// 工具链缓存变量与链接同源：策略可覆盖，但默认全部指向宿主。
 		merged := make(map[string]string, len(env)+16)
 		for key, value := range sharedcache.Env(request.HostHomeDir, runtime.GOOS) {

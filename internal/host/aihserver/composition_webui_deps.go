@@ -168,6 +168,14 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 			HostHomeDir: inputs.host.HostHomeDir,
 			OnAccountPersisted: func(ctx context.Context, account accountcore.Account) {
 				clearAccountAfterLogin(ctx, inputs.host.Store, inputs.accountRuntime, account.Ref())
+				if inputs.modelRefresher != nil && account.Ref().IsValid() {
+					ref := account.Ref()
+					go func() {
+						refreshCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+						defer cancel()
+						_, _ = inputs.modelRefresher.RefreshAccountModels(refreshCtx, ref)
+					}()
+				}
 			},
 		}),
 		AccountsHandler:        inputs.accountsHandler,

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -195,8 +196,10 @@ func (s *Service) EnsureHostReference(ctx context.Context, profileDir, hostHomeD
 		return ErrNotIsolated
 	}
 	profileEnv := withIsolatedHomeEnv(s.baseEnv(), profileRoot)
-	if s.readDefaultKeychain(ctx, profileEnv) != "" {
-		return nil
+	if existing := s.readDefaultKeychain(ctx, profileEnv); existing != "" {
+		if _, statErr := os.Stat(existing); statErr == nil {
+			return nil
+		}
 	}
 	hostKeychain := s.resolveHostDefaultKeychain(ctx, hostRoot)
 	if hostKeychain == "" {
@@ -223,10 +226,32 @@ func (s *Service) EnsureHostReference(ctx context.Context, profileDir, hostHomeD
 	return nil
 }
 
+// isolatedKeychainPaths 返回隔离钥匙串及配套口令文件的绝对路径。
+//
+// 关键：钥匙串刻意放在 profileDir（伪 HOME）之外的兄弟目录 `.keychains/<profileBase>.keychain-db`！
+// macOS `security default-keychain -s` 会把位于 `$HOME/` 之下的路径自动折叠写成 `~/Library/Keychains/...`；
+// 当某些系统组件按 passwd 真实主目录而非 `$HOME` 展开 `~` 时，就会报错 "A keychain cannot be found"。
+// 放在 `$HOME` 之外可迫使 com.apple.security.plist 始终记录完整绝对路径，彻底消除该弹窗。
+func isolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath string) {
+	parent := filepath.Dir(canonicalProfile)
+	base := filepath.Base(canonicalProfile)
+	dir := filepath.Join(parent, ".keychains")
+	return filepath.Join(dir, base+".keychain-db"), filepath.Join(dir, "."+base+".pass")
+}
+
+func legacyIsolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath string) {
+	dir := filepath.Join(canonicalProfile, "Library", "Keychains")
+	return filepath.Join(dir, IsolatedKeychainFilename), filepath.Join(dir, passphraseFilename)
+}
+
 // EnsureIsolated 为账号创建并解锁专属隔离钥匙串，返回规范化后的钥匙串绝对路径。
 //
-// 每次启动都会幂等校验搜索列表、默认钥匙串、无超时设置与解锁状态，
-// 即使系统重启后也能静默解锁、永不弹 "keychain not found" 或密码框。
+// 关键防弹窗设计：
+//  1. 钥匙串文件放在伪 HOME 之外的兄弟 `.keychains/` 目录，确保 com.apple.security.plist
+//     始终写入绝对路径而非 `~/...`，彻底消除 "A keychain cannot be found"；
+//  2. 新建隔离钥匙串默认使用空口令（""）并设置无超时/休眠不锁定（set-keychain-settings），
+//     避免系统意外弹密码框时要求用户输入未知的随机 48 位口令；
+//  3. 若发现旧版 `<profileDir>/Library/Keychains/aih-account.keychain-db`，自动无损迁移。
 func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir string) (string, error) {
 	if !s.isDarwin() {
 		return "", nil
@@ -249,19 +274,31 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 			return "", err
 		}
 	}
-	// 规范化路径（如 /tmp -> /private/tmp）：macOS security create/unlock 对符号链接前
-	// 缀敏感，统一落成真实路径可避免 SecKeychainUnlock 误报密码错误。
 	canonicalProfile := canonicalizeDir(profileRoot)
-	keychainPath := filepath.Join(canonicalProfile, "Library", "Keychains", IsolatedKeychainFilename)
-	passPath := filepath.Join(canonicalProfile, "Library", "Keychains", passphraseFilename)
-
-	passphrase, err := ensureKeychainPassphrase(passPath)
-	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrIsolatedCreateFailed, err)
+	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
+	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
+		return "", err
 	}
+
+	// 自动迁移旧版位于 $HOME/Library/Keychains/aih-account.keychain-db 的隔离钥匙串。
+	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
+		legacyKC, legacyPass := legacyIsolatedKeychainPaths(canonicalProfile)
+		if info, lerr := os.Lstat(legacyKC); lerr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Size() > 0 && info.Size() <= maxKeychainSnapshotBytes {
+			if rawDB, rerr := os.ReadFile(legacyKC); rerr == nil && len(rawDB) > 0 {
+				_ = atomicWritePrivateFile(keychainPath, rawDB, 0o600)
+				if rawPass, perr := os.ReadFile(legacyPass); perr == nil {
+					_ = atomicWritePrivateFile(passPath, rawPass, 0o600)
+				}
+			}
+		}
+	}
+
+	passphrase := readOptionalPassphrase(passPath)
 	profileEnv := withIsolatedHomeEnv(s.baseEnv(), canonicalProfile)
 
 	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
+		passphrase = ""
+		_ = atomicWritePrivateFile(passPath, []byte("\n"), 0o600)
 		createOut := s.runner().Run(ctx, securityBinaryPath, []string{"create-keychain", "-p", passphrase, keychainPath}, profileEnv, defaultCommandTimeout)
 		if createOut.Err != nil || createOut.ExitCode != 0 {
 			return "", fmt.Errorf("%w: create-keychain exit=%d", ErrIsolatedCreateFailed, createOut.ExitCode)
@@ -270,7 +307,7 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 		return "", fmt.Errorf("%w: %v", ErrIsolatedCreateFailed, statErr)
 	}
 
-	// 取消自动锁定超时，避免长生命周期桌面应用或后台 CLI 服务半途被锁。
+	// 取消自动锁定超时与休眠锁定，避免长生命周期桌面应用或后台 CLI 服务半途被锁。
 	_ = s.runner().Run(ctx, securityBinaryPath, []string{"set-keychain-settings", keychainPath}, profileEnv, defaultCommandTimeout)
 
 	listOut := s.runner().Run(ctx, securityBinaryPath, []string{"list-keychains", "-d", "user", "-s", keychainPath}, profileEnv, defaultCommandTimeout)
@@ -299,14 +336,31 @@ type GenericPasswordItem struct {
 	Secret  string `json:"secret"`
 }
 
+// KeychainSnapshot 是账号隔离钥匙串的整库加密快照（<name>.keychain-db + 可选口令）。
+//
+// 某些 macOS 原生客户端（如官方 doubao-cli）写入钥匙串项时会绑定自身二进制 ACL，
+// 拒绝 `/usr/bin/security find-generic-password -w` 跨进程读取明文。保存整库文件
+// 与配套口令可在不触发系统授权弹窗的前提下 100% 无损保留条目与原始 ACL。
+type KeychainSnapshot struct {
+	DatabaseB64 string `json:"databaseB64"`
+	Passphrase  string `json:"passphrase,omitempty"`
+}
+
+// IsValid 判断钥匙串快照是否完整可用（新创建的隔离钥匙串允许空口令，避免触发密码不匹配弹窗）。
+func (snap KeychainSnapshot) IsValid() bool {
+	return strings.TrimSpace(snap.DatabaseB64) != ""
+}
+
+const maxKeychainSnapshotBytes = 256 * 1024
+
 var (
 	dumpClassPattern = regexp.MustCompile(`^class:\s*"genp"`)
 	dumpAttrPattern  = regexp.MustCompile(`^\s*"(svce|acct)"<blob>="(.*)"$`)
 )
 
-// ExportServiceItems 从隔离钥匙串导出指定 service 下的所有 generic password 项。
-// 仅操作账号私有钥匙串，绝不读取宿主 login.keychain-db。
-func (s *Service) ExportServiceItems(ctx context.Context, profileDir, service string) ([]GenericPasswordItem, error) {
+// ListServiceAccounts 仅读取隔离钥匙串里指定 service 下的 account 元数据列表。
+// `security dump-keychain` 不读取秘密载荷，不会触发任何 macOS ACL 授权弹窗。
+func (s *Service) ListServiceAccounts(ctx context.Context, profileDir, service string) ([]string, error) {
 	if !s.isDarwin() {
 		return nil, nil
 	}
@@ -314,37 +368,153 @@ func (s *Service) ExportServiceItems(ctx context.Context, profileDir, service st
 	if service == "" {
 		return nil, nil
 	}
-	keychainPath, err := s.EnsureIsolated(ctx, profileDir, "")
-	if err != nil || keychainPath == "" {
-		return nil, err
+	canonicalProfile := canonicalizeDir(strings.TrimSpace(profileDir))
+	keychainPath, _ := isolatedKeychainPaths(canonicalProfile)
+	if _, err := os.Stat(keychainPath); err != nil {
+		legacyKC, _ := legacyIsolatedKeychainPaths(canonicalProfile)
+		if _, lerr := os.Stat(legacyKC); lerr != nil {
+			return nil, nil
+		}
+		keychainPath = legacyKC
 	}
-	canonicalProfile := canonicalizeDir(profileDir)
 	profileEnv := withIsolatedHomeEnv(s.baseEnv(), canonicalProfile)
-
 	dumpOut := s.runner().Run(ctx, securityBinaryPath, []string{"dump-keychain", keychainPath}, profileEnv, defaultCommandTimeout)
 	if dumpOut.Err != nil || dumpOut.ExitCode != 0 {
 		return nil, nil
 	}
-	accounts := parseDumpServiceAccounts(dumpOut.Stdout, service)
-	items := make([]GenericPasswordItem, 0, len(accounts))
-	for _, acct := range accounts {
-		findOut := s.runner().Run(ctx, securityBinaryPath, []string{
-			"find-generic-password", "-s", service, "-a", acct, "-w", keychainPath,
-		}, profileEnv, defaultCommandTimeout)
-		if findOut.Err != nil || findOut.ExitCode != 0 {
-			continue
-		}
-		secret := strings.TrimRight(findOut.Stdout, "\r\n")
-		if secret == "" {
-			continue
-		}
-		items = append(items, GenericPasswordItem{
-			Service: service,
-			Account: acct,
-			Secret:  secret,
-		})
+	return parseDumpServiceAccounts(dumpOut.Stdout, service), nil
+}
+
+// HasServiceEntries 检查隔离钥匙串是否已存在指定 service 的任意条目（无 ACL 弹窗）。
+func (s *Service) HasServiceEntries(ctx context.Context, profileDir, service string) bool {
+	accounts, err := s.ListServiceAccounts(ctx, profileDir, service)
+	return err == nil && len(accounts) > 0
+}
+
+// EnsureGenericPasswordAllowAll 在隔离钥匙串里幂等预置一条 `-A`（允许本机所有应用访问、
+// 永不弹 ACL 授权框）的通用密码项。
+//
+// 典型用途：Chromium / Electron / 豆包桌面端多开影子 Bundle 启动前预置
+// `Doubao Browser Safe Storage`，彻底消除影子 Bundle 修改 Info.plist 后触发的
+// SecurityAgent 密钥访问密码框。
+func (s *Service) EnsureGenericPasswordAllowAll(ctx context.Context, profileDir, service, account, hostHomeDir string) error {
+	if !s.isDarwin() {
+		return nil
 	}
-	return items, nil
+	service = strings.TrimSpace(service)
+	account = strings.TrimSpace(account)
+	if service == "" || account == "" {
+		return nil
+	}
+	keychainPath, err := s.EnsureIsolated(ctx, profileDir, hostHomeDir)
+	if err != nil || keychainPath == "" {
+		return err
+	}
+	existing, _ := s.ListServiceAccounts(ctx, profileDir, service)
+	for _, acct := range existing {
+		if acct == account {
+			return nil
+		}
+	}
+	buf := make([]byte, 24)
+	if _, rerr := rand.Read(buf); rerr != nil {
+		return rerr
+	}
+	secret := hex.EncodeToString(buf)
+	canonicalProfile := canonicalizeDir(strings.TrimSpace(profileDir))
+	profileEnv := withIsolatedHomeEnv(s.baseEnv(), canonicalProfile)
+	out := s.runner().Run(ctx, securityBinaryPath, []string{
+		"add-generic-password", "-A", "-s", service, "-a", account, "-w", secret, keychainPath,
+	}, profileEnv, defaultCommandTimeout)
+	if out.Err != nil || out.ExitCode != 0 {
+		return fmt.Errorf("mac_keychain_seed_failed: service=%s exit=%d", service, out.ExitCode)
+	}
+	return nil
+}
+
+// ExportSnapshot 导出隔离钥匙串的整库文件与口令，不读取任何条目明文、不触发 ACL 弹窗。
+func (s *Service) ExportSnapshot(_ context.Context, profileDir string) (*KeychainSnapshot, error) {
+	if !s.isDarwin() {
+		return nil, nil
+	}
+	canonicalProfile := canonicalizeDir(strings.TrimSpace(profileDir))
+	if canonicalProfile == "" {
+		return nil, nil
+	}
+	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
+	if _, err := os.Stat(keychainPath); os.IsNotExist(err) {
+		keychainPath, passPath = legacyIsolatedKeychainPaths(canonicalProfile)
+	}
+	info, err := os.Lstat(keychainPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxKeychainSnapshotBytes {
+		return nil, nil
+	}
+	rawDB, err := os.ReadFile(keychainPath)
+	if err != nil || len(rawDB) == 0 {
+		return nil, err
+	}
+	passphrase := readOptionalPassphrase(passPath)
+	return &KeychainSnapshot{
+		DatabaseB64: base64.StdEncoding.EncodeToString(rawDB),
+		Passphrase:  passphrase,
+	}, nil
+}
+
+// ImportSnapshot 将钥匙串整库快照物化到账号隔离目录之外的兄弟 `.keychains/`，并绑定绝对路径且静默解锁。
+func (s *Service) ImportSnapshot(ctx context.Context, profileDir string, snap KeychainSnapshot, hostHomeDir string) (string, error) {
+	if !s.isDarwin() {
+		return "", nil
+	}
+	if !snap.IsValid() {
+		return s.EnsureIsolated(ctx, profileDir, hostHomeDir)
+	}
+	rawDB, err := base64.StdEncoding.DecodeString(strings.TrimSpace(snap.DatabaseB64))
+	if err != nil || len(rawDB) == 0 || len(rawDB) > maxKeychainSnapshotBytes {
+		return "", fmt.Errorf("%w: invalid keychain snapshot payload", ErrIsolatedCreateFailed)
+	}
+	profileRoot := strings.TrimSpace(profileDir)
+	hostRoot := strings.TrimSpace(hostHomeDir)
+	if profileRoot == "" || (hostRoot != "" && filepath.Clean(profileRoot) == filepath.Clean(hostRoot)) {
+		return "", ErrNotIsolated
+	}
+	if realHost := RealOSHomeDir(); realHost != "" && filepath.Clean(profileRoot) == filepath.Clean(realHost) {
+		return "", ErrNotIsolated
+	}
+	for _, dir := range []string{
+		profileRoot,
+		filepath.Join(profileRoot, "Library"),
+		filepath.Join(profileRoot, "Library", "Keychains"),
+		filepath.Join(profileRoot, "Library", "Preferences"),
+	} {
+		if err := ensurePrivateDir(dir); err != nil {
+			return "", err
+		}
+	}
+	canonicalProfile := canonicalizeDir(profileRoot)
+	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
+	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
+		return "", err
+	}
+
+	if err := atomicWritePrivateFile(passPath, []byte(strings.TrimSpace(snap.Passphrase)+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("%w: write passphrase: %v", ErrIsolatedCreateFailed, err)
+	}
+	if err := atomicWritePrivateFile(keychainPath, rawDB, 0o600); err != nil {
+		return "", fmt.Errorf("%w: write keychain db: %v", ErrIsolatedCreateFailed, err)
+	}
+	return s.EnsureIsolated(ctx, canonicalProfile, hostHomeDir)
+}
+
+func atomicWritePrivateFile(target string, data []byte, mode os.FileMode) error {
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // ImportServiceItems 将通用凭据项幂等写入账号隔离钥匙串（已存在同键时更新）。
@@ -488,35 +658,16 @@ func ensurePrivateDir(dirPath string) error {
 	return os.MkdirAll(dirPath, 0o700)
 }
 
-func ensureKeychainPassphrase(path string) (string, error) {
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", ErrDirectoryNotPrivate
-		}
-		raw, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return "", readErr
-		}
-		if pass := strings.TrimSpace(string(raw)); len(pass) >= 16 {
-			return pass, nil
-		}
-	} else if !os.IsNotExist(err) {
-		return "", err
+func readOptionalPassphrase(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return ""
 	}
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return ""
 	}
-	pass := hex.EncodeToString(buf)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(pass+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return pass, nil
+	return strings.TrimSpace(string(raw))
 }
 
 // withIsolatedHomeEnv 同时设置 HOME 与 CFFIXED_USER_HOME，确保 macOS Security.framework

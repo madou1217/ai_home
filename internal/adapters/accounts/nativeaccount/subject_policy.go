@@ -48,8 +48,13 @@ func doubaoIdentity(providerID string, native map[string]any) (accountcore.Nativ
 		// 独立桌面端账号位以受控 profileId/subject 作为稳定主体，凭据由隔离桌面实例自行维护。
 		return accountcore.NewNativeSubjectIdentity(providerID, subject)
 	default:
-		// CLI 扫码登录态要求存在真实会话证据（keychainItems 或 files 或 status/token 字段）。
+		// CLI 扫码登录态要求存在真实会话证据（keychainSnapshot、keychainItems、files 或 token 字段）。
 		hasEvidence := hasSecret(record, "access_token", "accessToken", "session", "token")
+		if !hasEvidence {
+			if snap := object(record["keychainSnapshot"]); snap != nil && text(snap["databaseB64"]) != "" {
+				hasEvidence = true
+			}
+		}
 		if !hasEvidence {
 			if items, ok := record["keychainItems"].([]any); ok && len(items) > 0 {
 				hasEvidence = true

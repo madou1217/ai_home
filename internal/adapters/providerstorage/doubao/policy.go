@@ -42,6 +42,7 @@ func Policy() accountprojection.Policy {
 			{Path: []string{"Library", "Preferences", "com.apple.security.plist"}},
 			{Path: []string{"Library", "Application Support", "Doubao"}},
 			{Path: []string{"Library", "Application Support", "doubao_cli"}},
+			{Path: []string{"Library", ".iphonems"}},
 			{Path: []string{".aih-runtime"}},
 			{Path: []string{"tmp"}},
 		},

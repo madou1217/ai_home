@@ -81,7 +81,22 @@ func (s DoubaoDesktopStrategy) PrepareProfile(p *desktopPrepContext) *Result {
 			}
 		}
 	}
-	return s.DefaultDesktopStrategy.PrepareProfile(p)
+	if res := s.DefaultDesktopStrategy.PrepareProfile(p); res != nil {
+		return res
+	}
+	// 预先写入允许本机应用无弹窗读取的 Doubao Browser Safe Storage 条目：
+	// 影子 Bundle 改写 Info.plist 后会破坏原签名封条，若由 Chromium 自行创建带应用 ACL
+	// 的条目，后续启动会触发 macOS SecurityAgent 密码框；`-A` 预置可彻底消除弹窗。
+	if p.platformKey == "darwin" {
+		_ = p.newMacKeychainService().EnsureGenericPasswordAllowAll(
+			p.ctx,
+			p.profileDir,
+			"Doubao Browser Safe Storage",
+			"Doubao Browser",
+			p.hostHomeDir,
+		)
+	}
+	return nil
 }
 
 // PrepareResolvedLaunch 在 macOS 上为该账号准备唯一 BundleID 的轻量影子 Doubao.app。

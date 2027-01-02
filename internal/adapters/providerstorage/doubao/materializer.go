@@ -22,13 +22,22 @@ var ErrUnsupportedCredential = errors.New("doubao projection requires native cre
 
 // SessionPayload 是保存在 native_auth_json 中的豆包账号会话描述。
 type SessionPayload struct {
-	Mode          string                            `json:"mode"`
-	Subject       string                            `json:"subject"`
-	DisplayName   string                            `json:"displayName,omitempty"`
-	KeychainItems []mackeychain.GenericPasswordItem `json:"keychainItems,omitempty"`
+	Mode             string                            `json:"mode"`
+	Subject          string                            `json:"subject"`
+	DisplayName      string                            `json:"displayName,omitempty"`
+	KeychainSnapshot *mackeychain.KeychainSnapshot     `json:"keychainSnapshot,omitempty"`
+	KeychainItems    []mackeychain.GenericPasswordItem `json:"keychainItems,omitempty"`
 	// Files 保存相对 <profileDir>/Library/Application Support/doubao_cli 的 base64 文件快照
-	// （如 doubao-cli-pc-login/device 等），便于官方 CLI 登录态在重建投影后无损恢复。
+	// （含 doubao-cli-pc-login/account、device、generation、<uid>/session、<uid>/generation 等），
+	// 便于官方 CLI 登录态在重建投影后无损恢复。
 	Files map[string]string `json:"files,omitempty"`
+	// LibraryFiles 保存相对 <profileDir>/Library 的 base64 文件快照（如 .iphonems/mssdk/...）。
+	LibraryFiles map[string]string `json:"libraryFiles,omitempty"`
+}
+
+// ParseSessionPayload 解析保存在 native_auth_json 中的豆包会话快照。
+func ParseSessionPayload(raw []byte) (SessionPayload, error) {
+	return parseSessionPayload(raw)
 }
 
 // Materializer 负责为豆包账号准备隔离运行目录、macOS 独立解锁钥匙串以及 CLI 会话物化。
@@ -47,7 +56,7 @@ func (m Materializer) keychain() *mackeychain.Service {
 }
 
 // Materialize 为每个豆包账号确保私有 tmp / Application Support 目录与独立解锁钥匙串就绪，
-// 并在账号携带 doubao-cli 扫码登录快照时幂等物化文件与钥匙串项。
+// 并在账号携带 doubao-cli 扫码登录快照时幂等物化文件与钥匙串快照。
 func (m Materializer) Materialize(
 	ctx context.Context,
 	request accountprojection.Request,
@@ -61,31 +70,49 @@ func (m Materializer) Materialize(
 		{"tmp"},
 		{"Library", "Application Support", "Doubao"},
 		{"Library", "Application Support", "doubao_cli"},
+		{"Library", ".iphonems"},
 		{"electron-user-data"},
 	} {
 		if err := os.MkdirAll(filepath.Join(append([]string{root}, rel...)...), 0o700); err != nil {
 			return nil, err
 		}
 	}
-	// 无论桌面端还是官方 CLI，先确保该账号的独立 macOS 钥匙串存在并已解锁，
-	// 彻底消除 "keychain not found" 提示。
-	if _, err := m.keychain().EnsureIsolated(ctx, root, request.HostHomeDir); err != nil {
-		return nil, err
+
+	var (
+		payload    SessionPayload
+		hasPayload bool
+	)
+	if request.Credential != nil {
+		native, ok := request.Credential.(*accountcore.NativeCredential)
+		if !ok || native == nil || native.ProviderID() != ProviderID {
+			return nil, ErrUnsupportedCredential
+		}
+		if parsed, err := parseSessionPayload(native.Payload()); err == nil {
+			payload = parsed
+			hasPayload = true
+		}
 	}
 
-	if request.Credential == nil {
-		return nil, nil
+	// 优先恢复带原始 doubao ACL 的整库加密钥匙串快照（仅在目标隔离钥匙串尚无 doubao-cli 条目时），
+	// 既保留 100% 原生 ACL 避免系统授权弹窗，又不覆写账号后续就地刷新的会话。
+	if hasPayload && payload.KeychainSnapshot != nil && payload.KeychainSnapshot.IsValid() &&
+		!m.keychain().HasServiceEntries(ctx, root, SessionKeychainService) {
+		if _, err := m.keychain().ImportSnapshot(ctx, root, *payload.KeychainSnapshot, request.HostHomeDir); err != nil {
+			return nil, err
+		}
+	} else {
+		// 无论桌面端还是官方 CLI，均确保该账号的独立 macOS 钥匙串存在并已解锁，
+		// 彻底消除 "keychain not found" 提示。
+		if _, err := m.keychain().EnsureIsolated(ctx, root, request.HostHomeDir); err != nil {
+			return nil, err
+		}
 	}
-	native, ok := request.Credential.(*accountcore.NativeCredential)
-	if !ok || native == nil || native.ProviderID() != ProviderID {
-		return nil, ErrUnsupportedCredential
-	}
-	payload, err := parseSessionPayload(native.Payload())
-	if err != nil {
+
+	if !hasPayload {
 		return nil, nil
 	}
 
-	writes := make([]accountprojection.ArtifactWrite, 0, len(payload.Files)+1)
+	writes := make([]accountprojection.ArtifactWrite, 0, len(payload.Files)+len(payload.LibraryFiles)+1)
 	sessionFile := filepath.Join(append([]string{root}, providerroot.NativePath(ProviderID, "session.json")...)...)
 	if _, statErr := os.Stat(sessionFile); errors.Is(statErr, fs.ErrNotExist) {
 		summary := map[string]any{
@@ -102,36 +129,43 @@ func (m Materializer) Materialize(
 		}
 	}
 
-	cliSupportRoot := filepath.Join(root, "Library", "Application Support", "doubao_cli")
-	for relPath, b64 := range payload.Files {
-		cleanRel, safe := sanitizeRelativeFile(relPath)
-		if !safe || strings.TrimSpace(b64) == "" {
-			continue
+	appendBase64Files := func(baseDir string, entries map[string]string) error {
+		for relPath, b64 := range entries {
+			cleanRel, safe := sanitizeRelativeFile(relPath)
+			if !safe || strings.TrimSpace(b64) == "" {
+				continue
+			}
+			targetPath := filepath.Join(baseDir, cleanRel)
+			// 磁盘上已有该账号运行产生的最新文件时不覆盖，避免回退用户在会话里的新登录态。
+			if _, statErr := os.Stat(targetPath); statErr == nil {
+				continue
+			}
+			decoded, decErr := base64.StdEncoding.DecodeString(b64)
+			if decErr != nil {
+				continue
+			}
+			if mkErr := os.MkdirAll(filepath.Dir(targetPath), 0o700); mkErr != nil {
+				return mkErr
+			}
+			writes = append(writes, accountprojection.ArtifactWrite{
+				Path: targetPath,
+				Data: decoded,
+				Mode: 0o600,
+			})
 		}
-		targetPath := filepath.Join(cliSupportRoot, cleanRel)
-		// 磁盘上已有该账号运行产生的最新文件时不覆盖，避免回退用户在会话里的新登录态。
-		if _, statErr := os.Stat(targetPath); statErr == nil {
-			continue
-		}
-		decoded, decErr := base64.StdEncoding.DecodeString(b64)
-		if decErr != nil {
-			continue
-		}
-		writes = append(writes, accountprojection.ArtifactWrite{
-			Path: targetPath,
-			Data: decoded,
-			Mode: 0o600,
-		})
+		return nil
 	}
 
-	if len(payload.KeychainItems) > 0 {
-		// 仅在该账号隔离钥匙串尚未包含任何 doubao-cli 会话项时导入初始登录快照，
-		// 避免覆盖账号后续自行刷新的最新设备/会话密钥。
-		existing, _ := m.keychain().ExportServiceItems(ctx, root, SessionKeychainService)
-		if len(existing) == 0 {
-			if err := m.keychain().ImportServiceItems(ctx, root, payload.KeychainItems); err != nil {
-				return nil, err
-			}
+	if err := appendBase64Files(filepath.Join(root, "Library", "Application Support", "doubao_cli"), payload.Files); err != nil {
+		return nil, err
+	}
+	if err := appendBase64Files(filepath.Join(root, "Library"), payload.LibraryFiles); err != nil {
+		return nil, err
+	}
+
+	if len(payload.KeychainItems) > 0 && !m.keychain().HasServiceEntries(ctx, root, SessionKeychainService) {
+		if err := m.keychain().ImportServiceItems(ctx, root, payload.KeychainItems); err != nil {
+			return nil, err
 		}
 	}
 	return writes, nil

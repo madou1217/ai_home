@@ -86,16 +86,8 @@ func resolveDesktopStrategy(provider string) DesktopLaunchStrategy {
 	return desktopStrategyRegistry[normalizeDesktopProvider(provider)]
 }
 
-// prepareMacKeychain 用统一的 mackeychain.Service 为隔离桌面目录准备 macOS 钥匙串，
-// 替代原先仅服务 CodeBuddy 家族的重复实现，并复用 deps.Runner 保持单测可注入性。
-func (p *desktopPrepContext) prepareMacKeychain(mode mackeychain.Mode, errCode string) *Result {
-	if p == nil || p.platformKey != "darwin" || mode == mackeychain.ModeNone {
-		return nil
-	}
-	if strings.TrimSpace(errCode) == "" {
-		errCode = "desktop_keychain_unavailable"
-	}
-	svc := &mackeychain.Service{
+func (p *desktopPrepContext) newMacKeychainService() *mackeychain.Service {
+	return &mackeychain.Service{
 		Platform: p.platformKey,
 		BaseEnv:  p.baseEnv,
 		Runner: mackeychain.RunnerFunc(func(ctx context.Context, name string, args []string, env []string, timeout time.Duration) mackeychain.CommandResult {
@@ -111,7 +103,18 @@ func (p *desktopPrepContext) prepareMacKeychain(mode mackeychain.Mode, errCode s
 			}
 		}),
 	}
-	if err := svc.Ensure(p.ctx, mode, p.profileDir, p.hostHomeDir); err != nil {
+}
+
+// prepareMacKeychain 用统一的 mackeychain.Service 为隔离桌面目录准备 macOS 钥匙串，
+// 替代原先仅服务 CodeBuddy 家族的重复实现，并复用 deps.Runner 保持单测可注入性。
+func (p *desktopPrepContext) prepareMacKeychain(mode mackeychain.Mode, errCode string) *Result {
+	if p == nil || p.platformKey != "darwin" || mode == mackeychain.ModeNone {
+		return nil
+	}
+	if strings.TrimSpace(errCode) == "" {
+		errCode = "desktop_keychain_unavailable"
+	}
+	if err := p.newMacKeychainService().Ensure(p.ctx, mode, p.profileDir, p.hostHomeDir); err != nil {
 		return &Result{
 			OK:      false,
 			Error:   errCode,

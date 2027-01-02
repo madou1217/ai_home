@@ -660,7 +660,9 @@ export const PROVIDER_DEFINITIONS = [
     "softVar": "var(--provider-doubao-soft)",
     "tagColor": "blue",
     "apiHost": "www.doubao.com",
-    "capabilities": [],
+    "capabilities": [
+      "model_catalog"
+    ],
     "authOptions": [
       {
         "value": "desktop-profile",

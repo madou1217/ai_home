@@ -528,15 +528,6 @@ func (coordinator *Coordinator) executePlan(
 	if !supported {
 		return ErrUnsupportedRouteCapabilities
 	}
-	if notRepresentable && pendingFailure == nil {
-		if notRepresentableErr != nil {
-			return notRepresentableErr
-		}
-		return ErrRequestNotRepresentable
-	}
-	if bindingNoRoute && pendingFailure == nil {
-		return ErrEffortBindingNoRoute
-	}
 	if err := accountFailures.FinalizeFailure(ctx); err != nil {
 		return fmt.Errorf("提交请求级上游失败状态失败: %w", err)
 	}
@@ -555,6 +546,17 @@ func (coordinator *Coordinator) executePlan(
 			gatewaytraffic.From(ctx).Routed(egressProvider, egressAccountRef, egressModel)
 		}
 		return ErrAccountEgressUnavailable
+	}
+	// 跨协议预检失败只是候选级结论：任何真实上游失败、并发暂不可用或出口
+	// 不可用都应优先暴露，不能用 400 unsupported_parameter 掩盖服务端故障。
+	if notRepresentable && pendingFailure == nil {
+		if notRepresentableErr != nil {
+			return notRepresentableErr
+		}
+		return ErrRequestNotRepresentable
+	}
+	if bindingNoRoute && pendingFailure == nil {
+		return ErrEffortBindingNoRoute
 	}
 	return finishExhaustedPlan(pendingFailure)
 }

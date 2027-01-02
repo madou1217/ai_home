@@ -53,7 +53,7 @@ func runTodoCommand(ctx context.Context, args []string, runtime commandRuntime) 
 		if canRunOFWorkbench(runtime) {
 			return runTodoStudio(ctx, runtime, store, todolist.DefaultWorkspace)
 		}
-		return runTodoListCLI(store, rest, runtime)
+		return runTodoListCLI(ctx, store, rest, runtime)
 	case "ls", "list":
 		return runTodoListCLI(ctx, store, rest, runtime)
 	case "add", "new", "create":

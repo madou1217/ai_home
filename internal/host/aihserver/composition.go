@@ -1540,6 +1540,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		catalog:          catalog,
 		recruiter:        inference.recruiter,
 		aiHomeDir:        aiHomeDir,
+		hostHomeDir:      dependencies.HostHomeDir,
 		aliases:          inference.modelAliases,
 		store:            dependencies.Store,
 		fallback:         inference.handler,

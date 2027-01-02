@@ -49,3 +49,31 @@ func OpenCodeHTTPAPIKey(credential *NativeCredential, zenFirst bool) (string, bo
 	}
 	return "", false
 }
+
+// OpenCodeHTTPOAuthSupported reports whether the native credential carries an
+// OpenCode Console OAuth login that the relay can forward (same account).
+func OpenCodeHTTPOAuthSupported(credential *NativeCredential) bool {
+	if credential == nil || credential.ProviderID() != "opencode" || credential.AuthKind() != "oauth" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(credential.payload, &fields) != nil || fields == nil {
+		return false
+	}
+	auth := fields
+	var nested map[string]json.RawMessage
+	if json.Unmarshal(fields["auth"], &nested) == nil && nested != nil {
+		auth = nested
+	}
+	var record map[string]json.RawMessage
+	if json.Unmarshal(auth["opencode"], &record) != nil || record == nil {
+		return false
+	}
+	var typ, access, refresh string
+	if json.Unmarshal(record["type"], &typ) != nil || !strings.EqualFold(strings.TrimSpace(typ), "oauth") {
+		return false
+	}
+	_ = json.Unmarshal(record["access"], &access)
+	_ = json.Unmarshal(record["refresh"], &refresh)
+	return strings.TrimSpace(access) != "" || strings.TrimSpace(refresh) != ""
+}

@@ -29,9 +29,10 @@ type relayModule struct {
 
 // relayBuildContext 是构造模块所需的宿主事实。
 type relayBuildContext struct {
-	Catalog   *providers.Catalog
-	Recruiter *accountrouting.Recruiter
-	AIHomeDir string
+	Catalog     *providers.Catalog
+	Recruiter   *accountrouting.Recruiter
+	AIHomeDir   string
+	HostHomeDir string
 }
 
 // relayModuleSpec 是模块的静态声明：ID + 凭据策略 + Provider 构造。
@@ -73,10 +74,11 @@ func relayModuleSpecs() []relayModuleSpec {
 			},
 		},
 		{
-			ID:       opencoderelay.ProviderID,
-			Label:    "opencode",
-			Policy:   opencodeRelayTransportPolicy{},
-			Provider: func(relayBuildContext) relaycore.Provider { return opencoderelay.NewProvider() },
+			ID:     opencoderelay.ProviderID,
+			Label:  "opencode",
+			Policy: opencodeRelayTransportPolicy{},
+			// 自动指纹与同账号 CLI 凭据同步依赖宿主 home。
+			Provider: func(build relayBuildContext) relaycore.Provider { return newOpenCodeRelayProvider(build) },
 		},
 		{
 			ID:    qoderrelay.QoderProviderID,

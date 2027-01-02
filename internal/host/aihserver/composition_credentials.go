@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	accountapp "github.com/madou1217/ai_home/application/accounts"
@@ -16,12 +17,14 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/grokoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/kimioauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/kirooauth"
+	"github.com/madou1217/ai_home/internal/adapters/accountauth/opencodeoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/staticcredential"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/tokenrefresh"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/kirocred"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	agyprojection "github.com/madou1217/ai_home/internal/adapters/agy/projection"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/adapters/opencode/authdb"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	runtimeupstreamretry "github.com/madou1217/ai_home/internal/runtime/upstreamretry"
@@ -29,6 +32,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -155,6 +159,10 @@ func newCredentialRefreshRuntime(
 	if err != nil {
 		return nil, fmt.Errorf("创建 Cline OAuth Refresh Strategy 失败: %w", err)
 	}
+	opencodeProvider, err := opencodeoauth.New(oauthClient, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("创建 OpenCode OAuth Refresh Strategy 失败: %w", err)
+	}
 	geminiStrategy, err := tokenrefresh.NewStrategy(geminiProvider)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Gemini 刷新策略失败: %w", err)
@@ -166,6 +174,10 @@ func newCredentialRefreshRuntime(
 	clineStrategy, err := tokenrefresh.NewStrategy(clineProvider)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Cline 刷新策略失败: %w", err)
+	}
+	opencodeStrategy, err := tokenrefresh.NewStrategy(opencodeProvider)
+	if err != nil {
+		return nil, fmt.Errorf("创建 OpenCode 刷新策略失败: %w", err)
 	}
 	// 家族四支与 Qoder 双区没有 Go 侧刷新实现（凭据由厂商 CLI 续期并同步进凭据库），
 	// 但凭据解析器要求每个 Provider 都有一条策略才能读取凭据，所以显式
@@ -222,7 +234,7 @@ func newCredentialRefreshRuntime(
 			context.Background(), accountRef,
 		); overviewErr == nil {
 			switch overview.Account().ProviderID() {
-			case "agy", "kiro", "gemini":
+			case "agy", "kiro", "gemini", "opencode":
 				return true
 			}
 		}
@@ -252,6 +264,7 @@ func newCredentialRefreshRuntime(
 				geminiStrategy,
 				grokStrategy,
 				clineStrategy,
+				opencodeStrategy,
 			),
 			Clock:            time.Now,
 			Egress:           managerAccountEgress{clients: egressClients},
@@ -264,6 +277,18 @@ func newCredentialRefreshRuntime(
 				accountRef accountcore.AccountRef,
 				credential accountapp.Credential,
 			) {
+				if native, nativeOK := credential.(*accountcore.NativeCredential); nativeOK && native != nil && native.ProviderID() == "opencode" {
+					if hostHome, homeErr := os.UserHomeDir(); homeErr == nil {
+						if access, refresh, expires, accountID, ok := opencodeRefreshedToken(native.Payload()); ok {
+							syncCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+							if err := authdb.SyncRefreshedOAuth(syncCtx, filepath.Join(hostHome, ".local", "share", "opencode"), accountID, access, refresh, expires); err != nil {
+								log.Printf("opencode CLI 凭据同步失败: account=%s err=%v", accountRef, err)
+							}
+							cancel()
+						}
+					}
+					return
+				}
 				auth, ok := credential.(*agy.OAuthAuth)
 				if !ok || auth == nil {
 					return
@@ -309,4 +334,26 @@ func newCredentialRefreshRuntime(
 		credentials:           credentials,
 		ownsCredentialRefresh: ownsCredentialRefresh,
 	}, nil
+}
+
+// opencodeRefreshedToken 从刷新后的原生凭据里取出 OAuth 令牌字段，供同账号回写 CLI 库。
+func opencodeRefreshedToken(payload []byte) (access, refresh string, expires int64, accountID string, ok bool) {
+	var document struct {
+		Auth map[string]struct {
+			Access   string `json:"access"`
+			Refresh  string `json:"refresh"`
+			Expires  int64  `json:"expires"`
+			Metadata struct {
+				AccountID string `json:"accountID"`
+			} `json:"metadata"`
+		} `json:"auth"`
+	}
+	if json.Unmarshal(payload, &document) != nil {
+		return "", "", 0, "", false
+	}
+	record, found := document.Auth["opencode"]
+	if !found || record.Access == "" || record.Metadata.AccountID == "" {
+		return "", "", 0, "", false
+	}
+	return record.Access, record.Refresh, record.Expires, record.Metadata.AccountID, true
 }

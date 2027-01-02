@@ -12,6 +12,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/codex/codexidentity"
 	geminiclientversion "github.com/madou1217/ai_home/internal/adapters/gemini/clientversion"
 	"github.com/madou1217/ai_home/internal/adapters/kiro/clientidentity"
+	opencodeclientidentity "github.com/madou1217/ai_home/internal/adapters/opencode/clientidentity"
 	"github.com/madou1217/ai_home/internal/transport/http/kimirelay"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountfingerprintapi"
 	"github.com/madou1217/ai_home/internal/transport/http/zcoderelay"
@@ -81,9 +82,11 @@ func newAccountFingerprintPolicies(inputs accountFingerprintInputs) func() []web
 			},
 			{
 				Provider: "opencode",
-				TLS:      "go-stdlib",
-				Headers:  "bearer-only",
-				Session:  "stateless",
+				Version:  strings.TrimSpace(opencodeclientidentity.Detect()),
+				Client:   opencodeclientidentity.UserAgent(),
+				TLS:      "utls/opencode-bun-clienthello",
+				Headers:  "official-opencode-cli (x-opencode-client/project/session*)",
+				Session:  "per-attempt-opencode-session",
 			},
 			{
 				Provider: "grok",

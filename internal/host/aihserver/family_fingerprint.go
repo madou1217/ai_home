@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
+	"github.com/madou1217/ai_home/internal/transport/http/opencoderelay"
 	"github.com/madou1217/ai_home/internal/transport/http/relaycore"
 )
 
@@ -14,10 +15,35 @@ import (
 // 那条通道不应被家族指纹改变。
 func newFamilyFingerprintHTTPClient() relaycore.HTTPClient {
 	return &http.Client{
-		Transport:     codebuddyfamilyrelay.NewHostRoutingRoundTripper(newUpstreamTransport()),
+		Transport:     newCombinedRelayRoundTripper(newUpstreamTransport()),
 		Timeout:       claudeRelayHTTPTimeout,
 		CheckRedirect: rejectOAuthRedirect,
 	}
+}
+
+// newCombinedRelayRoundTripper 在共享透传客户端上按 host 分流：OpenCode
+// 官方域使用其自身自动指纹，CodeBuddy 家族使用家族指纹，其余 host 原样
+// 交给 base。
+type combinedRelayRoundTripper struct {
+	opencode http.RoundTripper
+	family   http.RoundTripper
+}
+
+func newCombinedRelayRoundTripper(base *http.Transport) http.RoundTripper {
+	if base == nil {
+		return http.DefaultTransport
+	}
+	return &combinedRelayRoundTripper{
+		opencode: opencoderelay.NewHostRoutingRoundTripper(base),
+		family:   codebuddyfamilyrelay.NewHostRoutingRoundTripper(base),
+	}
+}
+
+func (roundTripper *combinedRelayRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request != nil && request.URL != nil && opencoderelay.IsInferenceHost(request.URL.Hostname()) {
+		return roundTripper.opencode.RoundTrip(request)
+	}
+	return roundTripper.family.RoundTrip(request)
 }
 
 // familyFingerprintEgress 在账号出口客户端上追加家族指纹；没有出口绑定
@@ -48,6 +74,6 @@ func newFamilyFingerprintClient(base relaycore.HTTPClient) relaycore.HTTPClient 
 		return base
 	}
 	clone := *client
-	clone.Transport = codebuddyfamilyrelay.NewHostRoutingRoundTripper(transport)
+	clone.Transport = newCombinedRelayRoundTripper(transport)
 	return &clone
 }

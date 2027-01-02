@@ -59,10 +59,13 @@ func (store *Store) derivedRoutingReason(provider string, credential accountapp.
 	if !static {
 		if native, ok := credential.(*accountcore.NativeCredential); ok {
 			if provider == "opencode" {
-				if _, supported := accountcore.OpenCodeHTTPAPIKey(native, false); !supported {
-					return "native_http_credential_unsupported"
+				if _, supported := accountcore.OpenCodeHTTPAPIKey(native, false); supported {
+					return ""
 				}
-				return ""
+				if accountcore.OpenCodeHTTPOAuthSupported(native) {
+					return ""
+				}
+				return "native_http_credential_unsupported"
 			}
 			if native.AuthKind() == "oauth" {
 				return ""

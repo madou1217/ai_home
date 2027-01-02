@@ -23,6 +23,7 @@ type familyRelayInputs struct {
 	catalog     *providers.Catalog
 	recruiter   *accountrouting.Recruiter
 	aiHomeDir   string
+	hostHomeDir string
 	aliases     *modelalias.Store
 	store       *sqliteaccount.Store
 	fallback    http.Handler
@@ -75,9 +76,10 @@ func newFamilyRelayRuntime(inputs familyRelayInputs) (*familyRelayRuntime, error
 	}
 	// 单 Provider 透传模块：账号来源与 Provider 变体由同一张注册表构造（见 relay_modules.go）。
 	relayModules, err := buildRelayModules(relayBuildContext{
-		Catalog:   inputs.catalog,
-		Recruiter: inputs.recruiter,
-		AIHomeDir: inputs.aiHomeDir,
+		Catalog:     inputs.catalog,
+		Recruiter:   inputs.recruiter,
+		AIHomeDir:   inputs.aiHomeDir,
+		HostHomeDir: inputs.hostHomeDir,
 	})
 	if err != nil {
 		return nil, err

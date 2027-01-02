@@ -22,7 +22,15 @@ type skillOptions struct {
 
 func runSkill(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	args := append([]string(nil), arguments...)
-	if len(args) == 0 || hasHelpToken(args) {
+	if len(args) == 0 {
+		if canRunOFWorkbench(runtime) {
+			args = []string{"list"}
+		} else {
+			writeSkillUsage(runtime.stdout)
+			return nil
+		}
+	}
+	if hasHelpToken(args) {
 		writeSkillUsage(runtime.stdout)
 		return nil
 	}

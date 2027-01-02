@@ -112,7 +112,7 @@ func runClip(ctx context.Context, arguments []string, runtime commandRuntime) er
 	case "ls", "list":
 		return runClipList(ctx, service, sysIO, rest, runtime)
 	case "show":
-		return runClipShow(ctx, service, rest, runtime)
+		return runClipShow(ctx, service, sysIO, rest, runtime)
 	case "paste":
 		return runClipPaste(ctx, service, rest, runtime)
 	case "copy":
@@ -135,7 +135,7 @@ func runClip(ctx context.Context, arguments []string, runtime commandRuntime) er
 	case "sync":
 		return runClipSync(ctx, homeDir, service, rest, runtime)
 	case "status":
-		return runClipStatus(ctx, service, rest, runtime)
+		return runClipStatus(ctx, service, sysIO, rest, runtime)
 	default:
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih clip] unknown subcommand: %s\n", subcommand)
 		writeClipUsage(runtime.stderr)
@@ -182,17 +182,20 @@ func parseClipKindFlag(args []string) clipboard.Kind {
 
 func runClipList(ctx context.Context, service *clipboard.Service, sysIO clipboardio.Writer, args []string, runtime commandRuntime) error {
 	limit := 20
+	limitSet := false
 	var kind clipboard.Kind
 	jsonOutput := false
-	interactive := false
+	plainOutput := false
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--json":
 			jsonOutput = true
+		case arg == "--plain", arg == "--no-interactive":
+			plainOutput = true
 		case arg == "-i", arg == "--interactive":
-			interactive = true
+			plainOutput = false
 		case arg == "--limit" && i+1 < len(args):
 			i++
 			parsed, err := strconv.Atoi(strings.TrimSpace(args[i]))
@@ -200,12 +203,14 @@ func runClipList(ctx context.Context, service *clipboard.Service, sysIO clipboar
 				return fmt.Errorf("invalid --limit: %s", args[i])
 			}
 			limit = parsed
+			limitSet = true
 		case strings.HasPrefix(arg, "--limit="):
 			parsed, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(arg, "--limit=")))
 			if err != nil || parsed <= 0 {
 				return fmt.Errorf("invalid --limit: %s", arg)
 			}
 			limit = parsed
+			limitSet = true
 		case arg == "--kind" && i+1 < len(args):
 			i++
 			parsed, err := clipboard.ParseKind(args[i])
@@ -224,8 +229,17 @@ func runClipList(ctx context.Context, service *clipboard.Service, sysIO clipboar
 		}
 	}
 
-	if interactive && !jsonOutput && canRunOFWorkbench(runtime) {
-		return runClipStudio(ctx, runtime, service, sysIO, kind)
+	// 独立执行 `aih clip ls` 在交互终端里默认直接进入旗舰级全屏交互工作台，
+	// 仅在 --plain / --json / 管道重定向时输出静态列表。
+	if !jsonOutput && !plainOutput && canRunOFWorkbench(runtime) {
+		studioLimit := 200
+		if limitSet && limit > studioLimit {
+			studioLimit = limit
+		}
+		return runClipStudioWithOptions(ctx, runtime, service, sysIO, clipStudioOptions{
+			InitialKind:  kind,
+			InitialLimit: studioLimit,
+		})
 	}
 	items, err := service.List(ctx, clipboard.ListFilter{
 		Limit: limit,
@@ -318,9 +332,10 @@ func runClipList(ctx context.Context, service *clipboard.Service, sysIO clipboar
 	return nil
 }
 
-func runClipShow(ctx context.Context, service *clipboard.Service, args []string, runtime commandRuntime) error {
+func runClipShow(ctx context.Context, service *clipboard.Service, sysIO clipboardio.Writer, args []string, runtime commandRuntime) error {
 	jsonOutput := false
 	rawOutput := false
+	plainOutput := false
 	selector := ""
 	for _, arg := range args {
 		switch arg {
@@ -328,6 +343,8 @@ func runClipShow(ctx context.Context, service *clipboard.Service, args []string,
 			jsonOutput = true
 		case "--raw":
 			rawOutput = true
+		case "--plain", "--no-interactive":
+			plainOutput = true
 		default:
 			if strings.HasPrefix(arg, "-") {
 				return fmt.Errorf("unknown flag for `aih clip show`: %s", arg)
@@ -339,11 +356,18 @@ func runClipShow(ctx context.Context, service *clipboard.Service, args []string,
 		}
 	}
 	if selector == "" {
-		return errors.New("usage: aih clip show <id|#index> [--json] [--raw]")
+		return errors.New("usage: aih clip show <id|#index> [--json] [--raw] [--plain]")
 	}
 	item, err := service.ResolveSelector(ctx, selector)
 	if err != nil {
 		return err
+	}
+	if !jsonOutput && !rawOutput && !plainOutput && canRunOFWorkbench(runtime) {
+		return runClipStudioWithOptions(ctx, runtime, service, sysIO, clipStudioOptions{
+			InitialSelectID: item.ID,
+			StartFullscreen: true,
+			InitialLimit:    200,
+		})
 	}
 	content, err := service.ReadContent(ctx, item)
 	if err != nil {
@@ -887,15 +911,21 @@ func resolveCLIControlPlaneProfile(ctx context.Context, homeDir, selector string
 	return id, endpoint, managementKey, nil
 }
 
-func runClipStatus(ctx context.Context, service *clipboard.Service, args []string, runtime commandRuntime) error {
+func runClipStatus(ctx context.Context, service *clipboard.Service, sysIO clipboardio.Writer, args []string, runtime commandRuntime) error {
 	jsonOutput := false
+	plainOutput := false
 	for _, arg := range args {
 		switch arg {
 		case "--json":
 			jsonOutput = true
+		case "--plain", "--no-interactive":
+			plainOutput = true
 		default:
 			return fmt.Errorf("unknown flag for `aih clip status`: %s", arg)
 		}
+	}
+	if !jsonOutput && !plainOutput && canRunOFWorkbench(runtime) {
+		return runClipStatusWorkbench(ctx, runtime, service, sysIO)
 	}
 	status, err := service.Status(ctx)
 	if err != nil {

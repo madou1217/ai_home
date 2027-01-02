@@ -26,7 +26,15 @@ var backupConfigCommands = map[string]bool{
 }
 
 func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) error {
-	if len(arguments) == 0 || hasHelpToken(arguments) {
+	if len(arguments) == 0 {
+		if canRunOFWorkbench(runtime) {
+			arguments = []string{"list"}
+		} else {
+			writeBackupUsage(runtime.stdout)
+			return nil
+		}
+	}
+	if hasHelpToken(arguments) {
 		writeBackupUsage(runtime.stdout)
 		return nil
 	}
@@ -51,6 +59,11 @@ func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) 
 		state, err := remotebackup.ReadBackupState(home)
 		if err != nil {
 			return err
+		}
+		if !containsArgument(arguments[1:], "--plain") && !containsArgument(arguments[1:], "--json") {
+			if handled, wbErr := runBackupWorkbench(ctx, runtime, home, config, state); handled {
+				return wbErr
+			}
 		}
 		writeBackupStatus(runtime.stdout, config, state)
 	case "remove", "rm":
@@ -435,6 +448,11 @@ func backupStatus(ctx context.Context, home string, arguments []string, runtime 
 	state, err := remotebackup.ReadBackupState(home)
 	if err != nil {
 		return err
+	}
+	if flags["remote"] != "true" && flags["plain"] != "true" && flags["json"] != "true" {
+		if handled, wbErr := runBackupWorkbench(ctx, runtime, home, config, state); handled {
+			return wbErr
+		}
 	}
 	writeBackupStatus(runtime.stdout, config, state)
 	if flags["remote"] != "true" {

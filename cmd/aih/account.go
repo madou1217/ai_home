@@ -48,7 +48,14 @@ func runAccount(
 	arguments []string,
 	runtime commandRuntime,
 ) error {
-	if len(arguments) == 0 || isRootHelp(arguments[0]) || arguments[0] == "help" {
+	if len(arguments) == 0 {
+		if canRunOFWorkbench(runtime) {
+			return runGlobalAccountList(ctx, nil, runtime)
+		}
+		writeAccountUsage(runtime.stdout)
+		return nil
+	}
+	if isRootHelp(arguments[0]) || arguments[0] == "help" {
 		writeAccountUsage(runtime.stdout)
 		return nil
 	}
@@ -81,10 +88,13 @@ func runAccount(
 			return fmt.Errorf("%w: import 需要一个 Provider（仅 codex/claude 及 codebuddy 家族）", errInvalidCommand)
 		}
 		return runAccountImport(ctx, arguments[1], runtime)
-	case "list":
+	case "list", "ls":
 		if len(arguments) == 2 && isRootHelp(arguments[1]) {
 			writeAccountListUsage(runtime.stdout)
 			return nil
+		}
+		if len(arguments) == 1 && canRunOFWorkbench(runtime) {
+			return runGlobalAccountList(ctx, nil, runtime)
 		}
 		options, err := parseAccountListOptions(arguments[1:])
 		if err != nil {

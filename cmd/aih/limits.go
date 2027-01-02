@@ -48,7 +48,15 @@ func showLimitsUsage(runtime commandRuntime) {
 }
 
 func runLimits(ctx context.Context, args []string, runtime commandRuntime) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+	if len(args) == 0 {
+		if canRunOFWorkbench(runtime) {
+			args = []string{"show"}
+		} else {
+			showLimitsUsage(runtime)
+			return nil
+		}
+	}
+	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		showLimitsUsage(runtime)
 		return nil
 	}
@@ -82,6 +90,7 @@ func limitsShow(ctx context.Context, home string, runtime commandRuntime, args [
 	flags := flag.NewFlagSet("limits show", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	asJSON := flags.Bool("json", false, "")
+	plain := flags.Bool("plain", false, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("limits show 参数无效")
 	}
@@ -93,6 +102,11 @@ func limitsShow(ctx context.Context, home string, runtime commandRuntime, args [
 		return json.NewEncoder(runtime.stdout).Encode(map[string]any{
 			"ok": true, "concurrency": config, "enforced": false, "source": "stored",
 		})
+	}
+	if !*plain {
+		if handled, wbErr := runLimitsWorkbench(ctx, runtime, home, config); handled {
+			return wbErr
+		}
 	}
 	if renderLimitsHUD(runtime, config) {
 		return nil

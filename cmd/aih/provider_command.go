@@ -32,6 +32,9 @@ const providerCommandUsage = `Usage: aih provider <capabilities|doctor|ls|models
 // runProviderCommand 执行一次 `aih provider`，arguments 含 "provider" 本身。
 func runProviderCommand(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	rest := arguments[1:]
+	if len(rest) == 0 && canRunOFWorkbench(runtime) {
+		rest = []string{"capabilities"}
+	}
 	command := ""
 	if len(rest) > 0 {
 		command = strings.ToLower(strings.TrimSpace(rest[0]))

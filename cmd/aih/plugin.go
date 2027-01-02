@@ -69,6 +69,9 @@ func (code pluginExitCode) SilentExit()   {}
 // 管理密钥调用 Go Server 的插件管理路由，由服务端独占插件宿主。
 func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	args := append([]string(nil), arguments...)
+	if len(args) == 0 && canRunOFWorkbench(runtime) {
+		args = []string{"list"}
+	}
 	command := ""
 	if len(args) > 0 {
 		command = strings.TrimSpace(args[0])
@@ -76,7 +79,10 @@ func runPlugin(ctx context.Context, arguments []string, runtime commandRuntime) 
 			command = "list"
 		}
 	}
-	rest := args[1:]
+	var rest []string
+	if len(args) > 1 {
+		rest = args[1:]
+	}
 	jsonOutput := pluginHasFlag(rest, "--json")
 	if command == "" || command == "help" || command == "--help" || command == "-h" {
 		helpOut, helpDone := ofHelpOutput(runtime.stdout)

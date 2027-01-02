@@ -127,61 +127,109 @@ func renderClipListSongPorcelain(runtime commandRuntime, items []clipboard.Item,
 	}
 
 	now := time.Now()
-	rowW := minInt(h.width, 114) - 8
-	if rowW < 48 {
-		rowW = 48
+	rowW := ofHUDCardInnerWidth(h.width)
+	idxW, pinW, kindW, sizeW, clockW := 4, 2, 5, 8, 16
+	if rowW < 78 {
+		clockW = 11
 	}
-	idxW, pinW, kindW, ageW, sizeW := 5, 2, 5, 13, 8
-	if rowW < 80 {
-		ageW = 10
+	prevW := maxInt(14, rowW-idxW-pinW-kindW-sizeW-clockW-7)
+
+	type dayBucket struct {
+		label string
+		rows  []struct {
+			idx  int
+			item clipboard.Item
+		}
 	}
-	prevW := maxInt(16, rowW-idxW-pinW-kindW-ageW-sizeW-8)
+	var buckets []*dayBucket
+	bucketMap := map[string]*dayBucket{}
+	for i, it := range items {
+		dayLbl := ofDayGroupHeaderCN(it.LastSeenAtMs, now)
+		b, exists := bucketMap[dayLbl]
+		if !exists {
+			b = &dayBucket{label: dayLbl}
+			bucketMap[dayLbl] = b
+			buckets = append(buckets, b)
+		}
+		b.rows = append(b.rows, struct {
+			idx  int
+			item clipboard.Item
+		}{idx: i + 1, item: it})
+	}
 
-	h.Section("最近记录", ofWhisperText(p, "输入 aih clip 进入交互预览工作台"))
-	h.Row(ofPad(ofDimText(p, "序号"), idxW) + " " +
-		ofPad("", pinW) + " " +
-		ofPad(ofDimText(p, "类型"), kindW) + " " +
-		ofPad(ofDimText(p, "内容摘要"), prevW) + "  " +
-		ofLeft(ofDimText(p, "大小"), sizeW) + "  " +
-		ofLeft(ofDimText(p, "最近时间"), ageW))
-	h.Row(ofRuleLine(p, rowW))
+	for bi, b := range buckets {
+		metaHint := fmt.Sprintf("%d 条", len(b.rows))
+		if bi == 0 {
+			metaHint = fmt.Sprintf("%d 条 · 直接运行 aih clip 进入交互工作台", len(b.rows))
+		}
+		h.Section(b.label, ofWhisperText(p, metaHint))
+		h.Row(ofPad(ofDimText(p, "序号"), idxW) + " " +
+			ofPad("", pinW) +
+			ofPad(ofDimText(p, "类型"), kindW) + " " +
+			ofPad(ofDimText(p, "内容摘要"), prevW) + "  " +
+			ofLeft(ofDimText(p, "大小"), sizeW) + "  " +
+			ofLeft(ofDimText(p, "时间"), clockW))
+		h.Row(ofRuleLine(p, rowW))
 
-	for i, item := range items {
-		shortID := item.ID
-		if len(shortID) > 7 {
-			shortID = shortID[:7]
-		}
-		ref := "#" + strconv.Itoa(i+1)
-		if kind != "" {
-			ref = shortID
-		}
-		pin := "  "
-		if item.Pinned {
-			pin = ofInk(p, "★ ", ofWarn)
-		}
-		badge, _ := ofClipKindBadge(p, item.Kind)
-		preview := lsCleanLine(item.Preview)
-		if preview == "" {
-			if item.Kind == clipboard.KindImage && item.Width > 0 && item.Height > 0 {
-				preview = fmt.Sprintf("图片 %dx%d · %s", item.Width, item.Height, item.MIME)
-			} else if len(item.Files) > 0 {
-				preview = fmt.Sprintf("%d 个文件 · %s", len(item.Files), ofTildePath(item.Files[0]))
-			} else {
-				preview = "—"
+		for ri, entry := range b.rows {
+			item := entry.item
+			shortID := item.ID
+			if len(shortID) > 7 {
+				shortID = shortID[:7]
+			}
+			ref := "#" + strconv.Itoa(entry.idx)
+			if kind != "" {
+				ref = shortID
+			}
+			pin := "  "
+			if item.Pinned {
+				pin = ofInk(p, "★ ", ofWarn)
+			}
+			badge, _ := ofClipKindBadge(p, item.Kind)
+			preview := lsCleanLine(item.Preview)
+			if preview == "" {
+				if item.Kind == clipboard.KindImage && item.Width > 0 && item.Height > 0 {
+					preview = fmt.Sprintf("图片 %dx%d · %s", item.Width, item.Height, item.MIME)
+				} else if len(item.Files) > 0 {
+					preview = fmt.Sprintf("%d 个文件 · %s", len(item.Files), ofTildePath(item.Files[0]))
+				} else {
+					preview = "—"
+				}
+			}
+			clockStr := ofExactChineseTime(item.LastSeenAtMs, now)
+			if clockW <= 12 {
+				clockStr = ofCompactChineseTime(item.LastSeenAtMs, now)
+			}
+			h.Row(ofPad(ofInk(p, ref, ofPink), idxW) + " " +
+				pin +
+				ofPad(badge, kindW) + " " +
+				ofPad(ofInk(p, ofCut(preview, prevW), ofText), prevW) + "  " +
+				ofLeft(ofDimText(p, formatClipBytes(item.ByteSize)), sizeW) + "  " +
+				ofLeft(ofDimText(p, ofCut(clockStr, clockW)), clockW))
+
+			relAge := ofRelativeAgeCN(item.LastSeenAtMs, now)
+			subParts := []string{}
+			if relAge != "" {
+				subParts = append(subParts, relAge)
+			}
+			if item.SeenCount > 1 {
+				subParts = append(subParts, fmt.Sprintf("复用 %d 次", item.SeenCount))
+			}
+			if item.SourceApp != "" {
+				subParts = append(subParts, item.SourceApp)
+			}
+			if len(subParts) > 0 {
+				h.Row(strings.Repeat(" ", idxW+pinW+kindW+2) + ofWhisperText(p, ofCut(strings.Join(subParts, " · "), maxInt(14, rowW-idxW-pinW-kindW-2))))
+			}
+			if ri < len(b.rows)-1 {
+				h.Row("")
 			}
 		}
-		ageTxt := ofClipHumanTime(now, item.LastSeenAtMs)
-		h.Row(ofPad(ofInk(p, ref, ofPink), idxW) + " " +
-			pin + " " +
-			ofPad(badge, kindW) + " " +
-			ofPad(ofInk(p, ofCut(preview, prevW), ofText), prevW) + "  " +
-			ofLeft(ofDimText(p, formatClipBytes(item.ByteSize)), sizeW) + "  " +
-			ofLeft(ofWhisperText(p, ofCut(ageTxt, ageW)), ageW))
 	}
 
 	h.KeycapFooter([][2]string{
-		{"aih clip", "交互预览"},
-		{"aih clip show #1", "详情"},
+		{"aih clip", "交互工作台"},
+		{"aih clip show #1", "交互详情"},
 		{"aih clip paste #1", "输出原文"},
 		{"aih clip pin #1", "置顶"},
 	})
@@ -372,6 +420,13 @@ func renderClipStatusSongPorcelain(runtime commandRuntime, status clipboard.Stat
 // 全屏交互式剪贴板工作台（OpenFactory × 宋瓷美学）
 // ---------------------------------------------------------------------------
 
+type clipStudioOptions struct {
+	InitialKind     clipboard.Kind
+	InitialSelectID string
+	StartFullscreen bool
+	InitialLimit    int
+}
+
 type clipStudioModel struct {
 	ctx        context.Context
 	service    *clipboard.Service
@@ -379,6 +434,8 @@ type clipStudioModel struct {
 	items      []clipboard.Item
 	contentMap map[string]string
 	tab        int // 0=全部 1=文本 2=链接 3=图片 4=文件 5=置顶
+	timeFilter int // 0=全部时间 1=今天 2=近24h 3=近7天 4=近30天
+	limit      int
 	query      string
 	searching  bool
 	fullscreen bool // v 切换全屏正文预览
@@ -386,6 +443,9 @@ type clipStudioModel struct {
 	selectedID string
 	scroll     int
 	pageSize   int
+	splitX     int
+	animFrame  int
+	revealAt   time.Time
 	toast      string
 	toastTone  ofTone
 	toastUntil time.Time
@@ -397,7 +457,16 @@ type clipStudioModel struct {
 	finder     *ofFinderModel
 }
 
+var clipTimeFilterLabels = []string{"全部时间", "今天", "近 24h", "近 7 天", "近 30 天"}
+
 func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboard.Service, sysIO clipboardio.Writer, initialKind clipboard.Kind) error {
+	return runClipStudioWithOptions(ctx, runtime, service, sysIO, clipStudioOptions{
+		InitialKind:  initialKind,
+		InitialLimit: 200,
+	})
+}
+
+func runClipStudioWithOptions(ctx context.Context, runtime commandRuntime, service *clipboard.Service, sysIO clipboardio.Writer, opts clipStudioOptions) error {
 	var jumpReq *ofNavRequest
 	err := func() error {
 		terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: true})
@@ -411,7 +480,7 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 		}
 
 		initTab := 0
-		switch initialKind {
+		switch opts.InitialKind {
 		case clipboard.KindText:
 			initTab = 1
 		case clipboard.KindLink:
@@ -421,8 +490,12 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 		case clipboard.KindFile:
 			initTab = 4
 		}
+		lim := opts.InitialLimit
+		if lim < 120 {
+			lim = 200
+		}
 
-		items, _ := service.List(ctx, clipboard.ListFilter{Limit: 120})
+		items, _ := service.List(ctx, clipboard.ListFilter{Limit: lim})
 		model := &clipStudioModel{
 			ctx:        ctx,
 			service:    service,
@@ -430,6 +503,10 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 			items:      items,
 			contentMap: map[string]string{},
 			tab:        initTab,
+			limit:      lim,
+			fullscreen: opts.StartFullscreen,
+			selectedID: opts.InitialSelectID,
+			revealAt:   time.Now(),
 			rowHits:    map[int]string{},
 		}
 		model.ensureSelection()
@@ -443,8 +520,12 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 			return err
 		}
 
-		resizeTicker := time.NewTicker(80 * time.Millisecond)
-		defer resizeTicker.Stop()
+		frameTicker := time.NewTicker(45 * time.Millisecond)
+		defer frameTicker.Stop()
+		pulseTicker := time.NewTicker(140 * time.Millisecond)
+		defer pulseTicker.Stop()
+		livePollTicker := time.NewTicker(1800 * time.Millisecond)
+		defer livePollTicker.Stop()
 
 		for {
 			select {
@@ -452,12 +533,62 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 				return ctx.Err()
 			case <-terminal.signals:
 				return errTerminalInputClosed
-			case <-resizeTicker.C:
+			case <-frameTicker.C:
 				nw, nh := terminalSize(runtime.stdout)
+				need := false
 				if nw != width || nh != height {
 					width, height = nw, nh
+					need = true
+				}
+				if _, animating := ofRevealProgress(model.revealAt, time.Now(), 240*time.Millisecond); animating {
+					need = true
+				}
+				if model.toast != "" && !time.Now().Before(model.toastUntil) {
+					model.toast = ""
+					need = true
+				}
+				if need {
 					if err := draw(); err != nil {
 						return err
+					}
+				}
+			case <-pulseTicker.C:
+				if terminalMotionEnabled() {
+					model.animFrame++
+					if (model.toast != "" && time.Now().Before(model.toastUntil)) || model.animFrame%3 == 0 {
+						if err := draw(); err != nil {
+							return err
+						}
+					}
+				}
+			case <-livePollTicker.C:
+				prevTopID := ""
+				prevTopTs := int64(0)
+				if len(model.items) > 0 {
+					prevTopID = model.items[0].ID
+					prevTopTs = model.items[0].LastSeenAtMs
+				}
+				prevCount := len(model.items)
+				if fresh, rErr := service.List(ctx, clipboard.ListFilter{Limit: model.limit}); rErr == nil {
+					changed := len(fresh) != prevCount
+					newCaptured := false
+					if len(fresh) > 0 && (fresh[0].ID != prevTopID || fresh[0].LastSeenAtMs != prevTopTs) {
+						changed = true
+						newCaptured = prevTopID != ""
+					}
+					if changed {
+						model.items = fresh
+						if newCaptured && model.scroll == 0 && !model.fullscreen {
+							model.selectedID = fresh[0].ID
+							model.previewOff = 0
+							model.revealAt = time.Now()
+							model.flash("捕获最新剪贴板记录 · "+ofExactChineseTime(fresh[0].LastSeenAtMs, time.Now()), ofTonePink)
+						}
+						model.ensureSelection()
+						model.ensureCurrentContent()
+						if err := draw(); err != nil {
+							return err
+						}
 					}
 				}
 			case ev, ok := <-terminal.input:
@@ -515,6 +646,184 @@ func runClipStudio(ctx context.Context, runtime commandRuntime, service *clipboa
 	return err
 }
 
+// runClipStatusWorkbench 独立执行 `aih clip status` 时的交互式宋瓷状态工作台。
+func runClipStatusWorkbench(ctx context.Context, runtime commandRuntime, service *clipboard.Service, sysIO clipboardio.Writer) error {
+	buildSpec := func(c context.Context) (*ofWorkbenchSpec, error) {
+		status, err := service.Status(c)
+		if err != nil {
+			return nil, err
+		}
+		capLbl, capRGB := "已暂停", ofWarn
+		if !status.Capture.Supported {
+			capLbl, capRGB = "不支持", ofBad
+		} else if status.Capture.Running {
+			capLbl, capRGB = "监听中", ofGood
+		} else if status.Capture.Enabled {
+			capLbl, capRGB = "已启用", ofPink
+		}
+		syncLbl, syncRGB := "仅本机", ofDim
+		if status.Sync.Enabled {
+			syncLbl, syncRGB = "加密同步中", ofGood
+		}
+		items := []ofWorkbenchItem{
+			{
+				ID:       "history-entry",
+				Icon:     "◆",
+				IconRGB:  ofPink,
+				Title:    fmt.Sprintf("打开剪贴板历史工作台（%d 条记录 · ★ %d 置顶）", status.ItemCount, status.PinnedCount),
+				Subtitle: "按 Enter 立即进入实时预览、按时间筛选与一键复制工作台",
+				Badge:    "进入工作台",
+				BadgeRGB: ofPink,
+				Category: "overview",
+				CopyText: "aih clip",
+				Tone:     ofTonePink,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofBold(p, "剪贴板历史工作台"),
+						"",
+						ofEnds(ofDimText(p, "历史总量"), ofBold(p, fmt.Sprintf("%d 条", status.ItemCount)), w),
+						ofEnds(ofDimText(p, "置顶条目"), ofInk(p, fmt.Sprintf("★ %d 条", status.PinnedCount), ofWarn), w),
+						ofEnds(ofDimText(p, "运行平台"), status.Platform, w),
+						ofEnds(ofDimText(p, "设备名称"), nonEmptyOr(status.DeviceName, "本机"), w),
+						"",
+						ofDimText(p, "按 Enter 直接切入交互式剪贴板历史工作台。"),
+					}
+				},
+			},
+			{
+				ID:       "capture",
+				Icon:     "●",
+				IconRGB:  capRGB,
+				Title:    "剪贴板采集引擎",
+				Subtitle: fmt.Sprintf("开关：%v · 系统能力：%v · 监听：%v", status.Capture.Enabled, status.Capture.Supported, status.Capture.Running),
+				Badge:    capLbl,
+				BadgeRGB: capRGB,
+				Category: "overview",
+				CopyText: "aih clip enable",
+				Tone:     ofToneGood,
+				Detail: func(p pickerPalette, w int) []string {
+					reason := nonEmptyOr(status.Capture.Reason, "正常就绪")
+					return []string{
+						ofBold(p, "本地剪贴板采集状态"),
+						"",
+						ofEnds(ofDimText(p, "采集开关"), ofBoolText(p, status.Capture.Enabled), w),
+						ofEnds(ofDimText(p, "系统支持"), ofBoolText(p, status.Capture.Supported), w),
+						ofEnds(ofDimText(p, "实时监听"), ofBoolText(p, status.Capture.Running), w),
+						ofEnds(ofDimText(p, "说明"), ofDimText(p, ofCut(reason, maxInt(10, w-10))), w),
+						"",
+						ofDimText(p, "常用控制命令（y 复制）"),
+						ofInk(p, "aih clip enable  /  aih clip disable", ofPink),
+					}
+				},
+			},
+			{
+				ID:       "sync",
+				Icon:     "◈",
+				IconRGB:  syncRGB,
+				Title:    "端到端加密同步",
+				Subtitle: "目标：" + nonEmptyOr(status.Sync.TargetProfileName, nonEmptyOr(status.Sync.TargetProfileID, "未绑定")) + " · 指纹：" + nonEmptyOr(status.KeyFingerprint, "—"),
+				Badge:    syncLbl,
+				BadgeRGB: syncRGB,
+				Category: "sync",
+				CopyText: "aih clip sync --once",
+				Tone:     ofTonePink,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofBold(p, "跨设备加密同步"),
+						"",
+						ofEnds(ofDimText(p, "同步状态"), ofInk(p, syncLbl, syncRGB), w),
+						ofEnds(ofDimText(p, "同步目标"), nonEmptyOr(status.Sync.TargetProfileName, nonEmptyOr(status.Sync.TargetProfileID, "—")), w),
+						ofEnds(ofDimText(p, "设备 ID"), ofDimText(p, ofCut(status.DeviceID, maxInt(10, w-10))), w),
+						ofEnds(ofDimText(p, "密钥指纹"), ofDimText(p, nonEmptyOr(status.KeyFingerprint, "—")), w),
+						"",
+						ofDimText(p, "立即同步命令（y 复制）"),
+						ofInk(p, "aih clip sync --once", ofPink),
+					}
+				},
+			},
+		}
+		for _, tr := range status.Transports {
+			t := tr
+			tIcon, tRGB, tBadge, tTone := "○", ofDim, "未就绪", ofToneDim
+			if t.Available {
+				tIcon, tRGB, tBadge, tTone = "●", ofGood, "可用", ofToneGood
+			}
+			lbl := nonEmptyOr(t.Label, t.Name)
+			items = append(items, ofWorkbenchItem{
+				ID:       "tr:" + t.Name,
+				Icon:     tIcon,
+				IconRGB:  tRGB,
+				Title:    "传输通道 · " + lbl,
+				Subtitle: nonEmptyOr(t.BinaryPath, nonEmptyOr(t.Reason, "系统默认通道")),
+				Badge:    tBadge,
+				BadgeRGB: tRGB,
+				Category: "transport",
+				CopyText: nonEmptyOr(t.BinaryPath, lbl),
+				Tone:     tTone,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofBold(p, lbl),
+						"",
+						ofEnds(ofDimText(p, "可用状态"), ofInk(p, tBadge, tRGB), w),
+						ofEnds(ofDimText(p, "通道标识"), t.Name, w),
+						ofEnds(ofDimText(p, "依赖路径"), ofDimText(p, nonEmptyOr(t.BinaryPath, "内置")), w),
+						ofEnds(ofDimText(p, "说明"), ofDimText(p, nonEmptyOr(t.Reason, "—")), w),
+					}
+				},
+			})
+		}
+
+		p := newPickerPalette()
+		return &ofWorkbenchSpec{
+			PageName:    "剪贴板状态",
+			WindowTitle: "aih · 剪贴板状态工作台",
+			Heading:     "剪贴板引擎与同步状态 · Clipboard Status",
+			Subtitle:    nonEmptyOr(status.DeviceName, "本机") + " · " + status.Platform + " · 按 Enter 打开剪贴板历史",
+			TopStats: []ofStat{
+				{dot: capRGB, words: capLbl, hot: true},
+				{dot: ofPink, words: fmt.Sprintf("%d 条历史", status.ItemCount)},
+			},
+			Tiles: []ofTileSpec{
+				{Title: "历史记录", Value: fmt.Sprint(status.ItemCount), Sub: ofDimText(p, fmt.Sprintf("★ 置顶 %d 条", status.PinnedCount)), ValueRGB: ofPink, HasColor: true},
+				{Title: "采集状态", Value: capLbl, Sub: ofDimText(p, status.Platform), ValueRGB: capRGB, HasColor: true},
+				{Title: "加密同步", Value: syncLbl, Sub: ofDimText(p, nonEmptyOr(status.Sync.TargetProfileName, "本机库")), ValueRGB: syncRGB, HasColor: true},
+				{Title: "传输通道", Value: fmt.Sprint(len(status.Transports)), Sub: ofDimText(p, "Relay / WG / TS"), ValueRGB: ofGood, HasColor: true},
+			},
+			Tabs: []ofWorkbenchTab{
+				{Key: "", Label: "全部"},
+				{Key: "overview", Label: "采集与概览"},
+				{Key: "sync", Label: "加密同步"},
+				{Key: "transport", Label: "传输通道"},
+			},
+			ListTitle:   "状态节点",
+			DetailTitle: "配置与诊断详情",
+			EnterHint:   "进入剪贴板",
+			Items:       items,
+		}, nil
+	}
+
+	spec, err := buildSpec(ctx)
+	if err != nil {
+		return err
+	}
+	openHistory := false
+	spec.OnEnter = func(_ context.Context, item ofWorkbenchItem) (string, bool) {
+		if item.ID == "history-entry" {
+			openHistory = true
+			return "", true
+		}
+		return "", false
+	}
+	spec.OnRefresh = buildSpec
+	if err := runOFWorkbench(ctx, runtime, spec); err != nil {
+		return err
+	}
+	if openHistory {
+		return runClipStudio(ctx, runtime, service, sysIO, "")
+	}
+	return nil
+}
+
 func (m *clipStudioModel) flash(msg string, tone ofTone) {
 	m.toast = msg
 	m.toastTone = tone
@@ -522,14 +831,41 @@ func (m *clipStudioModel) flash(msg string, tone ofTone) {
 }
 
 func (m *clipStudioModel) reload() {
-	if items, err := m.service.List(m.ctx, clipboard.ListFilter{Limit: 120}); err == nil {
+	lim := m.limit
+	if lim < 120 {
+		lim = 200
+	}
+	if items, err := m.service.List(m.ctx, clipboard.ListFilter{Limit: lim}); err == nil {
 		m.items = items
+		m.revealAt = time.Now()
 		m.ensureSelection()
 		m.ensureCurrentContent()
 	}
 }
 
+func (m *clipStudioModel) matchesTimeFilter(it clipboard.Item, now time.Time) bool {
+	if m.timeFilter == 0 || it.LastSeenAtMs <= 0 {
+		return true
+	}
+	t := time.UnixMilli(it.LastSeenAtMs).In(now.Location())
+	switch m.timeFilter {
+	case 1:
+		y1, m1, d1 := now.Date()
+		y2, m2, d2 := t.Date()
+		return y1 == y2 && m1 == m2 && d1 == d2
+	case 2:
+		return now.Sub(t) <= 24*time.Hour
+	case 3:
+		return now.Sub(t) <= 7*24*time.Hour
+	case 4:
+		return now.Sub(t) <= 30*24*time.Hour
+	default:
+		return true
+	}
+}
+
 func (m *clipStudioModel) visibleItems() []clipboard.Item {
+	now := time.Now()
 	q := strings.ToLower(strings.TrimSpace(m.query))
 	out := make([]clipboard.Item, 0, len(m.items))
 	for _, it := range m.items {
@@ -555,8 +891,12 @@ func (m *clipStudioModel) visibleItems() []clipboard.Item {
 				continue
 			}
 		}
+		if !m.matchesTimeFilter(it, now) {
+			continue
+		}
 		if q != "" {
-			hay := strings.ToLower(it.Preview + " " + it.ID + " " + it.SourceApp + " " + it.SourceDevice + " " + string(it.Kind) + " " + strings.Join(it.Files, " "))
+			timeText := ofExactChineseTime(it.LastSeenAtMs, now) + " " + ofDayGroupHeaderCN(it.LastSeenAtMs, now)
+			hay := strings.ToLower(it.Preview + " " + it.ID + " " + it.SourceApp + " " + it.SourceDevice + " " + string(it.Kind) + " " + strings.Join(it.Files, " ") + " " + timeText)
 			if !strings.Contains(hay, q) {
 				continue
 			}
@@ -797,16 +1137,24 @@ func (m *clipStudioModel) handleKey(key string) (*ofNavRequest, bool) {
 	case "tab":
 		m.tab = (m.tab + 1) % 6
 		m.scroll = 0
+		m.revealAt = time.Now()
 		m.ensureSelection()
 	case "shift-tab":
 		m.tab = (m.tab + 5) % 6
 		m.scroll = 0
+		m.revealAt = time.Now()
 		m.ensureSelection()
+	case "t", "T":
+		m.timeFilter = (m.timeFilter + 1) % len(clipTimeFilterLabels)
+		m.scroll = 0
+		m.revealAt = time.Now()
+		m.ensureSelection()
+		m.flash("时间筛选："+clipTimeFilterLabels[m.timeFilter], ofTonePink)
 	case "/":
 		m.searching = true
 	case "r":
 		m.reload()
-		m.flash("✓ 已刷新剪贴板历史", ofToneGood)
+		m.flash("已刷新剪贴板历史", ofToneGood)
 	case "h":
 		return &ofNavRequest{View: ofViewHome}, false
 	}
@@ -815,10 +1163,10 @@ func (m *clipStudioModel) handleKey(key string) (*ofNavRequest, bool) {
 
 func (m *clipStudioModel) handleMouse(ev terminalMouseEvent) *ofNavRequest {
 	if ev.wheel != 0 {
-		if m.fullscreen {
+		if m.fullscreen || (m.splitX > 0 && ev.x >= m.splitX) {
 			m.previewOff = maxInt(0, m.previewOff+ev.wheel*3)
 		} else {
-			m.move(ev.wheel * 2)
+			m.move(ev.wheel)
 		}
 		return nil
 	}
@@ -844,6 +1192,13 @@ func (m *clipStudioModel) handleMouse(ev terminalMouseEvent) *ofNavRequest {
 				idx, _ := strconv.Atoi(strings.TrimPrefix(ah.action, "tab:"))
 				m.tab = idx
 				m.scroll = 0
+				m.revealAt = time.Now()
+				m.ensureSelection()
+			case strings.HasPrefix(ah.action, "time:"):
+				idx, _ := strconv.Atoi(strings.TrimPrefix(ah.action, "time:"))
+				m.timeFilter = idx
+				m.scroll = 0
+				m.revealAt = time.Now()
 				m.ensureSelection()
 			case ah.action == "copy":
 				m.copyCurrent()
@@ -902,9 +1257,14 @@ func (m *clipStudioModel) frame(width, height int) []string {
 		}
 	}
 
+	now := time.Now()
+	titleRight := ofLivePulseBadge(p, "实时监听", m.animFrame, ofGood)
+	if toastStr := ofAnimatedToast(p, m.toast, m.toastTone, now, m.toastUntil, 3*time.Second); toastStr != "" {
+		titleRight = toastStr
+	}
 	titleLine := ofEnds(
 		ofHeroInk(p, "剪贴板工作台 Clipboard")+"  "+ofWhisperText(p, fmt.Sprintf("共 %d 条 · ★ 置顶 %d", len(m.items), pinCnt)),
-		ofDimText(p, "双击 / Enter 立即复制"),
+		titleRight,
 		s.avail,
 	)
 	lines = append(lines, s.row(titleLine))
@@ -930,23 +1290,42 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	})
 	lines = append(lines, s.row(ofEnds(railStr, copyBtn, s.avail)))
 
-	var statusLine string
-	if m.searching {
-		statusLine = ofInk(p, "⌕ 筛选：", ofPink) + ofHeroInk(p, m.query) + ofInk(p, "_", ofPink) + "  " + ofWhisperText(p, "Enter 完成 · Esc 退出")
-	} else if m.toast != "" && time.Now().Before(m.toastUntil) {
-		c := ofGood
-		if m.toastTone == ofToneWarn {
-			c = ofWarn
-		} else if m.toastTone == ofToneBad {
-			c = ofBad
-		} else if m.toastTone == ofTonePink {
-			c = ofPink
+	timeRowY := len(lines) + 1
+	var timeParts []string
+	tx := 3
+	for idx, lbl := range clipTimeFilterLabels {
+		var seg string
+		if idx == m.timeFilter {
+			seg = ofSolidChip(p, lbl, ofDeep)
+		} else {
+			seg = ofRaw(p, lbl, ofNavIdleRGB(p))
 		}
-		statusLine = ofInk(p, m.toast, c)
-	} else if m.query != "" {
-		statusLine = ofInk(p, "⌕ 筛选："+m.query, ofPink) + "  " + ofWhisperText(p, "Esc 清除")
+		sw := ofSize(seg)
+		if idx > 0 {
+			sep := "  "
+			timeParts = append(timeParts, sep)
+			tx += len(sep)
+		}
+		m.actionHits = append(m.actionHits, terminalActionHit{
+			x:      tx,
+			y:      timeRowY,
+			width:  sw,
+			action: fmt.Sprintf("time:%d", idx),
+		})
+		timeParts = append(timeParts, seg)
+		tx += sw
 	}
-	lines = append(lines, s.row(statusLine))
+	timeRail := strings.Join(timeParts, "")
+	var rightStatus string
+	if m.searching {
+		rightStatus = ofInk(p, "⌕ 筛选：", ofPink) + ofHeroInk(p, m.query) + ofInk(p, "▏", ofPink) + "  " + ofWhisperText(p, "Enter 完成")
+	} else if m.query != "" {
+		rightStatus = ofInk(p, "⌕ "+m.query, ofPink) + "  " + ofWhisperText(p, "Esc 清空")
+	} else {
+		rightStatus = ofWhisperText(p, "t 切换时段 · 双击/Enter 复制")
+	}
+	lines = append(lines, s.row(ofEnds(timeRail, rightStatus, s.avail)))
+	lines = append(lines, s.row(""))
 
 	if m.finder != nil && m.finder.open {
 		for _, fl := range m.finder.render(p, s.avail, maxInt(10, height-len(lines)-2), len(lines)+1) {
@@ -955,8 +1334,8 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	} else {
 		bodyStartY := len(lines) + 1
 		bodyH := maxInt(8, height-len(lines)-2)
-		now := time.Now()
 		list := m.visibleItems()
+		m.splitX = 0
 
 		if m.fullscreen {
 			previewLines := m.buildPreviewLines(p, maxInt(20, s.avail-4), bodyH-2, now)
@@ -972,12 +1351,18 @@ func (m *clipStudioModel) frame(width, height int) []string {
 			leftW := s.avail
 			rightW := 0
 			if wide {
-				leftW = maxInt(44, s.avail*52/100)
+				leftW = maxInt(46, s.avail*54/100)
 				rightW = s.avail - leftW - 2
+				m.splitX = 3 + leftW + 2
 			}
 
-			innerLeft := maxInt(20, leftW-4)
-			m.pageSize = maxInt(2, (bodyH-2)/2)
+			innerLeft := maxInt(24, leftW-4)
+			// 呼吸感 3 行节律：第 1 行(徽章+内容+右侧精准时间) + 第 2 行(编号/大小/相对时间/来源) + 第 3 行(留白呼吸间隔)
+			stride := 3
+			if bodyH-2 < 9 {
+				stride = 2
+			}
+			m.pageSize = maxInt(1, (bodyH-2+1)/stride)
 			m.ensureSelection()
 
 			leftLines := make([]string, 0, bodyH-2)
@@ -985,11 +1370,15 @@ func (m *clipStudioModel) frame(width, height int) []string {
 				leftLines = append(leftLines,
 					"",
 					ofDimText(p, "  当前筛选下暂无剪贴板记录"),
-					ofWhisperText(p, "  按 Tab 切换类型，或按 r 刷新历史"),
+					"",
+					ofWhisperText(p, "  按 Tab 切换类型，按 t 切换时段，或按 r 刷新历史"),
 				)
 			} else {
 				end := minInt(len(list), m.scroll+m.pageSize)
 				for i := m.scroll; i < end; i++ {
+					if len(leftLines) >= bodyH-2 {
+						break
+					}
 					it := list[i]
 					sel := it.ID == m.selectedID
 					badge, _ := ofClipKindBadge(p, it.Kind)
@@ -1007,22 +1396,40 @@ func (m *clipStudioModel) frame(width, height int) []string {
 							preview = "—"
 						}
 					}
-					lead := ofCursor(p, sel) + badge + " " + pin
-					titleStyled := ofInk(p, preview, ofText)
-					if sel {
-						titleStyled = ofBold(p, preview)
+					timeTag := ofExactChineseTime(it.LastSeenAtMs, now)
+					if innerLeft < 54 {
+						timeTag = ofCompactChineseTime(it.LastSeenAtMs, now)
 					}
-					line1 := lead + ofCut(titleStyled, maxInt(8, innerLeft-ofSize(lead)-1))
+					timeStyled := ofDimText(p, timeTag)
+					if sel {
+						timeStyled = ofInk(p, timeTag, ofPink)
+					}
+					timeW := ofSize(timeStyled)
 
+					lead := ofCursor(p, sel) + badge + " " + pin
+					titleBudget := maxInt(10, innerLeft-ofSize(lead)-timeW-3)
+					titleRaw := ofCut(preview, titleBudget)
+					titleStyled := ofInk(p, titleRaw, ofText)
+					if sel {
+						titleStyled = ofBold(p, titleRaw)
+					}
+					line1 := ofEnds(lead+titleStyled, timeStyled, innerLeft)
+
+					relAge := ofRelativeAgeCN(it.LastSeenAtMs, now)
 					metaParts := []string{
 						fmt.Sprintf("#%d", i+1),
 						formatClipBytes(it.ByteSize),
-						ofClipHumanTime(now, it.LastSeenAtMs),
+					}
+					if relAge != "" {
+						metaParts = append(metaParts, relAge)
+					}
+					if it.SeenCount > 1 {
+						metaParts = append(metaParts, fmt.Sprintf("复用 %d 次", it.SeenCount))
 					}
 					if it.SourceApp != "" {
 						metaParts = append(metaParts, it.SourceApp)
 					}
-					line2 := "      " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, innerLeft-6)))
+					line2 := "       " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, innerLeft-7)))
 
 					if sel {
 						bg := ofBG(p, ofRaisedRGB(p))
@@ -1033,14 +1440,31 @@ func (m *clipStudioModel) frame(width, height int) []string {
 					}
 					y1 := bodyStartY + 1 + len(leftLines)
 					m.rowHits[y1] = it.ID
-					m.rowHits[y1+1] = it.ID
-					leftLines = append(leftLines, line1, line2)
+					leftLines = append(leftLines, line1)
+					if len(leftLines) < bodyH-2 {
+						m.rowHits[y1+1] = it.ID
+						leftLines = append(leftLines, line2)
+					}
+					if stride >= 3 && len(leftLines) < bodyH-2 {
+						leftLines = append(leftLines, "")
+					}
 				}
 			}
 			for len(leftLines) < bodyH-2 {
 				leftLines = append(leftLines, "")
 			}
-			leftCard := ofCardMeta(p, fmt.Sprintf("历史记录 · %d 条", len(list)), "Enter 复制 · v 全屏", leftLines[:bodyH-2], leftW, ofToneDim)
+			listRangeMeta := "Enter 复制 · v 全屏"
+			if len(list) > 0 {
+				selIdx := 1
+				for i, it := range list {
+					if it.ID == m.selectedID {
+						selIdx = i + 1
+						break
+					}
+				}
+				listRangeMeta = fmt.Sprintf("%d/%d · Enter 复制 · v 全屏", selIdx, len(list))
+			}
+			leftCard := ofCardMeta(p, fmt.Sprintf("历史记录 · %d 条", len(list)), listRangeMeta, leftLines[:bodyH-2], leftW, ofToneDim)
 
 			if !wide {
 				for _, ln := range leftCard {
@@ -1051,7 +1475,7 @@ func (m *clipStudioModel) frame(width, height int) []string {
 				for len(rightLines) < bodyH-2 {
 					rightLines = append(rightLines, "")
 				}
-				rightCard := ofCardMeta(p, "实时内容预览与元信息", "p 置顶 · x 删除", rightLines[:bodyH-2], rightW, ofTonePink)
+				rightCard := ofCardMeta(p, "实时内容预览与时间溯源", "p 置顶 · x 删除", rightLines[:bodyH-2], rightW, ofTonePink)
 				maxR := maxInt(len(leftCard), len(rightCard))
 				for i := 0; i < maxR; i++ {
 					l, r := "", ""
@@ -1077,12 +1501,12 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	foot := ofFoot(p, []ofKey{
 		{"↑↓", "选择"},
 		{"Enter/c", "复制"},
-		{"v", "全屏预览"},
+		{"v", "全屏"},
+		{"t", "时段"},
+		{"Tab", "类型"},
 		{"p", "置顶"},
 		{"x", "删除"},
 		{"/", "筛选"},
-		{"Tab", "类型"},
-		{"r", "刷新"},
 		{"q", "退出"},
 	}, "aih clip", s.avail)
 	lines = append(lines, s.row(foot), "")
@@ -1092,7 +1516,7 @@ func (m *clipStudioModel) frame(width, height int) []string {
 func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, now time.Time) []string {
 	cur := m.currentItem()
 	if cur == nil {
-		return []string{ofDimText(p, "未选中任何剪贴板记录")}
+		return []string{"", "  " + ofDimText(p, "未选中任何剪贴板记录")}
 	}
 	badge, kindRGB := ofClipKindBadge(p, cur.Kind)
 	shortID := cur.ID
@@ -1103,9 +1527,19 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 	if cur.Pinned {
 		head += "  " + ofInk(p, "★ 已置顶", ofWarn)
 	}
-	meta := ofDimText(p, fmt.Sprintf("%s · %s · 出现 %d 次 · %s",
-		formatClipBytes(cur.ByteSize), cur.MIME, cur.SeenCount, ofClipHumanTime(now, cur.LastSeenAtMs)))
-	lines := []string{head, meta}
+	lastExact := ofExactChineseTime(cur.LastSeenAtMs, now)
+	lastRel := ofRelativeAgeCN(cur.LastSeenAtMs, now)
+	createdExact := ofExactChineseTime(cur.CreatedAtMs, now)
+	timeLine := ofInk(p, "最近："+lastExact, ofPink)
+	if lastRel != "" {
+		timeLine += ofWhisperText(p, "（"+lastRel+"）")
+	}
+	if cur.CreatedAtMs > 0 && cur.CreatedAtMs != cur.LastSeenAtMs {
+		timeLine += ofWhisperText(p, "  ·  首次："+createdExact)
+	}
+	meta := ofDimText(p, fmt.Sprintf("%s · %s · 出现 %d 次",
+		formatClipBytes(cur.ByteSize), cur.MIME, cur.SeenCount))
+	lines := []string{head, "", timeLine, meta}
 	if cur.SourceApp != "" || cur.SourceDevice != "" {
 		lines = append(lines, ofWhisperText(p, "来源："+strings.TrimSpace(nonEmptyOr(cur.SourceApp, "")+" "+nonEmptyOr(cur.SourceDevice, ""))))
 	}

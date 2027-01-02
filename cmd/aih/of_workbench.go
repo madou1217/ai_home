@@ -559,10 +559,12 @@ func runOFWorkbench(ctx context.Context, runtime commandRuntime, initial *ofWork
 					}
 				}
 			case <-spinTicker.C:
-				if terminalMotionEnabled() && model.refreshing {
+				if terminalMotionEnabled() {
 					model.animFrame++
-					if err := draw(); err != nil {
-						return err
+					if model.refreshing || (model.toast != "" && time.Now().Before(model.toastUntil)) || model.animFrame%3 == 0 {
+						if err := draw(); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -626,18 +628,20 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 
 	stats := append([]ofStat(nil), m.spec.TopStats...)
 	if m.refreshing {
-		stats = append(stats, ofStat{dot: ofPink, words: "刷新中", hot: true})
+		stats = append(stats, ofStat{dot: ofPink, words: ofSpinnerGlyph(m.animFrame) + " 刷新中", hot: true})
 	}
 	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, m.spec.PageName, s.avail, 3, 2)
 	m.navHits = navHits
 	out := []string{s.row(ofTopBar(p, s.avail, m.spec.PageName, stats)), s.row(navLine), s.row(ruleLine)}
 
-	// Row 4: L1 主标题 + 精炼副标题 + 右侧状态色带 / toast
+	// Row 4: L1 主标题 + 精炼副标题 + 右侧状态色带 / 丝滑动效 toast / 呼吸灯
 	rightHead := ""
 	if m.toast != "" && now.Before(m.toastUntil) {
-		rightHead = ofPill(p, "✓ "+m.toast, ofGood)
+		rightHead = ofAnimatedToast(p, m.toast, ofToneGood, now, m.toastUntil, 3*time.Second)
 	} else if len(m.spec.StatusBlocks) > 0 {
 		rightHead = ofBlocks(p, m.spec.StatusBlocks, minInt(44, s.avail/2))
+	} else if m.spec.OnRefresh != nil {
+		rightHead = ofLivePulseBadge(p, "实时就绪", m.animFrame, ofGood)
 	}
 	heading := m.spec.Heading
 	if heading == "" {
@@ -742,16 +746,23 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 		}
 
 	case split:
-		leftW := minInt(64, maxInt(38, s.avail*46/100))
+		leftW := minInt(66, maxInt(40, s.avail*47/100))
 		rightW := s.avail - leftW - ofCardGap
 		m.splitX = 3 + leftW + ofCardGap
 		innerH := maxInt(2, room-2)
 		hasSub := m.hasSubtitles(visible)
+		// 呼吸感间距：带副标题时每项占 3 行（主行 + 副行 + 留白呼吸行），单行项在充裕高度下占 2 行，绝不密密麻麻堆叠。
 		rowHeight := 1
 		if hasSub {
+			if innerH >= 9 {
+				rowHeight = 3
+			} else {
+				rowHeight = 2
+			}
+		} else if innerH >= 12 {
 			rowHeight = 2
 		}
-		perPage := maxInt(1, innerH/rowHeight)
+		perPage := maxInt(1, (innerH+1)/rowHeight)
 		m.pageSize = perPage
 		if !m.freeScroll {
 			if m.selected < m.offset {
@@ -776,19 +787,26 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 			if empty == "" {
 				empty = "当前筛选条件下暂无条目"
 			}
-			listRows = append(listRows, ofDimText(p, empty))
+			listRows = append(listRows, "", "  "+ofDimText(p, empty))
 		} else {
 			for i := m.offset; i < len(visible) && i < m.offset+perPage; i++ {
+				if len(listRows) >= innerH {
+					break
+				}
 				it := visible[i]
 				sel := i == m.selected
 				y0 := cardTopY + len(listRows)
 				m.rowHits[y0] = i
 				line1 := m.renderListRowPrimary(p, it, sel, leftW-4)
 				listRows = append(listRows, ofPick(sel, line1))
-				if hasSub {
+				if hasSub && len(listRows) < innerH {
 					m.rowHits[y0+1] = i
 					sub := "    " + ofDimText(p, ofCut(it.Subtitle, maxInt(6, leftW-8)))
 					listRows = append(listRows, ofPick(sel, sub))
+				}
+				// 条目间留白呼吸行（最后一行不溢出卡片高度）
+				if ((hasSub && rowHeight >= 3) || (!hasSub && rowHeight >= 2)) && len(listRows) < innerH {
+					listRows = append(listRows, "")
 				}
 			}
 		}
@@ -836,9 +854,15 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 		hasSub := m.hasSubtitles(visible)
 		rowHeight := 1
 		if hasSub {
+			if innerH >= 9 {
+				rowHeight = 3
+			} else {
+				rowHeight = 2
+			}
+		} else if innerH >= 12 {
 			rowHeight = 2
 		}
-		perPage := maxInt(1, innerH/rowHeight)
+		perPage := maxInt(1, (innerH+1)/rowHeight)
 		m.pageSize = perPage
 		if m.selected < m.offset {
 			m.offset = m.selected
@@ -857,17 +881,23 @@ func (m *ofWorkbenchModel) frame(width, height int, now time.Time) []string {
 			if empty == "" {
 				empty = "暂无条目"
 			}
-			listRows = append(listRows, ofDimText(p, empty))
+			listRows = append(listRows, "", "  "+ofDimText(p, empty))
 		} else {
 			for i := m.offset; i < len(visible) && i < m.offset+perPage; i++ {
+				if len(listRows) >= innerH {
+					break
+				}
 				it := visible[i]
 				sel := i == m.selected
 				y0 := cardTopY + len(listRows)
 				m.rowHits[y0] = i
 				listRows = append(listRows, ofPick(sel, m.renderListRowPrimary(p, it, sel, s.avail-4)))
-				if hasSub {
+				if hasSub && len(listRows) < innerH {
 					m.rowHits[y0+1] = i
 					listRows = append(listRows, ofPick(sel, "    "+ofDimText(p, ofCut(it.Subtitle, maxInt(6, s.avail-8)))))
+				}
+				if ((hasSub && rowHeight >= 3) || (!hasSub && rowHeight >= 2)) && len(listRows) < innerH {
+					listRows = append(listRows, "")
 				}
 			}
 		}

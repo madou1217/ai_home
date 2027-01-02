@@ -9,7 +9,9 @@ import (
 
 	"github.com/madou1217/ai_home/application/serverconfig"
 	coreclientkeys "github.com/madou1217/ai_home/core/clientkeys"
+	"github.com/madou1217/ai_home/core/concurrency"
 	failurecontract "github.com/madou1217/ai_home/contracts/upstream-failure"
+	"github.com/madou1217/ai_home/internal/runtime/remotebackup"
 )
 
 // of_workbench_governance.go：`aih client-keys list`、`aih failure-policy list`
@@ -355,4 +357,259 @@ func runServerConfigWorkbench(ctx context.Context, runtime commandRuntime, value
 		Items:       items,
 	}
 	return true, runOFWorkbench(ctx, runtime, spec)
+}
+
+// runBackupWorkbench 为 `aih backup` / `aih backup ls` / `aih backup status` 提供全屏交互式宋瓷备份工作台。
+func runBackupWorkbench(ctx context.Context, runtime commandRuntime, home string, config remotebackup.BackupConfig, state remotebackup.BackupState) (bool, error) {
+	if !canRunOFWorkbench(runtime) {
+		return false, nil
+	}
+	buildSpec := func(cfg remotebackup.BackupConfig, st remotebackup.BackupState) *ofWorkbenchSpec {
+		okCnt, errCnt, pausedCnt := 0, 0, 0
+		items := make([]ofWorkbenchItem, 0, len(cfg.Targets)+1)
+		blocks := make([]ofTone, 0, len(cfg.Targets))
+		for _, target := range cfg.Targets {
+			t := target
+			entry := st.Targets[t.ID]
+			icon, iconRGB := "◐", ofWarn
+			badge, badgeRGB := "尚未备份", ofWarn
+			cat := "pending"
+			tone := ofToneWarn
+			if !t.Enabled {
+				pausedCnt++
+				icon, iconRGB = "○", ofDim
+				badge, badgeRGB = "已暂停", ofDim
+				cat = "paused"
+				tone = ofToneDim
+			} else if strings.TrimSpace(entry.LastError) != "" {
+				errCnt++
+				icon, iconRGB = "✕", ofBad
+				badge, badgeRGB = "异常", ofBad
+				cat = "error"
+				tone = ofToneBad
+			} else if strings.TrimSpace(entry.LastOkAt) != "" {
+				okCnt++
+				icon, iconRGB = "●", ofGood
+				badge, badgeRGB = fmt.Sprintf("rev %d", entry.Revision), ofGood
+				cat = "healthy"
+				tone = ofToneGood
+			}
+			blocks = append(blocks, tone)
+			addr := fmt.Sprintf("%s@%s:%d%s", t.Username, t.Host, t.Port, t.RemoteDir)
+			lastOk := backupTimestamp(entry.LastOkAt)
+			items = append(items, ofWorkbenchItem{
+				ID:         t.ID,
+				Icon:       icon,
+				IconRGB:    iconRGB,
+				Title:      t.ID,
+				Subtitle:   fmt.Sprintf("%s · %s · 上次成功 %s", t.Strategy, addr, lastOk),
+				Badge:      badge,
+				BadgeRGB:   badgeRGB,
+				Category:   cat,
+				SearchText: t.ID + " " + t.Host + " " + t.Username + " " + t.Strategy + " " + t.RemoteDir,
+				CopyText:   "aih backup run " + t.ID,
+				Tone:       tone,
+				Detail: func(p pickerPalette, w int) []string {
+					out := []string{
+						ofInk(p, icon, iconRGB) + " " + ofBold(p, ofCut(t.ID, w-3)),
+						ofDimText(p, ofCut(addr, w)),
+						"",
+						ofEnds(ofDimText(p, "状态"), ofInk(p, badge, badgeRGB), w),
+						ofEnds(ofDimText(p, "传输策略"), nonEmptyOr(t.Strategy, "ssh"), w),
+						ofEnds(ofDimText(p, "上次成功"), lastOk, w),
+						ofEnds(ofDimText(p, "上次同步"), fmt.Sprintf("上传 %d · 未变 %d · rev %d", entry.Uploaded, entry.Unchanged, entry.Revision), w),
+					}
+					if strings.TrimSpace(entry.LastError) != "" {
+						out = append(out, "", ofInk(p, "最近错误", ofBad))
+						for _, wl := range terminalWrap(entry.LastError, maxInt(12, w)) {
+							out = append(out, ofInk(p, wl, ofBad))
+						}
+					}
+					out = append(out,
+						"",
+						ofDimText(p, "常用操作命令（y 复制立即备份）"),
+						ofInk(p, ofCut("aih backup run "+t.ID, w), ofPink),
+						ofDimText(p, ofCut("aih backup test "+t.ID, w)),
+						ofDimText(p, ofCut("aih backup restore "+t.ID, w)),
+					)
+					return out
+				},
+			})
+		}
+		autoLbl, autoRGB := "已暂停", ofWarn
+		if cfg.Enabled {
+			autoLbl, autoRGB = fmt.Sprintf("每 %dm", cfg.IntervalMinutes), ofGood
+		}
+		p := newPickerPalette()
+		return &ofWorkbenchSpec{
+			PageName:     "远程备份",
+			WindowTitle:  "aih · 远程灾备工作台",
+			Heading:      "远程灾备与快照 · Backup",
+			Subtitle:     fmt.Sprintf("自动备份：%s（去抖 %ds）· 按 r 刷新状态，按 y 复制执行命令", autoLbl, cfg.DebounceSeconds),
+			StatusBlocks: blocks,
+			TopStats: []ofStat{
+				{dot: autoRGB, words: "自动 " + autoLbl, hot: cfg.Enabled},
+				{dot: ofGood, words: fmt.Sprintf("%d 正常", okCnt)},
+				{dot: ofBad, words: fmt.Sprintf("%d 异常", errCnt)},
+			},
+			Tiles: []ofTileSpec{
+				{Title: "备份目标", Value: fmt.Sprint(len(cfg.Targets)), Sub: ofDimText(p, fmt.Sprintf("暂停 %d 个", pausedCnt)), ValueRGB: ofPink, HasColor: true},
+				{Title: "健康同步", Value: fmt.Sprint(okCnt), Sub: ofDimText(p, "最新校验通过"), ValueRGB: ofGood, HasColor: true},
+				{Title: "异常告警", Value: fmt.Sprint(errCnt), Sub: ofDimText(p, "需排查连通性"), ValueRGB: ofBad, HasColor: true},
+				{Title: "自动周期", Value: autoLbl, Sub: ofDimText(p, fmt.Sprintf("去抖 %ds", cfg.DebounceSeconds)), ValueRGB: autoRGB, HasColor: true},
+			},
+			Tabs: []ofWorkbenchTab{
+				{Key: "", Label: "全部"},
+				{Key: "healthy", Label: "正常"},
+				{Key: "error", Label: "异常"},
+				{Key: "pending", Label: "待首次备份"},
+				{Key: "paused", Label: "已暂停"},
+			},
+			ListTitle:   "远程目标",
+			DetailTitle: "目标状态与恢复命令",
+			EmptyText:   "暂无远程备份目标（运行 aih backup add <user@host> 添加）",
+			CopyHint:    "复制备份命令",
+			Items:       items,
+			OnRefresh: func(_ context.Context) (*ofWorkbenchSpec, error) {
+				nextCfg, err := remotebackup.ReadBackupConfig(home)
+				if err != nil {
+					return nil, err
+				}
+				nextState, err := remotebackup.ReadBackupState(home)
+				if err != nil {
+					return nil, err
+				}
+				return buildSpec(nextCfg, nextState), nil
+			},
+		}
+	}
+	return true, runOFWorkbench(ctx, runtime, buildSpec(config, state))
+}
+
+// runLimitsWorkbench 为 `aih limits` / `aih limits show` 提供全屏交互式宋瓷限流与并发工作台。
+func runLimitsWorkbench(ctx context.Context, runtime commandRuntime, home string, config concurrency.Config) (bool, error) {
+	if !canRunOFWorkbench(runtime) {
+		return false, nil
+	}
+	buildSpec := func(cfg concurrency.Config) *ofWorkbenchSpec {
+		items := []ofWorkbenchItem{
+			{
+				ID:       "global:system",
+				Icon:     "◆",
+				IconRGB:  ofPink,
+				Title:    fmt.Sprintf("系统总并发上限 · %d", cfg.SystemMax),
+				Subtitle: fmt.Sprintf("排队上限 %d · 等待超时 %dms · Retry-After %ds", cfg.QueueLimit, cfg.QueueWaitTimeoutMS, cfg.RetryAfterSeconds),
+				Badge:    "全局",
+				BadgeRGB: ofPink,
+				Category: "global",
+				CopyText: fmt.Sprintf("aih limits set-global --system-max %d --queue-limit %d", cfg.SystemMax, cfg.QueueLimit),
+				Tone:     ofTonePink,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofBold(p, "全局并发与排队配额"),
+						"",
+						ofEnds(ofDimText(p, "系统总并发 (systemMax)"), ofBold(p, fmt.Sprint(cfg.SystemMax)), w),
+						ofEnds(ofDimText(p, "队列容量 (queueLimit)"), fmt.Sprint(cfg.QueueLimit), w),
+						ofEnds(ofDimText(p, "排队超时 (queueWaitTimeoutMs)"), fmt.Sprintf("%d ms", cfg.QueueWaitTimeoutMS), w),
+						ofEnds(ofDimText(p, "重试建议 (retryAfterSeconds)"), fmt.Sprintf("%d s", cfg.RetryAfterSeconds), w),
+						ofEnds(ofDimText(p, "单账号默认并发 (accountDefault)"), ofInk(p, fmt.Sprint(cfg.AccountDefault), ofGood), w),
+						"",
+						ofDimText(p, "调整命令（y 复制）"),
+						ofInk(p, ofCut(fmt.Sprintf("aih limits set-global --system-max %d --account-default %d", cfg.SystemMax, cfg.AccountDefault), w), ofPink),
+					}
+				},
+			},
+			{
+				ID:       "global:account-default",
+				Icon:     "●",
+				IconRGB:  ofGood,
+				Title:    fmt.Sprintf("单账号默认并发 · %d", cfg.AccountDefault),
+				Subtitle: "未设置 Provider 或账号级覆盖时统一生效的并发基线",
+				Badge:    "默认基线",
+				BadgeRGB: ofGood,
+				Category: "global",
+				CopyText: fmt.Sprintf("aih limits set-global --account-default %d", cfg.AccountDefault),
+				Tone:     ofToneGood,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofBold(p, "单账号默认并发基线"),
+						"",
+						ofEnds(ofDimText(p, "默认并发数"), ofInk(p, fmt.Sprint(cfg.AccountDefault), ofGood), w),
+						"",
+						ofDimText(p, "优先级：账号/模型覆盖 > Provider 默认 > 全局默认"),
+						"",
+						ofDimText(p, "修改命令（y 复制）"),
+						ofInk(p, fmt.Sprintf("aih limits set-global --account-default %d", cfg.AccountDefault), ofPink),
+					}
+				},
+			},
+		}
+
+		providersList := sortedProviderDefaults(cfg.ProviderDefaults)
+		for _, prov := range providersList {
+			pID := prov
+			limit := cfg.ProviderDefaults[pID]
+			brand := ofBrandOf(pID)
+			items = append(items, ofWorkbenchItem{
+				ID:         "provider:" + pID,
+				Icon:       brand.sign,
+				IconRGB:    brand.color,
+				Title:      brand.name + " 默认并发",
+				Subtitle:   fmt.Sprintf("Provider %s · 每账号最大并发 %d", pID, limit),
+				Badge:      fmt.Sprintf("上限 %d", limit),
+				BadgeRGB:   brand.color,
+				Category:   "provider",
+				SearchText: pID + " " + brand.name,
+				CopyText:   fmt.Sprintf("aih limits set-provider %s --max %d", pID, limit),
+				Tone:       ofToneDim,
+				Detail: func(p pickerPalette, w int) []string {
+					return []string{
+						ofInk(p, brand.sign, brand.color) + " " + ofBold(p, brand.name),
+						ofDimText(p, "Provider ID · "+pID),
+						"",
+						ofEnds(ofDimText(p, "默认单账号并发上限"), ofBold(p, fmt.Sprint(limit)), w),
+						"",
+						ofDimText(p, "更新 / 清除命令（y 复制）"),
+						ofInk(p, fmt.Sprintf("aih limits set-provider %s --max %d", pID, limit), ofPink),
+						ofDimText(p, fmt.Sprintf("aih limits unset-provider %s", pID)),
+					}
+				},
+			})
+		}
+
+		p := newPickerPalette()
+		return &ofWorkbenchSpec{
+			PageName:    "并发与限流",
+			WindowTitle: "aih · 并发与限流配额工作台",
+			Heading:     "网关并发与限流配置 · Limits",
+			Subtitle:    "config:server.concurrency 真源 · 与 WebUI 实时同源",
+			TopStats: []ofStat{
+				{dot: ofPink, words: fmt.Sprintf("系统 %d", cfg.SystemMax), hot: true},
+				{dot: ofGood, words: fmt.Sprintf("账号默认 %d", cfg.AccountDefault)},
+			},
+			Tiles: []ofTileSpec{
+				{Title: "系统总并发", Value: fmt.Sprint(cfg.SystemMax), Sub: ofDimText(p, "systemMax"), ValueRGB: ofPink, HasColor: true},
+				{Title: "排队容量", Value: fmt.Sprint(cfg.QueueLimit), Sub: ofDimText(p, fmt.Sprintf("超时 %dms", cfg.QueueWaitTimeoutMS)), ValueRGB: ofDeep, HasColor: true},
+				{Title: "账号默认", Value: fmt.Sprint(cfg.AccountDefault), Sub: ofDimText(p, "accountDefault"), ValueRGB: ofGood, HasColor: true},
+				{Title: "Provider 覆写", Value: fmt.Sprint(len(providersList)), Sub: ofDimText(p, "分厂商独立配额"), ValueRGB: ofWarn, HasColor: true},
+			},
+			Tabs: []ofWorkbenchTab{
+				{Key: "", Label: "全部"},
+				{Key: "global", Label: "全局规则"},
+				{Key: "provider", Label: "Provider 配额"},
+			},
+			ListTitle:   "并发规则",
+			DetailTitle: "配额详情与运维命令",
+			CopyHint:    "复制配置命令",
+			Items:       items,
+			OnRefresh: func(rc context.Context) (*ofWorkbenchSpec, error) {
+				next, err := readLimitsConfig(rc, home)
+				if err != nil {
+					return nil, err
+				}
+				return buildSpec(next), nil
+			},
+		}
+	}
+	return true, runOFWorkbench(ctx, runtime, buildSpec(config))
 }

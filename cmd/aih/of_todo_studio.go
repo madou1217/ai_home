@@ -43,7 +43,7 @@ func runTodoCommand(ctx context.Context, args []string, runtime commandRuntime) 
 		if canRunOFWorkbench(runtime) {
 			return runTodoStudio(ctx, runtime, store, todolist.DefaultWorkspace)
 		}
-		return runTodoListCLI(store, nil, runtime)
+		return runTodoListCLI(ctx, store, nil, runtime)
 	}
 
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
@@ -55,7 +55,7 @@ func runTodoCommand(ctx context.Context, args []string, runtime commandRuntime) 
 		}
 		return runTodoListCLI(store, rest, runtime)
 	case "ls", "list":
-		return runTodoListCLI(store, rest, runtime)
+		return runTodoListCLI(ctx, store, rest, runtime)
 	case "add", "new", "create":
 		return runTodoAddCLI(store, rest, runtime)
 	case "done", "check", "complete":
@@ -71,7 +71,7 @@ func runTodoCommand(ctx context.Context, args []string, runtime commandRuntime) 
 	default:
 		// 快捷体验：若首参数不是子命令且无 '-'，支持 `aih todo --json` / `aih todo --open` 等直接列表参数
 		if strings.HasPrefix(sub, "-") {
-			return runTodoListCLI(store, args, runtime)
+			return runTodoListCLI(ctx, store, args, runtime)
 		}
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih todo] 未知子命令: %s\n", sub)
 		writeTodoUsage(runtime)
@@ -118,7 +118,7 @@ func renderTodoHelpHUD(runtime commandRuntime) bool {
 	return true
 }
 
-func runTodoListCLI(store *todolist.Store, args []string, runtime commandRuntime) error {
+func runTodoListCLI(ctx context.Context, store *todolist.Store, args []string, runtime commandRuntime) error {
 	workspace := todolist.DefaultWorkspace
 	filter := "all" // all | open | done
 	groupFilter := ""
@@ -130,8 +130,10 @@ func runTodoListCLI(store *todolist.Store, args []string, runtime commandRuntime
 		switch {
 		case arg == "--json":
 			jsonOut = true
-		case arg == "--plain":
+		case arg == "--plain", arg == "--no-interactive":
 			plainOut = true
+		case arg == "-i", arg == "--interactive":
+			plainOut = false
 		case arg == "--open", arg == "--todo":
 			filter = "open"
 		case arg == "--done":
@@ -151,6 +153,31 @@ func runTodoListCLI(store *todolist.Store, args []string, runtime commandRuntime
 		default:
 			return fmt.Errorf("未知参数: %s", arg)
 		}
+	}
+
+	// 独立执行 `aih todo ls` 在交互终端里默认直接进入旗舰级全屏交互待办工作台
+	if !jsonOut && !plainOut && canRunOFWorkbench(runtime) {
+		initStatus := 2
+		if filter == "open" {
+			initStatus = 0
+		} else if filter == "done" {
+			initStatus = 1
+		}
+		initGroup := ""
+		if groupFilter != "" {
+			snap0 := store.Snapshot(workspace)
+			for _, g := range snap0.Groups {
+				if strings.EqualFold(g.ID, groupFilter) || strings.Contains(strings.ToLower(g.Name), strings.ToLower(groupFilter)) {
+					initGroup = g.ID
+					break
+				}
+			}
+		}
+		return runTodoStudioWithOptions(ctx, runtime, store, todoStudioOptions{
+			Workspace:       workspace,
+			InitialStatus:   initStatus,
+			InitialGroupID:  initGroup,
+		})
 	}
 
 	snap := store.Snapshot(workspace)
@@ -557,6 +584,12 @@ const (
 	todoEditAddGroup
 )
 
+type todoStudioOptions struct {
+	Workspace      string
+	InitialStatus  int // 0=待处理 1=已完成 2=全部
+	InitialGroupID string
+}
+
 type todoStudioModel struct {
 	store       *todolist.Store
 	workspace   string
@@ -569,6 +602,8 @@ type todoStudioModel struct {
 	selectedID  string
 	scroll      int
 	pageSize    int
+	animFrame   int
+	revealAt    time.Time
 	toast       string
 	toastTone   ofTone
 	toastUntil  time.Time
@@ -581,6 +616,17 @@ type todoStudioModel struct {
 }
 
 func runTodoStudio(ctx context.Context, runtime commandRuntime, store *todolist.Store, workspace string) error {
+	return runTodoStudioWithOptions(ctx, runtime, store, todoStudioOptions{
+		Workspace:     workspace,
+		InitialStatus: 2,
+	})
+}
+
+func runTodoStudioWithOptions(ctx context.Context, runtime commandRuntime, store *todolist.Store, opts todoStudioOptions) error {
+	workspace := opts.Workspace
+	if workspace == "" {
+		workspace = todolist.DefaultWorkspace
+	}
 	var jumpReq *ofNavRequest
 	err := func() error {
 		terminal, err := openTerminalSessionInput(runtime, pickerInputOptions{includePaste: true, commandKeys: true})
@@ -594,11 +640,13 @@ func runTodoStudio(ctx context.Context, runtime commandRuntime, store *todolist.
 		}
 
 		model := &todoStudioModel{
-			store:     store,
-			workspace: workspace,
-			snap:      store.Snapshot(workspace),
-			statusTab: 2, // 默认「全部」，首屏即可同时看到规划进度与未完成项
-			rowHits:   map[int]string{},
+			store:       store,
+			workspace:   workspace,
+			snap:        store.Snapshot(workspace),
+			statusTab:   opts.InitialStatus,
+			groupFilter: opts.InitialGroupID,
+			revealAt:    time.Now(),
+			rowHits:     map[int]string{},
 		}
 		model.ensureSelection()
 
@@ -610,9 +658,11 @@ func runTodoStudio(ctx context.Context, runtime commandRuntime, store *todolist.
 			return err
 		}
 
-		resizeTicker := time.NewTicker(80 * time.Millisecond)
-		defer resizeTicker.Stop()
-		syncTicker := time.NewTicker(2 * time.Second)
+		frameTicker := time.NewTicker(45 * time.Millisecond)
+		defer frameTicker.Stop()
+		pulseTicker := time.NewTicker(140 * time.Millisecond)
+		defer pulseTicker.Stop()
+		syncTicker := time.NewTicker(1200 * time.Millisecond)
 		defer syncTicker.Stop()
 
 		for {
@@ -626,18 +676,40 @@ func runTodoStudio(ctx context.Context, runtime commandRuntime, store *todolist.
 					next := store.Snapshot(workspace)
 					if next.UpdatedAtMs != model.snap.UpdatedAtMs {
 						model.snap = next
+						model.revealAt = time.Now()
+						model.flash("已同步最新 WebUI 待办变更", ofToneGood)
 						model.ensureSelection()
 						if err := draw(); err != nil {
 							return err
 						}
 					}
 				}
-			case <-resizeTicker.C:
+			case <-frameTicker.C:
 				nw, nh := terminalSize(runtime.stdout)
+				need := false
 				if nw != width || nh != height {
 					width, height = nw, nh
+					need = true
+				}
+				if _, animating := ofRevealProgress(model.revealAt, time.Now(), 280*time.Millisecond); animating {
+					need = true
+				}
+				if model.toast != "" && !time.Now().Before(model.toastUntil) {
+					model.toast = ""
+					need = true
+				}
+				if need {
 					if err := draw(); err != nil {
 						return err
+					}
+				}
+			case <-pulseTicker.C:
+				if terminalMotionEnabled() {
+					model.animFrame++
+					if (model.toast != "" && time.Now().Before(model.toastUntil)) || model.animFrame%3 == 0 {
+						if err := draw(); err != nil {
+							return err
+						}
 					}
 				}
 			case ev, ok := <-terminal.input:
@@ -1229,7 +1301,12 @@ func (m *todoStudioModel) frame(width, height int) []string {
 	if total > 0 {
 		pct = doneCnt * 100 / total
 	}
-	syncPill := ofInk(p, "● WebUI 实时同步", ofGood)
+	now := time.Now()
+	reveal, _ := ofRevealProgress(m.revealAt, now, 280*time.Millisecond)
+	syncPill := ofLivePulseBadge(p, "WebUI 实时同步", m.animFrame, ofGood)
+	if toastStr := ofAnimatedToast(p, m.toast, m.toastTone, now, m.toastUntil, 3*time.Second); toastStr != "" {
+		syncPill = toastStr
+	}
 	titleLine := ofEnds(
 		ofHeroInk(p, "待办清单 TodoList")+"  "+ofWhisperText(p, fmt.Sprintf("工作区 %s · %d/%d 完成 (%d%%)", m.workspace, doneCnt, total, pct)),
 		syncPill,
@@ -1324,9 +1401,13 @@ func (m *todoStudioModel) frame(width, height int) []string {
 			rightW = s.avail - leftW - 2
 		}
 
-		innerLeft := maxInt(20, leftW-4)
-		rowHeight := 2
-		m.pageSize = maxInt(2, (bodyH-2)/rowHeight)
+		innerLeft := maxInt(24, leftW-4)
+		// 呼吸感 3 行节律：第 1 行(状态/优先级/标题 + 右侧精准中文时间) + 第 2 行(分组与备注摘录) + 第 3 行(留白呼吸行)
+		stride := 3
+		if bodyH-2 < 9 {
+			stride = 2
+		}
+		m.pageSize = maxInt(1, (bodyH-2+1)/stride)
 		m.ensureSelection()
 
 		leftLines := make([]string, 0, bodyH-2)
@@ -1334,43 +1415,57 @@ func (m *todoStudioModel) frame(width, height int) []string {
 			leftLines = append(leftLines,
 				"",
 				ofDimText(p, "  当前视图暂无待办"),
+				"",
 				ofWhisperText(p, "  按 a 快速新增待办，或按 [ / ] 切换分组"),
 			)
 		} else {
 			end := minInt(len(list), m.scroll+m.pageSize)
 			for i := m.scroll; i < end; i++ {
+				if len(leftLines) >= bodyH-2 {
+					break
+				}
 				t := list[i]
 				sel := t.ID == m.selectedID
 				mark := ofInk(p, "○", ofPink)
-				titleStyled := ofBold(p, t.Title)
-				if !sel {
-					titleStyled = ofInk(p, t.Title, ofText)
-				}
 				if t.Done {
 					mark = ofInk(p, "✓", ofGood)
-					titleStyled = ofDimText(p, t.Title)
 				}
 				prio := ofTodoPriorityBadge(p, t.Priority)
 				if prio != "" {
 					prio += " "
 				}
+				timeTag := ofCompactChineseTime(t.UpdatedAt, now)
+				if innerLeft >= 58 {
+					timeTag = ofExactChineseTime(t.UpdatedAt, now)
+				}
+				timeStyled := ofWhisperText(p, timeTag)
+				if sel {
+					timeStyled = ofInk(p, timeTag, ofPink)
+				}
+				timeW := ofSize(timeStyled)
+
 				cursor := ofCursor(p, sel)
 				lead := cursor + mark + " " + prio
-				titleMax := maxInt(10, innerLeft-ofSize(lead)-1)
-				line1 := lead + ofCut(titleStyled, titleMax)
+				titleBudget := maxInt(10, innerLeft-ofSize(lead)-timeW-3)
+				titleCut := ofCut(t.Title, titleBudget)
+				titleStyled := ofInk(p, titleCut, ofText)
+				if sel {
+					titleStyled = ofBold(p, titleCut)
+				}
+				if t.Done {
+					titleStyled = ofDimText(p, titleCut)
+				}
+				line1 := ofEnds(lead+titleStyled, timeStyled, innerLeft)
 
 				gname := groups[t.GroupID].Name
 				if gname == "" {
 					gname = "未分组"
 				}
 				metaParts := []string{gname}
-				if t.Note != "" {
-					metaParts = append(metaParts, "含备注")
+				if strings.TrimSpace(t.Note) != "" {
+					metaParts = append(metaParts, lsCleanLine(t.Note))
 				}
-				if t.UpdatedAt > 0 {
-					metaParts = append(metaParts, time.UnixMilli(t.UpdatedAt).Local().Format("01-02 15:04"))
-				}
-				line2 := "    " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, innerLeft-4)))
+				line2 := "     " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, innerLeft-5)))
 
 				if sel {
 					bg := ofBG(p, ofRaisedRGB(p))
@@ -1381,8 +1476,14 @@ func (m *todoStudioModel) frame(width, height int) []string {
 				}
 				y1 := bodyStartY + 1 + len(leftLines)
 				m.rowHits[y1] = t.ID
-				m.rowHits[y1+1] = t.ID
-				leftLines = append(leftLines, line1, line2)
+				leftLines = append(leftLines, line1)
+				if len(leftLines) < bodyH-2 {
+					m.rowHits[y1+1] = t.ID
+					leftLines = append(leftLines, line2)
+				}
+				if stride >= 3 && len(leftLines) < bodyH-2 {
+					leftLines = append(leftLines, "")
+				}
 			}
 		}
 		for len(leftLines) < bodyH-2 {
@@ -1399,11 +1500,11 @@ func (m *todoStudioModel) frame(width, height int) []string {
 				lines = append(lines, s.row(ln))
 			}
 		} else {
-			rightLines := m.buildDetailLines(p, groups, maxInt(18, rightW-4), bodyH-2)
+			rightLines := m.buildDetailLines(p, groups, maxInt(18, rightW-4), bodyH-2, now, reveal)
 			for len(rightLines) < bodyH-2 {
 				rightLines = append(rightLines, "")
 			}
-			rightCard := ofCardMeta(p, "待办详情与分组进度", "WebUI 同步", rightLines[:bodyH-2], rightW, ofTonePink)
+			rightCard := ofCardMeta(p, "待办详情与分组进度", "WebUI 实时同步", rightLines[:bodyH-2], rightW, ofTonePink)
 			maxR := maxInt(len(leftCard), len(rightCard))
 			for i := 0; i < maxR; i++ {
 				l, r := "", ""
@@ -1443,11 +1544,12 @@ func (m *todoStudioModel) frame(width, height int) []string {
 	return lines
 }
 
-func (m *todoStudioModel) buildDetailLines(p pickerPalette, groups map[string]todolist.Group, innerW, maxH int) []string {
+func (m *todoStudioModel) buildDetailLines(p pickerPalette, groups map[string]todolist.Group, innerW, maxH int, now time.Time, reveal float64) []string {
 	cur := m.currentTask()
 	var lines []string
 	if cur == nil {
 		lines = append(lines,
+			"",
 			ofDimText(p, "未选中任何待办"),
 			"",
 			ofWhisperText(p, "按 a 快速创建第一条待办，将自动实时同步至 WebUI"),
@@ -1479,10 +1581,15 @@ func (m *todoStudioModel) buildDetailLines(p pickerPalette, groups map[string]to
 		kv("所属分组", ofInk(p, gname, ofDeep))
 		kv("工作区", ofDimText(p, cur.Workspace))
 		if cur.CreatedAt > 0 {
-			kv("创建时间", ofDimText(p, time.UnixMilli(cur.CreatedAt).Local().Format("2006-01-02 15:04")))
+			kv("创建时间", ofDimText(p, ofExactChineseTime(cur.CreatedAt, now)))
 		}
 		if cur.UpdatedAt > 0 {
-			kv("更新时间", ofDimText(p, time.UnixMilli(cur.UpdatedAt).Local().Format("2006-01-02 15:04")))
+			rel := ofRelativeAgeCN(cur.UpdatedAt, now)
+			val := ofExactChineseTime(cur.UpdatedAt, now)
+			if rel != "" {
+				val += "（" + rel + "）"
+			}
+			kv("更新时间", ofInk(p, val, ofPink))
 		}
 		kv("ID", ofWhisperText(p, shortSessionID(cur.ID)))
 		lines = append(lines, "")
@@ -1496,7 +1603,6 @@ func (m *todoStudioModel) buildDetailLines(p pickerPalette, groups map[string]to
 		}
 	}
 
-	// 底部追加分组完成进度概览
 	if len(m.snap.Groups) > 0 && len(lines)+4 < maxH {
 		lines = append(lines, "", ofRuleLine(p, innerW), ofBold(p, "分组闭环进度"))
 		counts := map[string][2]int{}
@@ -1513,15 +1619,13 @@ func (m *todoStudioModel) buildDetailLines(p pickerPalette, groups map[string]to
 				break
 			}
 			c := counts[g.ID]
-			pct := 0
+			ratio := 0.0
 			if c[1] > 0 {
-				pct = c[0] * 100 / c[1]
+				ratio = float64(c[0]) / float64(c[1])
 			}
-			barW := 10
-			fill := barW * pct / 100
-			bar := ofInk(p, strings.Repeat("━", fill), ofGood) + ofRaw(p, strings.Repeat("─", barW-fill), ofLineRGB(p))
+			bar := ofSmoothProgressBar(p, ratio, 12, ofGood, reveal)
 			right := bar + " " + ofDimText(p, fmt.Sprintf("%d/%d", c[0], c[1]))
-			lines = append(lines, ofEnds(ofCut(g.Name, maxInt(8, innerW-18)), right, innerW))
+			lines = append(lines, ofEnds(ofCut(g.Name, maxInt(8, innerW-20)), right, innerW))
 		}
 	}
 	return lines

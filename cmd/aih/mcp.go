@@ -28,7 +28,15 @@ type mcpOptions struct {
 
 func runMCP(ctx context.Context, arguments []string, runtime commandRuntime) error {
 	args := append([]string(nil), arguments...)
-	if len(args) == 0 || hasHelpToken(args) {
+	if len(args) == 0 {
+		if canRunOFWorkbench(runtime) {
+			args = []string{"list"}
+		} else {
+			writeMCPUsage(runtime.stdout)
+			return nil
+		}
+	}
+	if hasHelpToken(args) {
 		writeMCPUsage(runtime.stdout)
 		return nil
 	}

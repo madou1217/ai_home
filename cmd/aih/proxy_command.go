@@ -26,9 +26,19 @@ import (
 // 传输层（SSH/未来 connector）与出口层分开；本命令只负责租约、本地入口和
 // 可选的系统代理写入，不自动修改系统配置，除非显式 --system。
 func runProxyCommand(ctx context.Context, arguments []string, runtime commandRuntime) error {
-	if len(arguments) == 0 || arguments[0] == "help" || arguments[0] == "--help" || arguments[0] == "-h" {
+	if len(arguments) == 0 {
+		if canRunOFWorkbench(runtime) {
+			return runProxyPool(ctx, nil, runtime)
+		}
 		writeProxyCommandUsage(runtime)
 		return nil
+	}
+	if arguments[0] == "help" || arguments[0] == "--help" || arguments[0] == "-h" {
+		writeProxyCommandUsage(runtime)
+		return nil
+	}
+	if arguments[0] == "ls" || arguments[0] == "list" {
+		return runProxyPool(ctx, arguments[1:], runtime)
 	}
 	if arguments[0] == "service" {
 		// The service installer rebuilds argv. Never drop a dry-run or

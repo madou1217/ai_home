@@ -50,6 +50,9 @@ func showFailurePolicyUsage(runtime commandRuntime) {
 }
 
 func runFailurePolicy(ctx context.Context, args []string, runtime commandRuntime) error {
+	if len(args) == 0 && canRunOFWorkbench(runtime) {
+		args = []string{"list"}
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		showFailurePolicyUsage(runtime)
 		return nil

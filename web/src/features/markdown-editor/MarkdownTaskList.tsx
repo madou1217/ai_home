@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  BranchesOutlined, CheckOutlined, CloseOutlined, CopyOutlined, FileMarkdownOutlined, ImportOutlined,
+  AppstoreOutlined, ArrowLeftOutlined, BranchesOutlined, CheckOutlined, CloseOutlined, CopyOutlined, FileMarkdownOutlined, ImportOutlined,
   LoadingOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import { createTasks, setTaskDone, type MarkdownTask } from './markdown-tasks';
@@ -10,6 +10,10 @@ import MarkdownTaskDetail, { type TaskRequirementIntent } from './MarkdownTaskDe
 import MarkdownTaskExchange from './MarkdownTaskExchange';
 import { taskRequirementStatus } from './task-requirement-status';
 import styles from './MarkdownTaskList.module.css';
+import MarkdownTaskGroups, { allTaskGroups, groupForTask } from './MarkdownTaskGroups';
+import MarkdownTaskGrouping from './MarkdownTaskGrouping';
+import { useTaskGroups } from './use-task-groups';
+import groupStyles from './MarkdownTaskGroups.module.css';
 
 interface Props {
   workspace: string;
@@ -23,6 +27,10 @@ const filters = [{ id: 'open', name: '待处理' }, { id: 'done', name: '已完�
 type Filter = typeof filters[number]['id'];
 
 function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, sync, requirementIntent }: Props) {
+  const grouping = useTaskGroups(workspace);
+  const [groupId, setGroupId] = useState<string | undefined>(selectedTaskId ? allTaskGroups : undefined);
+  const selectionOrigin = useRef(selectedTaskId || '');
+  const [organizing, setOrganizing] = useState<HTMLButtonElement>();
   const [selected, setSelected] = useState(selectedTaskId || '');
   const [filter, setFilter] = useState<Filter>('open');
   const [query, setQuery] = useState('');
@@ -41,16 +49,24 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
   const lastRow = useRef<HTMLButtonElement | null>(null);
   const leaveTimer = useRef<number>();
   const closeTimer = useRef<number>();
-  const tasks = sync.tasks;
+  const allTasks = sync.tasks;
+  const tasks = groupId === allTaskGroups ? allTasks : allTasks.filter(task => groupForTask(task, grouping.groups) === (groupId || ''));
+  const overview = groupId === undefined;
+  const activeGroup = grouping.groups.find(group => group.id === groupId);
+  const groupName = groupId === allTaskGroups ? '全部待办' : activeGroup?.name || '未分组';
   const done = tasks.filter(task => task.done).length;
   const counts = { open: tasks.length - done, done, all: tasks.length };
-  const selectedTask = selected ? tasks.find(task => task.id === selected) : undefined;
+  const selectedTask = selected ? allTasks.find(task => task.id === selected) : undefined;
   const needle = query.trim().toLocaleLowerCase();
   const visible = tasks.filter(task => (filter === 'all' || task.done === (filter === 'done') || task.id === leaving) &&
     (!needle || (task.title + '\n' + (task.requirement?.title || '')).toLocaleLowerCase().includes(needle)));
-  useEffect(() => { setSelected(selectedTaskId || ''); }, [selectedTaskId]);
   useEffect(() => {
-    if (requirementIntent) setSelected(requirementIntent.taskId);
+    setSelected(selectedTaskId || '');
+    if (selectedTaskId && selectedTaskId !== selectionOrigin.current) setGroupId(allTaskGroups);
+    selectionOrigin.current = selectedTaskId || '';
+  }, [selectedTaskId]);
+  useEffect(() => {
+    if (requirementIntent) { setSelected(requirementIntent.taskId); setGroupId(allTaskGroups); }
   }, [requirementIntent]);
   useEffect(() => {
     if (searching) search.current?.focus();
@@ -64,6 +80,7 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
   useEffect(() => () => { window.clearTimeout(leaveTimer.current); window.clearTimeout(closeTimer.current); }, []);
   function select(id: string) {
     window.clearTimeout(closeTimer.current);
+    selectionOrigin.current = id;
     setClosingDetail(false); setSelected(id); onSelectTask?.(id);
   }
   function closeDetail() {
@@ -85,7 +102,7 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
     setAdding(true); setError('');
     try {
       const [item] = parseTaskChecklist(value);
-      const [created] = await createTasks(workspace, [item || { title: value, done: false }]);
+      const [created] = await createTasks(workspace, [item || { title: value, done: false }], activeGroup?.id);
       setFilter(item?.done ? 'done' : 'open'); setLimit(60); setQuery('');
       setTitle(current => current.trim() === value ? '' : current);
       setFeedback('已添加「' + created.title + '」');
@@ -107,17 +124,27 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
       if (animate) leaveTimer.current = window.setTimeout(() => setLeaving(''), 230);
     }
   }
+  function openGroup(id: string) {
+    select(''); setGroupId(id); setQuery(''); setSearching(false); setLimit(60); setFilter('open');
+  }
   const empty = needle ? '没有匹配的待办' : filter === 'done' ? '还没有已完成的待办' : tasks.length ? '当前待办已全部完成' : '还没有待办';
   return <section className={styles.surface} aria-label="工作区待办">
     <div className={styles.layout} data-detail={!!selectedTask || undefined} data-closing={closingDetail || undefined}>
       <div className={styles.listPanel}>
         <div className={styles.listContent}>
+          {!overview && <nav className={groupStyles.breadcrumb} aria-label="待办分组导航">
+            <button type="button" className={styles.textButton} onClick={() => { select(''); setGroupId(undefined); }}><ArrowLeftOutlined aria-hidden="true" />分组总览</button>
+            <span className={groupStyles.workspace} title={grouping.workspaceName}>{grouping.workspaceName}</span>
+            <button type="button" className={styles.textButton} disabled={!allTasks.length} onClick={e => setOrganizing(e.currentTarget)}><AppstoreOutlined aria-hidden="true" />整理分组</button>
+          </nav>}
           <header className={styles.heading}>
-            <div className={styles.progress} role="img" aria-label={done + ' / ' + tasks.length + ' 项已完成'}
-              style={{ '--task-progress': tasks.length ? (done * 100 / tasks.length) + '%' : '0%' } as CSSProperties}>
+            <div className={styles.progress} role="img" aria-label={(overview ? allTasks.filter(task => task.done).length : done) + ' / ' + (overview ? allTasks.length : tasks.length) + ' 项已完成'}
+              style={{ '--task-progress': (overview ? allTasks.length : tasks.length) ? ((overview ? allTasks.filter(task => task.done).length / allTasks.length : done / tasks.length) * 100) + '%' : '0%' } as CSSProperties}>
               <UnorderedListOutlined aria-hidden="true" /></div>
-            <div><h1>待办清单</h1>{!!tasks.length && <p>{counts.open} 项待处理<span>·</span>{done} 项已完成</p>}</div>
+            <div><h1>{overview ? '待办分组' : groupName}</h1><p>{overview ? '按 Group 整理工作，每张卡片最多预览 4 项待办' : counts.open + ' 项待处理 · ' + done + ' 项已完成'}</p></div>
           </header>
+          {overview ? (sync.loading || grouping.loading ? <p className={styles.empty}>正在读取分组…</p> : <MarkdownTaskGroups workspace={workspace} workspaceName={grouping.workspaceName} groups={grouping.groups}
+            tasks={allTasks} onGroup={openGroup} onTask={id => { setGroupId(allTaskGroups); select(id); }} />) : <>
           <form className={styles.capture} onSubmit={e => { e.preventDefault(); void add(); }}>
             <PlusOutlined aria-hidden="true" /><input ref={capture} value={title} aria-label="新待办名称" placeholder="添加一项待办…"
               onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault(); }}
@@ -156,18 +183,20 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
             </li>)}</ul>}
           {visible.length > limit && <button type="button" className={styles.more} onClick={() => setLimit(n => n + 60)}>显示更多待办</button>}
           {!visible.length && <p className={styles.empty}>{sync.loading ? '正在读取待办…' : empty}</p>}
+          </>}
 
         </div>
       </div>
       {selectedTask && <MarkdownTaskDetail key={selectedTask.id} task={selectedTask} openDocument={onOpenDocument} close={closeDetail}
-        intent={requirementIntent} onCreated={() => setFeedback('需求已创建，可以进入 AIH 需求管理查看')} />}
+        intent={requirementIntent} groups={grouping.groups} onCreated={() => setFeedback('需求已创建，可以进入 AIH 需求管理查看')} />}
     </div>
     <div className={styles.statusbar}>
-      {(error || sync.error) && <p className={styles.error} role="alert">{error || sync.error}{sync.error && <button type="button" className={styles.textButton}
-        disabled={sync.refreshing} onClick={sync.refresh}><ReloadOutlined aria-hidden="true" />重试</button>}</p>}
+      {(error || sync.error || grouping.error) && <p className={styles.error} role="alert">{error || sync.error || grouping.error}{(sync.error || grouping.error) && <button type="button" className={styles.textButton}
+        disabled={sync.refreshing} onClick={() => { sync.refresh(); grouping.refresh(); }}><ReloadOutlined aria-hidden="true" />重试</button>}</p>}
       <p role="status" aria-live="polite" className={styles.feedback}>{feedback}</p>
     </div>
-    {exchange && <MarkdownTaskExchange workspace={workspace} tasks={tasks} initial={exchange.text} mode={exchange.mode} trigger={exchange.trigger}
+    {organizing && <MarkdownTaskGrouping workspace={workspace} groups={grouping.groups} tasks={tasks} trigger={organizing} close={() => setOrganizing(undefined)} moved={n => setFeedback('已调整 ' + n + ' 项待办分组')} />}
+    {exchange && <MarkdownTaskExchange workspace={workspace} groupId={activeGroup?.id} tasks={tasks} initial={exchange.text} mode={exchange.mode} trigger={exchange.trigger}
       close={() => { setExchange(undefined); if (!exchange.trigger) capture.current?.focus(); }}
       imported={n => { setFilter('all'); setQuery(''); setLimit(60); setFeedback('已导入 ' + n + ' 项待办'); }} />}
   </section>;

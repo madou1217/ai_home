@@ -1,7 +1,7 @@
 import type { LibraryItem } from './markdown-library';
 import { committed, database, result } from './markdown-library-db';
 import { editTask, notifyTaskCommit, taskDatabase } from './markdown-task-db';
-import type { MarkdownTask, TaskRequirement } from './markdown-task-types';
+import type { MarkdownTask, MarkdownTaskGroup, TaskRequirement } from './markdown-task-types';
 
 export type { MarkdownTask, TaskRequirement } from './markdown-task-types';
 export { subscribeTasks } from './markdown-task-db';
@@ -49,7 +49,7 @@ export async function readTask(id: string): Promise<MarkdownTask | undefined> {
 export function taskDocuments(task: MarkdownTask) { return documentRows(task.documentKeys); }
 
 interface NewTask { title: string; done?: boolean }
-async function insertTasks(workspace: string, entries: NewTask[], documentKeys: string[]) {
+async function insertTasks(workspace: string, entries: NewTask[], documentKeys: string[], groupId?: string) {
   if (!workspace) throw new Error('请选择工作区');
   if (!entries.length) throw new Error('请至少添加一项待办');
   const now = Date.now();
@@ -58,8 +58,13 @@ async function insertTasks(workspace: string, entries: NewTask[], documentKeys: 
     documentKeys, explicitDocumentKeys: documentKeys, createdAt: now, updatedAt: now, batchPosition,
   }));
   const db = await taskDatabase();
-  const tx = db.transaction('tasks', 'readwrite');
+  const tx = db.transaction(['tasks', 'groups'], 'readwrite');
   const done = committed(tx);
+  if (groupId) {
+    const group = await result<MarkdownTaskGroup | undefined>(tx.objectStore('groups').get(groupId));
+    if (group?.workspace !== workspace) { await done; throw new Error('目标分组不属于当前工作区'); }
+    rows.forEach(row => { row.groupId = groupId; });
+  }
   const tasks = tx.objectStore('tasks');
   for (const row of rows) tasks.add(row);
   await done;
@@ -67,8 +72,8 @@ async function insertTasks(workspace: string, entries: NewTask[], documentKeys: 
   return rows;
 }
 
-export function createTasks(workspace: string, entries: NewTask[]): Promise<MarkdownTask[]> {
-  return insertTasks(workspace, entries, []);
+export function createTasks(workspace: string, entries: NewTask[], groupId?: string): Promise<MarkdownTask[]> {
+  return insertTasks(workspace, entries, [], groupId);
 }
 
 export async function createTask(input: { title: string; workspace: string; documentKeys?: string[] }): Promise<MarkdownTask> {

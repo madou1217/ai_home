@@ -6,7 +6,7 @@ let connection: Promise<IDBDatabase> | undefined;
 // A separate task database lets those windows keep saving documents concurrently.
 export function taskDatabase(): Promise<IDBDatabase> {
   if (!connection) connection = new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('aih.markdown-tasks', 2);
+    const open = indexedDB.open('aih.markdown-tasks', 3);
     open.onupgradeneeded = () => {
       const db = open.result;
       if (!db.objectStoreNames.contains('tasks')) {
@@ -14,7 +14,11 @@ export function taskDatabase(): Promise<IDBDatabase> {
         store.createIndex('workspace', 'workspace');
         store.createIndex('document', 'documentKeys', { multiEntry: true });
       }
-      db.createObjectStore('documentRevisions');
+      if (!db.objectStoreNames.contains('documentRevisions')) db.createObjectStore('documentRevisions');
+      if (!db.objectStoreNames.contains('groups')) {
+        const groups = db.createObjectStore('groups', { keyPath: 'id' });
+        groups.createIndex('workspace', 'workspace');
+      }
     };
     open.onsuccess = () => {
       const db = open.result;

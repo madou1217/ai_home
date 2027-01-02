@@ -14,6 +14,7 @@ export interface TaskRequirement {
 export interface MarkdownTask {
   id: string;
   workspace: string;
+  groupId?: string;
   title: string;
   done: boolean;
   /** Indexed union of explicit attachments and links in saved Markdown. */
@@ -27,4 +28,12 @@ export interface MarkdownTask {
   /** Written before sending a create request so a retry targets the same board. */
   requirementServer?: string;
   requirement?: TaskRequirement;
+}
+
+export interface MarkdownTaskGroup {
+  id: string;
+  workspace: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
 }

@@ -24,7 +24,7 @@ import MarkdownSurfaceSwitch, { type MarkdownSurface } from './MarkdownSurfaceSw
 import MarkdownTaskList from './MarkdownTaskList';
 import MarkdownTaskReferences from './MarkdownTaskReferences';
 import { InlineTasksContext, OpenTaskContext } from './InlineTaskReference';
-import { openTaskWindow } from './markdown-task-navigation';
+import { openTaskWindow, rememberTaskLocation, rememberTaskWorkspace } from './markdown-task-navigation';
 import { readTask } from './markdown-tasks';
 import { useTaskRequirementSync } from './use-task-requirement-sync';
 import type { TaskRequirementIntent } from './MarkdownTaskDetail';
@@ -459,6 +459,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         accept({ ...emptyDraft, mode: 'preview' });
         library.clear();
       }
+      if (!desktop) rememberTaskWorkspace(id);
     });
   };
   const ensureDocument = async () => {
@@ -480,6 +481,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
       if (previous && !library.active.current && (previous.workspace || defaultWorkspace) === target) await restore(previous);
     }
     setSelectedTask(id);
+    if (!desktop) rememberTaskLocation(id, target);
     setIntent(promote ? { taskId: id, nonce: Date.now(), documentKey } : undefined);
     selectSurface('tasks');
   };
@@ -648,7 +650,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
                 {fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}</IconButton>
             </div>
           </header>
-          <MarkdownTaskList workspace={workspace} selectedTaskId={selectedTask} onSelectTask={id => { setSelectedTask(id); setIntent(undefined); }}
+          <MarkdownTaskList workspace={workspace} selectedTaskId={selectedTask} onSelectTask={id => { setSelectedTask(id); setIntent(undefined); if (!desktop) rememberTaskLocation(id, workspace); }}
             onOpenDocument={selectDocument} sync={taskSync} requirementIntent={intent} />
         </div>}
         <div className={styles.view} hidden={surface !== 'document'}>

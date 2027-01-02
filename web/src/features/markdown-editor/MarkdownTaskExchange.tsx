@@ -6,10 +6,10 @@ import { formatTaskChecklist, parseTaskChecklist } from './markdown-task-exchang
 import styles from './MarkdownTaskList.module.css';
 
 interface Props {
-  workspace: string; tasks: MarkdownTask[]; initial: string; mode: 'import' | 'copy';
+  workspace: string; groupId?: string; tasks: MarkdownTask[]; initial: string; mode: 'import' | 'copy';
   trigger: HTMLButtonElement | null; close: () => void; imported: (count: number) => void;
 }
-export default function MarkdownTaskExchange({ workspace, tasks, initial, mode, trigger, close, imported }: Props) {
+export default function MarkdownTaskExchange({ workspace, groupId, tasks, initial, mode, trigger, close, imported }: Props) {
   const copying = mode === 'copy';
   const [text, setText] = useState(() => copying ? formatTaskChecklist(tasks) : initial);
   const entries = useMemo(() => copying ? [] : parseTaskChecklist(text), [copying, text]);
@@ -30,7 +30,7 @@ export default function MarkdownTaskExchange({ workspace, tasks, initial, mode, 
           }
         }
       } else {
-        await createTasks(workspace, entries);
+        await createTasks(workspace, entries, groupId);
         imported(entries.length);
       }
       dismiss();
@@ -39,7 +39,7 @@ export default function MarkdownTaskExchange({ workspace, tasks, initial, mode, 
   }
   return <MarkdownToolDialog title={copying ? '复制 Markdown 清单' : '导入 Markdown 清单'} icon={copying ? <CopyOutlined aria-hidden="true" /> : <ImportOutlined aria-hidden="true" />} trigger={trigger} onDismiss={close}>
     {dismiss => <form className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy) void submit(dismiss); }}>
-      <label>{copying ? '工作区清单' : 'Markdown 检查清单'}
+      <label>{copying ? '当前清单' : 'Markdown 检查清单'}
         <textarea ref={area} data-md-initial="" readOnly={copying} value={text} onChange={event => setText(event.target.value)}
           placeholder={'- [ ] 待处理的事项\n- [x] 已完成的事项'} rows={8} spellCheck={false} className={styles.markdownInput} /></label>
       {error && <small role="alert">{error}</small>}

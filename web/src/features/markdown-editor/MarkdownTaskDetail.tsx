@@ -7,12 +7,14 @@ import { message } from 'antd';
 import MarkdownTaskDocuments from './MarkdownTaskDocuments';
 import MarkdownTaskRequirement from './MarkdownTaskRequirement';
 import styles from './MarkdownTaskList.module.css';
+import { MarkdownTaskGroupPicker } from './MarkdownTaskGrouping';
+import type { MarkdownTaskGroup } from './markdown-task-groups';
 
 export interface TaskRequirementIntent { taskId: string; nonce: number; documentKey?: string }
 
-export default function MarkdownTaskDetail({ task, openDocument, close, intent, onCreated }: {
+export default function MarkdownTaskDetail({ task, openDocument, close, intent, onCreated, groups }: {
   task: MarkdownTask; openDocument: (key: string) => void; close: () => void;
-  intent?: TaskRequirementIntent; onCreated: () => void;
+  intent?: TaskRequirementIntent; onCreated: () => void; groups: MarkdownTaskGroup[];
 }) {
   const [docs, setDocs] = useState<LibraryItem[]>([]);
   const [error, setError] = useState('');
@@ -71,6 +73,7 @@ export default function MarkdownTaskDetail({ task, openDocument, close, intent, 
       <button type="button" ref={editButton} className={styles.icon} aria-label="编辑待办名称" title="编辑待办名称"
         onClick={() => { setBaseTitle(task.title); setTitle(task.title); setError(''); setEditing(true); }}><EditOutlined aria-hidden="true" /></button></div>}
     <div className={styles.detailState} data-done={task.done || undefined}>{task.done ? <CheckOutlined aria-hidden="true" /> : <RightOutlined aria-hidden="true" />}{task.done ? '已完成' : '待处理'}</div>
+    <MarkdownTaskGroupPicker task={task} groups={groups} />
     <MarkdownTaskDocuments task={task} docs={docs} open={openDocument} report={setError} />
     <MarkdownTaskRequirement task={task} docs={docs} documentKey={sourceKey} creating={creating} setCreating={setCreating} created={onCreated} />
     {error && <p className={styles.error} role="alert">{error}</p>}

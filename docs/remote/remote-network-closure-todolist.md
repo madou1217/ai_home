@@ -1,6 +1,6 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-02 20:54:25 CST。owner：Main。
+更新时间：2027-01-02 21:18:03 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
@@ -148,8 +148,8 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 ## Linux 远端构建实际追加（不勾 W4-09）
 
 - 新检查点 `docs/remote/2027-01-02-linux-remote-qualification-checkpoint.md`：r2 因独立 `/tmp` 容量门槛、r3 因真实 peer producer 均拒绝且0 compiler；两原失败保留，新 HOME r4 在 fresh Go0 后只执行一次 compiler，原5185 wait0及全部原流收齐。
-- c85 Linux/amd64 产物 SHA `e993367ec11d92f6f7b753f3e9fbcf939142bbc1e8d4593e79561ab286ef2b23`；不重标最新Main、不把build升级成Linux runtime或三节点通过。独立actual PASS（SHA `6d15006f52d832640792affd90cbe47c05369fd39dbd4ce7f5efe29cd1baadb8`），临时源树清理待验。
-- 原37项/7组/13/24不变。原Edge临时连接已不可用、Default扩展式attach原30s超时；本轮最新Linux备注只先写仓库总账，未成功更新UI，不伪称已完成永久留存或同步。
+- c85 Linux/amd64 产物 SHA `e993367ec11d92f6f7b753f3e9fbcf939142bbc1e8d4593e79561ab286ef2b23`；不重标最新Main、不把build升级成Linux runtime或三节点通过。独立actual PASS（SHA `6d15006f52d832640792affd90cbe47c05369fd39dbd4ce7f5efe29cd1baadb8`），临时源回收实际在 `/proc` 保护检查 PermissionError13 时删除前安全停止，原76438 exit1；actions/removed均空，0删除，保留待办，不绕权限。
+- 角色反转 Windows dial→Mac accept 新候选已冻结、runtime_binding=null，待独审，0运行；不勾矩阵。原37项/7组/13/24不变。原Edge临时连接已不可用、Default扩展式attach原30s超时；本轮最新Linux备注只先写仓库总账，未成功更新UI，不伪称已完成永久留存或同步。
 
 ## 后续维护纪律
 

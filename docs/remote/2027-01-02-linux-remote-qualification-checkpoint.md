@@ -20,8 +20,8 @@ r2/r3 的失败与原字节全部保留，不能回写成 PASS。r4 source 独�
 ## 当前交付与剩余边界
 
 - 独立 actual 审查 `r4/remote-build.actual-review.faraday.json` **PASS / blockers[]**，SHA `6d15006f52d832640792affd90cbe47c05369fd39dbd4ce7f5efe29cd1baadb8`；仅签本次 c85 Linux 真机远端资格，不签 Linux 网络 runtime、三节点或最新 Main。证据根 `.test-artifacts/grouped-closure-20270102/w4/remote-linux-qualification-20270102/`，r4 的 `dispatch.actual.json`、`ssh.original.stdout.private`、`original-build-receipt.main.json` 与 `remote-build.source-review.faraday.json` 绑定。
-- binary/BUILD_INFO 保留供后续绑定；新建远端 source/repo/pack 待原实际独审后做精确安全回收，不清远端共享 Go cache 或同伴目录。此时不把该清理项冒称已完成。
+- binary/BUILD_INFO 保留供后续绑定；仅回收三 owned scope 内 7 个精确 source/repo/pack 的候选，经独立 SOURCE_ONLY_PASS 后实际执行，但同用户 `/proc` cwd/fd 受保护进程检查出现 `PermissionError(13)`，于删除前安全停止。原 Main native76438 exit1、SSH 原 wait1、输出原件闭合；`actions=[]`、`removed=[]`、`pending_action=null`，**实际删除0项**。没有绕过权限、重放 claim、清远端共享 Go cache 或同伴目录。三 scope 的临时 source/repo/pack 仍保留、回收未完成；不为清理而破坏所有权检查。
 - Windows↔Mac 29a 的 W4-06/07/08 限定签收与总账已经 scoped commit `4076066032e523894d95dab3543edb385e21abca` 并真实推送、核远端包含；原交接只追加，历史失败保留。
 - Todo 仍 **37 项 / 7 Group / 13 已完成或历史限定 / 24 未完成**。此前在原连接 Edge 已真实通过产品 UI 更新并刷新回读；该临时会话后来不可连，本轮 W4-09 最新 Linux 备注未成功写入 UI。对常用 Default 的支持式扩展连接尝试 30s 超时；未新开浏览器、重建重复任务、登录或使用 OS 自动化，也不把旧临时回读当永久留存/服务端同步。
-- 接下来按单一原子推进：先按已签 Linux 资格 actual 回收本任务临时源码，再做 Windows dial→Mac accept 角色反转与 Linux worker 接线/物理拓扑核实。PUBLIC 出口不同不等于 NAT 类型证明，双向 payload 不补反向 dial 格；coordinator identity 不算第三物理主机。
+- 接下来按单一原子推进：先保留明确阻塞的临时源回收项，继续 Windows dial→Mac accept 角色反转与 Linux worker 接线/物理拓扑核实。角色反转新候选 `3a545374-7f65-4754-9e87-5904559acf45` 已冻结、manifest SHA `f1ef8b9f84709bc91a2ce048347d803086225ff44852c40ebed0713ed7aad6d9`、runtime_binding=null，source 独审待签，0运行；不能把候选或 PID 存活签成 accept-ready ACK 或反向通过。PUBLIC 出口不同不等于 NAT 类型证明，双向 payload 不补反向 dial 格；coordinator identity 不算第三物理主机。
 - **W4/W7/W8/W9 仍 OPEN，24/48h 尚未开始。** 不用构建或两端 once 替代全部有序方向、不同网络/NAT、同业务 direct→relay→direct 续传或生产交付。

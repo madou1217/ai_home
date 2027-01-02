@@ -192,7 +192,7 @@ type manualSwitchOutcome struct {
 	WokeCooldown      bool                     `json:"woke_cooldown"`
 }
 
-type manualSwitchProxy interface {
+type manualAccountSwitchProxy interface {
 	http.Handler
 	manualAIHomeDir() string
 	manualProviderID() string
@@ -326,7 +326,7 @@ func writeManualControlJSON(writer http.ResponseWriter, status int, payload any)
 
 func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountcore.AccountRef) (accountapp.AccountOverview, error) {
 	if store == nil || ref == "" {
-		return nil, errors.New("账号不存在或未启用自动换号存储")
+		return accountapp.AccountOverview{}, errors.New("账号不存在或未启用自动换号存储")
 	}
 	after := accountcore.AccountRef("")
 	for {
@@ -336,7 +336,7 @@ func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountco
 		}
 		rows, err := store.ListAccountOverviews(ctx, query)
 		if err != nil {
-			return nil, err
+			return accountapp.AccountOverview{}, err
 		}
 		for _, row := range rows {
 			if row.Account().Ref() == ref {
@@ -352,7 +352,7 @@ func findOverviewByRef(ctx context.Context, store AutoSwitchStore, ref accountco
 		}
 		after = next
 	}
-	return nil, fmt.Errorf("账号 %s 不在当前可切号账号池内", ref.String())
+	return accountapp.AccountOverview{}, fmt.Errorf("账号 %s 不在当前可切号账号池内", ref.String())
 }
 
 func clearInMemoryCooldownForRef(inMemory map[string]autoSwitchCooldown, ref accountcore.AccountRef) {

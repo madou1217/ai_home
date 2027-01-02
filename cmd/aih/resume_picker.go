@@ -991,7 +991,8 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 		} else {
 			m.cardPages, m.cardTotalPages = nil, 0
 			m.gridCols = 1
-			m.pageSize = maxInt(1, cardBodyRoom/2)
+			// 舒朗 3 行节律（2 行内容 + 1 行呼吸留白），消除列表拥挤感，凸显宋瓷留白美学
+			m.pageSize = maxInt(1, (cardBodyRoom+1)/3)
 			if m.selected < m.offset {
 				m.offset = m.selected
 			}
@@ -1012,6 +1013,9 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 					end := minInt(len(visible), m.offset+m.pageSize)
 					rows := make([]string, 0, cardBodyRoom)
 					for idx := m.offset; idx < end; idx++ {
+						if idx > m.offset && len(rows) < cardBodyRoom {
+							rows = append(rows, "")
+						}
 						sess := visible[idx]
 						sel := sess.ID == m.selectedID
 						title := strings.TrimSpace(sess.Title)
@@ -1019,16 +1023,15 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 							title = shortSessionID(sess.ID)
 						}
 						age := relativeTimeLabel(sess.UpdatedAt, now)
-						hereBadge := ""
-						if sameResumePath(sess.ProjectPath, m.cwd) {
-							hereBadge = ofInk(p, "◆ ", ofGood)
-						}
-						lead := ofCursor(p, sel) + ofMark(p, sess.Provider) + " " + hereBadge
+						badge := ofBrandBadge(p, sess.Provider)
+						lead := ofCursor(p, sel) + badge + " "
 						tStyled := ofCut(lsCleanLine(title), maxInt(8, w-ofSize(lead)-displayWidth(age)-2))
 						if sel {
-							tStyled = ofBold(p, tStyled)
+							tStyled = ofHeroInk(p, tStyled)
+						} else {
+							tStyled = ofInk(p, tStyled, ofText)
 						}
-						line1 := ofEnds(lead+tStyled, ofDimText(p, age), w)
+						line1 := ofEnds(lead+tStyled, ofWhisperText(p, age), w)
 
 						proj := strings.TrimSpace(sess.ProjectPath)
 						if proj != "" {
@@ -1039,17 +1042,31 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 						metaLeft := ""
 						if acct := m.accountLabels[strings.TrimSpace(sess.AccountRef)]; acct != "" {
 							metaLeft = ofCut(acct, 18)
-						} else {
-							metaLeft = ofBrandOf(sess.Provider).name
 						}
 						if strings.TrimSpace(sess.Preview) != "" {
-							metaLeft += " · " + lsCleanLine(sess.Preview)
-						} else if sess.Model != "" && w >= 50 {
-							metaLeft += " · " + ofCut(sess.Model, 24)
+							if metaLeft != "" {
+								metaLeft += " · " + lsCleanLine(sess.Preview)
+							} else {
+								metaLeft = lsCleanLine(sess.Preview)
+							}
+						} else if sess.Model != "" && w >= 48 {
+							if metaLeft != "" {
+								metaLeft += " · " + ofCut(sess.Model, 22)
+							} else {
+								metaLeft = ofCut(sess.Model, 22)
+							}
+						} else if metaLeft == "" {
+							metaLeft = ofBrandOf(sess.Provider).name
 						}
-						subRight := proj + " · " + shortSessionID(sess.ID)
-						subLeft := "    " + ofDimText(p, ofCut(metaLeft, maxInt(8, w-displayWidth(subRight)-6)))
-						line2 := ofEnds(subLeft, ofDimText(p, ofCut(subRight, maxInt(8, w/2))), w)
+						hereDot := ""
+						if sameResumePath(sess.ProjectPath, m.cwd) {
+							hereDot = ofInk(p, "● ", ofGood)
+						}
+						subRightRaw := proj + " · " + shortSessionID(sess.ID)
+						subRight := hereDot + ofWhisperText(p, ofCut(subRightRaw, maxInt(8, w/2)))
+						indent := "       " // 精确对齐首行标题起点（2 游标 + 4 印章 + 1 空格）
+						subLeft := indent + ofDimText(p, ofCut(metaLeft, maxInt(8, w-ofSize(subRight)-len(indent)-2)))
+						line2 := ofEnds(subLeft, subRight, w)
 
 						rowY := listYStart + 1 + len(rows)
 						m.rowHits[rowY] = sess.ID
@@ -1058,6 +1075,9 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 					}
 					for len(rows) < cardBodyRoom {
 						rows = append(rows, "")
+					}
+					if len(rows) > cardBodyRoom {
+						rows = rows[:cardBodyRoom]
 					}
 					return rows
 				},
@@ -1164,7 +1184,7 @@ func (m *resumePickerModel) renderTimelineDetail(p pickerPalette, current *resum
 		return out
 	}
 	b := ofBrandOf(current.Provider)
-	headLeft := ofMark(p, current.Provider) + " " + ofBold(p, b.name)
+	headLeft := ofBrandBadge(p, current.Provider) + " " + ofHeroInk(p, b.name)
 	var tailBadges []string
 	if current.MsgCount > 0 {
 		tailBadges = append(tailBadges, ofDimText(p, fmt.Sprintf("%d 条消息", current.MsgCount)))
@@ -1314,7 +1334,7 @@ func (m *resumePickerModel) renderCardsPaged(
 			Tone:     tone,
 			Lines: func(w int) []string {
 				b := ofBrandOf(sess.Provider)
-				lead := ofCursor(p, sel) + ofMark(p, sess.Provider) + " " + ofBold(p, b.name)
+				lead := ofCursor(p, sel) + ofBrandBadge(p, sess.Provider) + " " + ofBold(p, b.name)
 				right1 := ofDimText(p, relativeTimeLabel(sess.UpdatedAt, now))
 				if here {
 					right1 = ofPill(p, "本项目", ofGood) + " " + right1

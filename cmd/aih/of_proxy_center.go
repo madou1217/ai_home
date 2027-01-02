@@ -81,10 +81,19 @@ type proxyCenterModel struct {
 	tab            int // 0=全部 1=可用 2=活跃车道 3=冷却 4=拦截
 	sortMode       int // 0=可用与延迟优先 1=延迟从低到高 2=默认顺序
 	tableMode      bool
-	query          string
-	editing        bool
-	detail         bool
-	help           bool
+	query           string
+	editing         bool
+	detail          bool
+	detailTab       int // 0=节点总览 1=实时连接 2=AIH请求追踪
+	detailGlobal    bool
+	detailOnlyAIH   bool
+	detailOnlyProxy bool
+	detailSelected  int
+	detailScroll    int
+	traffic         *proxyTrafficSnapshot
+	trafficLoading  bool
+	accountLabels   map[string]string
+	help            bool
 	selectedID     string
 	offset         int
 	pageSize       int
@@ -148,6 +157,8 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 			ok      bool
 		}
 		netCh := make(chan engineNetRes, 2)
+		trafficCh := make(chan proxyTrafficSnapshot, 2)
+		acctCh := make(chan map[string]string, 1)
 		type actionRes struct {
 			msg  string
 			tone ofTone
@@ -156,6 +167,39 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 		copyCh := make(chan string, 1)
 		refreshInFlight := false
 		netInFlight := false
+		trafficInFlight := false
+
+		go func() {
+			labels := loadAppAccountLabels(ctx, runtime)
+			select {
+			case acctCh <- labels:
+			case <-ctx.Done():
+			}
+		}()
+
+		requestTraffic := func(force bool) {
+			if trafficInFlight {
+				return
+			}
+			if !force && model.traffic != nil && time.Since(model.traffic.SampledAt) < 1800*time.Millisecond {
+				return
+			}
+			trafficInFlight = true
+			if model.traffic == nil {
+				model.trafficLoading = true
+			}
+			lanesCopy := append([]proxyLaneTelemetry(nil), model.snap.Lanes...)
+			labelsCopy := model.accountLabels
+			go func() {
+				tCtx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+				defer cancel()
+				ts := collectProxyTrafficSnapshot(tCtx, home, runtime, lanesCopy, labelsCopy)
+				select {
+				case trafficCh <- ts:
+				case <-ctx.Done():
+				}
+			}()
+		}
 
 		requestEngineNet := func() {
 			if netInFlight {
@@ -328,6 +372,19 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 				if err := draw(); err != nil {
 					return err
 				}
+			case labels := <-acctCh:
+				model.accountLabels = labels
+				if model.detail {
+					requestTraffic(true)
+				}
+			case ts := <-trafficCh:
+				trafficInFlight = false
+				model.trafficLoading = false
+				copyTS := ts
+				model.traffic = &copyTS
+				if err := draw(); err != nil {
+					return err
+				}
 			case nr := <-netCh:
 				netInFlight = false
 				if nr.ok {
@@ -351,6 +408,9 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 			case <-autoTicker.C:
 				if model.busy == "" {
 					requestRefresh()
+					if model.detail {
+						requestTraffic(true)
+					}
 				}
 			case <-frameTicker.C:
 				nw, nh := terminalSize(runtime.stdout)
@@ -373,7 +433,7 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 					}
 				}
 			case <-spinTicker.C:
-				if terminalMotionEnabled() && (model.busy != "" || refreshInFlight) {
+				if terminalMotionEnabled() && (model.busy != "" || refreshInFlight || model.trafficLoading) {
 					model.animFrame++
 					if err := draw(); err != nil {
 						return err
@@ -406,7 +466,9 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 						if model.finder != nil && model.finder.open {
 							continue
 						}
-						if !model.tableMode && !model.detail && !model.help && len(model.cardPages) > 1 {
+						if model.detail {
+							model.moveDetailSelection(mouse.wheel * 2)
+						} else if !model.tableMode && !model.help && len(model.cardPages) > 1 {
 							if mouse.wheel > 0 {
 								model.stepCardPage(1)
 							} else {
@@ -453,6 +515,62 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 						}
 						if action := terminalHitAction(model.actionHits, mouse); action != "" {
 							switch {
+							case action == "open-live-stream":
+								model.detail = true
+								model.detailGlobal = true
+								model.detailTab = 1
+								model.detailSelected, model.detailScroll = 0, 0
+								requestTraffic(true)
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pdtab:prev":
+								model.detailTab = (model.detailTab + 2) % 3
+								model.detailSelected, model.detailScroll = 0, 0
+								requestTraffic(false)
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pdtab:next":
+								model.detailTab = (model.detailTab + 1) % 3
+								model.detailSelected, model.detailScroll = 0, 0
+								requestTraffic(false)
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pdtab:0" || action == "pdtab:1" || action == "pdtab:2":
+								model.detailTab = int(action[len(action)-1] - '0')
+								model.detailSelected, model.detailScroll = 0, 0
+								requestTraffic(false)
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pd-toggle-scope":
+								model.detailGlobal = !model.detailGlobal
+								model.detailSelected, model.detailScroll = 0, 0
+								requestTraffic(false)
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pd-toggle-aih":
+								model.detailOnlyAIH = !model.detailOnlyAIH
+								model.detailSelected, model.detailScroll = 0, 0
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
+							case action == "pd-toggle-proxy":
+								model.detailOnlyProxy = !model.detailOnlyProxy
+								model.detailSelected, model.detailScroll = 0, 0
+								if err := draw(); err != nil {
+									return err
+								}
+								continue
 							case action == "open-regions":
 								r := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "regions"}}
 								jumpReq = &r
@@ -637,6 +755,40 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 				case "d":
 					if model.selectedNode() != nil {
 						model.detail = !model.detail
+						if model.detail {
+							model.detailGlobal = false
+							model.detailTab = 0
+							model.detailSelected, model.detailScroll = 0, 0
+							requestTraffic(true)
+						}
+					}
+				case "l", "L":
+					model.detail = true
+					model.detailGlobal = true
+					model.detailTab = 1
+					model.detailSelected, model.detailScroll = 0, 0
+					requestTraffic(true)
+				case "1", "2", "3":
+					if model.detail {
+						model.detailTab = int(key[0] - '1')
+						model.detailSelected, model.detailScroll = 0, 0
+						requestTraffic(false)
+					}
+				case "A":
+					if model.detail {
+						model.detailGlobal = !model.detailGlobal
+						model.detailSelected, model.detailScroll = 0, 0
+						requestTraffic(false)
+					}
+				case "e", "E":
+					if model.detail && model.detailTab == 2 {
+						model.detailOnlyProxy = !model.detailOnlyProxy
+						model.detailSelected, model.detailScroll = 0, 0
+					}
+				case "f", "F":
+					if model.detail {
+						model.flash("正在刷新代理实时连接与请求追踪…", ofTonePink)
+						requestTraffic(true)
 					}
 				case "enter":
 					if model.help {
@@ -672,44 +824,82 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 						}(cmdStr)
 					}
 				case "tab":
+					if model.detail {
+						model.detailTab = (model.detailTab + 1) % 3
+						model.detailSelected, model.detailScroll = 0, 0
+						requestTraffic(false)
+						break
+					}
 					model.tab = (model.tab + 1) % 5
 					model.cardPage, model.offset, model.detail, model.help, model.growStart = 0, 0, false, false, time.Now()
 					model.ensureSelection()
 				case "shift-tab":
+					if model.detail {
+						model.detailTab = (model.detailTab + 2) % 3
+						model.detailSelected, model.detailScroll = 0, 0
+						requestTraffic(false)
+						break
+					}
 					model.tab = (model.tab + 4) % 5
 					model.cardPage, model.offset, model.detail, model.help, model.growStart = 0, 0, false, false, time.Now()
 					model.ensureSelection()
 				case "up", "k":
+					if model.detail {
+						model.moveDetailSelection(-1)
+						break
+					}
 					step := 1
 					if !model.tableMode && !model.detail && model.gridCols == 2 {
 						step = 2
 					}
 					model.move(-step)
 				case "down", "j":
+					if model.detail {
+						model.moveDetailSelection(1)
+						break
+					}
 					step := 1
 					if !model.tableMode && !model.detail && model.gridCols == 2 {
 						step = 2
 					}
 					model.move(step)
 				case "left":
+					if model.detail {
+						model.detailTab = (model.detailTab + 2) % 3
+						model.detailSelected, model.detailScroll = 0, 0
+						break
+					}
 					if !model.tableMode && !model.detail && model.gridCols == 2 {
 						model.move(-1)
 					} else {
 						model.move(-maxInt(1, model.pageSize))
 					}
 				case "right":
+					if model.detail {
+						model.detailTab = (model.detailTab + 1) % 3
+						model.detailSelected, model.detailScroll = 0, 0
+						break
+					}
 					if !model.tableMode && !model.detail && model.gridCols == 2 {
 						model.move(1)
 					} else {
 						model.move(maxInt(1, model.pageSize))
 					}
 				case "pgup", "[":
+					if model.detail {
+						model.moveDetailSelection(-8)
+						break
+					}
 					if !model.tableMode && !model.detail && len(model.cardPages) > 0 {
 						model.stepCardPage(-1)
 					} else {
 						model.move(-maxInt(1, model.pageSize))
 					}
 				case "pgdown", "]":
+					if model.detail {
+						model.moveDetailSelection(8)
+						break
+					}
 					if !model.tableMode && !model.detail && len(model.cardPages) > 0 {
 						model.stepCardPage(1)
 					} else {
@@ -749,6 +939,11 @@ func runProxyCenter(ctx context.Context, runtime commandRuntime, initial *manage
 					jumpReq = &r
 					return nil
 				case "p":
+					if model.detail && model.detailTab == 2 {
+						model.detailOnlyAIH = !model.detailOnlyAIH
+						model.detailSelected, model.detailScroll = 0, 0
+						break
+					}
 					r := ofNavRequest{View: ofViewApps}
 					jumpReq = &r
 					return nil
@@ -1021,6 +1216,7 @@ func (m *proxyCenterModel) frame(width, height int, now time.Time) []string {
 	rightControls := ""
 	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
 		chips := []ofFilterChip{
+			{Icon: "◉", Label: "实时流 l", Action: "open-live-stream", Active: false, RGB: ofPink},
 			{Label: "地区码 R", Action: "open-regions", Active: false, RGB: ofPink},
 			{Label: m.sortLabel() + " o", Action: "cycle-sort", Active: m.sortMode != 0, RGB: ofDeep},
 		}
@@ -1178,7 +1374,8 @@ func (m *proxyCenterModel) frame(width, height int, now time.Time) []string {
 		switch {
 		case m.detail:
 			m.cardPages, m.cardTotalPages = nil, 0
-			for _, dl := range m.renderDetailCard(p, m.selectedNode(), s.avail, bodyRoom) {
+			detailStartY := len(lines) + 1
+			for _, dl := range m.renderInspectorView(p, m.selectedNode(), s.avail, bodyRoom, detailStartY) {
 				lines = append(lines, s.row(dl))
 			}
 		case len(vis) == 0:
@@ -1225,7 +1422,16 @@ func (m *proxyCenterModel) frame(width, height int, now time.Time) []string {
 	case m.finder != nil && m.finder.open:
 		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", "enter"}, {"Esc", "关闭菜单", "esc"}}
 	case m.detail:
-		actions = []terminalAction{{"Enter", "设为全局出口", "enter"}, {"t", "测速", "t"}, {"b", "拦截/解封", "b"}, {"c", "清冷却", "c"}, {"y", "复制命令", "y"}, {"Esc", "返回", "esc"}}
+		actions = []terminalAction{
+			{"1-3/Tab", "观测页", "tab"},
+			{"A", "节点/全池", "pd-toggle-scope"},
+			{"↑↓", "滚动", ""},
+			{"f", "刷新流", "f"},
+			{"Enter", "设出口", "enter"},
+			{"t", "测速", "t"},
+			{"y", "复制命令", "y"},
+			{"Esc", "返回", "esc"},
+		}
 	case m.help:
 		actions = []terminalAction{{"Esc", "返回", "esc"}, {"?", "关闭", "?"}, {"q", "退出", "q"}}
 	case m.editing:

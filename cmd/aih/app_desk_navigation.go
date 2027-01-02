@@ -80,12 +80,46 @@ func (state *appDeskState) stepCardPage(delta int) {
 	state.growStart = time.Now()
 }
 
+func (state *appDeskState) detailRowCount() int {
+	if state.inspect == nil {
+		return 0
+	}
+	switch state.detailTab {
+	case 1:
+		return len(state.inspect.LiveFlows) + len(state.inspect.Sockets)
+	case 2:
+		return len(state.inspect.Traces)
+	default:
+		return 0
+	}
+}
+
+func (state *appDeskState) moveDetailRow(delta int) {
+	n := state.detailRowCount()
+	if n <= 0 {
+		state.detailSelected, state.detailScroll = 0, 0
+		return
+	}
+	next := state.detailSelected + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= n {
+		next = n - 1
+	}
+	state.detailSelected = next
+}
+
 func (state *appDeskState) handleMouse(ev terminalMouseEvent) string {
 	if ev.release {
 		return ""
 	}
 	if ev.wheel != 0 {
 		if state.finder != nil && state.finder.open {
+			return ""
+		}
+		if state.detail {
+			state.moveDetailRow(ev.wheel * 2)
 			return ""
 		}
 		if !state.tableMode && !state.detail && !state.help && len(state.cardPages) > 1 {
@@ -144,6 +178,25 @@ func (state *appDeskState) handleMouse(ev terminalMouseEvent) string {
 				state.growStart = time.Now()
 			}
 			return ""
+		case action == "dtab:prev":
+			state.detailTab = (state.detailTab + 2) % 3
+			state.detailSelected, state.detailScroll = 0, 0
+			return ""
+		case action == "dtab:next":
+			state.detailTab = (state.detailTab + 1) % 3
+			state.detailSelected, state.detailScroll = 0, 0
+			return ""
+		case action == "dtab:0":
+			state.detailTab, state.detailSelected, state.detailScroll = 0, 0, 0
+			return ""
+		case action == "dtab:1":
+			state.detailTab, state.detailSelected, state.detailScroll = 1, 0, 0
+			return ""
+		case action == "dtab:2":
+			state.detailTab, state.detailSelected, state.detailScroll = 2, 0, 0
+			return ""
+		case action == "refresh-inspect":
+			return "f"
 		case action == "tab:prev":
 			state.filterTab = (state.filterTab + 2) % 3
 			state.cardPage, state.offset, state.detail, state.help, state.growStart = 0, 0, false, false, time.Now()

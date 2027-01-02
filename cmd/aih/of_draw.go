@@ -310,61 +310,120 @@ func ofPercent(p pickerPalette, remaining float64) string {
 type ofBrand struct {
 	name     string
 	sign     string
+	code     string // 2 字符高辨识度品牌印章缩写（如 CL/CX/CB/CN/OC/GM/AG/GK/KM/π）
 	color    [3]int
 	from, to [3]int
 }
 
-// ofBrandOf：每家 AI 固定的符号与颜色，全屏一致（参考 talk.mjs BRAND）。
+// ofBrandOf：每家 AI Provider / Harness 独一无二的语义图标、2 字符印章缩写与专属品牌色，全屏一致。
 func ofBrandOf(provider string) ofBrand {
-	orange, green, blue, grey := [3]int{226, 132, 98}, [3]int{120, 214, 178}, [3]int{92, 150, 255}, [3]int{200, 200, 212}
-	violet, teal, amber, indigo := [3]int{176, 130, 255}, [3]int{94, 214, 210}, [3]int{242, 192, 99}, [3]int{140, 146, 255}
+	coral := [3]int{228, 128, 92}    // Claude 陶土珊瑚
+	emerald := [3]int{46, 196, 146}  // Codex 翠玉绿
+	gblue := [3]int{74, 144, 245}    // Gemini 钴蓝
+	indigo := [3]int{116, 124, 255}  // Antigravity 电靛
+	slate := [3]int{168, 178, 196}   // Grok 钛银
+	cyan := [3]int{34, 211, 238}     // OpenCode 苍青
+	cobalt := [3]int{66, 133, 244}   // CodeBuddy 宝蓝
+	sky := [3]int{14, 165, 233}      // CodeBuddy CN 天青
+	violet := [3]int{156, 108, 250}  // WorkBuddy 紫棠
+	amber := [3]int{234, 158, 52}    // WorkBuddy CN / Qoder 琥珀
+	orange := [3]int{242, 124, 58}   // Qoder CN / Droid 丹橘
+	moon := [3]int{129, 140, 248}    // Kimi 月影靛
+	amethyst := [3]int{192, 132, 252} // Kiro 紫晶
+	teal := [3]int{20, 184, 166}     // ZCode 碧玉
+	mint := [3]int{52, 211, 153}     // Cline 薄荷
+	jade := [3]int{45, 212, 191}     // Trae 翡翠
+	rose := [3]int{244, 63, 94}      // Pi 绯红
+	crimson := [3]int{239, 68, 68}   // Amp 朱砂
+	lime := [3]int{132, 204, 22}     // Aider 青柠
+
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "claude":
-		return ofBrand{"Claude", "✻", orange, orange, [3]int{255, 184, 140}}
+		return ofBrand{"Claude", "✻", "CL", coral, coral, [3]int{255, 184, 140}}
 	case "codex":
-		return ofBrand{"Codex", "⬡", green, [3]int{70, 170, 136}, green}
+		return ofBrand{"Codex", "⬡", "CX", emerald, [3]int{46, 170, 136}, emerald}
 	case "gemini":
-		return ofBrand{"Gemini", "✦", blue, blue, violet}
-	case "agy":
-		return ofBrand{"Antigravity", "✦", blue, blue, [3]int{160, 196, 255}}
+		return ofBrand{"Gemini", "✦", "GM", gblue, gblue, violet}
+	case "agy", "antigravity":
+		return ofBrand{"Antigravity", "▲", "AG", indigo, indigo, [3]int{160, 196, 255}}
 	case "grok":
-		return ofBrand{"Grok", "◆", grey, ofDim, grey}
+		return ofBrand{"Grok", "⊘", "GK", slate, ofDim, slate}
 	case "opencode":
-		return ofBrand{"OpenCode", "◇", grey, ofDim, grey}
+		return ofBrand{"OpenCode", "▣", "OC", cyan, cyan, sky}
 	case "codebuddy":
-		return ofBrand{"CodeBuddy", "◈", blue, blue, [3]int{160, 196, 255}}
+		return ofBrand{"CodeBuddy", "◈", "CB", cobalt, cobalt, [3]int{160, 196, 255}}
 	case "codebuddycn":
-		return ofBrand{"CodeBuddy CN", "◈", blue, blue, violet}
+		return ofBrand{"CodeBuddy CN", "❖", "CN", sky, sky, violet}
 	case "workbuddy":
-		return ofBrand{"WorkBuddy", "◈", violet, violet, ofPink}
+		return ofBrand{"WorkBuddy", "⊞", "WB", violet, violet, cyan}
 	case "workbuddycn":
-		return ofBrand{"WorkBuddy CN", "◈", amber, amber, orange}
+		return ofBrand{"WorkBuddy CN", "⊠", "WN", amber, amber, orange}
 	case "qoder":
-		return ofBrand{"Qoder", "◆", amber, amber, orange}
+		return ofBrand{"Qoder", "◎", "QD", amber, amber, orange}
 	case "qodercn":
-		return ofBrand{"Qoder CN", "◆", amber, amber, orange}
+		return ofBrand{"Qoder CN", "◉", "QN", orange, orange, amber}
 	case "kimi":
-		return ofBrand{"Kimi", "◐", indigo, indigo, violet}
+		return ofBrand{"Kimi", "☾", "KM", moon, moon, violet}
 	case "kiro":
-		return ofBrand{"Kiro", "◒", amber, amber, orange}
+		return ofBrand{"Kiro", "◒", "KR", amethyst, amethyst, violet}
 	case "zcode":
-		return ofBrand{"ZCode", "▲", teal, teal, blue}
+		return ofBrand{"ZCode", "⟐", "ZC", teal, teal, gblue}
 	case "cline":
-		return ofBrand{"Cline", "◇", teal, teal, green}
-	case "trae", "traecn":
-		return ofBrand{"Trae", "◇", teal, teal, blue}
+		return ofBrand{"Cline", "»", "LN", mint, mint, emerald}
+	case "trae":
+		return ofBrand{"Trae", "◬", "TR", jade, jade, sky}
+	case "traecn":
+		return ofBrand{"Trae CN", "◭", "TC", teal, teal, jade}
+	case "pi":
+		return ofBrand{"Pi", "π", "π ", rose, rose, coral}
+	case "amp":
+		return ofBrand{"Amp", "∆", "AM", crimson, crimson, orange}
+	case "aider":
+		return ofBrand{"Aider", "⊕", "AD", lime, lime, emerald}
+	case "goose":
+		return ofBrand{"Goose", "◐", "GS", sky, sky, cyan}
+	case "droid":
+		return ofBrand{"Droid", "⬟", "DR", orange, orange, amber}
 	default:
 		name := strings.TrimSpace(provider)
 		if name == "" {
-			name = "—"
+			return ofBrand{"—", "•", "--", ofDim, ofDim, slate}
 		}
-		return ofBrand{name, "•", ofDim, ofDim, grey}
+		upper := strings.ToUpper(name)
+		code := upper
+		if len(code) >= 2 {
+			code = code[:2]
+		} else if len(code) == 1 {
+			code = code + " "
+		}
+		return ofBrand{name, "•", code, ofDim, ofDim, slate}
 	}
 }
 
 func ofMark(p pickerPalette, provider string) string {
 	b := ofBrandOf(provider)
 	return ofInk(p, b.sign, b.color)
+}
+
+// ofBrandBadge 渲染高辨识度、严格等宽（4 列）的宋瓷矿物印章缩写（如 CL / CB / CN / OC / CX / GM / AG / GK），
+// 无需 Nerd Font、零 Emoji 宽度抖动，一眼区分全部 Provider 与 Harness。
+func ofBrandBadge(p pickerPalette, provider string) string {
+	b := ofBrandOf(provider)
+	code := b.code
+	if displayWidth(code) < 2 {
+		code = ofPad(code, 2)
+	}
+	if p.depth == depthNone {
+		return "[" + code + "]"
+	}
+	if p.lightBG {
+		cal := ofRGB(p, b.color)
+		bg := mixRGB(p.bgBase(), cal, 0.14)
+		return ofBG(p, bg) + ofFG(p, cal) + "\x1b[1m " + code + " \x1b[22m\x1b[39m\x1b[49m"
+	}
+	fg := mixRGB(ofRGB(p, b.color), ofWhite, 0.18)
+	bg := mixRGB(p.bgBase(), b.color, 0.22)
+	return ofBG(p, bg) + ofFG(p, fg) + "\x1b[1m " + code + " \x1b[22m\x1b[39m\x1b[49m"
 }
 
 // ofNamed：厂商符号 + 名字（可加粗）+ 暗色的账号名。

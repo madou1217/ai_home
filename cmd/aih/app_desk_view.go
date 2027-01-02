@@ -191,7 +191,8 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		switch {
 		case state.detail:
 			state.cardPages, state.cardTotalPages = nil, 0
-			for _, dl := range appDeskDetailCard(p, state, state.current(), s.avail, bodyRoom) {
+			detailStartY := len(lines) + 1
+			for _, dl := range appDeskDetailView(p, state, state.current(), s.avail, bodyRoom, detailStartY) {
 				lines = append(lines, s.row(dl))
 			}
 		case len(visible) == 0:
@@ -253,7 +254,16 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 	case state.finder != nil && state.finder.open:
 		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", "enter"}, {"Esc", "关闭菜单", "esc"}}
 	case state.detail:
-		actions = []terminalAction{{"r", "续约代理", "r"}, {"y", "复制信息", "y"}, {"x", "结束实例", "x"}, {"Esc", "返回列表", "esc"}, {"q", "退出", "q"}}
+		actions = []terminalAction{
+			{"1-3/Tab", "切换观测页", "tab"},
+			{"↑↓", "滚动明细", ""},
+			{"f", "实采刷新", "refresh-inspect"},
+			{"g", "进代理池", "open-proxy-pool"},
+			{"r", "续约代理", "r"},
+			{"y", "复制摘要", "y"},
+			{"x", "结束", "x"},
+			{"Esc", "返回", "esc"},
+		}
 	case state.help:
 		actions = []terminalAction{{"Esc", "返回", "esc"}, {"?", "关闭", "?"}, {"q", "退出", "q"}}
 	case state.editing:
@@ -543,7 +553,7 @@ func appDeskRenderCardsPaged(
 				}
 				lead := ofCursor(p, sel) + ofInk(p, dot, dotRGB) + " "
 				if pk := appProviderKey(inst); pk != "" {
-					lead += ofMark(p, pk) + " "
+					lead += ofBrandBadge(p, pk) + " "
 				}
 				if marked {
 					lead += ofInk(p, "◆ ", ofPink)

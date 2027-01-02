@@ -50,13 +50,13 @@ func modelsBrowserDetails(p pickerPalette, m *modelsBrowserModel, model *harness
 	out = append(out, ofEnds(strings.Join(provBadges, " "), srcTag, width), "")
 
 	// 模型全名（L1 Hero Bold，独立成行给予大字号视觉重心）
-	for i, wl := range terminalWrap(lsCleanLine(model.ID), maxInt(12, width-2)) {
+	for i, wl := range terminalWrap(lsCleanLine(model.ID), maxInt(12, width-6)) {
 		if i >= 2 {
 			break
 		}
-		prefix := "  "
+		prefix := "     "
 		if i == 0 {
-			prefix = ofMark(p, primaryP) + " "
+			prefix = ofBrandBadge(p, primaryP) + " "
 		}
 		out = append(out, prefix+ofHeroInk(p, wl))
 	}
@@ -68,7 +68,7 @@ func modelsBrowserDetails(p pickerPalette, m *modelsBrowserModel, model *harness
 		metaParts = append(metaParts, fmt.Sprintf("%d 个可用池账号", len(model.AccountRefs)))
 	}
 	if len(metaParts) > 0 {
-		out = append(out, "  "+ofDimText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, width-2))))
+		out = append(out, "     "+ofDimText(p, ofCut(strings.Join(metaParts, " · "), maxInt(10, width-5))))
 	}
 	out = append(out, "", ofRuleLine(p, width), "")
 

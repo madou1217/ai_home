@@ -471,7 +471,7 @@ func (m *modelsBrowserModel) renderCompactListItem(p pickerPalette, visIdx, widt
 		capTags = append(capTags, ofInk(p, "▣生图", ofWarn))
 	}
 	right1 := strings.Join(capTags, " ")
-	lead := ofCursor(p, sel) + ofMark(p, it.primaryP) + " "
+	lead := ofCursor(p, sel) + ofBrandBadge(p, it.primaryP) + " "
 	idBudget := maxInt(10, width-ofSize(lead)-ofSize(right1)-2)
 	idText := ofCut(lsCleanLine(it.model.ID), idBudget)
 	if sel {
@@ -503,7 +503,7 @@ func (m *modelsBrowserModel) renderCompactListItem(p pickerPalette, visIdx, widt
 	if n := len(it.model.AccountRefs); n > 0 {
 		right2 = ofWhisperText(p, fmt.Sprintf("%d 账号", n))
 	}
-	left2 := "    " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(8, width-ofSize(right2)-6)))
+	left2 := "       " + ofWhisperText(p, ofCut(strings.Join(metaParts, " · "), maxInt(8, width-ofSize(right2)-9)))
 	line2 := ofEnds(left2, right2, width)
 	return line1, line2
 }
@@ -556,7 +556,7 @@ func (m *modelsBrowserModel) renderModelCardsPaged(
 				} else if it.model.OwnedBy != "" {
 					provPill = ofGhostChip(p, it.model.OwnedBy)
 				}
-				lead := ofCursor(p, sel) + ofMark(p, it.primaryP) + " "
+				lead := ofCursor(p, sel) + ofBrandBadge(p, it.primaryP) + " "
 				idCap := maxInt(10, w-ofSize(lead)-ofSize(provPill)-2)
 				idStr := ofHeroInk(p, ofCut(lsCleanLine(it.model.ID), idCap))
 				l1 := ofEnds(lead+idStr, provPill, w)

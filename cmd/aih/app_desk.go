@@ -85,9 +85,14 @@ type appDeskState struct {
 	confirmIDs                 []string
 	confirmAllIDs              []string
 	confirmAt                  time.Time
-	selected                   int
-	marked                     map[string]bool
-	detail                     bool
+	selected       int
+	marked         map[string]bool
+	detail         bool
+	detailTab      int // 0=链路总览 1=进程实时请求 2=AIH Provider 追踪
+	detailSelected int
+	detailScroll   int
+	inspect        *appInspectSnapshot
+	inspectLoading bool
 
 	toast      string
 	toastUntil time.Time
@@ -307,6 +312,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	defer cleanup()
 
 	refreshResults := make(chan *appDeskState, 1)
+	inspectResults := make(chan appInspectSnapshot, 2)
 	acctResults := make(chan map[string]string, 1)
 	copyCh := make(chan string, 1)
 	go func() {
@@ -316,6 +322,38 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		case <-ctx.Done():
 		}
 	}()
+	inspectInFlight := false
+	requestInspect := func(force bool) {
+		if !state.detail {
+			return
+		}
+		cur := state.current()
+		if cur == nil {
+			return
+		}
+		if inspectInFlight {
+			return
+		}
+		if !force && state.inspect != nil && state.inspect.InstanceID == cur.ID && time.Since(state.inspect.SampledAt) < 1800*time.Millisecond {
+			return
+		}
+		inspectInFlight = true
+		if state.inspect == nil || state.inspect.InstanceID != cur.ID {
+			state.inspectLoading = true
+		}
+		instCopy := *cur
+		poolCopy := state.pool
+		labelsCopy := state.accountLabels
+		go func() {
+			iCtx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+			defer cancel()
+			snap := collectAppInspectSnapshot(iCtx, aiHome, runtime, instCopy, poolCopy, labelsCopy)
+			select {
+			case inspectResults <- snap:
+			case <-ctx.Done():
+			}
+		}()
+	}
 	refreshInFlight := false
 	requestRefresh := func() {
 		if refreshInFlight {
@@ -369,9 +407,18 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		case msg := <-copyCh:
 			state.flash(msg, ansiGreen)
 			render()
+		case snap := <-inspectResults:
+			inspectInFlight = false
+			state.inspectLoading = false
+			sCopy := snap
+			state.inspect = &sCopy
+			render()
 		case next := <-refreshResults:
 			refreshInFlight = false
 			state.applyRefresh(next)
+			if state.detail {
+				requestInspect(false)
+			}
 			render()
 		case result := <-results:
 			state.busy = ""
@@ -418,12 +465,15 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				render()
 			}
 		case <-spinTicker.C:
-			if terminalMotionEnabled() && (state.loading || state.busy != "") {
+			if terminalMotionEnabled() && (state.loading || state.busy != "" || state.inspectLoading) {
 				state.frame++
 				render()
 			}
 		case <-refreshTicker.C:
 			requestRefresh()
+			if state.detail {
+				requestInspect(false)
+			}
 		case ev, open := <-inputCh:
 			if !open {
 				return nil
@@ -458,12 +508,17 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if ev.mouse != nil {
 				state.confirmAll = false
 				state.confirmIDs = nil
+				wasDetail := state.detail
 				synth := state.handleMouse(*ev.mouse)
 				if state.jumpReq != nil {
 					req := *state.jumpReq
 					state.jumpReq = nil
 					cleanup()
 					return runOFNavLoop(ctx, runtime, req)
+				}
+				if !wasDetail && state.detail {
+					state.detailTab, state.detailSelected, state.detailScroll = 0, 0, 0
+					requestInspect(true)
 				}
 				if synth == "" {
 					render()
@@ -623,6 +678,12 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					state.growStart = time.Now()
 				}
 			case "tab":
+				if state.detail {
+					state.detailTab = (state.detailTab + 1) % 3
+					state.detailSelected, state.detailScroll = 0, 0
+					requestInspect(false)
+					break
+				}
 				state.filterTab = (state.filterTab + 1) % 3
 				state.cardPage, state.offset = 0, 0
 				state.detail = false
@@ -630,43 +691,86 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				state.growStart = time.Now()
 				state.clampSelection()
 			case "shift-tab":
+				if state.detail {
+					state.detailTab = (state.detailTab + 2) % 3
+					state.detailSelected, state.detailScroll = 0, 0
+					requestInspect(false)
+					break
+				}
 				state.filterTab = (state.filterTab + 2) % 3
 				state.cardPage, state.offset = 0, 0
 				state.detail = false
 				state.help = false
 				state.growStart = time.Now()
 				state.clampSelection()
+			case "1", "2", "3":
+				if state.detail {
+					state.detailTab = int(key[0] - '1')
+					state.detailSelected, state.detailScroll = 0, 0
+					requestInspect(false)
+				}
+			case "f", "F":
+				if state.detail {
+					state.flash("正在重新采样进程套接字与请求追踪…", ansiDim)
+					requestInspect(true)
+				}
 			case "up", "k":
+				if state.detail {
+					state.moveDetailRow(-1)
+					break
+				}
 				step := 1
 				if !state.tableMode && !state.detail && state.gridCols == 2 {
 					step = 2
 				}
 				state.move(-step)
 			case "down", "j":
+				if state.detail {
+					state.moveDetailRow(1)
+					break
+				}
 				step := 1
 				if !state.tableMode && !state.detail && state.gridCols == 2 {
 					step = 2
 				}
 				state.move(step)
 			case "left":
+				if state.detail {
+					state.detailTab = (state.detailTab + 2) % 3
+					state.detailSelected, state.detailScroll = 0, 0
+					break
+				}
 				if !state.tableMode && !state.detail && state.gridCols == 2 {
 					state.move(-1)
 				} else {
 					state.move(-maxInt(1, state.pageSize))
 				}
 			case "right":
+				if state.detail {
+					state.detailTab = (state.detailTab + 1) % 3
+					state.detailSelected, state.detailScroll = 0, 0
+					break
+				}
 				if !state.tableMode && !state.detail && state.gridCols == 2 {
 					state.move(1)
 				} else {
 					state.move(maxInt(1, state.pageSize))
 				}
 			case "pgup", "[":
+				if state.detail {
+					state.moveDetailRow(-8)
+					break
+				}
 				if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
 					state.stepCardPage(-1)
 				} else {
 					state.move(-maxInt(1, state.pageSize))
 				}
 			case "pgdown", "]":
+				if state.detail {
+					state.moveDetailRow(8)
+					break
+				}
 				if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
 					state.stepCardPage(1)
 				} else {
@@ -685,6 +789,10 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					state.help = false
 				} else if state.current() != nil {
 					state.detail = !state.detail
+					if state.detail {
+						state.detailTab, state.detailSelected, state.detailScroll = 0, 0, 0
+						requestInspect(true)
+					}
 				}
 			case "home":
 				state.selected = 0

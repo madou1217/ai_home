@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -299,15 +300,27 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		}
 	}
 
+	var staticInlineImg string
 	if item.Kind == clipboard.KindImage && len(content.Data) > 0 {
 		dec := ofDecodeImageBytes(content.Data)
 		if dec != nil && dec.img != nil {
 			maxCols := maxInt(16, minInt(h.inner-4, 84))
-			maxRows := 18
-			if rendered := ofRenderImageCanvas(p, dec, maxCols, maxRows, ofImgModeHalfBlock); rendered != nil {
-				h.Section("终端图片预览", ofDimText(p, fmt.Sprintf("%d×%d px · ▀ 真彩像素", dec.srcW, dec.srcH)))
-				for _, il := range ofRenderFramedImageBlock(p, dec, rendered, h.inner, ofImgModeHalfBlock, true) {
-					h.Row(il)
+			maxRows := 20
+			if seq, pw, ph, proto := ofBuildStaticInlineImage(runtime.stdout, dec, p, maxCols, maxRows); seq != "" {
+				staticInlineImg = seq
+				h.Section("终端高清图片预览", ofDimText(p, fmt.Sprintf("%d×%d px · 渲染 %d×%dpx · ✦ %s", dec.srcW, dec.srcH, pw, ph, proto.label())))
+				if len(dec.palette) > 0 {
+					h.KV("主色板", ofDimText(p, ofFormatPaletteHex(dec.palette)), 12)
+				}
+				h.Row(ofWhisperText(p, "高清原图直接渲染于下方（如需交互式全屏赏析请执行 aih clip show #1）"))
+			} else {
+				cellW, cellH := ofTerminalCellPixelAspect(runtime.stdout)
+				if rendered := ofRenderImageCanvas(p, dec, maxCols, maxRows, ofImgModeQuadrant, cellW, cellH); rendered != nil {
+					h.Section("终端图片预览", ofDimText(p, fmt.Sprintf("%d×%d px · ▚ 精细像素", dec.srcW, dec.srcH)))
+					lines, _, _ := ofRenderFramedImageBlock(p, dec, rendered, h.inner, ofImgModeQuadrant, true)
+					for _, il := range lines {
+						h.Row(il)
+					}
 				}
 			}
 		}
@@ -363,6 +376,9 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		{"aih clip ls", "历史列表"},
 	})
 	h.WriteTo(runtime.stdout)
+	if staticInlineImg != "" {
+		_, _ = fmt.Fprintln(runtime.stdout, "\n  "+staticInlineImg)
+	}
 	return true
 }
 
@@ -439,15 +455,17 @@ type clipStudioOptions struct {
 }
 
 type clipStudioModel struct {
-	ctx         context.Context
-	service     *clipboard.Service
-	sysIO       clipboardio.Writer
-	items       []clipboard.Item
-	contentMap  map[string]string
-	blobPathMap map[string]string
-	imgCache    *ofImageCache
-	imgMode     ofImageRenderMode
-	tab         int // 0=全部 1=文本 2=链接 3=图片 4=文件 5=置顶
+	ctx            context.Context
+	output         io.Writer
+	service        *clipboard.Service
+	sysIO          clipboardio.Writer
+	items          []clipboard.Item
+	contentMap     map[string]string
+	blobPathMap    map[string]string
+	imgCache       *ofImageCache
+	imgMode        ofImageRenderMode
+	pendingGraphic *ofImagePlacement
+	tab            int // 0=全部 1=文本 2=链接 3=图片 4=文件 5=置顶
 	timeFilter int // 0=全部时间 1=今天 2=近24h 3=近7天 4=近30天
 	limit      int
 	query      string
@@ -517,12 +535,14 @@ func runClipStudioWithOptions(ctx context.Context, runtime commandRuntime, servi
 		items, _ := service.List(ctx, clipboard.ListFilter{Limit: lim})
 		model := &clipStudioModel{
 			ctx:         ctx,
+			output:      runtime.stdout,
 			service:     service,
 			sysIO:       sysIO,
 			items:       items,
 			contentMap:  map[string]string{},
 			blobPathMap: map[string]string{},
 			imgCache:    newOFImageCache(),
+			imgMode:     ofDefaultImageMode(),
 			tab:         initTab,
 			limit:       lim,
 			fullscreen:  opts.StartFullscreen,
@@ -535,7 +555,8 @@ func runClipStudioWithOptions(ctx context.Context, runtime commandRuntime, servi
 
 		width, height := terminalSize(runtime.stdout)
 		draw := func() error {
-			return terminal.screen.Draw(model.frame(width, height), width, height)
+			lines := model.frame(width, height)
+			return terminal.screen.DrawWithGraphic(lines, width, height, model.pendingGraphic)
 		}
 		if err := draw(); err != nil {
 			return err
@@ -1180,11 +1201,7 @@ func (m *clipStudioModel) handleKey(key string) (*ofNavRequest, bool) {
 		m.fullscreen = !m.fullscreen
 		m.previewOff = 0
 	case "g", "G":
-		if m.imgMode == ofImgModeHalfBlock {
-			m.imgMode = ofImgModeBraille
-		} else {
-			m.imgMode = ofImgModeHalfBlock
-		}
+		m.imgMode = ofNextImageMode(m.imgMode)
 		m.flash("图片渲染引擎："+m.imgMode.label(), ofTonePink)
 	case "o", "O":
 		if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
@@ -1316,6 +1333,7 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	m.navHits = nil
 	m.actionHits = nil
 	m.rowHits = map[int]string{}
+	m.pendingGraphic = nil
 
 	var txtCnt, urlCnt, imgCnt, fileCnt, pinCnt int
 	for _, it := range m.items {
@@ -1429,7 +1447,8 @@ func (m *clipStudioModel) frame(width, height int) []string {
 		m.splitX = 0
 
 		if m.fullscreen {
-			previewLines := m.buildPreviewLines(p, maxInt(20, s.avail-4), bodyH-2, now)
+			// 全屏卡片左边框在第 3 列，内边距在第 4 列，卡片内容从第 5 列、第 bodyStartY+1 行起。
+			previewLines := m.buildPreviewLines(p, maxInt(20, s.avail-4), bodyH-2, 5, bodyStartY+1, now)
 			for len(previewLines) < bodyH-2 {
 				previewLines = append(previewLines, "")
 			}
@@ -1562,7 +1581,8 @@ func (m *clipStudioModel) frame(width, height int) []string {
 					lines = append(lines, s.row(ln))
 				}
 			} else {
-				rightLines := m.buildPreviewLines(p, maxInt(18, rightW-4), bodyH-2, now)
+				// 右侧卡片起始于 m.splitX（左框 │），内边距 +1，内容起点位于 m.splitX+2、第 bodyStartY+1 行。
+				rightLines := m.buildPreviewLines(p, maxInt(18, rightW-4), bodyH-2, m.splitX+2, bodyStartY+1, now)
 				for len(rightLines) < bodyH-2 {
 					rightLines = append(rightLines, "")
 				}
@@ -1596,7 +1616,7 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	}
 	if cur := m.currentItem(); cur != nil && cur.Kind == clipboard.KindImage {
 		footKeys = append(footKeys,
-			ofKey{"g", "像素/盲文"},
+			ofKey{"g", "切换清晰度"},
 			ofKey{"s", "色板"},
 			ofKey{"o", "原图"},
 		)
@@ -1614,7 +1634,7 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	return lines
 }
 
-func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, now time.Time) []string {
+func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH, originCol, originRow int, now time.Time) []string {
 	cur := m.currentItem()
 	if cur == nil {
 		return []string{"", "  " + ofDimText(p, "未选中任何剪贴板记录")}
@@ -1632,14 +1652,14 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 	lastRel := ofRelativeAgeCN(cur.LastSeenAtMs, now)
 	createdExact := ofExactChineseTime(cur.CreatedAtMs, now)
 
-	// 图片全屏赏析模式：把头部压缩为紧凑 2 行，将最大画幅留给终端高清真彩画布。
+	// 图片全屏赏析模式：把头部压缩为紧凑 2 行，将最大画幅留给终端高清画布。
 	if cur.Kind == clipboard.KindImage && m.fullscreen {
 		infoRight := ofDimText(p, fmt.Sprintf("%s · %s · 最近 %s", formatClipBytes(cur.ByteSize), cur.MIME, lastExact))
 		lines := []string{
 			ofEnds(head, infoRight, innerW),
 			ofRuleLine(p, innerW),
 		}
-		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), kindRGB)...)
+		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), originCol, originRow+len(lines), kindRGB)...)
 	}
 
 	timeLine := ofInk(p, "最近："+lastExact, ofPink)
@@ -1659,7 +1679,7 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 
 	switch cur.Kind {
 	case clipboard.KindImage:
-		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), kindRGB)...)
+		return append(lines, m.renderImagePreviewBody(p, cur, innerW, maxInt(4, maxH-len(lines)), originCol, originRow+len(lines), kindRGB)...)
 	case clipboard.KindFile:
 		lines = append(lines, ofInk(p, fmt.Sprintf("包含 %d 个文件：", len(cur.Files)), ofGood))
 		for i, f := range cur.Files {
@@ -1707,7 +1727,7 @@ func (m *clipStudioModel) buildPreviewLines(p pickerPalette, innerW, maxH int, n
 	return lines
 }
 
-func (m *clipStudioModel) renderImagePreviewBody(p pickerPalette, cur *clipboard.Item, innerW, availH int, kindRGB [3]int) []string {
+func (m *clipStudioModel) renderImagePreviewBody(p pickerPalette, cur *clipboard.Item, innerW, availH, originCol, originRow int, kindRGB [3]int) []string {
 	m.ensureCurrentContent()
 	if m.imgCache == nil {
 		m.imgCache = newOFImageCache()
@@ -1751,7 +1771,8 @@ func (m *clipStudioModel) renderImagePreviewBody(p pickerPalette, cur *clipboard
 	}
 	rendered, cached := m.imgCache.getFrame(key)
 	if !cached || rendered == nil {
-		rendered = ofRenderImageCanvas(p, dec, maxCols, maxRows, m.imgMode)
+		cellW, cellH := ofTerminalCellPixelAspect(m.output)
+		rendered = ofRenderImageCanvas(p, dec, maxCols, maxRows, m.imgMode, cellW, cellH)
 		if rendered != nil {
 			m.imgCache.putFrame(key, rendered)
 		}
@@ -1760,27 +1781,48 @@ func (m *clipStudioModel) renderImagePreviewBody(p pickerPalette, cur *clipboard
 		return []string{"", ofDimText(p, "窗口空间过小，请放大终端或按 v 进入全屏画布预览")}
 	}
 
-	block := ofRenderFramedImageBlock(p, dec, rendered, innerW, m.imgMode, showPalette)
-	hint := "[g] 切换像素/盲文  [v] 全屏放大  [s] 复制色板  [o] 原图预览"
-	if m.fullscreen {
-		hint = "[g] 切换 ▀ 真彩像素 / ⣿ 盲文微雕  ·  [s] 复制 5 色色板  ·  [o] 系统原图预览  ·  [Enter/c] 复制图片  ·  [v/Esc] 返回"
+	block, innerRelCol, innerRelRow := ofRenderFramedImageBlock(p, dec, rendered, innerW, m.imgMode, showPalette)
+	_, _, tmuxBlocked := ofDetectImageProtocol()
+	hint := "[g] 切换清晰度  [v] 全屏放大  [s] 复制色板  [o] 原图预览"
+	if tmuxBlocked {
+		hint = "[g] 切换模式 · tmux 开启 allow-passthrough on 可解锁 Retina 原生超清"
+	} else if m.fullscreen {
+		hint = "[g] 切换 原生超清 / 精细像素 / 盲文  ·  [s] 复制 5 色色板  ·  [o] 系统原图  ·  [Enter/c] 复制  ·  [v/Esc] 返回"
 	}
 	block = append(block, ofCenterInWidth(ofWhisperText(p, ofCut(hint, innerW)), innerW))
 
-	// 全屏赏析模式下做轻微垂直居中，观感如宋瓷画轴展陈。
+	topPad := 0
 	if m.fullscreen && len(block) < availH-1 {
-		topPad := (availH - len(block)) / 2
+		topPad = (availH - len(block)) / 2
 		if topPad > 3 {
 			topPad = 3
 		}
-		if topPad > 0 {
-			padded := make([]string, 0, topPad+len(block))
-			for i := 0; i < topPad; i++ {
-				padded = append(padded, "")
-			}
-			padded = append(padded, block...)
-			return padded
+	}
+
+	// 若当前为原生高清图形协议，向 terminalScreen 注册精准 1-based 屏幕贴图坐标。
+	if rendered.proto != ofImgProtoNone && len(rendered.pngBytes) > 0 && m.finder == nil {
+		m.pendingGraphic = &ofImagePlacement{
+			Key:      fmt.Sprintf("%s:%dx%d:%d:%v", cur.ID, rendered.cols, rendered.rows, rendered.proto, p.lightBG),
+			KittyID:  4242,
+			Proto:    rendered.proto,
+			TmuxWrap: rendered.tmuxWrap,
+			Row:      originRow + topPad + innerRelRow,
+			Col:      originCol + innerRelCol,
+			Cols:     rendered.cols,
+			Rows:     rendered.rows,
+			PNGBytes: rendered.pngBytes,
+			PixelW:   rendered.pixelW,
+			PixelH:   rendered.pixelH,
 		}
+	}
+
+	if topPad > 0 {
+		padded := make([]string, 0, topPad+len(block))
+		for i := 0; i < topPad; i++ {
+			padded = append(padded, "")
+		}
+		padded = append(padded, block...)
+		return padded
 	}
 	return block
 }

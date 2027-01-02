@@ -135,6 +135,7 @@ func ofStartTransition(output io.Writer, req ofNavRequest) {
 		return
 	}
 	ofStopActiveTransitionImmediate()
+	ofClearActiveGraphics(output)
 
 	sess := &ofTransitionSession{
 		output:  output,

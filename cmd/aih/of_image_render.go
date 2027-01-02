@@ -19,34 +19,64 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// of_image_render.go：终端原生内嵌高清图片渲染引擎（Catmull-Rom 24-bit 真彩半块像素画 + 4x 彩墨盲文微雕 + 5 色主色板提取）。
-//
-// 设计原则：
-//   1. 纯 ANSI 字符单元格输出（每个单元格 ▀ 渲染上下 2 颗 1:1 近似正方形 24-bit 真彩像素），
-//      完美兼容 iTerm2 / Ghostty / WezTerm / Kitty / Warp / Alacritty / Terminal.app / VSCode / tmux / SSH，
-//      且完全融入 terminalScreen.Draw 的同步原子帧（?2026h/?2026l），零残影、零越界、零滚动错位。
-//   2. 透明通道平滑合成到当前终端真实底色（浅色宣纸 / 深色玄墨），呈现浮印于宣纸般的视觉观感。
-//   3. 支持双渲染引擎实时切换（g 键）：
-//      - ▀ 真彩像素（Half-Block 24-bit Catmull-Rom 双三次采样）
-//      - ⣿ 盲文微雕（2×4 = 8 点/格超高几何锐度 + 真彩着色，适合代码截图、架构图与线稿）
-//   4. 自动提取 5 色主色板（带 HEX 色值，可一键复制）+ LRU 解码/渲染缓存，切换图片毫秒级丝滑响应。
+// of_image_render.go：终端高清图片三引擎渲染层：
+//   1. ✦ 原生超清（ofImgModeNative）：Kitty Graphics Protocol / iTerm2 OSC 1337 真实 Retina PNG，
+//      彻底告别马赛克，截图中的小字清晰可读（自动支持 Warp / Ghostty / Kitty / WezTerm / iTerm2）。
+//   2. ▚ 精细像素（ofImgModeQuadrant）：2×2 四分块最优 2 色 MSE 聚类（16 种 Unicode 方块形态），
+//      横向清晰度较普通半块翻倍，兼容所有终端、SSH 与未开透传的 tmux。
+//   3. ⣿ 盲文微雕（ofImgModeBraille）：2×4 = 8 点/格超高锐度真彩盲文点阵。
+// 同时提取 5 色主色板（带 HEX 色值，可一键复制）并内置 LRU 解码与渲染缓存。
 
 type ofImageRenderMode int
 
 const (
-	ofImgModeHalfBlock ofImageRenderMode = iota
+	ofImgModeNative ofImageRenderMode = iota
+	ofImgModeQuadrant
 	ofImgModeBraille
 )
 
 func (m ofImageRenderMode) label() string {
-	if m == ofImgModeBraille {
+	switch m {
+	case ofImgModeNative:
+		proto, _, _ := ofDetectImageProtocol()
+		if proto != ofImgProtoNone {
+			return "✦ " + proto.label()
+		}
+		return "▚ 精细像素"
+	case ofImgModeBraille:
 		return "⣿ 盲文微雕"
+	default:
+		return "▚ 精细像素"
 	}
-	return "▀ 真彩像素"
+}
+
+func ofDefaultImageMode() ofImageRenderMode {
+	if proto, _, _ := ofDetectImageProtocol(); proto != ofImgProtoNone {
+		return ofImgModeNative
+	}
+	return ofImgModeQuadrant
+}
+
+func ofNextImageMode(cur ofImageRenderMode) ofImageRenderMode {
+	proto, _, _ := ofDetectImageProtocol()
+	if proto != ofImgProtoNone {
+		switch cur {
+		case ofImgModeNative:
+			return ofImgModeQuadrant
+		case ofImgModeQuadrant:
+			return ofImgModeBraille
+		default:
+			return ofImgModeNative
+		}
+	}
+	if cur == ofImgModeQuadrant {
+		return ofImgModeBraille
+	}
+	return ofImgModeQuadrant
 }
 
 type ofDecodedImage struct {
-	img     image.Image
+	img     image.Image // 保留高达 1440px 的高清工作副本供 Retina 原生协议输出
 	format  string
 	srcW    int
 	srcH    int
@@ -69,6 +99,9 @@ type ofImageRendered struct {
 	pixelH      int
 	cols        int
 	rows        int
+	pngBytes    []byte       // 仅 ofImgModeNative 非空
+	proto       ofImageProto // 仅 ofImgModeNative 非空
+	tmuxWrap    bool
 }
 
 type ofImageCache struct {
@@ -98,7 +131,7 @@ func (c *ofImageCache) putDecoded(id string, d *ofDecodedImage) {
 	defer c.mu.Unlock()
 	if _, exists := c.decoded[id]; !exists {
 		c.decOrd = append(c.decOrd, id)
-		for len(c.decOrd) > 16 {
+		for len(c.decOrd) > 12 {
 			evict := c.decOrd[0]
 			c.decOrd = c.decOrd[1:]
 			delete(c.decoded, evict)
@@ -119,7 +152,7 @@ func (c *ofImageCache) putFrame(key ofImageFrameKey, r *ofImageRendered) {
 	defer c.mu.Unlock()
 	if _, exists := c.frames[key]; !exists {
 		c.frmOrd = append(c.frmOrd, key)
-		for len(c.frmOrd) > 32 {
+		for len(c.frmOrd) > 24 {
 			evict := c.frmOrd[0]
 			c.frmOrd = c.frmOrd[1:]
 			delete(c.frames, evict)
@@ -139,7 +172,7 @@ func (c *ofImageCache) evict(id string) {
 	}
 }
 
-// ofDecodeImageBytes 解码 PNG / JPEG / GIF / WebP 并提取 5 色主色板。
+// ofDecodeImageBytes 解码 PNG / JPEG / GIF / WebP，保留高清副本供原生 Retina 协议使用并提取 5 色主色板。
 func ofDecodeImageBytes(data []byte) *ofDecodedImage {
 	if len(data) == 0 {
 		return &ofDecodedImage{errText: "图片内容为空"}
@@ -153,9 +186,8 @@ func ofDecodeImageBytes(data []byte) *ofDecodedImage {
 	if w <= 0 || h <= 0 {
 		return &ofDecodedImage{errText: "图片尺寸无效"}
 	}
-	// 先把超大图缩成一份工作副本（最大 320px 宽/高），后续任意缩放与色板提取均在亚毫秒级完成。
 	work := img
-	const maxWork = 320
+	const maxWork = 1440
 	if w > maxWork || h > maxWork {
 		scale := float64(maxWork) / float64(maxInt(w, h))
 		ww := maxInt(1, int(math.Round(float64(w)*scale)))
@@ -173,34 +205,45 @@ func ofDecodeImageBytes(data []byte) *ofDecodedImage {
 	}
 }
 
-// ofRenderImageCanvas 把已解码图片按等比例缩放到 (maxCols × maxRows) 单元格内并生成 ANSI 像素画。
-func ofRenderImageCanvas(p pickerPalette, dec *ofDecodedImage, maxCols, maxRows int, mode ofImageRenderMode) *ofImageRendered {
+// ofRenderImageCanvas 根据模式生成原生 Retina PNG 占位画布，或 2×2 精细四分像素画 / 2×4 盲文微雕。
+func ofRenderImageCanvas(p pickerPalette, dec *ofDecodedImage, maxCols, maxRows int, mode ofImageRenderMode, cellW, cellH float64) *ofImageRendered {
 	if dec == nil || dec.img == nil || maxCols < 8 || maxRows < 3 {
 		return nil
 	}
-	// 终端单个字符单元格宽高比约为 1 : 2，因此：
-	// - Half-Block 模式每格 1×2 像素 → 像素天然接近 1:1 正方形！
-	// - Braille 模式每格 2×4 点阵 → 同样保持 1:1 几何比例，且细节解析力提升 4 倍！
-	var pxPerCol, pxPerRow int
+
+	// 模式 1：原生 Retina 高清图形协议（Kitty / iTerm2）
+	if mode == ofImgModeNative {
+		if proto, tmuxWrap, _ := ofDetectImageProtocol(); proto != ofImgProtoNone {
+			cols, rows := ofFitImageToCellBox(dec.srcW, dec.srcH, maxCols, maxRows, cellW, cellH)
+			pngBytes, pw, ph, err := ofEncodeRetinaPNG(dec, cols, rows, cellW, cellH, p.bgBase())
+			if err == nil && len(pngBytes) > 0 {
+				blank := make([]string, rows)
+				spaces := strings.Repeat(" ", cols)
+				for i := range blank {
+					blank[i] = spaces
+				}
+				return &ofImageRendered{
+					canvasLines: blank,
+					pixelW:      pw,
+					pixelH:      ph,
+					cols:        cols,
+					rows:        rows,
+					pngBytes:    pngBytes,
+					proto:       proto,
+					tmuxWrap:    tmuxWrap,
+				}
+			}
+		}
+		// 终端不支持原生协议时自动无缝降级到 2×2 精细四分像素
+		mode = ofImgModeQuadrant
+	}
+
+	// 模式 2 & 3：字符单元格高精度子像素渲染（2×2 四分块或 2×4 盲文微雕）
+	cols, rows := ofFitImageToCellBox(dec.srcW, dec.srcH, maxCols, maxRows, cellW, cellH)
+	pxPerCol, pxPerRow := 2, 2
 	if mode == ofImgModeBraille {
 		pxPerCol, pxPerRow = 2, 4
-	} else {
-		pxPerCol, pxPerRow = 1, 2
 	}
-
-	availPxW := float64(maxCols * pxPerCol)
-	availPxH := float64(maxRows * pxPerRow)
-	scale := math.Min(availPxW/float64(dec.srcW), availPxH/float64(dec.srcH))
-	if scale <= 0 {
-		scale = 1
-	}
-	// 避免小图标过度放大糊化（最多放大 2 倍）
-	if scale > 2.0 {
-		scale = 2.0
-	}
-
-	cols := maxInt(4, minInt(maxCols, int(math.Round(float64(dec.srcW)*scale/float64(pxPerCol)))))
-	rows := maxInt(2, minInt(maxRows, int(math.Round(float64(dec.srcH)*scale/float64(pxPerRow)))))
 	pixelW := cols * pxPerCol
 	pixelH := rows * pxPerRow
 
@@ -232,7 +275,7 @@ func ofRenderImageCanvas(p pickerPalette, dec *ofDecodedImage, maxCols, maxRows 
 	if mode == ofImgModeBraille {
 		lines = ofRenderBrailleLines(p, cols, rows, pixelAt)
 	} else {
-		lines = ofRenderHalfBlockLines(p, cols, rows, pixelAt)
+		lines = ofRenderQuadrantLines(p, cols, rows, pixelAt)
 	}
 	return &ofImageRendered{
 		canvasLines: lines,
@@ -243,42 +286,108 @@ func ofRenderImageCanvas(p pickerPalette, dec *ofDecodedImage, maxCols, maxRows 
 	}
 }
 
-// ofRenderHalfBlockLines 渲染 24-bit Truecolor 半块像素画（▀：前景色=上像素、背景色=下像素）。
-func ofRenderHalfBlockLines(p pickerPalette, cols, rows int, pixelAt func(x, y int) [3]int) []string {
+// 16 种 Unicode 2×2 四分块（bit0=左上, bit1=右上, bit2=左下, bit3=右下）
+var ofQuadrantGlyphs = [16]rune{
+	' ', '▘', '▝', '▀',
+	'▖', '▌', '▞', '▛',
+	'▗', '▚', '▐', '▜',
+	'▄', '▙', '▟', '█',
+}
+
+// ofRenderQuadrantLines 用最优 2 色 MSE 聚类渲染 2×2 四分块真彩像素画（横向解析度较半块翻倍，边缘明显更细腻）。
+func ofRenderQuadrantLines(p pickerPalette, cols, rows int, pixelAt func(x, y int) [3]int) []string {
 	lines := make([]string, rows)
 	shades := []rune(" ░▒▓█")
 	for row := 0; row < rows; row++ {
 		var sb strings.Builder
-		sb.Grow(cols * 28)
+		sb.Grow(cols * 32)
 		prevFG := [3]int{-1, -1, -1}
 		prevBG := [3]int{-1, -1, -1}
 		prevFG256, prevBG256 := -1, -1
+
 		for col := 0; col < cols; col++ {
-			top := pixelAt(col, row*2)
-			bot := pixelAt(col, row*2+1)
-			switch p.depth {
-			case depthTruecolor:
-				if top != prevFG || bot != prevBG {
-					fmt.Fprintf(&sb, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm", top[0], top[1], top[2], bot[0], bot[1], bot[2])
-					prevFG, prevBG = top, bot
+			px := [4][3]int{
+				pixelAt(col*2, row*2),     // bit0: 左上
+				pixelAt(col*2+1, row*2),   // bit1: 右上
+				pixelAt(col*2, row*2+1),   // bit2: 左下
+				pixelAt(col*2+1, row*2+1), // bit3: 右下
+			}
+			if p.depth == depthNone {
+				lum := (ofLuminance(px[0]) + ofLuminance(px[1]) + ofLuminance(px[2]) + ofLuminance(px[3])) * 0.25
+				if p.lightBG {
+					lum = 1.0 - lum
 				}
-				sb.WriteRune('▀')
-			case depth256:
-				fg256 := ofRGBToANSI256(top)
-				bg256 := ofRGBToANSI256(bot)
+				idx := maxInt(0, minInt(len(shades)-1, int(math.Round(lum*float64(len(shades)-1)))))
+				sb.WriteRune(shades[idx])
+				continue
+			}
+
+			// 枚举 8 种本质不同的 2×2 二分掩码（mask=0 全底色；mask=1..7 覆盖全部 14 种非平凡分割），
+			// 求每个掩码下前景色与背景色均值及总平方误差，选误差最小的完美四分块。
+			bestMask := 0
+			bestErr := math.MaxInt64
+			var bestFG, bestBG [3]int
+
+			for mask := 0; mask <= 7; mask++ {
+				var fgSum, bgSum [3]int
+				fgCnt, bgCnt := 0, 0
+				for i := 0; i < 4; i++ {
+					if (mask>>i)&1 == 1 {
+						fgSum[0] += px[i][0]
+						fgSum[1] += px[i][1]
+						fgSum[2] += px[i][2]
+						fgCnt++
+					} else {
+						bgSum[0] += px[i][0]
+						bgSum[1] += px[i][1]
+						bgSum[2] += px[i][2]
+						bgCnt++
+					}
+				}
+				var fg, bg [3]int
+				if fgCnt > 0 {
+					fg = [3]int{fgSum[0] / fgCnt, fgSum[1] / fgCnt, fgSum[2] / fgCnt}
+				}
+				if bgCnt > 0 {
+					bg = [3]int{bgSum[0] / bgCnt, bgSum[1] / bgCnt, bgSum[2] / bgCnt}
+				}
+				if fgCnt == 0 {
+					fg = bg
+				}
+				errSum := 0
+				for i := 0; i < 4; i++ {
+					ref := bg
+					if (mask>>i)&1 == 1 {
+						ref = fg
+					}
+					dr := px[i][0] - ref[0]
+					dg := px[i][1] - ref[1]
+					db := px[i][2] - ref[2]
+					errSum += dr*dr + dg*dg + db*db
+				}
+				if errSum < bestErr {
+					bestErr = errSum
+					bestMask = mask
+					bestFG = fg
+					bestBG = bg
+				}
+			}
+
+			glyph := ofQuadrantGlyphs[bestMask]
+			if p.depth == depthTruecolor {
+				if bestFG != prevFG || bestBG != prevBG {
+					fmt.Fprintf(&sb, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm", bestFG[0], bestFG[1], bestFG[2], bestBG[0], bestBG[1], bestBG[2])
+					prevFG, prevBG = bestFG, bestBG
+				}
+				sb.WriteRune(glyph)
+			} else {
+				fg256 := ofRGBToANSI256(bestFG)
+				bg256 := ofRGBToANSI256(bestBG)
 				if fg256 != prevFG256 || bg256 != prevBG256 {
 					fmt.Fprintf(&sb, "\x1b[38;5;%d;48;5;%dm", fg256, bg256)
 					prevFG256, prevBG256 = fg256, bg256
 				}
-				sb.WriteRune('▀')
-			default:
-				lum := (ofLuminance(top) + ofLuminance(bot)) * 0.5
-				if p.lightBG {
-					lum = 1.0 - lum
-				}
-				idx := int(math.Round(lum * float64(len(shades)-1)))
-				idx = maxInt(0, minInt(len(shades)-1, idx))
-				sb.WriteRune(shades[idx])
+				sb.WriteRune(glyph)
 			}
 		}
 		if p.depth != depthNone {
@@ -291,18 +400,12 @@ func ofRenderHalfBlockLines(p pickerPalette, cols, rows int, pixelAt func(x, y i
 
 // ofRenderBrailleLines 渲染 2×4 超高锐度真彩盲文微雕（U+2800..U+28FF）。
 func ofRenderBrailleLines(p pickerPalette, cols, rows int, pixelAt func(x, y int) [3]int) []string {
-	// Braille bit layout:
-	// (0,0)=0x01  (1,0)=0x08
-	// (0,1)=0x02  (1,1)=0x10
-	// (0,2)=0x04  (1,2)=0x20
-	// (0,3)=0x40  (1,3)=0x80
 	bitAt := [4][2]rune{
 		{0x01, 0x08},
 		{0x02, 0x10},
 		{0x04, 0x20},
 		{0x40, 0x80},
 	}
-	// 先算全局平均亮度做自适应阈值，兼顾亮底截图与暗底截图。
 	lumSum := 0.0
 	lumCount := 0
 	for y := 0; y < rows*4; y += 2 {
@@ -332,7 +435,6 @@ func ofRenderBrailleLines(p pickerPalette, cols, rows int, pixelAt func(x, y int
 					allG += rgb[1]
 					allB += rgb[2]
 					lum := ofLuminance(rgb)
-					// 按底色对比方向决定点亮：浅底上暗部成墨点，深底上亮部成光点。
 					lit := false
 					if bgLum > 0.5 {
 						lit = lum < math.Min(0.86, meanLum+0.04)
@@ -376,7 +478,7 @@ func ofRenderBrailleLines(p pickerPalette, cols, rows int, pixelAt func(x, y int
 	return lines
 }
 
-// ofRenderFramedImageBlock 把像素画装入宋瓷素框居中展示，附清晰画布指标与主色板条。
+// ofRenderFramedImageBlock 把画布装入宋瓷素框居中展示，返回画布内部相对起点 (relCol, relRow) 以便原生协议精准贴图。
 func ofRenderFramedImageBlock(
 	p pickerPalette,
 	dec *ofDecodedImage,
@@ -384,29 +486,34 @@ func ofRenderFramedImageBlock(
 	innerW int,
 	mode ofImageRenderMode,
 	showPalette bool,
-) []string {
+) (lines []string, innerRelCol int, innerRelRow int) {
 	if dec == nil || rendered == nil || len(rendered.canvasLines) == 0 {
-		return nil
+		return nil, 0, 0
 	}
 	frameW := rendered.cols + 2
 	padL := maxInt(0, (innerW-frameW)/2)
 	indent := strings.Repeat(" ", padL)
 	edge := ofLineRGB(p)
 
-	lines := make([]string, 0, len(rendered.canvasLines)+6)
+	lines = make([]string, 0, len(rendered.canvasLines)+6)
 	lines = append(lines, indent+ofRaw(p, "┌"+strings.Repeat("─", rendered.cols)+"┐", edge))
+	innerRelRow = len(lines) // 相对 lines[0] 的画布首行偏移
+	innerRelCol = padL + 1   // 相对卡片内左缘的画布首列偏移（跳过左框 │）
 	for _, row := range rendered.canvasLines {
 		lines = append(lines, indent+ofRaw(p, "│", edge)+row+ofRaw(p, "│", edge))
 	}
 	lines = append(lines, indent+ofRaw(p, "└"+strings.Repeat("─", rendered.cols)+"┘", edge))
 
-	// 画布元信息条
 	fmtLabel := dec.format
 	if fmtLabel == "" {
 		fmtLabel = "IMAGE"
 	}
-	caption := fmt.Sprintf("%s · %d×%d px · 终端画布 %d×%dpx · %s",
-		fmtLabel, dec.srcW, dec.srcH, rendered.pixelW, rendered.pixelH, mode.label())
+	engineTag := mode.label()
+	if rendered.proto != ofImgProtoNone {
+		engineTag = "✦ " + rendered.proto.label()
+	}
+	caption := fmt.Sprintf("%s · %d×%d px · 渲染 %d×%dpx · %s",
+		fmtLabel, dec.srcW, dec.srcH, rendered.pixelW, rendered.pixelH, engineTag)
 	lines = append(lines, ofCenterInWidth(ofDimText(p, ofCut(caption, innerW)), innerW))
 
 	if showPalette && len(dec.palette) > 0 {
@@ -430,7 +537,7 @@ func ofRenderFramedImageBlock(
 		}
 		lines = append(lines, ofCenterInWidth(bar, innerW))
 	}
-	return lines
+	return lines, innerRelCol, innerRelRow
 }
 
 func ofFormatPaletteHex(palette [][3]int) string {
@@ -463,7 +570,6 @@ func ofExtractImagePalette(img image.Image, count int) [][3]int {
 			if c.A < 128 {
 				continue
 			}
-			// 4-bit 每通道量化（4096 色桶）
 			key := (uint16(c.R>>4) << 8) | (uint16(c.G>>4) << 4) | uint16(c.B>>4)
 			bk := buckets[key]
 			if bk == nil {
@@ -486,7 +592,6 @@ func ofExtractImagePalette(img image.Image, count int) [][3]int {
 			continue
 		}
 		rgb := [3]int{int(bk.rSum / bk.n), int(bk.gSum / bk.n), int(bk.bSum / bk.n)}
-		// 适度加权饱和度，避免全被纯白/纯黑背景霸占，同时保留主要背景与主视觉色。
 		mx := maxInt(rgb[0], maxInt(rgb[1], rgb[2]))
 		mn := minInt(rgb[0], minInt(rgb[1], rgb[2]))
 		satBoost := 1.0 + float64(mx-mn)/180.0

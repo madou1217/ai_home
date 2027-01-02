@@ -181,10 +181,11 @@ func ofReleaseTerminalLease(fallback io.Writer) {
 	ofLeaseOut = nil
 	ofLeaseMu.Unlock()
 
+	if w == nil {
+		w = fallback
+	}
+	ofClearActiveGraphics(w)
 	if wasActive {
-		if w == nil {
-			w = fallback
-		}
 		_ = ofTermWrite(w, ofTerminalTeardownSeq)
 	}
 	ofRestoreTerminalRawLocked()
@@ -200,6 +201,7 @@ type terminalScreen struct {
 	lines         []string
 	mouse         bool
 	borrowedAlt   bool
+	activeGraphic *ofImagePlacement
 	closed        sync.Once
 }
 
@@ -243,6 +245,8 @@ func openTerminalScreen(output io.Writer) *terminalScreen {
 
 func (s *terminalScreen) Close() {
 	s.closed.Do(func() {
+		ofClearActiveGraphics(s.output)
+		s.activeGraphic = nil
 		if s.borrowedAlt || ofIsAltScreenHeld() {
 			// 外层跨视图租约仍持有 Alt-Screen 与鼠标模式：保持零干扰，绝不插入孤立控制序列。
 			return
@@ -252,11 +256,27 @@ func (s *terminalScreen) Close() {
 }
 
 func (s *terminalScreen) Draw(lines []string, width, height int) error {
+	return s.DrawWithGraphic(lines, width, height, nil)
+}
+
+func (s *terminalScreen) DrawWithGraphic(lines []string, width, height int, graphic *ofImagePlacement) error {
 	// 若当前正运行 AI HOME 流光过渡加载页，在首次正式绘制前从容收束并原子接管屏幕。
 	ofCompleteActiveTransition()
 
 	width, height = maxInt(1, width), maxInt(1, height)
 	var body strings.Builder
+	graphicChanged := !s.activeGraphic.sameGeometry(graphic)
+
+	// 先清理旧原生图层，彻底杜绝切换条目或离开图片视图后的图形残影。
+	if s.activeGraphic != nil && (graphic == nil || graphicChanged) {
+		if s.activeGraphic.Proto == ofImgProtoKitty {
+			body.WriteString(ofBuildKittyDeleteSeq(s.activeGraphic.TmuxWrap))
+		} else if s.activeGraphic.Proto == ofImgProtoITerm2 {
+			// iTerm2 依赖覆写原区域字符格来清除旧图
+			s.lines = nil
+		}
+	}
+
 	fullRepaint := s.lines == nil || width != s.width || height != s.height
 	if fullRepaint {
 		s.lines = nil
@@ -268,12 +288,16 @@ func (s *terminalScreen) Draw(lines []string, width, height int) error {
 		}
 	}
 	next := make([]string, minInt(len(lines), height))
+	overlayRowsTouched := false
 	for i := range next {
 		// Keep the last physical column unused. This avoids delayed autowrap
 		// and the bottom-right scroll even on terminals ignoring synchronized IO.
 		next[i] = ofCut(terminalCellText(lines[i]), maxInt(0, width-1))
 		if !fullRepaint && i < len(s.lines) && s.lines[i] == next[i] {
 			continue
+		}
+		if graphic != nil && i+1 >= graphic.Row && i+1 < graphic.Row+graphic.Rows {
+			overlayRowsTouched = true
 		}
 		fmt.Fprintf(&body, "\x1b[%d;1H\x1b[0m%s\x1b[0m\x1b[K", i+1, next[i])
 	}
@@ -284,13 +308,30 @@ func (s *terminalScreen) Draw(lines []string, width, height int) error {
 	} else if len(next) < len(s.lines) {
 		fmt.Fprintf(&body, "\x1b[%d;1H\x1b[J", len(next)+1)
 	}
+
+	// 仅在图层变化、整屏重绘或所在行被字符覆写时才在同步帧末尾精准贴图，静默心跳零重传零闪烁。
+	if graphic != nil && len(graphic.PNGBytes) > 0 && (graphicChanged || fullRepaint || overlayRowsTouched) {
+		switch graphic.Proto {
+		case ofImgProtoKitty:
+			if s.activeGraphic != nil && s.activeGraphic.Proto == ofImgProtoKitty && !graphicChanged {
+				body.WriteString(ofBuildKittyDeleteSeq(graphic.TmuxWrap))
+			}
+			body.WriteString(ofBuildKittyTransmitSeq(graphic))
+			ofMarkGraphicRendered(graphic.Proto, graphic.TmuxWrap)
+		case ofImgProtoITerm2:
+			body.WriteString(ofBuildITerm2TransmitSeq(graphic))
+			ofMarkGraphicRendered(graphic.Proto, graphic.TmuxWrap)
+		}
+	}
 	if body.Len() == 0 {
+		s.activeGraphic = graphic
 		return nil
 	}
 	if err := ofTermWrite(s.output, "\x1b[?2026h"+body.String()+"\x1b[?2026l"); err != nil {
 		return err
 	}
 	s.width, s.height, s.lines = width, height, next
+	s.activeGraphic = graphic
 	return nil
 }
 

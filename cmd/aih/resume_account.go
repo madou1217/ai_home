@@ -312,15 +312,6 @@ func rewriteGoLaunchSessionVerb(
 	if err != nil {
 		return nil, true, fmt.Errorf("%s %s: %w", providerID, verb, err)
 	}
-	// 家族 resume 默认自动续聊：有未完成 /goal 时恢复 goal，否则发送 continue。
-	// 只在没有显式提示词时注入；旗标及其取值不算提示词。
-	if codebuddyfamilystorage.IsFamilyProvider(providerID) &&
-		strings.EqualFold(verb, "resume") &&
-		!sessionVerbHasExplicitPrompt(rest) {
-		if prompt, ok := familyContinuationPromptForRuntime(providerID, identity, runtime); ok {
-			nativeArgs = append(nativeArgs, prompt)
-		}
-	}
 	accountID, err := resolveResumeAccountID(ctx, providerID, target, runtime)
 	if err != nil {
 		return nil, true, err

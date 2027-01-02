@@ -603,7 +603,8 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		}
 	}
 	// 不根据“最近会话”猜测要续聊哪一段：同一目录可能同时有多个会话。
-	// 只有显式 resume（带 id 或不带 id）才注入 continue / goal 恢复。
+	// 不向 CLI 参数注入任何续聊提示词；resume 启动后只通过本地协议恢复
+	// 被暂停的 active goal。
 	needsNativeStore := commandNeedsNativeStore(providerID, arguments)
 	// 网关档也需要数据根：CodeBuddy 家族的 models.json 投影落在
 	// <aiHome>/run/codebuddy-gateway，不能等 Native Direct 分支才解析。
@@ -737,7 +738,13 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		})
 	}
 	defer stopTitle()
+	hostHome := readEnv(runtime.lookupEnv, "AIH_HOST_HOME")
+	if strings.TrimSpace(hostHome) == "" {
+		hostHome, _ = runtime.userHomeDir()
+	}
+	stopFamilyGoalResume := startFamilyGoalAutoResume(ctx, providerID, arguments, aiHomeDir, hostHome)
 	runErr := app.Run(ctx, providerID, arguments, gateway)
+	stopFamilyGoalResume()
 	finishCLIRecord()
 	closeErr := app.Close()
 	return errors.Join(runErr, closeErr)
@@ -1016,7 +1023,7 @@ func writeProviderUsage(output io.Writer, providerID string) {
 		_, _ = fmt.Fprintln(output, "  家族四支共用 codebuddy 二进制；账号边界由投影后的 HOME / CODEBUDDY_CONFIG_DIR 决定。")
 		_, _ = fmt.Fprintln(output, "  裸 `aih "+providerID+"` 未指定账号时按健康度自动选一个账号（Native Direct）；")
 		_, _ = fmt.Fprintln(output, "  `--dry-run` 只预演各账号概率与降级原因（运行中会话/429 降级，指定模型时该模型 429 概率为 0）；CodeBuddy 国际/国内站共享会话，合并同一预演池。")
-		_, _ = fmt.Fprintln(output, "  只有显式 resume 才自动续聊：resume <id> 续指定会话；resume 不带 id 续最近一段。")
+		_, _ = fmt.Fprintln(output, "  只有显式 resume 才恢复会话：resume <id> 续指定会话；resume 不带 id 续最近一段；active goal 经本地协议恢复。")
 		_, _ = fmt.Fprintln(output, "  `relay` 是独立的网关档：不注入任何 CodeBuddy 账号凭据，模型目录来自 AIH Server 的")
 		_, _ = fmt.Fprintln(output, "  models.json 投影（<aiHome>/run/codebuddy-gateway），与账号档互不影响。")
 		_, _ = fmt.Fprintln(output, "  会话/配置根通过共享链接回到宿主；fork 没有原生入口，aih 不猜参数。")

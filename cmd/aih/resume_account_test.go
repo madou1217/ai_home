@@ -24,7 +24,7 @@ func TestRewriteFamilySessionVerb(t *testing.T) {
 			name:        "resume with account and id",
 			arguments:   []string{"codebuddycn", "2", "resume", "01a1d5c6-f2bd-77c0-bc96-4a3451faff75"},
 			wantHandled: true,
-			wantArgs:    []string{"codebuddycn", "2", "--resume", "01a1d5c6-f2bd-77c0-bc96-4a3451faff75", "continue"},
+			wantArgs:    []string{"codebuddycn", "2", "--resume", "01a1d5c6-f2bd-77c0-bc96-4a3451faff75"},
 		},
 		{
 			name:        "resume keeps extra native args",

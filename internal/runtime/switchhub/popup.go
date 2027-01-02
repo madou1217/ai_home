@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"golang.org/x/term"
@@ -278,6 +279,51 @@ func formatAccountSegments(item AccountItem, selected, isCurrent bool, pal uiPal
 	}
 }
 
+// decodeOnePopupKey extracts one complete key from b. When flushEsc is false an
+// incomplete ESC/CSI sequence waits for more bytes; when true a bare ESC is
+// emitted as the Esc key so standalone Esc still closes promptly within ~30ms.
+func decodeOnePopupKey(b []byte, flushEsc bool) (string, []byte, bool) {
+	if len(b) == 0 {
+		return "", b, true
+	}
+	if b[0] != 0x1b {
+		if b[0] < utf8.RuneSelf {
+			if b[0] == 0x0a {
+				return string([]byte{0x0d}), b[1:], false
+			}
+			return string(b[:1]), b[1:], false
+		}
+		if !utf8.FullRune(b) {
+			return "", b, true
+		}
+		r, size := utf8.DecodeRune(b)
+		return string(r), b[size:], false
+	}
+	// ESC byte
+	if len(b) == 1 {
+		if flushEsc {
+			return string([]byte{0x1b}), nil, false
+		}
+		return "", b, true
+	}
+	if b[1] != '[' && b[1] != 'O' {
+		// Standalone Esc followed by an ordinary key (e.g. Esc then j quickly).
+		return string([]byte{0x1b}), b[1:], false
+	}
+	// CSI / SS3 sequence: find final byte in 0x40..0x7E after parameter bytes.
+	for i := 2; i < len(b) && i < 32; i++ {
+		c := b[i]
+		if c >= 0x40 && c <= 0x7e {
+			return string(b[:i+1]), b[i+1:], false
+		}
+	}
+	if len(b) >= 32 || flushEsc {
+		// Malformed/overlong sequence: drop the ESC byte only and continue.
+		return "", b[1:], false
+	}
+	return "", b, true
+}
+
 // popupRenderer performs line-level diff updates wrapped in DEC 2026 sync
 // blocks and never issues a full-screen clear after startup.
 type popupRenderer struct {
@@ -443,16 +489,80 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 
 	keyCh := make(chan string, 64)
 	errCh := make(chan error, 1)
+	rawCh := make(chan []byte, 64)
 	go func() {
-		buf := make([]byte, 128)
+		buf := make([]byte, 256)
 		for {
 			n, rerr := input.Read(buf)
 			if n > 0 {
-				keyCh <- string(buf[:n])
+				cp := append([]byte(nil), buf[:n]...)
+				rawCh <- cp
 			}
 			if rerr != nil {
 				errCh <- rerr
 				return
+			}
+		}
+	}()
+	// Decode raw reads into complete logical keys so multi-key bursts are never
+	// swallowed and split arrow-key CSI sequences are never mistaken for Esc.
+	go func() {
+		var pending []byte
+		timer := time.NewTimer(time.Hour)
+		if !timer.Stop() {
+			<-timer.C
+		}
+		var timerC <-chan time.Time
+		resetTimer := func(d time.Duration) {
+			if !timer.Stop() && timerC != nil {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(d)
+			timerC = timer.C
+		}
+		flushAvailable := func(flushEsc bool) {
+			for len(pending) > 0 {
+				key, rest, needMore := decodeOnePopupKey(pending, flushEsc)
+				if needMore {
+					break
+				}
+				pending = rest
+				if key != "" {
+					select {
+					case keyCh <- key:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+			if len(pending) > 0 && pending[0] == 0x1b {
+				resetTimer(30 * time.Millisecond)
+			} else {
+				if !timer.Stop() && timerC != nil {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timerC = nil
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case b, ok := <-rawCh:
+				if !ok {
+					return
+				}
+				pending = append(pending, b...)
+				flushAvailable(false)
+			case <-timerC:
+				timerC = nil
+				flushAvailable(true)
 			}
 		}
 	}()
@@ -575,7 +685,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 
 		footerText := "Enter 切号并恢复原对话   r 刷新   Esc 关闭"
 		if proxyOK {
-			footerText = "Enter 切号并恢复   u 仅切号   R 重启式切号   r 刷新   Esc 关闭"
+			footerText = "Enter 无缝切号   u 不断流切号   R 重启恢复   r 刷新   Esc 关闭"
 		}
 		lines = append(lines, rowWithWidth([]segment{{text: footerText, style: pal.dim}}, contentW, pal.reset))
 		if len(lines) > h {
@@ -695,7 +805,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			if busy {
 				continue
 			}
-			if chunk == "q" || chunk == "Q" {
+			if chunk == "q" || chunk == "Q" || chunk == string([]byte{3}) {
 				return 0
 			}
 			switch chunk {

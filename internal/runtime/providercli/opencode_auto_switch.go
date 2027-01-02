@@ -1,11 +1,13 @@
 package providercli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +25,7 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/opencodeoauth"
 	"github.com/madou1217/ai_home/internal/adapters/opencode/authdb"
+	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
 
@@ -132,10 +135,14 @@ type opencodeAutoSwitchProxy struct {
 	client       *http.Client
 	refreshHTTP  *http.Client
 	oauth        *opencodeoauth.Provider
-	notice       io.Writer
-	logPath      string
-	logMu        sync.Mutex
-	now          func() time.Time
+
+	egressMu         sync.Mutex
+	egressClients    map[string]*http.Client
+	egressTransports []*http.Transport
+	notice           io.Writer
+	logPath          string
+	logMu            sync.Mutex
+	now              func() time.Time
 
 	mu              sync.RWMutex
 	lastUsed        map[string]int64
@@ -193,6 +200,7 @@ func newOpenCodeAutoSwitch(
 		now:             time.Now,
 		lastUsed:        map[string]int64{initial.ref.String(): now.UnixMilli()},
 		inMemory:        make(map[string]autoSwitchCooldown),
+		egressClients:   make(map[string]*http.Client),
 		invalidAccounts: make(map[string]autoSwitchInvalidAccount),
 		blockedModels:   make(map[string]runtimecore.FailureKind),
 	}, nil
@@ -202,7 +210,19 @@ func newOpenCodeAutoSwitch(
 
 func (proxy *opencodeAutoSwitchProxy) envVarName() string { return "OPENCODE_BASE_URL" }
 
-func (proxy *opencodeAutoSwitchProxy) close() {}
+func (proxy *opencodeAutoSwitchProxy) close() {
+	if proxy == nil {
+		return
+	}
+	proxy.egressMu.Lock()
+	transports := proxy.egressTransports
+	proxy.egressTransports = nil
+	proxy.egressClients = make(map[string]*http.Client)
+	proxy.egressMu.Unlock()
+	for _, tr := range transports {
+		tr.CloseIdleConnections()
+	}
+}
 
 func (proxy *opencodeAutoSwitchProxy) startSwitchEvents(ctx context.Context, environment []string) func() {
 	emit, stop := startAutoSwitchEventsWorker(ctx, proxy.aiHomeDir, "opencode", environment, proxy.appendLogLine)
@@ -263,36 +283,84 @@ func openCodeIsInferencePath(p string) bool {
 	if strings.HasPrefix(p, "/inference/") {
 		return true
 	}
+	trimmedBeta := strings.TrimPrefix(p, "/v1beta")
+	trimmedV1 := strings.TrimPrefix(p, "/v1")
 	switch {
-	case p == "/responses" || strings.HasPrefix(p, "/responses/"):
+	case trimmedV1 == "/responses" || strings.HasPrefix(trimmedV1, "/responses/"):
 		return true
-	case strings.HasPrefix(p, "/chat/completions"):
+	case strings.HasPrefix(trimmedV1, "/chat/completions"):
 		return true
-	case p == "/messages" || strings.HasPrefix(p, "/messages/"):
+	case trimmedV1 == "/messages" || strings.HasPrefix(trimmedV1, "/messages/"):
 		return true
-	case strings.HasPrefix(p, "/interactions") || strings.Contains(p, ":streamGenerateContent") || strings.Contains(p, ":generateContent"):
+	case strings.HasPrefix(trimmedBeta, "/interactions") || strings.Contains(p, ":streamGenerateContent") || strings.Contains(p, ":generateContent"):
 		return true
 	default:
 		return false
 	}
 }
 
-func (proxy *opencodeAutoSwitchProxy) upstreamTarget(path string, rawQuery string) (*url.URL, error) {
-	p := path
-	if !strings.HasPrefix(p, "/inference/") {
-		switch {
-		case p == "/messages" || strings.HasPrefix(p, "/messages/"):
-			p = "/inference/anthropic/v1" + p
-		case strings.HasPrefix(p, "/interactions") || strings.Contains(p, ":streamGenerateContent") || strings.Contains(p, ":generateContent"):
-			p = "/inference/google/v1beta" + p
-		default:
-			p = "/inference/openai/v1" + p
-		}
+// mapOpenCodeUpstreamPath maps a loopback request path to the exact upstream
+// path on https://opencode.ai. Upstream bases already end in /v1 or /v1beta, so
+// OpenCode's baseURL override appends /chat/completions, /responses, /messages
+// or /interactions directly.
+func mapOpenCodeUpstreamPath(path string) string {
+	p := strings.TrimSpace(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
 	}
+	if strings.HasPrefix(p, "/inference/") {
+		return p
+	}
+	if strings.HasPrefix(p, "/v1/") {
+		p = strings.TrimPrefix(p, "/v1")
+	}
+	if p == "/messages" || strings.HasPrefix(p, "/messages/") {
+		return "/inference/anthropic/v1" + p
+	}
+	if strings.HasPrefix(p, "/interactions") {
+		return "/inference/google/v1beta" + p
+	}
+	if strings.Contains(p, ":streamGenerateContent") || strings.Contains(p, ":generateContent") {
+		if strings.HasPrefix(path, "/v1beta") {
+			return "/inference/google" + strings.TrimPrefix(path, "/v1beta")
+		}
+		return "/inference/google/v1beta" + p
+	}
+	return "/inference/openai/v1" + p
+}
+
+func (proxy *opencodeAutoSwitchProxy) upstreamInferenceURL(path, rawQuery string) (*url.URL, error) {
 	t := *proxy.upstreamHost
-	t.Path = p
+	t.Path = mapOpenCodeUpstreamPath(path)
 	t.RawQuery = rawQuery
 	return &t, nil
+}
+
+func (proxy *opencodeAutoSwitchProxy) upstreamPassthroughURL(path, rawQuery string) (*url.URL, error) {
+	t := *proxy.upstreamHost
+	t.Path = path
+	t.RawQuery = rawQuery
+	return &t, nil
+}
+
+// newOpenCodeUpstreamRequest builds a request for the exact target URL without
+// re-appending the original request path (newForwardRequest joins target.Path
+// with incoming.URL.Path, which would double the path segment here).
+func newOpenCodeUpstreamRequest(
+	ctx context.Context,
+	method string,
+	target *url.URL,
+	header http.Header,
+	body []byte,
+) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	copyHeaders(req.Header, header)
+	removeHopByHopHeaders(req.Header)
+	req.Host = target.Host
+	return req, nil
 }
 
 func (proxy *opencodeAutoSwitchProxy) ServeHTTP(writer http.ResponseWriter, incoming *http.Request) {
@@ -306,17 +374,23 @@ func (proxy *opencodeAutoSwitchProxy) ServeHTTP(writer http.ResponseWriter, inco
 		return
 	}
 	if !openCodeIsInferencePath(incoming.URL.Path) {
-		target, err := proxy.upstreamTargetPassthrough(incoming.URL.Path, incoming.URL.RawQuery)
+		target, err := proxy.upstreamPassthroughURL(incoming.URL.Path, incoming.URL.RawQuery)
 		if err != nil {
 			writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
 			return
 		}
-		req, reqErr := newForwardRequest(incoming.Context(), incoming, target, body)
+		req, reqErr := newOpenCodeUpstreamRequest(incoming.Context(), incoming.Method, target, incoming.Header, body)
 		if reqErr != nil {
 			writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
 			return
 		}
-		resp, doErr := proxy.client.Do(req)
+		client := proxy.client
+		if cur := proxy.currentAccount(); cur.ref != "" {
+			if c, cErr := proxy.clientForAccount(incoming.Context(), cur.ref); cErr == nil && c != nil {
+				client = c
+			}
+		}
+		resp, doErr := client.Do(req)
 		if doErr != nil {
 			writeProxyError(writer, http.StatusBadGateway, "upstream request failed")
 			return
@@ -327,11 +401,61 @@ func (proxy *opencodeAutoSwitchProxy) ServeHTTP(writer http.ResponseWriter, inco
 	proxy.serveInference(incoming, body, writer)
 }
 
-func (proxy *opencodeAutoSwitchProxy) upstreamTargetPassthrough(path, rawQuery string) (*url.URL, error) {
-	t := *proxy.upstreamHost
-	t.Path = path
-	t.RawQuery = rawQuery
-	return &t, nil
+// clientForAccount returns an HTTP client bound to the account's configured
+// egress proxy (lane/pool/url), so free-tier quota and region eligibility are
+// evaluated on that account's own exit IP rather than the host's direct IP.
+func (proxy *opencodeAutoSwitchProxy) clientForAccount(ctx context.Context, accountRef accountcore.AccountRef) (*http.Client, error) {
+	egress, err := runtimeegress.ResolveAccountLaunchEgress(ctx, proxy.aiHomeDir, "opencode", accountRef.String())
+	if err != nil {
+		return nil, err
+	}
+	if !egress.Bound {
+		return proxy.client, nil
+	}
+	var (
+		cacheKey string
+		proxyFn  func(*http.Request) (*url.URL, error)
+	)
+	if egress.Mode == "direct" || egress.Mode == "tun" {
+		cacheKey = "direct"
+		proxyFn = nil
+	} else {
+		rawProxy := strings.TrimSpace(egress.ProxyURL)
+		if rawProxy == "" {
+			return nil, errors.New("账号出口缺少代理地址")
+		}
+		parsed, parseErr := url.Parse(rawProxy)
+		if parseErr != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return nil, errors.New("账号出口代理地址无效")
+		}
+		if strings.EqualFold(parsed.Scheme, "socks5h") {
+			cp := *parsed
+			cp.Scheme = "socks5"
+			parsed = &cp
+		}
+		cacheKey = parsed.String()
+		proxyFn = http.ProxyURL(parsed)
+	}
+	proxy.egressMu.Lock()
+	defer proxy.egressMu.Unlock()
+	if client, found := proxy.egressClients[cacheKey]; found {
+		return client, nil
+	}
+	// No global http.Client.Timeout so streaming SSE responses are never cut off mid-turn.
+	transport := &http.Transport{
+		Proxy:                 proxyFn,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	client := &http.Client{Transport: transport}
+	proxy.egressClients[cacheKey] = client
+	proxy.egressTransports = append(proxy.egressTransports, transport)
+	return client, nil
 }
 
 func (proxy *opencodeAutoSwitchProxy) serveInference(incoming *http.Request, body []byte, writer http.ResponseWriter) {
@@ -399,58 +523,89 @@ func (proxy *opencodeAutoSwitchProxy) serveInference(incoming *http.Request, bod
 		limitedBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		observedAt := proxy.now()
+		class := classifyOpenCodeFailure(resp.StatusCode, limitedBody)
 
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			if !retriedRefresh[account.ref] {
+		if class == openCodeFailClient {
+			// Non-account client errors (400 etc.) go back to CLI untouched.
+			writeAutoSwitchBufferedResponse(writer, resp, limitedBody)
+			return
+		}
+		tried[account.ref] = true
+
+		if class == openCodeFailAuth {
+			// Only 401 triggers a single forced token refresh; 403 permission
+			// rejections switch without burning an OAuth refresh token.
+			if resp.StatusCode == http.StatusUnauthorized && !retriedRefresh[account.ref] {
 				retriedRefresh[account.ref] = true
 				if refreshed, refErr := proxy.ensureFreshToken(ctx, account, true); refErr == nil {
-					tried[account.ref] = false
-					delete(tried, account.ref)
-					// replay once with refreshed token
 					resp2, err2 := proxy.forwardWithAccount(ctx, incoming, body, refreshed)
-					if err2 == nil && resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
-						proxy.recordSuccess(refreshed, model)
-						writeForwardResponse(writer, resp2)
-						return
-					}
-					if resp2 != nil {
+					if err2 == nil {
+						if resp2.StatusCode >= 200 && resp2.StatusCode < 300 {
+							proxy.recordSuccess(refreshed, model)
+							writeForwardResponse(writer, resp2)
+							return
+						}
 						b2, _ := io.ReadAll(io.LimitReader(resp2.Body, 1<<20))
 						_ = resp2.Body.Close()
-						lastResponse, lastBody = resp2, b2
+						resp, limitedBody = resp2, b2
+						class = classifyOpenCodeFailure(resp.StatusCode, limitedBody)
 					}
 				}
 			}
-			proxy.recordInvalidAccount(account, runtimecore.FailureReauthenticationRequired, observedAt)
-			tried[account.ref] = true
-			if proxy.trySwitch(ctx, account, model, "账号失效自动换号", tried) {
-				continue
+			if class == openCodeFailClient {
+				writeAutoSwitchBufferedResponse(writer, resp, limitedBody)
+				return
 			}
-			writeAutoSwitchBufferedResponse(writer, orStatusResponse(lastResponse, http.StatusUnauthorized), lastBody)
+			if class == openCodeFailAuth {
+				if resp.StatusCode == http.StatusUnauthorized {
+					proxy.recordInvalidAccount(account, runtimecore.FailureReauthenticationRequired, observedAt)
+				} else {
+					proxy.recordCooldown(account, model, runtimecore.FailureRateLimited, observedAt.Add(10*time.Minute))
+				}
+				proxy.logf("OpenCode 账号认证被拒（HTTP %d），尝试自动换号：当前 #%s（模型 %s）", resp.StatusCode, account.displayID, model)
+				if proxy.switchToOtherAvailable(ctx, account, model, tried, resp.StatusCode) {
+					continue
+				}
+			}
+			writeAutoSwitchBufferedResponse(writer, resp, limitedBody)
 			return
 		}
 
-		switch resp.StatusCode {
-		case http.StatusTooManyRequests:
+		switch class {
+		case openCodeFailRegion:
+			// RegionError is egress-country-specific, not an auth failure. Cool
+			// down only this model on this account and try another account's
+			// egress region without marking the account as needing re-login.
+			proxy.recordCooldown(account, model, runtimecore.FailureRateLimited, observedAt.Add(30*time.Minute))
+			proxy.logf("OpenCode 模型区域受限（RegionError），切换其它出口账号：当前 #%s（模型 %s）", account.displayID, model)
+			if proxy.switchToOtherAvailable(ctx, account, model, tried, resp.StatusCode) {
+				continue
+			}
+			writeAutoSwitchBufferedResponse(writer, resp, limitedBody)
+			return
+		case openCodeFailBalance:
+			// Empty paid balance is account-wide (402), not auth failure.
+			proxy.recordCooldown(account, "", runtimecore.FailureRateLimited, observedAt.Add(30*time.Minute))
+			proxy.logf("OpenCode 账号余额不足（HTTP 402），切换其它账号：当前 #%s（模型 %s）", account.displayID, model)
+			if proxy.switchToOtherAvailable(ctx, account, model, tried, resp.StatusCode) {
+				continue
+			}
+			writeAutoSwitchBufferedResponse(writer, resp, limitedBody)
+			return
+		case openCodeFailRate:
 			until := openCodeCooldownUntil(resp, limitedBody, observedAt)
 			proxy.recordCooldown(account, model, runtimecore.FailureRateLimited, until)
-			// Remember whether another account is immediately available.
-			proxy.recordAccountCooldownFlag(tried, account.ref)
-		case 408, 500, 502, 503, 504:
+			proxy.logf("OpenCode 账号触发限流/免费额度上限（HTTP 429），尝试自动换号：当前 #%s（模型 %s）", account.displayID, model)
+		default:
 			until := observedAt.Add(15 * time.Second)
 			proxy.recordCooldown(account, model, runtimecore.FailureUpstreamUnavailable, until)
-			proxy.recordAccountCooldownFlag(tried, account.ref)
-		default:
-			// Non-account client errors (400 etc.) go back to CLI untouched.
-			proxy.writeBufferedWithClose(writer, resp, limitedBody)
-			return
+			proxy.logf("OpenCode 上游服务异常（HTTP %d），尝试自动换号：当前 #%s（模型 %s）", resp.StatusCode, account.displayID, model)
 		}
+
 		lastResponse, lastBody = resp, limitedBody
-		// Cooldown was recorded inside branch above; need remaining body close handled.
-		// Branch above closed body already; keep loop simple.
 		if proxy.switchToOtherAvailable(ctx, account, model, tried, resp.StatusCode) {
 			continue
 		}
-		// No immediate alternative: short bounded cooldown wait only (never hours).
 		next, earliest := proxy.nextCandidate(ctx, account.ref, model, tried)
 		if next.ref != "" && next.ref != account.ref {
 			continue
@@ -471,6 +626,41 @@ func (proxy *opencodeAutoSwitchProxy) serveInference(incoming *http.Request, bod
 		return
 	}
 	writeAutoSwitchBufferedResponse(writer, orStatusResponse(lastResponse, http.StatusTooManyRequests), lastBody)
+}
+
+type openCodeFailureClass string
+
+const (
+	openCodeFailAuth    openCodeFailureClass = "auth"
+	openCodeFailRegion  openCodeFailureClass = "region"
+	openCodeFailBalance openCodeFailureClass = "balance"
+	openCodeFailRate    openCodeFailureClass = "rate"
+	openCodeFailServer  openCodeFailureClass = "server"
+	openCodeFailClient  openCodeFailureClass = "client"
+)
+
+func classifyOpenCodeFailure(status int, body []byte) openCodeFailureClass {
+	if status == http.StatusTooManyRequests {
+		return openCodeFailRate
+	}
+	if status == http.StatusPaymentRequired {
+		return openCodeFailBalance
+	}
+	lower := strings.ToLower(string(body))
+	if strings.Contains(lower, "\"freeusagelimiterror\"") || strings.Contains(lower, "free usage limit reached") {
+		return openCodeFailRate
+	}
+	if strings.Contains(lower, "regionerror") || strings.Contains(lower, "not available in your country") {
+		return openCodeFailRegion
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return openCodeFailAuth
+	}
+	switch status {
+	case 408, 500, 502, 503, 504:
+		return openCodeFailServer
+	}
+	return openCodeFailClient
 }
 
 func orStatusResponse(r *http.Response, fallback int) *http.Response {
@@ -512,6 +702,9 @@ func openCodeCooldownUntil(resp *http.Response, body []byte, now time.Time) time
 			}
 		}
 	}
+	if strings.Contains(strings.ToLower(string(body)), "freeusagelimiterror") || strings.Contains(strings.ToLower(string(body)), "free usage limit reached") {
+		return now.Add(2 * time.Minute)
+	}
 	return now.Add(runtimecore.GuessedCooldown)
 }
 
@@ -521,12 +714,19 @@ func (proxy *opencodeAutoSwitchProxy) forwardWithAccount(
 	body []byte,
 	account openCodeAccount,
 ) (*http.Response, error) {
-	target, err := proxy.upstreamTarget(incoming.URL.Path, incoming.URL.RawQuery)
+	target, err := proxy.upstreamInferenceURL(incoming.URL.Path, incoming.URL.RawQuery)
 	if err != nil {
 		return nil, err
 	}
+	client, clientErr := proxy.clientForAccount(ctx, account.ref)
+	if clientErr != nil {
+		return nil, fmt.Errorf("OpenCode 账号出口不可用: %w", clientErr)
+	}
+	if client == nil {
+		client = proxy.client
+	}
 	return trackUpstreamRequest(&proxy.manualCore.inflight, ctx, account.ref.String(), func(c context.Context) (*http.Response, error) {
-		req, reqErr := newForwardRequest(c, incoming, target, body)
+		req, reqErr := newOpenCodeUpstreamRequest(c, incoming.Method, target, incoming.Header, body)
 		if reqErr != nil {
 			return nil, reqErr
 		}
@@ -548,7 +748,7 @@ func (proxy *opencodeAutoSwitchProxy) forwardWithAccount(
 		} else {
 			req.Header.Del("x-opencode-org-id")
 		}
-		return proxy.client.Do(req)
+		return client.Do(req)
 	})
 }
 
@@ -755,6 +955,10 @@ func (proxy *opencodeAutoSwitchProxy) nextCandidate(
 	proxy.mu.Lock()
 	previous := proxy.current
 	proxy.current = usable[0]
+	if proxy.lastUsed == nil {
+		proxy.lastUsed = make(map[string]int64)
+	}
+	proxy.lastUsed[proxy.current.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
 	proxy.manualCore.clearBypass()
 	proxy.announceAccountSwitch(previous, proxy.current, model)

@@ -2,10 +2,13 @@ package switchhub
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -185,16 +188,25 @@ func RestartPaneWithAccount(
 		return err
 	}
 
+	if strings.ToLower(strings.TrimSpace(target.ProviderID)) == "opencode" {
+		// OpenCode free-limit migration rewrites --session at launch and kills
+		// every live pane whose registry native_id equals the old limited id.
+		// Resolve to the latest non-archived migrated session up front and clear
+		// native_id in the restored registry so the new pane never matches its
+		// own stopOpenCodePanesForSessions sweep.
+		nativeID = resolveOpenCodeResumeSessionID(nativeID)
+		newCmd, err = buildFallbackResumeCommand(origCmd, target.CLIID, target.ProviderID, nativeID)
+		if err != nil {
+			return err
+		}
+	}
 	regPath := fmt.Sprintf("%s/run/persistent-sessions/%s--%s.json", strings.TrimRight(home, "/"), socket, session)
 	regBytes, readErr := os.ReadFile(regPath)
 	if readErr != nil {
 		return errors.New("读取会话 registry 失败，拒绝重启")
 	}
 	receiptPath := regPath + ".exit"
-	receiptBytes, hasReceipt := []byte(nil), false
-	if rb, rErr := os.ReadFile(receiptPath); rErr == nil {
-		receiptBytes, hasReceipt = rb, true
-	}
+	_, hasReceipt := os.Stat(receiptPath)
 	origRom, _ := runTmux(ctx, socket, "show-options", "-p", "-t", chosenPaneID, "-v", "remain-on-exit")
 	if strings.TrimSpace(origRom) == "" {
 		origRom = "off"
@@ -226,7 +238,15 @@ func RestartPaneWithAccount(
 			}
 		}
 	}
+	// Wait until old pane process has truly exited its deferred cleanup
+	// (registry.Remove / receipt unlink) before restoring files and respawning,
+	// otherwise a late old-process Remove deletes the new pane's registry.
+	waitPIDsGone(oldPID, childPIDs, 5*time.Second)
+	waitChildPIDsGone(childPIDs, 5*time.Second)
 
+	if strings.ToLower(strings.TrimSpace(target.ProviderID)) == "opencode" {
+		regBytes = clearRegistryNativeIDJSON(regBytes)
+	}
 	tmpReg := regPath + ".restore.tmp"
 	if err := os.WriteFile(tmpReg, regBytes, 0o600); err != nil {
 		return err
@@ -235,7 +255,8 @@ func RestartPaneWithAccount(
 		return err
 	}
 	if hasReceipt || !strings.Contains(newCmd, "AIH_TMUX_EXEC=1") {
-		if err := os.WriteFile(receiptPath, receiptBytes, 0o600); err != nil {
+		// OpenTmuxReceipt rejects non-empty receipt files (size != 0).
+		if err := writeEmptyReceipt(receiptPath); err != nil {
 			return err
 		}
 	}
@@ -249,6 +270,77 @@ func RestartPaneWithAccount(
 		_, _ = registry.SetCurrentAccount(ctx, socket, session, target.ProviderID, target.Ref, target.CLIID, time.Now().UnixMilli())
 	}
 	return nil
+}
+
+func writeEmptyReceipt(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	closeErr := f.Close()
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Chmod(path, 0o600)
+}
+
+func clearRegistryNativeIDJSON(raw []byte) []byte {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return raw
+	}
+	delete(doc, "native_id")
+	delete(doc, "nativeId")
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// resolveOpenCodeResumeSessionID follows aih:opencode:session-migration entries
+// (written by repairOpenCodeLimitedSessions) to the newest non-archived target.
+func resolveOpenCodeResumeSessionID(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return sid
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil || userHome == "" {
+		return sid
+	}
+	dbPath := filepath.Join(userHome, ".local", "share", "opencode", "opencode.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return sid
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)")
+	if err != nil {
+		return sid
+	}
+	defer db.Close()
+
+	cur := sid
+	seen := map[string]bool{cur: true}
+	for i := 0; i < 8; i++ {
+		var next string
+		err := db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", "aih:opencode:session-migration:"+cur).Scan(&next)
+		next = strings.TrimSpace(next)
+		if err != nil || next == "" || seen[next] {
+			break
+		}
+		cur = next
+		seen[cur] = true
+	}
+	if cur == sid {
+		return sid
+	}
+	var exists int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM session_v2 WHERE id = ? AND (time_archived IS NULL OR time_archived = 0)", cur).Scan(&exists); err == nil && exists > 0 {
+		return cur
+	}
+	return sid
 }
 
 func nativeIDFromRegistry(home, socket, session string) string {

@@ -201,11 +201,24 @@ func ProbeSession(ctx context.Context, home, hostHome string, entry persistent.E
 	}
 
 	if provider == "opencode" {
-		if partAt, compactingAt, ok := queryOpenCodeSessionProgress(hostHome, sid, ctx); ok {
-			if partAt.After(facts.TranscriptMod) {
-				facts.TranscriptMod = partAt
+		prog, ok := queryOpenCodeSessionProgress(hostHome, sid, ctx)
+		if ok {
+			if prog.LastPartAt.After(facts.TranscriptMod) {
+				facts.TranscriptMod = prog.LastPartAt
 			}
-			if compactingAt > 0 && nowWithin(facts.Now, compactingAt, 10*time.Minute) {
+			if prog.Archived {
+				// Free-limit migrations archive the old session id and open a new
+				// one; an archived session is never a running stall.
+				facts.TurnState = "closed"
+				return facts
+			}
+			if prog.IdleSettled {
+				facts.HasRunState = true
+				facts.RunState = "idle"
+				facts.RunBusy = false
+				return facts
+			}
+			if prog.CompactingAt > 0 && nowWithin(facts.Now, prog.CompactingAt, 20*time.Minute) {
 				facts.HasRunState = true
 				facts.RunState = "compacting"
 			}
@@ -222,45 +235,102 @@ func ProbeSession(ctx context.Context, home, hostHome string, entry persistent.E
 	return facts
 }
 
-func queryOpenCodeSessionProgress(hostHome, sessionID string, parent context.Context) (time.Time, int64, bool) {
+type openCodeProgress struct {
+	LastPartAt   time.Time
+	CompactingAt int64
+	Archived     bool
+	IdleSettled  bool
+}
+
+// queryOpenCodeSessionProgress reads OpenCode 2.x live progress from session_v2 /
+// session_part / session_message (and falls back to v1 session/part tables).
+func queryOpenCodeSessionProgress(hostHome, sessionID string, parent context.Context) (openCodeProgress, bool) {
 	if strings.TrimSpace(hostHome) == "" || strings.TrimSpace(sessionID) == "" {
-		return time.Time{}, 0, false
+		return openCodeProgress{}, false
 	}
 	dbPath := filepath.Join(hostHome, ".local", "share", "opencode", "opencode.db")
 	if _, err := os.Stat(dbPath); err != nil {
-		return time.Time{}, 0, false
+		return openCodeProgress{}, false
 	}
 	ctx, cancel := context.WithTimeout(parent, 600*time.Millisecond)
 	defer cancel()
 	dsn := "file:" + dbPath + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return time.Time{}, 0, false
+		return openCodeProgress{}, false
 	}
 	defer db.Close()
 
-	var maxPart sql.NullInt64
-	_ = db.QueryRowContext(ctx, "SELECT MAX(time_updated) FROM part WHERE session_id = ?", sessionID).Scan(&maxPart)
-	var sessionUpdated, timeCompacting sql.NullInt64
-	_ = db.QueryRowContext(ctx, "SELECT time_updated, time_compacting FROM session WHERE id = ?", sessionID).Scan(&sessionUpdated, &timeCompacting)
-
+	out := openCodeProgress{}
+	found := false
 	bestMS := int64(0)
-	if maxPart.Valid && maxPart.Int64 > bestMS {
-		bestMS = maxPart.Int64
+	scanMax := func(q string) int64 {
+		var v sql.NullInt64
+		if err := db.QueryRowContext(ctx, q, sessionID).Scan(&v); err == nil && v.Valid {
+			return v.Int64
+		}
+		return 0
 	}
-	// Only use session.time_updated when there are no part timestamps yet
-	// (session metadata updates can happen on title writes, which are activity too).
-	if bestMS == 0 && sessionUpdated.Valid {
-		bestMS = sessionUpdated.Int64
+
+	var (
+		sUpdated, sCompacting, sArchived, sIdle, sBusy sql.NullInt64
+		sIdleOutcome                                   sql.NullString
+	)
+	err = db.QueryRowContext(ctx,
+		"SELECT time_updated, time_compacting, time_archived, time_idle, time_busy, idle_outcome FROM session_v2 WHERE id = ?",
+		sessionID).Scan(&sUpdated, &sCompacting, &sArchived, &sIdle, &sBusy, &sIdleOutcome)
+	if err == nil {
+		found = true
+		if sCompacting.Valid {
+			out.CompactingAt = sCompacting.Int64
+		}
+		if sArchived.Valid && sArchived.Int64 > 0 {
+			out.Archived = true
+		}
+		if sIdle.Valid && sIdle.Int64 > 0 && (!sBusy.Valid || sIdle.Int64 >= sBusy.Int64) {
+			switch strings.ToLower(strings.TrimSpace(sIdleOutcome.String)) {
+			case "failed", "completed", "interrupted", "cancelled":
+				out.IdleSettled = true
+			}
+		}
+	} else {
+		var sUpdatedV1, sCompV1 sql.NullInt64
+		if qErr := db.QueryRowContext(ctx, "SELECT time_updated, time_compacting FROM session WHERE id = ?", sessionID).
+			Scan(&sUpdatedV1, &sCompV1); qErr == nil {
+			found = true
+			sUpdated = sUpdatedV1
+			if sCompV1.Valid {
+				out.CompactingAt = sCompV1.Int64
+			}
+		}
 	}
-	compacting := int64(0)
-	if timeCompacting.Valid {
-		compacting = timeCompacting.Int64
+
+	for _, q := range []string{
+		"SELECT MAX(time_updated) FROM session_part WHERE session_id = ?",
+		"SELECT MAX(time_updated) FROM session_message WHERE session_id = ?",
+		"SELECT MAX(time_updated) FROM part WHERE session_id = ?",
+	} {
+		if v := scanMax(q); v > bestMS {
+			bestMS = v
+		}
 	}
-	if bestMS <= 0 {
-		return time.Time{}, compacting, false
+	if bestMS == 0 && sUpdated.Valid {
+		bestMS = sUpdated.Int64
 	}
-	return time.UnixMilli(bestMS), compacting, true
+	if bestMS > 0 {
+		out.LastPartAt = time.UnixMilli(normalizeOpenCodeMS(bestMS))
+	}
+	if !found && bestMS == 0 {
+		return openCodeProgress{}, false
+	}
+	return out, true
+}
+
+func normalizeOpenCodeMS(v int64) int64 {
+	if v > 0 && v < 1e11 {
+		return v * 1000
+	}
+	return v
 }
 
 func nowWithin(now time.Time, tsMS int64, window time.Duration) bool {

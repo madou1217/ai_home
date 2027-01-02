@@ -19,6 +19,7 @@ import (
 const (
 	// PopupCommand is the hidden aih-go subcommand running inside tmux popups.
 	PopupCommand       = "__switch-popup"
+	OpenPopupCommand   = "__switch-popup-open"
 	switchPopupCommand = PopupCommand
 	defaultPopupKeyA   = "a"
 	defaultPopupKeyAlt = "A"
@@ -71,19 +72,75 @@ func buildPopupShellCommandArgs(home, socket, session, paneID, panePIDStr, reaso
 }
 
 // BuildBindingRunShell builds the run-shell -b argument for keybindings.
-// tmux expands #{pane_id} / #S inside run-shell before invoking /bin/sh.
+// tmux expands #{pane_id} / #S inside run-shell before invoking /bin/sh. The
+// opener computes a compact popup size matching the live account count so a
+// handful of accounts does not float in a mostly-empty 78% x 74% rectangle.
 func BuildBindingRunShell(home, socket string) string {
-	popupCmd := buildPopupShellCommandArgs(
-		home, socket, "#S", "#{pane_id}", "#{pane_pid}", "",
-	)
-	inner := strings.Join([]string{
-		shellQuote("tmux"), shellQuote("-L"), shellQuote(socket),
-		shellQuote("display-popup"), shellQuote("-E"), shellQuote("-b"), shellQuote("rounded"),
-		shellQuote("-w"), shellQuote("78%"), shellQuote("-h"), shellQuote("74%"),
-		shellQuote("-T"), shellQuote("切号与会话恢复"),
-		shellQuote(popupCmd),
-	}, " ")
-	return inner
+	return buildOpenCommandArgs(home, socket, "#S", "#{pane_id}", "#{pane_pid}")
+}
+
+func buildOpenCommandArgs(home, socket, session, paneID, panePIDStr string) string {
+	parts := []string{
+		ResolveAIGOPath(), OpenPopupCommand,
+		"--home", home,
+		"--socket", socket,
+		"--session", session,
+		"--pane", paneID,
+		"--pane-pid", panePIDStr,
+	}
+	quoted := make([]string, 0, len(parts))
+	for _, p := range parts {
+		quoted = append(quoted, shellQuote(p))
+	}
+	return strings.Join(quoted, " ")
+}
+
+// CompactPopupSize returns a snug (widthCols, heightRows) for display-popup
+// based on the provider's enabled account pool size.
+func CompactPopupSize(ctx context.Context, home, socket, session string) (int, int) {
+	provider := resolveSessionProvider(home, socket, session)
+	n := 3
+	lctx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	if list, err := ListAccounts(lctx, home, provider); err == nil && len(list) > 0 {
+		n = len(list)
+	}
+	if n < 3 {
+		n = 3
+	}
+	// Header = title + current/mode + proxy status + list caption (+ stall hint),
+	// Footer = status + shortcut hint. BuildFrame pads only if len < h-2.
+	headerLines := 4
+	h := headerLines + n + 2
+	if h < 14 {
+		h = 14
+	}
+	if h > 34 {
+		h = 34
+	}
+	return 92, h
+}
+
+// OpenPopupDirect opens the rounded compact popup on the given client/pane and
+// blocks until it closes (called from __switch-popup-open under run-shell -b).
+func OpenPopupDirect(home, socket, session, paneID string, panePID int, reason string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	w, h := CompactPopupSize(ctx, home, socket, session)
+	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, reason)
+	args := []string{
+		"-L", socket, "display-popup", "-E", "-b", "rounded",
+		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
+		"-T", "切号与会话恢复",
+	}
+	if strings.TrimSpace(paneID) != "" {
+		args = append(args, "-t", paneID)
+	}
+	args = append(args, popupCmd)
+	if err := exec.Command("tmux", args...).Run(); err != nil {
+		return 1
+	}
+	return 0
 }
 
 func runTmux(ctx context.Context, socket string, args ...string) (string, error) {
@@ -119,7 +176,7 @@ func EnsureKeybinding(ctx context.Context, socket, home string) bool {
 	for _, key := range []string{defaultPopupKeyA, defaultPopupKeyAlt} {
 		current, err := runTmux(ctx, socket, "list-keys", "-T", "prefix", key)
 		// Unbound prefix keys exit non-zero with "unknown key"; bind those.
-		if err == nil && current != "" && !strings.Contains(current, switchPopupCommand) {
+		if err == nil && current != "" && !strings.Contains(current, switchPopupCommand) && !strings.Contains(current, OpenPopupCommand) {
 			continue
 		}
 		if _, bindErr := runTmux(ctx, socket, "bind-key", "-T", "prefix", key, "run-shell", "-b", runShell); bindErr == nil {
@@ -138,10 +195,13 @@ func StartDisplayPopup(
 	clientTarget string,
 	reason string,
 ) (*exec.Cmd, error) {
+	pctx, pcancel := context.WithTimeout(context.Background(), time.Second)
+	w, h := CompactPopupSize(pctx, home, socket, session)
+	pcancel()
 	popupCmd := buildPopupShellCommand(home, socket, session, paneID, panePID, reason)
 	args := []string{
 		"-L", socket, "display-popup", "-E", "-b", "rounded",
-		"-w", "78%", "-h", "74%",
+		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
 		"-T", "切号与会话恢复",
 	}
 	if strings.TrimSpace(clientTarget) != "" {

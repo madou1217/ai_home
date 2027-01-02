@@ -16,9 +16,28 @@ import (
 )
 
 const (
-	switchPopupSubcommand   = switchhub.PopupCommand
-	switchMonitorSubcommand = "__switch-monitor"
+	switchPopupSubcommand     = switchhub.PopupCommand
+	switchPopupOpenSubcommand = switchhub.OpenPopupCommand
+	switchMonitorSubcommand   = "__switch-monitor"
 )
+
+func runSwitchPopupOpenSubcommand(args []string) int {
+	fs := flag.NewFlagSet(switchPopupOpenSubcommand, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	home := fs.String("home", defaultSwitchHome(), "aih home dir")
+	socket := fs.String("socket", "", "tmux socket")
+	session := fs.String("session", "", "tmux session")
+	paneID := fs.String("pane", "", "tmux pane id")
+	panePID := fs.Int("pane-pid", 0, "tmux pane pid")
+	reason := fs.String("reason", "", "popup reason")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*socket) == "" || strings.TrimSpace(*session) == "" {
+		return 2
+	}
+	return switchhub.OpenPopupDirect(*home, *socket, *session, *paneID, *panePID, *reason)
+}
 
 func defaultSwitchHome() string {
 	if v := strings.TrimSpace(os.Getenv("AIH_HOME_DIR")); v != "" {

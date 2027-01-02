@@ -1170,6 +1170,7 @@ export interface AccountConfig {
   credentialType?: AccountAuthMode;
   projectId?: string;
   location?: string;
+  displayName?: string;
   /** 客户端 personal provider 的模型列表与线协议（仅声明了 apiKeyProfile 的 Provider）。 */
   models?: string[];
   protocol?: string;
@@ -1178,7 +1179,7 @@ export interface AccountConfig {
 // 与 Go 契约的 authOptions 一一对应（core/providers/model.go 的 AuthMode）：
 // oauth-refresh-token 是 kiro 的 Kiro Desktop / social 导入模式，之前这里漏了，
 // 导致 AuthProgressModal 里判断该模式的分支被判成「不可能成立」。
-export type AccountAuthMode = 'api-key' | 'auth-token' | 'oauth-browser' | 'oauth-device' | 'oauth-refresh-token' | 'vertex-ai';
+export type AccountAuthMode = 'api-key' | 'auth-token' | 'oauth-browser' | 'oauth-device' | 'oauth-refresh-token' | 'vertex-ai' | 'desktop-profile';
 
 export interface AddAccountRequest {
   provider: Provider;
@@ -1205,6 +1206,7 @@ export interface AddAccountResponse {
   pollIntervalMs?: number | null;
   authorizationUrl?: string;
   redirectUri?: string;
+  qrImageDataUrl?: string;
   callbackCaptureStatus?: string;
   callbackListeningUrl?: string;
   callbackCaptureError?: string;
@@ -1278,6 +1280,7 @@ export interface AccountAddJob {
   userCode?: string;
   authorizationUrl?: string;
   redirectUri?: string;
+  qrImageDataUrl?: string;
   /** 服务端中介流程（如 zcode cli-flow）：结果由服务端轮询上游取回，没有本机回调可粘贴。 */
   sessionFlow?: boolean;
   oauthState?: string;

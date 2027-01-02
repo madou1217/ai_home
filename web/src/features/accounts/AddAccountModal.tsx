@@ -334,6 +334,29 @@ export function AddAccountModal({
           <Switch checkedChildren="参与" unCheckedChildren="不参与" />
         </Form.Item>
 
+        {selectedAuthMode === 'desktop-profile' ? (
+          <>
+            <InlineNote
+              tone="info"
+              className="add-account-note"
+              description="创建后立即拥有独立的账号资料目录与 macOS 隔离钥匙串，可同时多开多个互不干扰的桌面窗口，并在各自窗口内完成登录。"
+            >
+              独立多开桌面账号
+            </InlineNote>
+            <Form.Item
+              name="displayName"
+              label="账号备注名称（可选）"
+              help="用于区分多个账号（例如：主力账号、工作号、测试号 2）；留空自动命名。"
+            >
+              <Input
+                placeholder="例如：主力豆包"
+                size="large"
+                maxLength={64}
+              />
+            </Form.Item>
+          </>
+        ) : null}
+
         {selectedAuthMode === 'vertex-ai' ? (
           <>
             <InlineNote

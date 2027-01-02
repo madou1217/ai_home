@@ -16,6 +16,7 @@ import workbuddyIcon from '@/assets/icons/workbuddy.svg';
 import workbuddycnIcon from '@/assets/icons/workbuddycn.svg';
 import qoderIcon from '@/assets/icons/qoder.png';
 import clineIcon from '@/assets/icons/cline.svg';
+import doubaoIcon from '@/assets/icons/doubao.png';
 import aiHomeMark from '@/assets/brand/ai-home-mark.png';
 import agyTerminalIcon from '../../../../assets/provider-icons/agy.png';
 import claudeTerminalIcon from '../../../../assets/provider-icons/claude.png';
@@ -30,6 +31,7 @@ import codebuddycnTerminalIcon from '../../../../assets/provider-icons/codebuddy
 import workbuddyTerminalIcon from '../../../../assets/provider-icons/workbuddy.png';
 import workbuddycnTerminalIcon from '../../../../assets/provider-icons/workbuddycn.png';
 import clineTerminalIcon from '../../../../assets/provider-icons/cline.png';
+import doubaoTerminalIcon from '../../../../assets/provider-icons/doubao.png';
 import {
   PROVIDER_CATALOG,
   PROVIDER_FALLBACK,
@@ -85,7 +87,8 @@ const ICONS: Partial<Record<Provider, string>> = {
   codebuddycn: codebuddycnIcon,
   workbuddy: workbuddyIcon,
   workbuddycn: workbuddycnIcon,
-  cline: clineIcon
+  cline: clineIcon,
+  doubao: doubaoIcon
 };
 
 const TERMINAL_ICON_ASSETS: Partial<Record<Provider, string>> = {
@@ -106,7 +109,8 @@ const TERMINAL_ICON_ASSETS: Partial<Record<Provider, string>> = {
   codebuddycn: codebuddycnTerminalIcon,
   workbuddy: workbuddyTerminalIcon,
   workbuddycn: workbuddycnTerminalIcon,
-  cline: clineTerminalIcon
+  cline: clineTerminalIcon,
+  doubao: doubaoTerminalIcon
 };
 
 export const PROVIDERS: Record<Provider, ProviderMeta> = Object.fromEntries(

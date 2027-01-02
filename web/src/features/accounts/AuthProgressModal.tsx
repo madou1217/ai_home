@@ -44,6 +44,17 @@ export function getCallbackUiCopy(provider?: string, authStrategy = ''): Callbac
         autoCompleteWithoutInput: false
       };
     }
+    if (normalizedProvider === 'doubao') {
+      return {
+        hint: '请使用豆包移动端 App 扫描上方二维码并在手机上确认登录；确认后系统会自动保存该账号。',
+        placeholder: '无需手动粘贴授权码',
+        submitLabel: '提交授权码',
+        emptyWarning: '请粘贴授权码',
+        submitSuccess: '授权码已提交，正在确认授权结果',
+        requiresAwaitingCode: true,
+        autoCompleteWithoutInput: true
+      };
+    }
     return {
       hint: `请在浏览器打开上方授权链接并完成 ${providerLabel} 登录；授权成功后系统会自动接收登录状态，无需粘贴授权码或回调地址。`,
       placeholder: `如果 ${providerLabel} CLI 提示输入授权码，请粘贴到这里`,
@@ -576,13 +587,39 @@ export function AuthProgressModal({
             const nativeCliAutoComplete = Boolean(
               callbackCopy.autoCompleteWithoutInput && addJob.authProgressState !== 'awaiting_code'
             );
+            const hasQrCode = Boolean(addJob.qrImageDataUrl);
+            const isQrProvider = hasQrCode || (addJob.provider === 'doubao' && addJob.authStrategy === 'native-cli');
             return (
-            <Card size="small" title="浏览器授权" className="hud-panel hud-panel--sm aih-overlay-section">
+            <Card size="small" title={isQrProvider ? '移动端扫码授权' : '浏览器授权'} className="hud-panel hud-panel--sm aih-overlay-section">
               {renderAuthDetail(
                 isEmailIdentity ? '邮箱' : '账号',
                 jobIdentity,
                 { copyMessage: isEmailIdentity ? '已复制邮箱' : '已复制账号' }
               )}
+              {hasQrCode ? (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '12px 0' }}>
+                  <div
+                    style={{
+                      padding: 10,
+                      background: '#ffffff',
+                      borderRadius: 10,
+                      border: '1px solid var(--color-border)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <img
+                      src={addJob.qrImageDataUrl}
+                      alt="移动端扫码登录二维码"
+                      style={{ width: 220, height: 220, display: 'block', objectFit: 'contain' }}
+                    />
+                  </div>
+                  <Text type="secondary" className="aih-overlay-hint">
+                    {callbackCopy.hint}
+                  </Text>
+                </div>
+              ) : null}
               {renderAuthDetail(
                 '授权链接',
                 addJob.authorizationUrl || addJob.verificationUriComplete || addJob.verificationUri || '',
@@ -619,7 +656,7 @@ export function AuthProgressModal({
                     tone="info"
                     description={callbackCopy.hint}
                   >
-                    无需粘贴回调，浏览器完成登录后自动完成
+                    {isQrProvider ? '扫码确认后自动完成，无需手动输入' : '无需粘贴回调，浏览器完成登录后自动完成'}
                   </InlineNote>
                 ) : (
                   <Space direction="vertical" style={{ width: '100%' }} size="small">

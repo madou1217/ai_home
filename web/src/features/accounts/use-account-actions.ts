@@ -76,7 +76,7 @@ import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-cont
 
 // 不走登录任务、直接调注册接口的认证方式（与 handleAdd 的分支判定同源）：这些方式没有任务弹窗，
 // 本机导入入口因此挂在添加账号弹窗上，而不是授权进度弹窗。
-const DIRECT_REGISTER_AUTH_MODES: AccountAuthMode[] = ['api-key', 'auth-token', 'vertex-ai'];
+const DIRECT_REGISTER_AUTH_MODES: AccountAuthMode[] = ['api-key', 'auth-token', 'vertex-ai', 'desktop-profile'];
 
 // 把模型 ID 文本（逗号/空白/换行分隔）解析成去重列表；服务端同样会做归一化与校验。
 // 模型 ID 是客户端配置里的单个 token，不接受内部空白。
@@ -1230,6 +1230,7 @@ export function useAccountActions({
     authStrategy?: string;
     authorizationUrl?: string;
     redirectUri?: string;
+    qrImageDataUrl?: string;
     callbackCaptureStatus?: string;
     callbackListeningUrl?: string;
     callbackCaptureError?: string;
@@ -1259,6 +1260,7 @@ export function useAccountActions({
       exitCode: null,
       authorizationUrl: result.authorizationUrl,
       redirectUri: result.redirectUri,
+      qrImageDataUrl: result.qrImageDataUrl,
       callbackCaptureStatus: result.callbackCaptureStatus,
       callbackListeningUrl: result.callbackListeningUrl,
       callbackCaptureError: result.callbackCaptureError,
@@ -1369,6 +1371,9 @@ export function useAccountActions({
             }
           : {}),
       };
+    } else if (selectedAuth.authMode === 'desktop-profile') {
+      const displayName = String(values.displayName || '').trim();
+      configPayload = displayName ? { displayName } : {};
     } else if (selectedAuth.authMode === 'vertex-ai') {
       configPayload = {
         projectId: values.projectId,

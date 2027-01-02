@@ -113,6 +113,9 @@ export class AccountManagementFacade {
     if (payload.authMode === 'vertex-ai') {
       return unsupportedAccountOperation('account_management_vertex_ai_unsupported');
     }
+    if (payload.authMode === 'desktop-profile') {
+      return unsupportedAccountOperation('account_management_desktop_profile_unsupported');
+    }
 
     const credential = staticCredentialFromLegacy(provider, payload);
     const client = await this.clientFactory();

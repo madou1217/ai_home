@@ -88,6 +88,7 @@
   --c-workbuddy: #12b76a;   /* WorkBuddy (workbuddy.ai) green */
   --c-workbuddycn: #f79009; /* WorkBuddy CN (workbuddy.cn) amber */
   --c-cline:   #1c1c24;  /* Cline "Black Russian"（官方 favicon cline-outline.svg 的填充色） */
+  --c-doubao:  #2563eb;  /* Doubao sky cobalt（对应豆包官方头像背景蓝） */
 
   /* ---------------------------------------------------------------------------
    * 2. PRIMITIVES — Typography（UI 无衬线与数据等宽严格分离）
@@ -292,6 +293,8 @@
   --provider-workbuddycn-soft: rgba(247, 144, 9, 0.12);
   --provider-cline: var(--c-cline);
   --provider-cline-soft: rgba(28, 28, 36, 0.12);
+  --provider-doubao: var(--c-doubao);
+  --provider-doubao-soft: rgba(37, 99, 235, 0.12);
 
   /* 当前会话的强调色：组件层用 data-provider 覆盖（见 DESIGN.md） */
   --provider-accent: var(--color-accent);
@@ -625,6 +628,7 @@ body.dark {
 
   --c-opencode: #a3b8cc;
   --c-cline: #f4f4f5;
+  --c-doubao: #60a5fa;
   --event-tool: #7d96ae;
   --event-thinking: #c084fc;
   --event-plan: #22d3ee;

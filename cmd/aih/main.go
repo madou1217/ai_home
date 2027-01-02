@@ -42,6 +42,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == titlehost.Command {
 		os.Exit(runTitleRenderer(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == switchPopupSubcommand {
+		os.Exit(runSwitchPopupSubcommand(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == switchMonitorSubcommand {
+		os.Exit(runSwitchMonitorSubcommand(os.Args[2:]))
+	}
 	os.Exit(runMainArgs(os.Args[1:]))
 }
 

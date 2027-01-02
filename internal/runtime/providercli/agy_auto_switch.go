@@ -87,6 +87,7 @@ type agyAutoSwitchProxy struct {
 	switchMu       sync.Mutex
 	onSwitch       func(sessionevents.AccountSwitch)
 	switchSequence uint64
+	manualCore     manualControlCore
 }
 
 func (runner *Runner) newAgyAutoSwitch(
@@ -700,7 +701,9 @@ func (proxy *agyAutoSwitchProxy) forwardWithAccount(
 	if !keepIncomingIdentity {
 		request.Header.Set("Authorization", "Bearer "+account.token)
 	}
-	return client.Do(request)
+	return trackUpstreamRequest(&proxy.manualCore.inflight, ctx, account.ref.String(), func(c context.Context) (*http.Response, error) {
+		return client.Do(request.WithContext(c))
+	})
 }
 
 func (proxy *agyAutoSwitchProxy) sentTokenForRequest(
@@ -1011,6 +1014,9 @@ func (proxy *agyAutoSwitchProxy) switchOrWaitAfterFailure(
 			earliest.Local().Format("01-02 15:04:05"),
 		)
 		if err := proxy.waitUntil(ctx, earliest); err != nil {
+			if errors.Is(err, errAutoSwitchManualWake) {
+				return true, nil
+			}
 			return false, err
 		}
 		return true, nil
@@ -1056,6 +1062,7 @@ func (proxy *agyAutoSwitchProxy) nextAccount(
 	}
 	proxy.lastUsed[chosen.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
+	proxy.manualCore.clearBypass()
 	proxy.announceAccountSwitch(previous, chosen, model)
 	return chosen, true, time.Time{}
 }
@@ -1390,6 +1397,8 @@ func (proxy *agyAutoSwitchProxy) waitUntil(ctx context.Context, until time.Time)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-proxy.manualCore.wakeChannel():
+		return errAutoSwitchManualWake
 	case <-timer.C:
 		return nil
 	}

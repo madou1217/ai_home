@@ -106,6 +106,7 @@ type codebuddyAutoSwitchProxy struct {
 	switchMu       sync.Mutex
 	onSwitch       func(sessionevents.AccountSwitch)
 	switchSequence uint64
+	manualCore     manualControlCore
 }
 
 type autoSwitchCooldown struct {
@@ -391,6 +392,9 @@ func (proxy *codebuddyAutoSwitchProxy) switchOrWaitAfterFailure(
 			earliest.Local().Format("01-02 15:04:05"),
 		)
 		if err := proxy.waitUntil(ctx, earliest); err != nil {
+			if errors.Is(err, errAutoSwitchManualWake) {
+				return true, nil
+			}
 			return false, err
 		}
 		return true, nil
@@ -475,7 +479,9 @@ func (proxy *codebuddyAutoSwitchProxy) forwardWithAccount(
 			request.Header.Set(name, value)
 		}
 	}
-	return proxy.client.Do(request)
+	return trackUpstreamRequest(&proxy.manualCore.inflight, ctx, account.ref.String(), func(c context.Context) (*http.Response, error) {
+		return proxy.client.Do(request.WithContext(c))
+	})
 }
 
 func (proxy *codebuddyAutoSwitchProxy) sentTokenForRequest(
@@ -551,6 +557,7 @@ func (proxy *codebuddyAutoSwitchProxy) nextAccount(
 	}
 	proxy.lastUsed[chosen.ref.String()] = now.UnixMilli()
 	proxy.mu.Unlock()
+	proxy.manualCore.clearBypass()
 	proxy.announceAccountSwitch(previous, chosen, model)
 	return chosen, true, time.Time{}
 }
@@ -888,6 +895,8 @@ func (proxy *codebuddyAutoSwitchProxy) waitUntil(ctx context.Context, until time
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-proxy.manualCore.wakeChannel():
+		return errAutoSwitchManualWake
 	case <-timer.C:
 		return nil
 	}

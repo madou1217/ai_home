@@ -32,8 +32,31 @@ var (
 // with a random decorative gerund that rotates every 5s; the state itself is
 // what actually describes the current work.
 type codebuddyRunState struct {
-	State string
-	Since time.Time
+	State     string
+	Lifecycle string
+	Busy      bool
+	Since     time.Time
+}
+
+// CodebuddyLiveRunState is the exported snapshot of CodeBuddy's run-state
+// machine from its local logs (used by stall detection to tell model waiting
+// apart from tool execution or context compaction).
+type CodebuddyLiveRunState struct {
+	State     string
+	Lifecycle string
+	Busy      bool
+	Since     time.Time
+}
+
+// ReadCodebuddyLiveRunState returns the latest run-state transition for sid.
+func ReadCodebuddyLiveRunState(ctx context.Context, opts Options, provider, sessionID string) (CodebuddyLiveRunState, bool) {
+	state, ok := readCodebuddyRunState(ctx, opts, provider, sessionID)
+	if !ok {
+		return CodebuddyLiveRunState{}, false
+	}
+	return CodebuddyLiveRunState{
+		State: state.State, Lifecycle: state.Lifecycle, Busy: state.Busy, Since: state.Since,
+	}, true
 }
 
 func readCodebuddyRunState(ctx context.Context, opts Options, provider, sessionID string) (codebuddyRunState, bool) {
@@ -150,7 +173,12 @@ func scanCodebuddyStateLogTail(path string, size, maxBytes int64, sid []byte) (c
 		if !since.IsZero() && !best.Since.IsZero() && since.Before(best.Since) {
 			continue
 		}
-		best = codebuddyRunState{State: fields["to"], Since: since}
+		best = codebuddyRunState{
+			State:     fields["to"],
+			Lifecycle: fields["lifecycle"],
+			Busy:      fields["busy"] == "true",
+			Since:     since,
+		}
 	}
 	if best.State == "" {
 		return codebuddyRunState{}, false

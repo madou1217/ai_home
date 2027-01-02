@@ -28,6 +28,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/serveridentity"
 	"github.com/madou1217/ai_home/internal/runtime/serverlog"
+	"github.com/madou1217/ai_home/internal/runtime/switchhub"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
 	"github.com/madou1217/ai_home/internal/runtime/upstreamfailurepolicy"
 	"github.com/madou1217/ai_home/internal/transport/grpc/xaiapi"
@@ -381,6 +382,9 @@ func run(
 		"aih-server xai grpc listening on %s\n",
 		grpcListener.Addr().String(),
 	)
+	if config.aiHomeDir != "" {
+		switchhub.StartMonitor(ctx, config.aiHomeDir, log.Printf)
+	}
 	if inferenceListener != nil {
 		return serveWithInferenceUntilCanceled(ctx, server, listener, inferenceListener, runtime.stderr)
 	}

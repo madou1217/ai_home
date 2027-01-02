@@ -207,7 +207,16 @@ func (runner *Runner) runNativeDirectProcess(
 		_, _ = fmt.Fprintf(runner.stderr, "[aih] 自动换号代理启动失败，按原样启动: %v\n", err)
 		return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, environment)
 	}
-	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+	var httpHandler http.Handler = proxy
+	if switcher, ok := proxy.(manualAccountSwitchProxy); ok {
+		launchToken, _ := environmentValue(environment, providersessionhook.LaunchTokenEnv)
+		controlHandler, cleanupControl, ctrlErr := setupManualSwitchControl(switcher, listener.Addr().String(), launchToken)
+		if ctrlErr == nil {
+			httpHandler = controlHandler
+			defer cleanupControl()
+		}
+	}
+	server := &http.Server{Handler: httpHandler, ReadHeaderTimeout: 10 * time.Second}
 	serverDone := make(chan error, 1)
 	go func() {
 		serveErr := server.Serve(listener)

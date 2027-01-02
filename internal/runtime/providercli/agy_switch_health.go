@@ -208,6 +208,9 @@ func (proxy *agyAutoSwitchProxy) prepareAttemptAccount(
 	if account.ref == "" {
 		return account, 0
 	}
+	if proxy.manualCore.hasBypass(account.ref.String(), now) {
+		return account, 0
+	}
 
 	storeFound, storeCooldown, storeUsable, refreshed, storeErr := proxy.inspectAccountInStore(ctx, account, model, now)
 	if storeErr != nil {
@@ -276,6 +279,11 @@ func (proxy *agyAutoSwitchProxy) prepareAttemptAccount(
 				earliest.Local().Format("01-02 15:04:05"),
 			)
 			if waitErr := proxy.waitUntil(ctx, earliest); waitErr != nil {
+				if errors.Is(waitErr, errAutoSwitchManualWake) {
+					if cur := proxy.currentAccount(); cur.ref != "" {
+						return cur, 0
+					}
+				}
 				return agyAutoSwitchAccount{}, 0
 			}
 			if afterWait, waitSwitched, _ := proxy.nextAccount(ctx, account.ref, model, triedTransient); afterWait.ref != "" {

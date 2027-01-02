@@ -82,6 +82,9 @@ func (proxy *codebuddyAutoSwitchProxy) prepareAttemptAccount(
 	if account.ref == "" {
 		return account, 0
 	}
+	if proxy.manualCore.hasBypass(account.ref.String(), now) {
+		return account, 0
+	}
 
 	// 先查库状态，以便凭据更新或新额度快照到达时能先解除已失效的内存标记。
 	storeFound, storeCooldown, storeUsable, refreshed, storeErr := proxy.inspectAccountInStore(ctx, account, model, now)
@@ -128,6 +131,11 @@ func (proxy *codebuddyAutoSwitchProxy) prepareAttemptAccount(
 			earliest.Local().Format("01-02 15:04:05"),
 		)
 		if waitErr := proxy.waitUntil(ctx, earliest); waitErr != nil {
+			if errors.Is(waitErr, errAutoSwitchManualWake) {
+				if cur := proxy.currentAccount(); cur.ref != "" {
+					return cur, 0
+				}
+			}
 			return autoSwitchAccount{}, 0
 		}
 		if afterWait, waitSwitched, _ := proxy.nextAccount(ctx, account.ref, model, triedTransient); afterWait.ref != "" {

@@ -360,6 +360,11 @@ func NewManager(opts ManagerOptions) *Manager {
 
 	m.health.onCooldownChange = func() { m.EmitChanged("cooldown") }
 	m.supervisor = newPoolSupervisor(m, opts)
+	rawProcessAlive := rawPIDAlive
+	if rawProcessAlive == nil {
+		rawProcessAlive = DefaultPIDAlive
+	}
+	m.supervisor.processAlivePID = rawProcessAlive
 	if rawPIDAlive != nil {
 		m.pidAlive = rawPIDAlive
 	} else {

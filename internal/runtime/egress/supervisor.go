@@ -178,14 +178,18 @@ type PoolSupervisor struct {
 	spawnCore           func(ctx context.Context, binaryPath string, args []string) (CoreProcess, error)
 	killPID             func(pid int) error
 	pidAlive            func(pid int) bool
-	ownerPID            int
-	platform            string
-	logger              func(string)
+	// processAlivePID 是原始 OS 进程存活判断（不经 isTrackedAlivePID 的
+	// 自我跟踪），用于接管的孤儿内核存活检查与停止等待。
+	processAlivePID func(pid int) bool
+	ownerPID        int
+	platform        string
+	logger          func(string)
 
 	mu                sync.Mutex
 	generation        uint64
 	started           bool
 	childAlive        bool
+	releasing         bool
 	proc              CoreProcess
 	spawnedCorePID    int
 	taskLeases        int
@@ -418,7 +422,7 @@ func (s *PoolSupervisor) start(ctx context.Context, expectedGen *uint64) PoolSta
 		requested = *expectedGen
 	}
 	for {
-		if s.generation != requested {
+		if s.releasing || s.generation != requested {
 			s.mu.Unlock()
 			return PoolStartResult{Error: "egress_pool_stopped_during_start"}
 		}
@@ -488,7 +492,7 @@ func (s *PoolSupervisor) EnsureStarted(ctx context.Context) bool {
 	}
 	nowMS := s.mgr.nowMS()
 	s.mu.Lock()
-	if (s.started && s.childAlive) || s.startInFlight != nil {
+	if s.releasing || (s.started && s.childAlive) || s.startInFlight != nil {
 		s.mu.Unlock()
 		return false
 	}
@@ -553,6 +557,16 @@ func (s *PoolSupervisor) startOnce(ctx context.Context, gen uint64) PoolStartRes
 
 	stoppedMeanwhile := func() bool {
 		return ctx.Err() != nil || s.currentGen() != gen
+	}
+
+	if result, adopted := s.adoptRunningPoolCore(ctx, gen, core, data, nodes); adopted {
+		return result
+	}
+	if stoppedMeanwhile() {
+		return s.setErrorResult("egress_pool_stopped_during_start")
+	}
+	if prior, _ := ReadPoolStateFile(s.aiHomeDir); prior == nil || prior.OwnerPID == s.ownerPID || !s.rawPIDAlive(prior.OwnerPID) {
+		_ = ClearRestartHandoff(s.aiHomeDir)
 	}
 
 	s.reapOwnOrphan(ctx)
@@ -941,10 +955,12 @@ func (s *PoolSupervisor) stopGeneration(pid int, idleSince int64, expected *Pool
 		return false
 	}
 	s.retryGeneration = retry
+	s.releasing = false
 	s.generation++
 	wasStarted := s.started
 	published := s.publishedState
 	proc := s.proc
+	corePID := s.spawnedCorePID
 	// Wait only for this generation, never a successor's probe loop.
 	cancelProbe, probeDone := s.probeLoopCancel, s.probeLoopDone
 	s.probeLoopCancel, s.probeLoopDone = nil, nil
@@ -967,6 +983,14 @@ func (s *PoolSupervisor) stopGeneration(pid int, idleSince int64, expected *Pool
 	}
 	if proc != nil {
 		terminateCoreProcess(proc)
+	} else if wasStarted && corePID > 0 && s.rawPIDAlive(corePID) {
+		// 接管的内核没有子进程句柄，按 PID 终止并等待退出。
+		_ = s.killPID(corePID)
+		deadline := time.Now().Add(s.reapTimeout)
+		for time.Now().Before(deadline) && s.rawPIDAlive(corePID) {
+			timer := time.NewTimer(s.startupPollInterval)
+			<-timer.C
+		}
 	}
 	return true
 }
@@ -1086,7 +1110,13 @@ func (m *Manager) Close() error {
 		cancel()
 	}
 	if m.supervisor != nil {
-		m.supervisor.Stop()
+		// 服务重启交接：旧服务保留出口池内核与车道监听，由新服务接管，
+		// 避免重启窗口内运行中的 CLI 会话因本地代理消失而 ECONNREFUSED。
+		if restartHandoffRequested(m.aiHomeDir, time.Now()) && m.supervisor.releaseForHandoff() {
+			_ = ClearRestartHandoff(m.aiHomeDir)
+		} else {
+			m.supervisor.Stop()
+		}
 		m.supervisor.ensureWG.Wait()
 	}
 	m.daemonWG.Wait()

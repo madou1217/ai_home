@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
+	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/projectedhome"
 	"github.com/madou1217/ai_home/internal/runtime/runtimebin"
@@ -73,6 +74,9 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		if err != nil {
 			return true, err
 		}
+		if role == autostart.RoleServer {
+			_ = runtimeegress.ClearRestartHandoff(options.Home)
+		}
 		if err := autostart.Start(ctx, options); err != nil {
 			return true, err
 		}
@@ -82,6 +86,9 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		if err != nil {
 			return true, err
 		}
+		if role == autostart.RoleServer {
+			_ = runtimeegress.ClearRestartHandoff(options.Home)
+		}
 		if err := autostart.Stop(ctx, options); err != nil {
 			return true, err
 		}
@@ -90,6 +97,9 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
 		if err != nil {
 			return true, err
+		}
+		if role == autostart.RoleServer {
+			_ = runtimeegress.WriteRestartHandoff(options.Home, runtimeegress.DefaultRestartHandoffTTL)
 		}
 		status, err := autostart.Restart(ctx, options)
 		if err != nil {

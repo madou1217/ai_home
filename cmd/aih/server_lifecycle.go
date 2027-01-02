@@ -17,6 +17,7 @@ import (
 	"github.com/madou1217/ai_home/application/serverconfig"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
+	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 )
 
 // 本文件由单一 owner 维护（2026-11-21 用户裁定），改动前先确认；
@@ -102,6 +103,7 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 	}
 	switch action {
 	case "start":
+		_ = runtimeegress.ClearRestartHandoff(options.Home)
 		if serverReady(ctx, port) {
 			_, _ = fmt.Fprintln(runtime.stdout, "[aih] server is already running")
 			return true, nil
@@ -114,6 +116,7 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] server started (port=%d)\n", port)
 	case "stop":
+		_ = runtimeegress.ClearRestartHandoff(options.Home)
 		if goruntime.GOOS == "windows" && !graceful && !serverReady(ctx, port) && serverPID(options.Home) <= 0 {
 			_, _ = fmt.Fprintln(runtime.stdout, "[aih] server is not running")
 			return true, nil
@@ -137,6 +140,9 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] server stopped (mode=%s)\n", modeLabel(graceful))
 	case "restart":
+		// 标记本次重启：旧服务优雅关闭时保留出口池内核与车道监听，
+		// 新服务启动后直接接管，避免运行中的会话在重启窗口内 ECONNREFUSED。
+		_ = runtimeegress.WriteRestartHandoff(options.Home, runtimeegress.DefaultRestartHandoffTTL)
 		previousPID := serverPID(options.Home)
 		var status autostart.Status
 		var installErr error

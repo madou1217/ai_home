@@ -154,11 +154,15 @@ func hostLocalSources(provider string, definition providers.Definition) []source
 	if authMode == "" {
 		return nil
 	}
+	requiresApp := appCLI
+	if !definition.Clients.CLI && definition.Clients.Desktop {
+		requiresApp = appDesktop
+	}
 	return []sourceDescriptor{{
 		ID:              provider + "-host-local",
 		Kind:            kindLocal,
 		ClientDependent: true,
-		RequiresApp:     appCLI,
+		RequiresApp:     requiresApp,
 		AuthMode:        authMode,
 		DirectImport:    true,
 		Probe:           probeHostArtifacts,

@@ -8,6 +8,8 @@ import (
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/adapters/accounts/nativeaccount"
 )
 
 const (
@@ -35,7 +37,11 @@ type credentialCodec interface {
 // credentialRegistry 按 Provider ID 选择凭据 codec。
 type credentialRegistry map[string]credentialCodec
 
-// newCredentialRegistry 创建当前已研究 Provider 的凭据 codec 注册表。
+// newCredentialRegistry 创建内置 Provider 的凭据 codec 注册表。
+//
+// 除 codex / claude / agy / gemini 四个带专属类型化结构的 Provider 外，其余在
+// Provider 合同声明且被 nativeaccount.Decoder 承接的 Provider 自动挂接通用
+// nativeCredentialCodec，新增 Provider 无需再手改此处的硬编码列表（OCP）。
 func newCredentialRegistry() credentialRegistry {
 	codecs := []credentialCodec{
 		codexCredentialCodec{},
@@ -43,15 +49,18 @@ func newCredentialRegistry() credentialRegistry {
 		agyCredentialCodec{},
 		geminiCredentialCodec{native: nativeCredentialCodec{providerID: "gemini"}},
 	}
-	for _, providerID := range []string{
-		"opencode", "grok", "qoder", "qodercn", "kimi", "kiro", "zcode", "cline",
-		"codebuddy", "codebuddycn", "workbuddy", "workbuddycn",
-	} {
-		codecs = append(codecs, nativeCredentialCodec{providerID: providerID})
-	}
-	registry := make(credentialRegistry, len(codecs))
+	registry := make(credentialRegistry, len(codecs)+16)
 	for _, codec := range codecs {
 		registry[codec.ProviderID()] = codec
+	}
+	decoder := nativeaccount.NewDecoder()
+	for _, def := range providers.BuiltinManifest().Providers {
+		if _, specialized := registry[def.ID]; specialized {
+			continue
+		}
+		if decoder.Supports(def.ID) {
+			registry[def.ID] = nativeCredentialCodec{providerID: def.ID}
+		}
 	}
 	return registry
 }

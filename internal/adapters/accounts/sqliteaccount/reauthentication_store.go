@@ -10,6 +10,7 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/accounts/claude"
 	"github.com/madou1217/ai_home/core/accounts/codex"
+	"github.com/madou1217/ai_home/internal/adapters/accounts/nativeaccount"
 )
 
 var _ accountapp.ReauthenticationStore = (*Store)(nil)
@@ -291,12 +292,12 @@ func supportsReauthentication(
 	case claude.ProviderID:
 		return authKind == claude.AuthKindOAuth.String() &&
 			authMode == claude.OAuthModeRefreshable.String()
-	// cline 与下面这些 Provider 同一形态（oauth + native_auth_json）：漏登记会让
-	// 账号同步每次重新导入都 500（ErrReauthenticationUnsupported），
-	// 连带 enabled/default 的对账被跳过。2026-11-06 真机 cline 即为此。
-	case "gemini", "opencode", "grok", "qoder", "qodercn", "kimi", "kiro", "zcode", "cline", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
-		return authKind == "oauth" && authMode == "native_auth_json"
 	default:
+		// 其余由 nativeaccount.Decoder 承接的 Provider 统一采用 oauth + native_auth_json
+		// 形态，新增 Provider 无需再手写白名单（OCP）。
+		if authKind == "oauth" && authMode == "native_auth_json" && nativeaccount.NewDecoder().Supports(providerID) {
+			return true
+		}
 		return false
 	}
 }

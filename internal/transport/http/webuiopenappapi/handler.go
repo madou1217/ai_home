@@ -636,13 +636,15 @@ func launchErrorStatus(code string) int {
 		"codex_desktop_model_unavailable":
 		return http.StatusConflict
 	case "agy_desktop_process_probe_failed", "codebuddy_desktop_keychain_unavailable",
+		"desktop_keychain_unavailable",
 		"account_egress_unavailable", "zcode_egress_unavailable", "launch_host_unavailable",
 		"web_terminal_unavailable", "codex_desktop_relay_unavailable":
 		return http.StatusServiceUnavailable
 	case "zcode_native_proxy_settings_failed",
 		"account_egress_binding_unavailable", "zcode_egress_binding_unavailable",
 		"account_profile_unavailable", "codex_desktop_profile_prepare_failed",
-		"claude_gateway_prepare_failed", "kiro_desktop_profile_unavailable":
+		"claude_gateway_prepare_failed", "kiro_desktop_profile_unavailable",
+		"doubao_desktop_shadow_app_failed":
 		return http.StatusInternalServerError
 	}
 	return http.StatusBadRequest
@@ -678,6 +680,8 @@ var launchErrorMessages = map[string]string{
 	"agy_desktop_auth_unavailable":           "当前账号没有可用的 Antigravity OAuth 凭据，未启动 Desktop。",
 	"agy_desktop_process_probe_failed":       "无法确认 Antigravity Desktop 实例状态，为避免覆盖全局凭据已停止启动。",
 	"codebuddy_desktop_keychain_unavailable": "无法为该账号的 Desktop 准备 macOS 系统钥匙串，请确认当前用户有可用的默认钥匙串后重试。",
+	"desktop_keychain_unavailable":           "无法为该账号准备 macOS 独立钥匙串，请检查账号资料目录权限后重试。",
+	"doubao_desktop_shadow_app_failed":       "无法为该豆包账号准备隔离桌面应用实例，请检查磁盘空间与应用安装路径后重试。",
 	"kimi_desktop_session_required":          "该账号尚未完成 Kimi Desktop 托管登录，请先扫码后再打开。",
 	"kimi_desktop_session_seed_failed":       "Kimi Desktop 登录态写入失败，未启动未登录的应用实例。",
 	"kimi_desktop_restart_failed":            "Kimi Desktop 登录态已准备，但旧实例未能结束；为保证同账号单实例，未启动新实例。",

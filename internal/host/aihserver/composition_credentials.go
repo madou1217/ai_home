@@ -9,6 +9,7 @@ import (
 	"github.com/madou1217/ai_home/application/upstreamretry"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/accounts/agy"
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/agyoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/claudeoauth"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/clineoauth"
@@ -28,7 +29,6 @@ import (
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/nettrace"
 	runtimeupstreamretry "github.com/madou1217/ai_home/internal/runtime/upstreamretry"
-	"github.com/madou1217/ai_home/internal/transport/http/codebuddyfamilyrelay"
 	"log"
 	"net/http"
 	"os"
@@ -190,32 +190,32 @@ func newCredentialRefreshRuntime(
 	// 缺一条策略，凭据解析就直接失败，额度协调器与显式 refresh 都会 500。
 	// kiro / zcode / cline 的旧探针已下线（descriptor quota.supported=false），
 	// 没有静态策略时它们的 Go 采集根本跑不起来，只能靠旧连接推送数据。
-	staticCredentialProviders := append(
-		append([]string{}, codebuddyfamilyrelay.FamilyProviders...),
-		"qoder",
-		"qodercn",
-		"zcode",
-	)
-	staticCredentialStrategies := make(
-		[]accountcredentials.RefreshStrategy,
-		0,
-		len(staticCredentialProviders),
-	)
-	for _, providerID := range staticCredentialProviders {
-		strategy, err := staticcredential.New(providerID)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"创建静态凭据策略失败(%s): %w",
-				providerID,
-				err,
-			)
+	// 对所有在 Provider 合同中声明、但尚未有专属 OAuth 刷新策略的 Provider，统一自动
+	// 登记静态策略（声明「永不刷新」，见 staticcredential 包注释），避免新增 Provider
+	// 时遗漏名单导致账号解析链报 ErrRefreshStrategyNotFound（OCP）。
+	manifestProviders := providers.BuiltinManifest().Providers
+	credentialRefreshStrategies := func(oauth ...accountcredentials.RefreshStrategy) ([]accountcredentials.RefreshStrategy, error) {
+		registered := make(map[string]struct{}, len(oauth))
+		all := make([]accountcredentials.RefreshStrategy, 0, len(oauth)+len(manifestProviders))
+		for _, strategy := range oauth {
+			if strategy == nil {
+				continue
+			}
+			registered[strategy.ProviderID()] = struct{}{}
+			all = append(all, strategy)
 		}
-		staticCredentialStrategies = append(staticCredentialStrategies, strategy)
-	}
-	// 两处解析器（WebUI/账号域与推理）共用同一份刷新策略集合：
-	// 新增 Provider 只改这一处调用，不再维护两份字面量列表。
-	credentialRefreshStrategies := func(oauth ...accountcredentials.RefreshStrategy) []accountcredentials.RefreshStrategy {
-		return append(oauth, staticCredentialStrategies...)
+		for _, def := range manifestProviders {
+			if _, exists := registered[def.ID]; exists {
+				continue
+			}
+			strategy, err := staticcredential.New(def.ID)
+			if err != nil {
+				return nil, fmt.Errorf("创建静态凭据策略失败(%s): %w", def.ID, err)
+			}
+			registered[def.ID] = struct{}{}
+			all = append(all, strategy)
+		}
+		return all, nil
 	}
 	// 凭据刷新所有权以 Node 的 account_refs 台账为准：台账里的账号由宿主刷新，
 	// 委托模式下 Go 不重复刷新；无台账投影的账号（台账里没有，例如 Go 完成 agy 登录）
@@ -252,20 +252,24 @@ func newCredentialRefreshRuntime(
 		}
 		return !found
 	}
+	allStrategies, err := credentialRefreshStrategies(
+		codexProvider,
+		claudeProvider,
+		agyProvider,
+		kimiProvider,
+		kiroProvider,
+		geminiStrategy,
+		grokStrategy,
+		clineStrategy,
+		opencodeStrategy,
+	)
+	if err != nil {
+		return nil, err
+	}
 	credentials, err := accountcredentials.NewResolver(
 		accountcredentials.Dependencies{
-			Store: store,
-			Strategies: credentialRefreshStrategies(
-				codexProvider,
-				claudeProvider,
-				agyProvider,
-				kimiProvider,
-				kiroProvider,
-				geminiStrategy,
-				grokStrategy,
-				clineStrategy,
-				opencodeStrategy,
-			),
+			Store:            store,
+			Strategies:       allStrategies,
 			Clock:            time.Now,
 			Egress:           managerAccountEgress{clients: egressClients},
 			RefreshDelegated: delegateCredentialRefresh,

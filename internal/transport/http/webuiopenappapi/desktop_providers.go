@@ -28,6 +28,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
+	"github.com/madou1217/ai_home/internal/runtime/mackeychain"
 	"github.com/madou1217/ai_home/internal/runtime/sharedcache"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
@@ -74,6 +75,7 @@ type desktopPrepContext struct {
 	restartFailedError   string
 	resolved             DesktopAppRecord
 	baseEnv              []string
+	strategy             DesktopLaunchStrategy
 }
 
 func newDesktopPrepContext(
@@ -88,9 +90,15 @@ func newDesktopPrepContext(
 	platformKey string,
 	baseEnv []string,
 ) *desktopPrepContext {
+	strategy := resolveDesktopStrategy(req.Provider)
 	reuseRunning := true
 	restartFailedErr := "desktop_restart_failed"
-	if strings.EqualFold(req.Provider, "kimi") {
+	if strategy != nil {
+		reuseRunning = strategy.ReuseRunningInstance()
+		if code := strings.TrimSpace(strategy.RestartFailedError()); code != "" {
+			restartFailedErr = code
+		}
+	} else if strings.EqualFold(req.Provider, "kimi") {
 		reuseRunning = false
 		restartFailedErr = "kimi_desktop_restart_failed"
 	}
@@ -118,6 +126,7 @@ func newDesktopPrepContext(
 		reuseRunningInstance: reuseRunning,
 		restartFailedError:   restartFailedErr,
 		baseEnv:              baseEnv,
+		strategy:             strategy,
 	}
 }
 
@@ -150,6 +159,11 @@ func (p *desktopPrepContext) decorateBaseEnv() {
 	}
 	if p.aiHomeDir != "" {
 		p.setEnv("AIH_HOME_DIR", p.aiHomeDir)
+	}
+
+	if p.strategy != nil {
+		p.strategy.DecorateBaseEnv(p)
+		return
 	}
 
 	providerID := strings.ToLower(strings.TrimSpace(p.req.Provider))
@@ -396,6 +410,9 @@ func (p *desktopPrepContext) decorateCodebuddyFamilyBaseEnv() {
 }
 
 func (p *desktopPrepContext) prepareSession() *Result {
+	if p.strategy != nil {
+		return p.strategy.PrepareSession(p)
+	}
 	hook := desktopProviderHook(p.req.Provider)
 	if hook.prepareSession == nil {
 		return nil
@@ -404,6 +421,9 @@ func (p *desktopPrepContext) prepareSession() *Result {
 }
 
 func (p *desktopPrepContext) prepareProfile() *Result {
+	if p.strategy != nil {
+		return p.strategy.PrepareProfile(p)
+	}
 	hook := desktopProviderHook(p.req.Provider)
 	if hook.prepareProfile == nil {
 		return nil
@@ -434,6 +454,9 @@ func (p *desktopPrepContext) prepareZcodeProfile() *Result {
 }
 
 func (p *desktopPrepContext) prepareResolvedLaunch() *Result {
+	if p.strategy != nil {
+		return p.strategy.PrepareResolvedLaunch(p)
+	}
 	hook := desktopProviderHook(p.req.Provider)
 	if hook.prepareResolvedLaunch == nil {
 		return nil
@@ -575,6 +598,11 @@ func (p *desktopPrepContext) decorateKiroNativeEnv() {
 
 func (p *desktopPrepContext) resolveSpawnPlan() SpawnSpec {
 	env := applyAccountEgressProxyEnv(p.req.Provider, mapToEnvSlice(p.envMap), p.egress)
+	if p.strategy != nil {
+		if spec, handled := p.strategy.ResolveSpawnPlan(p, env); handled {
+			return spec
+		}
+	}
 	if strings.EqualFold(p.req.Provider, "agy") && p.platformKey == "darwin" && p.resolved.BundlePath != "" {
 		args := []string{"-n", "-a", p.resolved.BundlePath, "--args", "--user-data-dir=" + p.userDataDir}
 		args = append(args, p.extraArgs...)
@@ -626,6 +654,10 @@ func (p *desktopPrepContext) resolveSpawnPlan() SpawnSpec {
 }
 
 func (p *desktopPrepContext) beforeSpawnHook() {
+	if p.strategy != nil {
+		p.strategy.BeforeSpawn(p)
+		return
+	}
 	if strings.EqualFold(p.req.Provider, "codex") && p.deps.CodexHooks != nil {
 		if _, err := p.deps.CodexHooks.EnsureInstalled(); err != nil {
 			p.warn("codex desktop hook install failed: " + err.Error())
@@ -651,6 +683,10 @@ func afterCloseDesktopProvider(
 	profileDir string,
 	now time.Time,
 ) {
+	if strategy := resolveDesktopStrategy(req.Provider); strategy != nil {
+		strategy.AfterClose(ctx, deps, req, snapshot, profileDir, now)
+		return
+	}
 	hook := desktopProviderHook(req.Provider)
 	if hook.afterClose == nil {
 		return
@@ -1289,84 +1325,7 @@ func resolveCodebuddyInternetEnvironment(provider string, snapshot AccountSnapsh
 }
 
 func (p *desktopPrepContext) prepareCodebuddyKeychain() *Result {
-	if p.platformKey != "darwin" {
-		return nil
-	}
-	if p.profileDir == "" || filepath.Clean(p.profileDir) == filepath.Clean(p.hostHomeDir) {
-		return &Result{
-			OK:      false,
-			Error:   "codebuddy_desktop_keychain_unavailable",
-			Reason:  "desktop_home_not_isolated",
-			Message: launchErrorMessage("codebuddy_desktop_keychain_unavailable"),
-		}
-	}
-	profileEnv := overrideEnvHome(p.baseEnv, p.profileDir)
-	if p.readMacDefaultKeychain(profileEnv) != "" {
-		return nil
-	}
-	hostEnv := overrideEnvHome(p.baseEnv, p.hostHomeDir)
-	hostKeychain := p.readMacDefaultKeychain(hostEnv)
-	if hostKeychain == "" {
-		return &Result{
-			OK:      false,
-			Error:   "codebuddy_desktop_keychain_unavailable",
-			Reason:  "host_default_keychain_missing",
-			Message: launchErrorMessage("codebuddy_desktop_keychain_unavailable"),
-		}
-	}
-	for _, dir := range []string{
-		p.profileDir,
-		filepath.Join(p.profileDir, "Library"),
-		filepath.Join(p.profileDir, "Library", "Preferences"),
-	} {
-		if err := ensurePrivateDirectory(dir, "desktop_preferences_not_private"); err != nil {
-			return &Result{
-				OK:      false,
-				Error:   "codebuddy_desktop_keychain_unavailable",
-				Reason:  err.Error(),
-				Message: launchErrorMessage("codebuddy_desktop_keychain_unavailable"),
-			}
-		}
-	}
-	setOut := p.deps.Runner.Run(p.ctx, "/usr/bin/security", []string{"default-keychain", "-d", "user", "-s", hostKeychain}, RunOptions{
-		Env:     profileEnv,
-		Timeout: 5 * time.Second,
-	})
-	if setOut.Err != nil || setOut.ExitCode != 0 {
-		return &Result{
-			OK:      false,
-			Error:   "codebuddy_desktop_keychain_unavailable",
-			Reason:  "desktop_keychain_reference_failed",
-			Message: launchErrorMessage("codebuddy_desktop_keychain_unavailable"),
-		}
-	}
-	if p.readMacDefaultKeychain(profileEnv) != hostKeychain {
-		return &Result{
-			OK:      false,
-			Error:   "codebuddy_desktop_keychain_unavailable",
-			Reason:  "desktop_keychain_reference_unavailable",
-			Message: launchErrorMessage("codebuddy_desktop_keychain_unavailable"),
-		}
-	}
-	return nil
-}
-
-func (p *desktopPrepContext) readMacDefaultKeychain(env []string) string {
-	out := p.deps.Runner.Run(p.ctx, "/usr/bin/security", []string{"default-keychain", "-d", "user"}, RunOptions{
-		Env:     env,
-		Timeout: 5 * time.Second,
-	})
-	if out.Err != nil || out.ExitCode != 0 {
-		return ""
-	}
-	var val string
-	if json.Unmarshal([]byte(strings.TrimSpace(out.Stdout)), &val) != nil {
-		return ""
-	}
-	if filepath.IsAbs(val) {
-		return val
-	}
-	return ""
+	return p.prepareMacKeychain(mackeychain.ModeHostReference, "codebuddy_desktop_keychain_unavailable")
 }
 
 func (p *desktopPrepContext) prepareCodebuddyIdeBridge() (string, string, error) {
@@ -1777,12 +1736,6 @@ func ensureAccountPrivateUserDataDir(userDataDir string) error {
 		return err
 	}
 	return os.MkdirAll(userDataDir, 0o700)
-}
-
-func overrideEnvHome(environ []string, homeDir string) []string {
-	m := envSliceToMap(environ)
-	setEnvKey(m, "HOME", homeDir)
-	return mapToEnvSlice(m)
 }
 
 func findNodeExecutable(environ []string, platformKey string) string {

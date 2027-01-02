@@ -1,10 +1,12 @@
 package switchhub
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -123,10 +125,11 @@ func paletteForDark(dark bool) uiPalette {
 	}
 }
 
-var osc11RGBRe = regexp.MustCompile("rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
 var osc11AnyRe = regexp.MustCompile(`\x1b\]11;[^\x07\x1b]*(?:\x07|\x1b\\)`)
+var osc11PrefixRe = regexp.MustCompile("\x1b]11;")
 
 func hexComponentToByte(h string) float64 {
+	h = strings.TrimSpace(h)
 	if len(h) == 0 {
 		return 0
 	}
@@ -141,6 +144,57 @@ func hexComponentToByte(h string) float64 {
 		return 0
 	}
 	return float64(v)
+}
+
+// parseOSC11RGB extracts (r,g,b) from one OSC 11 payload after "11;". Accepts
+// xterm "rgb:r:g:b" (/ or : separators, 1-4 hex digits per channel) and compact
+// hex "rgb:RRGGBB" / "rgb:RRRRGGGGBBBB".
+func parseOSC11RGB(payload string) (float64, float64, float64, bool) {
+	idx := strings.Index(payload, "rgb:")
+	if idx < 0 {
+		return 0, 0, 0, false
+	}
+	body := strings.TrimSpace(payload[idx+4:])
+	end := len(body)
+	for i, r := range body {
+		isHex := (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')
+		if !(r == ':' || r == '/' || isHex) {
+			end = i
+			break
+		}
+	}
+	body = body[:end]
+	if body == "" {
+		return 0, 0, 0, false
+	}
+	var rs, gs, bs string
+	if strings.Contains(body, ":") || strings.Contains(body, "/") {
+		fields := strings.FieldsFunc(body, func(r rune) bool { return r == ':' || r == '/' })
+		if len(fields) < 3 {
+			return 0, 0, 0, false
+		}
+		rs, gs, bs = fields[0], fields[1], fields[2]
+	} else {
+		n := len(body)
+		if n%3 != 0 {
+			return 0, 0, 0, false
+		}
+		w := n / 3
+		if w < 1 || w > 4 {
+			return 0, 0, 0, false
+		}
+		rs, gs, bs = body[:w], body[w:2*w], body[2*w:]
+	}
+	return hexComponentToByte(rs), hexComponentToByte(gs), hexComponentToByte(bs), true
+}
+
+func hasCompleteOSC11(collected []byte) bool {
+	idx := osc11PrefixRe.FindIndex(collected)
+	if idx == nil {
+		return false
+	}
+	rest := collected[idx[1]:]
+	return bytes.Contains(rest, []byte{0x07}) || bytes.Contains(rest, []byte{0x1b, 0x5c})
 }
 
 func parseColorFGBGDark(raw string) (bool, bool) {
@@ -168,36 +222,60 @@ func detectDarkBackground(input *os.File, out *os.File) (bool, string) {
 	if d, ok := parseColorFGBGDark(os.Getenv("COLORFGBG")); ok {
 		fallbackDark = d
 	}
+	// Windows console handles do not honor O_NONBLOCK in os.File; fall back to
+	// COLORFGBG/dark instead of risking an uninterruptible Read.
+	if runtime.GOOS == "windows" {
+		return fallbackDark, ""
+	}
 	_, _ = out.WriteString("\x1b]11;?\x07")
-	deadline := time.Now().Add(130 * time.Millisecond)
-	_ = input.SetReadDeadline(deadline)
+	// os.Stdin's SetReadDeadline silently fails (ErrNoDeadline) on non-pollable
+	// stdin handles. Switching O_NONBLOCK on the raw fd guarantees every Read
+	// returns immediately, so the probe is bounded by a hard wall-clock deadline
+	// and can never wedge the popup into a permanent blank box.
+	fd := int(input.Fd())
+	setFdNonblocking(fd, true)
+	defer setFdNonblocking(fd, false)
+
+	deadline := time.Now().Add(110 * time.Millisecond)
 	var collected []byte
 	buf := make([]byte, 128)
 	for time.Now().Before(deadline) {
 		n, err := input.Read(buf)
 		if n > 0 {
 			collected = append(collected, buf[:n]...)
-			if osc11RGBRe.Match(collected) {
+			if hasCompleteOSC11(collected) {
 				break
 			}
+			continue
 		}
 		if err != nil {
-			break
+			time.Sleep(3 * time.Millisecond)
+			continue
 		}
+		time.Sleep(2 * time.Millisecond)
 	}
-	_ = input.SetReadDeadline(time.Time{})
 
 	if len(collected) == 0 {
 		return fallbackDark, ""
 	}
-	m := osc11RGBRe.FindSubmatch(collected)
-	pending := strings.TrimSpace(osc11AnyRe.ReplaceAllString(string(collected), ""))
-	if len(m) == 4 {
-		r := hexComponentToByte(string(m[1]))
-		g := hexComponentToByte(string(m[2]))
-		b := hexComponentToByte(string(m[3]))
-		lum := 0.2126*r + 0.7152*g + 0.0722*b
-		return lum < 128, pending
+	// Preserve every non-OSC user byte verbatim (no TrimSpace that would eat
+	// Space or CR keys pressed during the probe window).
+	pending := string(osc11AnyRe.ReplaceAllBytes(collected, nil))
+	prefixIdx := osc11PrefixRe.FindIndex(collected)
+	if prefixIdx != nil {
+		rest := collected[prefixIdx[1]:]
+		end := bytes.IndexByte(rest, 0x07)
+		if end < 0 {
+			end = bytes.Index(rest, []byte{0x1b, 0x5c})
+		}
+		if end >= 0 {
+			payload := string(rest[:end])
+			r, g, b, ok := parseOSC11RGB(payload)
+			if ok {
+				lum := 0.2126*r + 0.7152*g + 0.0722*b
+				return lum < 128, pending
+			}
+		}
 	}
 	return fallbackDark, pending
 }
@@ -749,8 +827,8 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		}
 	}
 
-	if strings.TrimSpace(pendingKeys) != "" {
-		keyCh <- pendingKeys
+	if pendingKeys != "" {
+		rawCh <- []byte(pendingKeys)
 	}
 
 	for {

@@ -63,6 +63,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providersettings"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
+	"github.com/madou1217/ai_home/internal/runtime/ptyhost"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/permissionlaunch"
 )
@@ -105,6 +106,8 @@ type Options struct {
 	LoginAccount func(ctx context.Context, providerID string) (accountcore.Account, error)
 	// OnRouteResolved reports the resolved relay/native egress route before launching the CLI.
 	OnRouteResolved func(fact LaunchRouteFact)
+	// InputHandle 是可选 PTY 输入注入句柄；由恢复策略编排层创建并传入。
+	InputHandle *ptyhost.InputHandle
 }
 
 // LaunchRouteFact describes the exact traffic path selected for a CLI launch.
@@ -187,6 +190,7 @@ type App struct {
 	// accountSettings 是账号级关键设置覆盖。
 	accountSettings *providersettings.Store
 	lookupEnv       func(string) (string, bool)
+	inputHandle     *ptyhost.InputHandle
 	stderr          io.Writer
 	onRouteResolved func(LaunchRouteFact)
 	resources       []io.Closer
@@ -312,28 +316,9 @@ func New(ctx context.Context, options Options) (*App, error) {
 		if err != nil {
 			return fail("创建 Kimi OAuth 刷新策略失败", err)
 		}
-		// ZCode 的 token 刷新仍由 Node 宿主完成（go-account-sync 推送）；Go 侧
-		// 声明静态凭据，避免解析器因「没有刷新策略」直接 500。
-		zcodeRefresh, err := staticcredential.New("zcode")
-		if err != nil {
-			return fail("创建 ZCode 静态凭据策略失败", err)
-		}
-		opencodeRefresh, err := staticcredential.New("opencode")
-		if err != nil {
-			return fail("创建 OpenCode 静态凭据策略失败", err)
-		}
-		kiroRefresh, err := staticcredential.New("kiro")
-		if err != nil {
-			return fail("创建 Kiro 静态凭据策略失败", err)
-		}
-		qoderRefresh, err := staticcredential.New("qoder")
-		if err != nil {
-			return fail("创建 Qoder 静态凭据策略失败", err)
-		}
-		qodercnRefresh, err := staticcredential.New("qodercn")
-		if err != nil {
-			return fail("创建 Qoder CN 静态凭据策略失败", err)
-		}
+		// 凭据解析器要求每个已声明的 Provider 都有刷新策略；凡无专属 Go OAuth 刷新器的
+		// Provider（如 zcode/opencode/kiro/qoder/qodercn/doubao 及 CodeBuddy 家族等）
+		// 统一按 Provider 合同自动登记静态策略（OCP），避免新增 Provider 漏登记导致 CLI 启动失败。
 		refreshStrategies := []accountcredentials.RefreshStrategy{
 			codexOAuth,
 			claudeOAuth,
@@ -342,11 +327,29 @@ func New(ctx context.Context, options Options) (*App, error) {
 			grokRefresh,
 			clineRefresh,
 			kimiOAuth,
-			zcodeRefresh,
-			opencodeRefresh,
-			kiroRefresh,
-			qoderRefresh,
-			qodercnRefresh,
+		}
+		registeredRefresh := make(map[string]struct{}, len(refreshStrategies)+16)
+		for _, strategy := range refreshStrategies {
+			if strategy != nil {
+				registeredRefresh[strategy.ProviderID()] = struct{}{}
+			}
+		}
+		registerStaticRefresh := func(providerID string) error {
+			if _, exists := registeredRefresh[providerID]; exists {
+				return nil
+			}
+			refresh, err := staticcredential.New(providerID)
+			if err != nil {
+				return fmt.Errorf("创建 %s 静态凭据策略失败: %w", providerID, err)
+			}
+			registeredRefresh[providerID] = struct{}{}
+			refreshStrategies = append(refreshStrategies, refresh)
+			return nil
+		}
+		for _, def := range providers.BuiltinManifest().Providers {
+			if err := registerStaticRefresh(def.ID); err != nil {
+				return fail("创建静态凭据策略失败", err)
+			}
 		}
 		launchStrategies, err := newNativeLaunchStrategies()
 		if err != nil {
@@ -354,11 +357,9 @@ func New(ctx context.Context, options Options) (*App, error) {
 		}
 		// CodeBuddy 家族 Go 侧只消费 Node 已写入的凭据；Token 刷新仍由 Node 宿主完成。
 		for _, providerID := range codebuddyfamilystorage.ProviderIDs() {
-			refresh, err := staticcredential.New(providerID)
-			if err != nil {
+			if err := registerStaticRefresh(providerID); err != nil {
 				return fail("创建 CodeBuddy 家族静态凭据策略失败", err)
 			}
-			refreshStrategies = append(refreshStrategies, refresh)
 			strategy, err := codebuddyfamilycli.NewStrategy(
 				providerID,
 				codebuddyfamilystorage.SiteInternal(providerID),
@@ -551,6 +552,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		app.interactive = interactive
 		app.loginAccount = options.LoginAccount
 		app.onRouteResolved = options.OnRouteResolved
+		app.inputHandle = options.InputHandle
 		app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 		return app, nil
 	}
@@ -572,6 +574,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	app.interactive = interactive
 	app.loginAccount = options.LoginAccount
 	app.onRouteResolved = options.OnRouteResolved
+	app.inputHandle = options.InputHandle
 	app.permissionOptions = permissionlaunch.Options{Catalog: catalog, AIHomeDir: options.AIHomeDir, HostHomeDir: hostHomeDir, GOOS: runtime.GOOS}
 	return app, nil
 }
@@ -935,6 +938,7 @@ func (app *App) run(
 			ExtraEnv:       extraEnv,
 			UnsetEnv:       egressOptions.UnsetEnv,
 			ExtraArguments: accountOverrides.Args,
+			InputHandle:    app.inputHandle,
 		})
 	}
 	runErr := runProvider()

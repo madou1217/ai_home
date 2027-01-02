@@ -54,7 +54,7 @@ var (
 	awaitingCodePattern   = regexp.MustCompile(`(?i)(authorization\s+code|enter\s+.*code|粘贴.*授权码|输入.*授权码)`)
 	siteMenuPattern       = regexp.MustCompile("(?i)Select login method")
 	siteMenuAdvance       = regexp.MustCompile("(?i)Waiting for auth|Successfully|Logged in|登录成功")
-	qrImagePattern        = regexp.MustCompile(`(?m)^QR_IMAGE=([^\r\n]+)$`)
+	qrImagePattern        = regexp.MustCompile(`(?m)^QR_IMAGE=([^\r\n]+)\r?$`)
 	ansiEscapePattern     = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 )
 
@@ -420,6 +420,16 @@ func (manager *Manager) run(ctx context.Context, entry *job, stdinReader *io.Pip
 func (manager *Manager) snapshot(entry *job) Snapshot {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
+	if entry.qrImageDataURL == "" && entry.status == StatusRunning {
+		if match := qrImagePattern.FindStringSubmatch(entry.logs.String()); len(match) == 2 {
+			if dataURL := readSafePNGDataURL(strings.TrimSpace(match[1])); dataURL != "" {
+				entry.qrImageDataURL = dataURL
+				if entry.progress == "" || entry.progress == "starting" {
+					entry.progress = "qr_ready"
+				}
+			}
+		}
+	}
 	snapshot := Snapshot{
 		ID:        entry.id,
 		Provider:  entry.provider,

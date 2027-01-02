@@ -100,18 +100,38 @@ func (m *terminalReportModel) move(offset int, now time.Time) {
 	m.motion.move(m.offset, m.room, now)
 }
 
-func (m *terminalReportModel) currentSection() string {
+func (m *terminalReportModel) activeSectionIndex() int {
 	if m.sectionCursor >= 0 && m.sectionCursor < len(m.sections) {
-		return m.sections[m.sectionCursor].title
+		return m.sectionCursor
 	}
-	title := "概览"
-	for _, section := range m.sections {
+	active := -1
+	for i, section := range m.sections {
 		if section.line > m.offset {
 			break
 		}
-		title = section.title
+		active = i
 	}
-	return title
+	return active
+}
+
+func (m *terminalReportModel) currentSection() string {
+	if idx := m.activeSectionIndex(); idx >= 0 && idx < len(m.sections) {
+		return m.sections[idx].title
+	}
+	return "概览"
+}
+
+func (m *terminalReportModel) jumpToOverview(now time.Time) {
+	m.move(0, now)
+	m.sectionCursor = -1
+}
+
+func (m *terminalReportModel) jumpToSectionIndex(index int, now time.Time) {
+	if index < 0 || index >= len(m.sections) {
+		return
+	}
+	m.move(m.sections[index].line, now)
+	m.sectionCursor = index
 }
 
 func (m *terminalReportModel) jumpSection(back bool, now time.Time) {

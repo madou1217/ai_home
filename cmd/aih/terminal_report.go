@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -97,13 +98,33 @@ func runTerminalReport(ctx context.Context, runtime commandRuntime, terminal *te
 				if mouse.release {
 					continue
 				}
+				railWidth := ofLayoutAvailWidth(model.width)
 				if mouse.wheel != 0 {
 					model.moveView(model.viewOffset()+mouse.wheel*3, time.Now())
-				} else if mouse.button == 0 && mouse.y == model.height-1 && mouse.x >= 3 && mouse.x <= model.width-3 {
-					fraction := maxInt(0, minInt(mouse.x-3, model.width-6))
-					model.moveView(fraction*maxInt(0, model.viewTotal()-model.room)/maxInt(1, model.width-6), time.Now())
+				} else if mouse.button == 0 && mouse.y == model.height-1 && mouse.x >= 3 && mouse.x <= 2+railWidth {
+					fraction := maxInt(0, minInt(mouse.x-3, maxInt(0, railWidth-1)))
+					model.moveView(fraction*maxInt(0, model.viewTotal()-model.room)/maxInt(1, railWidth-1), time.Now())
 				} else {
-					key = terminalReportActionKey(terminalHitAction(model.hits, mouse))
+					action := terminalHitAction(model.hits, mouse)
+					if action == "section:overview" {
+						model.help = false
+						model.jumpToOverview(time.Now())
+						if err := draw(); err != nil {
+							return err
+						}
+						continue
+					}
+					if strings.HasPrefix(action, "section:") {
+						if idx, convErr := strconv.Atoi(strings.TrimPrefix(action, "section:")); convErr == nil {
+							model.help = false
+							model.jumpToSectionIndex(idx, time.Now())
+							if err := draw(); err != nil {
+								return err
+							}
+							continue
+						}
+					}
+					key = terminalReportActionKey(action)
 				}
 			} else {
 				key = ev.key

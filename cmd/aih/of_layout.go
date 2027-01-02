@@ -116,18 +116,38 @@ func ofCardMeta(p pickerPalette, title, meta string, lines []string, width int, 
 	return card
 }
 
-// ofLayout 把结构标记行排成最终输出；未带标记的行原样保留。
-// 静态滚动输出采用宋式书卷版心收束（最大 108 列，并预留右侧安全余量）且清除行尾多余空格，
-// 防止终端缩放或 East Asian 模糊宽字符导致右边框 ╮│╯ 折行错位。
-func ofLayout(p pickerPalette, width int, lines []string) string {
+// ofLayoutFrameWidth 返回 OpenFactory 报告版心的安全总宽（含两侧 2 列页边）：
+// 宽屏收束至 124 列（兼顾双列命令表舒适度与宋式书卷留白，避免超宽散架），
+// 且始终比终端物理列宽至少少 1 列，防止终端缩放或东亚模糊宽字符触发右边框折行。
+func ofLayoutFrameWidth(width int) int {
 	safeW := width
-	if safeW > 114 {
-		safeW = 114
+	if safeW > 124 {
+		safeW = 124
 	}
-	if safeW > 8 && safeW >= width-1 {
+	if safeW > 8 && safeW >= width {
 		safeW = width - 1
 	}
-	s := newOFScreen(p, safeW)
+	if safeW < 5 {
+		safeW = 5
+	}
+	return safeW
+}
+
+// ofLayoutAvailWidth 返回版心内可用列宽（顶栏 / 卡片外框 / MetricDeck / 底栏与交互报告栏的统一宽度）。
+func ofLayoutAvailWidth(width int) int {
+	return maxInt(16, ofLayoutFrameWidth(width)-4)
+}
+
+// ofLayoutCardInnerWidth 返回卡片内部内容可用列宽（avail - 4：左右边框与 1 格内边距）。
+func ofLayoutCardInnerWidth(width int) int {
+	return maxInt(16, ofLayoutAvailWidth(width)-4)
+}
+
+// ofLayout 把结构标记行排成最终输出；未带标记的行原样保留。
+// 静态滚动输出与交互报告共享同一版心收束规则（ofLayoutFrameWidth），确保顶栏、KPI 卡片、
+// 分节边框与底栏左右边缘严丝合缝，且清除行尾多余空格避免缩放错位。
+func ofLayout(p pickerPalette, width int, lines []string) string {
+	s := newOFScreen(p, ofLayoutFrameWidth(width))
 	out := make([]string, 0, len(lines)+8)
 	type pending struct {
 		title, meta string
@@ -258,12 +278,14 @@ func ofTiles(p pickerPalette, width int, cards []cliMetricCard) []string {
 		end := minInt(start+cols, len(cards))
 		batch := cards[start:end]
 		n := len(batch)
-		each := (width - 2*(n-1)) / n
+		availCards := width - 2*(n-1)
+		each := availCards / n
+		rem := availCards % n
 		built := make([][]string, n)
 		for i, c := range batch {
 			w := each
-			if i == n-1 {
-				w = width - (each+2)*(n-1)
+			if i < rem {
+				w++
 			}
 			rgb, tone := ofToneOfCLI(c.Tone)
 			value := ofBold(p, ofInk(p, c.Value, rgb))

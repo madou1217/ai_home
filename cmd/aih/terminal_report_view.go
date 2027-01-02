@@ -17,16 +17,19 @@ func (m *terminalReportModel) frame(now time.Time) []string {
 		}
 		return []string{"  " + ofCut("请放大终端窗口", maxInt(1, width-3)), "  " + ofCut(hint, maxInt(1, width-3))}
 	}
-	inner := maxInt(1, width-5)
+	inner := ofLayoutAvailWidth(width)
 	header := m.header
 	if strings.TrimSpace(stripANSI(header)) == "" {
 		header = "  " + ofTopBar(p, inner, "报告", nil)
 	}
+	contextStartX := 3
 	contextWidth := inner
 	if m.backLabel != "" {
-		contextWidth = maxInt(1, inner-displayWidth("‹ "+m.backLabel)-2)
+		backW := displayWidth("‹ " + m.backLabel)
+		contextStartX += backW + 2
+		contextWidth = maxInt(1, inner-backW-2)
 	}
-	context := ofDimText(p, "分节  ") + ofInk(p, ofCut(m.currentSection(), maxInt(1, contextWidth-7)), ofText)
+	var context string
 	if m.query != "" || m.editing {
 		count := "没有匹配"
 		if len(m.matches) > 0 {
@@ -38,11 +41,14 @@ func (m *terminalReportModel) frame(now time.Time) []string {
 			context += ofInk(p, "▏", ofPink)
 		}
 		context = ofEnds(context, ofDimText(p, count), contextWidth)
-	} else if len(m.sections) > 0 {
-		m.hits = append(m.hits, terminalActionHit{3, 2, inner, "next-section"})
-	}
-	if m.help {
+	} else if m.help {
 		context = ofDimText(p, "快捷键 · ↑↓ 滚动 · Esc 返回报告")
+	} else if len(m.sections) > 0 {
+		var secHits []terminalActionHit
+		context, secHits = renderReportSectionTabs(p, m, contextWidth, contextStartX, 2)
+		m.hits = append(m.hits, secHits...)
+	} else {
+		context = ofDimText(p, "分节  ") + ofInk(p, ofCut(m.currentSection(), maxInt(1, contextWidth-7)), ofText)
 	}
 	if m.backLabel != "" {
 		back := ofInk(p, "‹ "+m.backLabel, ofPink)
@@ -143,4 +149,126 @@ func terminalReportKeys(p pickerPalette, width int, backLabel string) []string {
 		}
 	}
 	return lines
+}
+
+func reportSectionTabLabel(title string) string {
+	clean := strings.TrimSpace(stripANSI(title))
+	if idx := strings.IndexAny(clean, ",，"); idx > 0 {
+		clean = strings.TrimSpace(clean[:idx])
+	}
+	if clean == "" {
+		return "分节"
+	}
+	return clean
+}
+
+// renderReportSectionTabs 渲染紧凑可点击的宋瓷行内分节导航栏，避免「分节  概览」孤立占位。
+func renderReportSectionTabs(p pickerPalette, m *terminalReportModel, width, startX, y int) (string, []terminalActionHit) {
+	type tabItem struct {
+		label  string
+		action string
+		active bool
+	}
+	activeIdx := m.activeSectionIndex()
+	items := make([]tabItem, 0, len(m.sections)+1)
+	items = append(items, tabItem{label: "概览", action: "section:overview", active: activeIdx < 0})
+	for i, sec := range m.sections {
+		items = append(items, tabItem{
+			label:  reportSectionTabLabel(sec.title),
+			action: fmt.Sprintf("section:%d", i),
+			active: activeIdx == i,
+		})
+	}
+	activePos := 0
+	for i, item := range items {
+		if item.active {
+			activePos = i
+			break
+		}
+	}
+
+	prefixPlain := "分节  "
+	prefixW := displayWidth(prefixPlain)
+	if width < prefixW+16 {
+		label := ofCut(items[activePos].label, maxInt(1, width-prefixW))
+		return ofDimText(p, prefixPlain) + ofInk(p, label, ofText), []terminalActionHit{{startX, y, width, "next-section"}}
+	}
+
+	renderTab := func(item tabItem) (string, int) {
+		if item.active {
+			s := ofPill(p, item.label, ofPink)
+			return s, ofSize(s)
+		}
+		return ofDimText(p, item.label), displayWidth(item.label)
+	}
+
+	hintText := "Tab 切换"
+	hintW := displayWidth(hintText)
+	rendered := make([]string, len(items))
+	widths := make([]int, len(items))
+	totalTabsW := 0
+	for i, item := range items {
+		rendered[i], widths[i] = renderTab(item)
+		if i > 0 {
+			totalTabsW += 2
+		}
+		totalTabsW += widths[i]
+	}
+
+	availForTabs := width - prefixW
+	showHint := prefixW+totalTabsW+3+hintW <= width
+	if showHint {
+		availForTabs = width - prefixW - hintW - 3
+	}
+
+	// 放不下全部分节时，以当前分节为中心选取可见窗口，绝不截断溢出。
+	lo, hi := 0, len(items)
+	if totalTabsW > availForTabs {
+		lo, hi = activePos, activePos+1
+		used := widths[activePos]
+		// 为两侧可能出现的 ‹ / › 指示符预留 4 列。
+		budget := maxInt(widths[activePos], availForTabs-4)
+		for {
+			expanded := false
+			if hi < len(items) && used+2+widths[hi] <= budget {
+				used += 2 + widths[hi]
+				hi++
+				expanded = true
+			}
+			if lo > 0 && used+2+widths[lo-1] <= budget {
+				lo--
+				used += 2 + widths[lo]
+				expanded = true
+			}
+			if !expanded {
+				break
+			}
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString(ofDimText(p, prefixPlain))
+	cursorX := startX + prefixW
+	hits := make([]terminalActionHit, 0, hi-lo+2)
+	if lo > 0 {
+		b.WriteString(ofWhisperText(p, "‹ "))
+		cursorX += 2
+	}
+	for i := lo; i < hi; i++ {
+		if i > lo {
+			b.WriteString("  ")
+			cursorX += 2
+		}
+		b.WriteString(rendered[i])
+		hits = append(hits, terminalActionHit{x: cursorX, y: y, width: widths[i], action: items[i].action})
+		cursorX += widths[i]
+	}
+	if hi < len(items) {
+		b.WriteString(ofWhisperText(p, " ›"))
+	}
+	left := b.String()
+	if showHint {
+		return ofEnds(left, ofWhisperText(p, hintText), width), hits
+	}
+	return left, hits
 }

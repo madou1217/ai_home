@@ -33,9 +33,9 @@ func usageTerminalWidth(stdout io.Writer) int {
 	return width
 }
 
-// usageInnerWidth 是 OpenFactory 卡片内的可用宽度（两侧页边 2 + 卡片边框与内边距 2）。
+// usageInnerWidth 是 OpenFactory 卡片内的可用宽度（与 ofLayout 版心收束保持同一真源）。
 func usageInnerWidth(width int) int {
-	return maxInt(16, width-8)
+	return ofLayoutCardInnerWidth(width)
 }
 
 // usageRoundedRule 把旧的「线框分节」语义映射为 OpenFactory 结构标记，由 ofLayout 统一排版。

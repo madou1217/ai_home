@@ -170,6 +170,15 @@ func buildCommandCatalog() []commandNode {
 			jsonFlag,
 		).withPositionals(p(kindFree)),
 		n("md", "用 AIH Markdown 打开文档（默认预览，全部代码高亮）").withAliases("markdown").withPositionals(p(kindFile)),
+		n("todo", "交互式待办清单工作台（与 WebUI Markdown 编辑器实时同步）").withAliases("todolist").withChildren(
+			n("ls", "列出或进入交互式待办清单").withAliases("list").withOptions(f("--open", "仅未完成"), f("--done", "仅已完成"), f("--all", "全部待办"), f("--group", "按分组筛选"), f("--plain", "静态纯文本输出"), jsonFlag),
+			n("add", "新增一条待办").withOptions(f("--group", "所属分组"), f("--priority", "优先级 p0|p1|p2"), f("--note", "补充说明"), f("--done", "创建时即标记已完成")),
+			n("done", "标记待办已完成"),
+			n("reopen", "重新打开已完成待办"),
+			n("toggle", "切换待办完成状态"),
+			n("rm", "删除待办"),
+			n("group", "管理待办分组（ls / add / rm）"),
+		),
 		n("update", "检查更新或通过 npm 更新 ai-home").withOptions(f("--check", "只检查是否有更新"), f("--dry-run", "只打印将要做的改动"), f("--force", "跳过确认强制执行")),
 		n("uninstall", "预览或卸载本机 AIH，保留账号与会话").withOptions(f("--yes", "确认执行"), f("--dry-run", "只预览"), jsonFlag),
 		n("install", "安装 / 升级 aih 发行包与托管服务").withOptions(

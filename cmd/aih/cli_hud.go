@@ -431,7 +431,7 @@ func renderMetricDeckLines(p pickerPalette, innerWidth int, cards []cliMetricCar
 	return ofTiles(p, innerWidth, cards)
 }
 
-// MetricDeck 渲染并排的数值卡片（宽屏 4 列，窄屏自动折叠为标签）。
+// MetricDeck 渲染并排的数值卡片（与版心顶栏、分节卡片左右边缘齐平；窄屏自动折叠为标签）。
 func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 	if !h.replaying {
 		copy := append([]cliMetricCard(nil), cards...)
@@ -441,7 +441,8 @@ func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 	if len(cards) == 0 {
 		return
 	}
-	if h.inner < 52 {
+	avail := ofLayoutAvailWidth(h.width)
+	if avail < 52 {
 		specs := make([]lsChipSpec, 0, len(cards))
 		for _, c := range cards {
 			val := c.Value
@@ -453,8 +454,8 @@ func (h *cliHUD) MetricDeck(cards []cliMetricCard) {
 		h.Chips(specs)
 		return
 	}
-	for _, line := range ofTiles(h.p, h.inner, cards) {
-		h.Row(line)
+	for _, line := range ofTiles(h.p, avail, cards) {
+		h.Lead(line)
 	}
 }
 
@@ -702,7 +703,7 @@ func (h *cliHUD) KeycapFooter(pairs [][2]string) {
 	if len(pairs) == 0 {
 		return
 	}
-	h.lines = append(h.lines, ofFootMark(ofFootPairs(h.p, pairs, h.width-4)))
+	h.lines = append(h.lines, ofFootMark(ofFootPairs(h.p, pairs, ofLayoutAvailWidth(h.width))))
 }
 
 // Footer 兼容已有调用，自动将命令提示渲染为雕塑感键帽胶囊。

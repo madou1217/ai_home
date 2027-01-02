@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	PopupTitle = "切换账号"
 	// PopupCommand is the hidden aih-go subcommand running inside tmux popups.
 	PopupCommand       = "__switch-popup"
 	OpenPopupCommand   = "__switch-popup-open"
@@ -164,7 +165,7 @@ func OpenPopupDirect(home, socket, session, paneID string, panePID int, clientTa
 	args := []string{
 		"-L", socket, "display-popup", "-E", "-b", "rounded",
 		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
-		"-T", "切号与会话恢复",
+		"-T", PopupTitle,
 	}
 	if clientTarget != "" {
 		args = append(args, "-c", clientTarget)
@@ -239,7 +240,7 @@ func StartDisplayPopup(
 	args := []string{
 		"-L", socket, "display-popup", "-E", "-b", "rounded",
 		"-w", strconv.Itoa(w), "-h", strconv.Itoa(h),
-		"-T", "切号与会话恢复",
+		"-T", PopupTitle,
 	}
 	if strings.TrimSpace(clientTarget) != "" {
 		args = append(args, "-c", clientTarget)

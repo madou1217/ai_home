@@ -671,14 +671,14 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 
 		lines := make([]string, 0, 32)
 		lines = append(lines, rowWithWidth([]segment{
-			{text: "切号与会话恢复", style: pal.accent},
+			{text: PopupTitle, style: pal.accent},
 			{text: "   " + session, style: pal.dim},
 		}, contentW, pal.reset))
 
-		modeText := "可用（不重启 CLI，秒级切换）"
+		modeText := "直接换号（不重启会话）"
 		modeStyle := pal.ok
 		if !proxyOK {
-			modeText = "未接入当前代理（可选下方切号恢复）"
+			modeText = "当前会话不支持窗口内换号"
 			modeStyle = pal.warn
 		}
 		curLabel := currentRef()
@@ -689,30 +689,25 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			}
 		}
 		lines = append(lines, rowWithWidth([]segment{
-			{text: "当前: ", style: pal.dim},
+			{text: "当前账号: ", style: pal.dim},
 			{text: curLabel, style: pal.ok},
-			{text: "   无缝热切换: ", style: pal.dim},
+			{text: "   ", style: pal.dim},
 			{text: modeText, style: modeStyle},
 		}, contentW, pal.reset))
 
+		helpLine := "当前会话未接入热切换，本窗口不执行换号"
 		if proxyOK {
-			lines = append(lines, rowWithWidth([]segment{
-				{text: fmt.Sprintf("代理状态: 在途请求 %d · 冷却等待 %d", proxySt.Inflight, proxySt.CooldownWaiters), style: pal.dim},
-			}, contentW, pal.reset))
-		} else {
-			lines = append(lines, rowWithWidth([]segment{
-				{text: provider + " · 快捷键 C-b a 可随时唤起本窗口", style: pal.dim},
-			}, contentW, pal.reset))
+			helpLine = "操作说明: 回车立刻换号（卡住时用）；按 u 保留当前回复，下次发消息用新号"
 		}
 		if opts.Reason == "stall" {
 			lines = append(lines, rowWithWidth([]segment{
-				{text: "运行中长时间无 token 输出，疑似账号/上游卡住，建议切号。", style: pal.warn},
+				{text: "会话长时间没有输出（可能账号/上游卡住），下面选一个新号回车即可。", style: pal.warn},
 			}, contentW, pal.reset))
 		}
 
 		headerCount := len(lines)
 		lines = append(lines, rowWithWidth([]segment{
-			{text: "选择账号  (↑/↓ 或 j/k 选择)", style: pal.dim},
+			{text: "账号列表  (> 指向选中项，● 表示正在使用；↑↓ 移动)", style: pal.dim},
 		}, contentW, pal.reset))
 
 		footerLines := 2
@@ -756,12 +751,12 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			}
 			lines = append(lines, rowWithWidth([]segment{{text: status, style: stStyle}}, contentW, pal.reset))
 		} else {
-			lines = append(lines, rowWithWidth([]segment{{text: "就绪", style: pal.dim}}, contentW, pal.reset))
+			lines = append(lines, rowWithWidth([]segment{{text: helpLine, style: pal.dim}}, contentW, pal.reset))
 		}
 
-		footerText := "↑↓ 选号   Enter 切号   r 刷新   Esc 关闭"
+		footerText := "↑↓ 选号     r 刷新     Esc 关闭"
 		if proxyOK {
-			footerText = "↑↓/j k 选号   Enter 切号   u 不打断在途   r 刷新   Esc 关闭"
+			footerText = "↑↓ 选号     回车(Enter) 立即换号     u 保留当前回复     r 刷新     Esc 关闭"
 		}
 		lines = append(lines, rowWithWidth([]segment{{text: footerText, style: pal.dim}}, contentW, pal.reset))
 		if len(lines) > h {
@@ -921,7 +916,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						actionCh <- actionResult{err: sErr}
 						return
 					}
-					actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s，会话与进程不变", outcome.To.AccountID)}
+					actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s，对话和窗口保持不变", outcome.To.AccountID)}
 				}()
 			case "\x1b[A", "\x1bOA", "k":
 				if sel > 0 {
@@ -966,7 +961,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 							actionCh <- actionResult{err: sErr}
 							return
 						}
-						actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s（下一请求生效，未打断在途）", outcome.To.AccountID)}
+						actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s（当前回复继续，下次发消息用新号）", outcome.To.AccountID)}
 					}()
 				}
 			case "r":

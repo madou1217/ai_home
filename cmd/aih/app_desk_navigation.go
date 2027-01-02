@@ -1,40 +1,118 @@
 package main
 
-func appDeskTabs(p pickerPalette, state *appDeskState, width int) string {
-	left, right := ofDimText(p, " 实例 "), ofDimText(p, " 详情 ")
-	if state.detail {
-		right = ofPill(p, "详情", ofPink)
-	} else {
-		left = ofPill(p, "实例", ofPink)
-	}
-	hint := "Tab 切换 · 点击选择 · 滚轮滚动"
-	if width < 70 {
-		hint = "Tab 切换"
-	}
-	return ofEnds(left+"  "+right, ofDimText(p, hint), width)
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+)
+
+type appDeskCardHit struct {
+	x, y, width, height int
+	id                  string
 }
 
-func (state *appDeskState) handleMouse(ev terminalMouseEvent) {
-	if ev.release {
+func (state *appDeskState) visibleInstances() []appsessions.Instance {
+	if len(state.instances) == 0 {
+		return nil
+	}
+	needle := strings.ToLower(strings.TrimSpace(state.query))
+	out := make([]appsessions.Instance, 0, len(state.instances))
+	for _, inst := range state.instances {
+		switch state.filterTab {
+		case 1:
+			if !inst.Proxied {
+				continue
+			}
+		case 2:
+			if inst.Proxied {
+				continue
+			}
+		}
+		if needle != "" {
+			node, proto, _, _, laneDesc := resolveInstanceProxyInfo(inst, state.pool, state.proxy, state.tcpRTT)
+			acct := state.accountLabels[strings.TrimSpace(inst.AccountRef)]
+			hay := strings.ToLower(strings.Join([]string{
+				inst.Name, inst.AppID, inst.Kind, inst.Status,
+				inst.ProxyURL, inst.ProxyRegion, inst.EgressLabel,
+				node, proto, laneDesc, acct,
+				fmt.Sprint(inst.PIDs),
+			}, " "))
+			if !strings.Contains(hay, needle) {
+				continue
+			}
+		}
+		out = append(out, inst)
+	}
+	return out
+}
+
+func (state *appDeskState) proxiedCount() int {
+	n := 0
+	for _, inst := range state.instances {
+		if inst.Proxied {
+			n++
+		}
+	}
+	return n
+}
+
+func (state *appDeskState) stepCardPage(delta int) {
+	if len(state.cardPages) == 0 {
 		return
+	}
+	next := state.cardPage + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(state.cardPages) {
+		next = len(state.cardPages) - 1
+	}
+	if next == state.cardPage {
+		return
+	}
+	state.cardPage = next
+	if len(state.cardPages[next]) > 0 {
+		state.selectedID = state.cardPages[next][0]
+		state.clampSelection()
+	}
+	state.growStart = time.Now()
+}
+
+func (state *appDeskState) handleMouse(ev terminalMouseEvent) string {
+	if ev.release {
+		return ""
 	}
 	if ev.wheel != 0 {
-		state.move(ev.wheel * 3)
-		return
+		if state.finder != nil && state.finder.open {
+			return ""
+		}
+		if !state.tableMode && !state.detail && !state.help && len(state.cardPages) > 1 {
+			if ev.wheel > 0 {
+				state.stepCardPage(1)
+			} else {
+				state.stepCardPage(-1)
+			}
+			return ""
+		}
+		state.move(ev.wheel * 2)
+		return ""
 	}
 	if ev.button != 0 {
-		return
+		return ""
 	}
 	if hit, ok := ofMatchNavDockHit(state.navHits, ev); ok {
 		if hit.IsFinder {
+			state.help, state.editing = false, false
 			state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
-			return
+			return ""
 		}
 		if hit.Req.View != ofViewApps {
 			r := hit.Req
 			state.jumpReq = &r
 		}
-		return
+		return ""
 	}
 	if state.finder != nil && state.finder.open {
 		if idx, ok := state.finder.rowHits[ev.y]; ok {
@@ -44,21 +122,88 @@ func (state *appDeskState) handleMouse(ev terminalMouseEvent) {
 				state.jumpReq = &r
 			}
 		}
-		return
+		return ""
 	}
-	if ev.y == 5 {
-		if ev.x >= 3 && ev.x < 9 {
-			state.detail = false
+	if action := terminalHitAction(state.actionHits, ev); action != "" {
+		switch {
+		case action == "open-proxy-pool":
+			r := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+			state.jumpReq = &r
+			return ""
+		case action == "mode-cards":
+			if state.tableMode {
+				state.tableMode = false
+				state.cardPage, state.offset = 0, 0
+				state.growStart = time.Now()
+			}
+			return ""
+		case action == "mode-table":
+			if !state.tableMode {
+				state.tableMode = true
+				state.offset = 0
+				state.growStart = time.Now()
+			}
+			return ""
+		case action == "tab-0":
+			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 0, 0, 0, false, false, time.Now()
+			state.clampSelection()
+			return ""
+		case action == "tab-1":
+			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 1, 0, 0, false, false, time.Now()
+			state.clampSelection()
+			return ""
+		case action == "tab-2":
+			state.filterTab, state.cardPage, state.offset, state.detail, state.help, state.growStart = 2, 0, 0, false, false, time.Now()
+			state.clampSelection()
+			return ""
+		case action == "prev-page":
+			if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
+				state.stepCardPage(-1)
+			} else {
+				state.move(-maxInt(1, state.pageSize))
+			}
+			return ""
+		case action == "next-page":
+			if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
+				state.stepCardPage(1)
+			} else {
+				state.move(maxInt(1, state.pageSize))
+			}
+			return ""
+		default:
+			return action
 		}
-		if ev.x >= 9 && ev.x < 17 {
-			state.detail = true
-		}
-		return
 	}
-	if ev.y >= state.rowStart && ev.y < state.rowStart+state.pageSize {
-		next := state.offset + ev.y - state.rowStart
-		if next >= 0 && next < len(state.instances) {
-			state.selected = next
+	if !state.detail && !state.help {
+		for _, ch := range state.cardHits {
+			if ev.y >= ch.y && ev.y < ch.y+ch.height && ev.x >= ch.x && ev.x < ch.x+ch.width {
+				now := time.Now()
+				if ch.id == state.lastClickID && now.Sub(state.lastClickAt) >= 50*time.Millisecond && now.Sub(state.lastClickAt) <= 450*time.Millisecond {
+					state.selectedID = ch.id
+					state.clampSelection()
+					state.detail = true
+				} else {
+					state.selectedID = ch.id
+					state.clampSelection()
+				}
+				state.lastClickID = ch.id
+				state.lastClickAt = now
+				return ""
+			}
+		}
+		if id, ok := state.rowHits[ev.y]; ok {
+			now := time.Now()
+			if id == state.lastClickID && now.Sub(state.lastClickAt) >= 50*time.Millisecond && now.Sub(state.lastClickAt) <= 450*time.Millisecond {
+				state.selectedID = id
+				state.clampSelection()
+				state.detail = true
+			} else {
+				state.selectedID = id
+				state.clampSelection()
+			}
+			state.lastClickID = id
+			state.lastClickAt = now
 		}
 	}
+	return ""
 }

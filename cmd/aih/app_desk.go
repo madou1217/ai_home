@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -53,7 +54,32 @@ type appDeskState struct {
 
 	screen                     *terminalScreen
 	offset, pageSize, rowStart int
+	filterTab                  int // 0=全部 1=代理 2=直连
+	tableMode                  bool
+	query                      string
+	editing                    bool
+	help                       bool
+	selectedID                 string
+	gridCols                   int
+	cardPages                  [][]string
+	cardPage                   int
+	cardTotalPages             int
+	growStart                  time.Time
+	pool                       proxyPoolTelemetry
+	tcpRTT                     map[string]int64
+	accountLabels              map[string]string
+	traffic                    *hostTrafficSnapshot
+	rxRateHist                 []float64
+	txRateHist                 []float64
+	instRateHist               map[string][]float64
+	curRxBPS                   float64
+	curTxBPS                   float64
 	navHits                    []ofNavDockHit
+	actionHits                 []terminalActionHit
+	cardHits                   []appDeskCardHit
+	rowHits                    map[int]string
+	lastClickID                string
+	lastClickAt                time.Time
 	finder                     *ofFinderModel
 	jumpReq                    *ofNavRequest
 	confirmIDs                 []string
@@ -88,7 +114,12 @@ func runAppDashboard(ctx context.Context, runtime commandRuntime, aiHome string,
 	store := appsessions.New(aiHome)
 	file, ok := runtime.stdin.(*os.File)
 	interactive := !plain && ok && terminalInteractive(file, runtime.stdout)
-	state := &appDeskState{marked: map[string]bool{}}
+	state := &appDeskState{
+		marked:       map[string]bool{},
+		instRateHist: map[string][]float64{},
+		rowHits:      map[int]string{},
+		growStart:    time.Now(),
+	}
 	if !interactive {
 		state.refresh(ctx, store, aiHome)
 		renderAppDeskPlain(runtime.stdout, state)
@@ -141,37 +172,57 @@ func (state *appDeskState) refresh(ctx context.Context, store *appsessions.Store
 }
 
 func (state *appDeskState) clampSelection() {
-	if len(state.instances) == 0 {
+	visible := state.visibleInstances()
+	if len(visible) == 0 {
 		state.selected = 0
+		state.selectedID = ""
 		return
 	}
-	if state.selected >= len(state.instances) {
-		state.selected = len(state.instances) - 1
+	if state.selectedID != "" {
+		for i, inst := range visible {
+			if inst.ID == state.selectedID {
+				state.selected = i
+				return
+			}
+		}
+	}
+	if state.selected >= len(visible) {
+		state.selected = len(visible) - 1
 	}
 	if state.selected < 0 {
 		state.selected = 0
 	}
+	state.selectedID = visible[state.selected].ID
 }
 
 func (state *appDeskState) move(delta int) {
-	if len(state.instances) == 0 {
+	visible := state.visibleInstances()
+	if len(visible) == 0 {
 		return
 	}
+	state.clampSelection()
 	next := state.selected + delta
 	if next < 0 {
 		next = 0
 	}
-	if next >= len(state.instances) {
-		next = len(state.instances) - 1
+	if next >= len(visible) {
+		next = len(visible) - 1
 	}
 	state.selected = next
+	state.selectedID = visible[next].ID
 }
 
 func (state *appDeskState) current() *appsessions.Instance {
-	if state.selected < 0 || state.selected >= len(state.instances) {
+	visible := state.visibleInstances()
+	if len(visible) == 0 {
 		return nil
 	}
-	return &state.instances[state.selected]
+	state.clampSelection()
+	if state.selected < 0 || state.selected >= len(visible) {
+		return nil
+	}
+	inst := visible[state.selected]
+	return &inst
 }
 
 func (state *appDeskState) selectedIDs() []string {
@@ -256,29 +307,50 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	defer cleanup()
 
 	refreshResults := make(chan *appDeskState, 1)
+	acctResults := make(chan map[string]string, 1)
+	copyCh := make(chan string, 1)
+	go func() {
+		labels := loadAppAccountLabels(ctx, runtime)
+		select {
+		case acctResults <- labels:
+		case <-ctx.Done():
+		}
+	}()
 	refreshInFlight := false
 	requestRefresh := func() {
 		if refreshInFlight {
 			return
 		}
 		refreshInFlight = true
-		state.loading = true
-		next := *state
-		next.toast = ""
+		if !state.initialized {
+			state.loading = true
+		}
+		next := &appDeskState{
+			initialized: state.initialized,
+			lastActive:  state.lastActive,
+			reconnects:  state.reconnects,
+		}
+		prevTraffic := state.traffic
 		go func() {
 			refreshCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			next.refresh(refreshCtx, store, aiHome)
+			next.pool = collectProxyPoolTelemetry(refreshCtx, aiHome, runtime)
+			next.tcpRTT = probeUniqueProxyTCPDial(refreshCtx, next.instances, next.pool)
+			tr := collectHostProcTelemetry(refreshCtx, next.instances, prevTraffic)
+			next.traffic = &tr
 			select {
-			case refreshResults <- &next:
+			case refreshResults <- next:
 			case <-ctx.Done():
 			}
 		}()
 	}
 	results := make(chan deskActionResult, 4)
-	frameTicker := time.NewTicker(120 * time.Millisecond)
+	frameTicker := time.NewTicker(40 * time.Millisecond)
 	defer frameTicker.Stop()
-	refreshTicker := time.NewTicker(1 * time.Second)
+	spinTicker := time.NewTicker(120 * time.Millisecond)
+	defer spinTicker.Stop()
+	refreshTicker := time.NewTicker(1000 * time.Millisecond)
 	defer refreshTicker.Stop()
 
 	render := func() {
@@ -291,6 +363,12 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 		select {
 		case <-ctx.Done():
 			return nil
+		case labels := <-acctResults:
+			state.accountLabels = labels
+			render()
+		case msg := <-copyCh:
+			state.flash(msg, ansiGreen)
+			render()
 		case next := <-refreshResults:
 			refreshInFlight = false
 			state.applyRefresh(next)
@@ -302,7 +380,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 				if result.err != nil {
 					state.flash("续约失败: "+result.err.Error(), ansiRed)
 				} else {
-					name := result.status.LeaseName
+					name := terminalRegionLabel(result.status.LeaseName)
 					if name == "" {
 						name = "当前出口"
 					}
@@ -336,13 +414,16 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			requestRefresh()
 			render()
 		case <-frameTicker.C:
-			if terminalMotionEnabled() {
-				state.frame++
+			if _, growing := ofGrowFactor(state.growStart, time.Now()); growing {
+				render()
 			}
-			render()
+		case <-spinTicker.C:
+			if terminalMotionEnabled() && (state.loading || state.busy != "") {
+				state.frame++
+				render()
+			}
 		case <-refreshTicker.C:
 			requestRefresh()
-			render()
 		case ev, open := <-inputCh:
 			if !open {
 				return nil
@@ -353,6 +434,13 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if ev.pasted {
 				if state.finder != nil && state.finder.open {
 					state.finder.appendPaste(ev.text)
+					render()
+					continue
+				}
+				if state.editing {
+					state.query = terminalAppendQuery(state.query, ev.text)
+					state.cardPage, state.offset = 0, 0
+					state.clampSelection()
 					render()
 					continue
 				}
@@ -370,15 +458,18 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if ev.mouse != nil {
 				state.confirmAll = false
 				state.confirmIDs = nil
-				state.handleMouse(*ev.mouse)
+				synth := state.handleMouse(*ev.mouse)
 				if state.jumpReq != nil {
 					req := *state.jumpReq
 					state.jumpReq = nil
 					cleanup()
 					return runOFNavLoop(ctx, runtime, req)
 				}
-				render()
-				continue
+				if synth == "" {
+					render()
+					continue
+				}
+				ev.key = synth
 			}
 			key := ev.key
 			if key == "" {
@@ -393,6 +484,39 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 					req := chosen.Req
 					cleanup()
 					return runOFNavLoop(ctx, runtime, req)
+				}
+				render()
+				continue
+			}
+			if state.editing {
+				switch key {
+				case "enter":
+					state.editing = false
+				case "esc":
+					state.editing = false
+					state.query = ""
+					state.cardPage, state.offset = 0, 0
+					state.clampSelection()
+				case "ctrl-u":
+					state.query = ""
+					state.cardPage, state.offset = 0, 0
+					state.clampSelection()
+				case "backspace":
+					if state.query != "" {
+						_, sz := utf8.DecodeLastRuneInString(state.query)
+						if sz <= 0 {
+							sz = 1
+						}
+						state.query = state.query[:len(state.query)-sz]
+						state.cardPage, state.offset = 0, 0
+						state.clampSelection()
+					}
+				default:
+					if len([]rune(key)) == 1 {
+						state.query = terminalAppendQuery(state.query, key)
+						state.cardPage, state.offset = 0, 0
+						state.clampSelection()
+					}
 				}
 				render()
 				continue
@@ -429,37 +553,125 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			}
 			switch key {
 			case "ctrl-k":
+				state.help = false
 				state.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, nil))
 			case "h":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewHome})
+				}
 			case "a":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewAccounts})
+				}
 			case "w":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewSessions})
+				}
 			case "s":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewUsage})
+				}
 			case "m":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
-			case "v":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewServers})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewModels})
+				}
+			case "V":
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewServers})
+				}
 			case "g":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}})
+				}
 			case "D":
-				cleanup()
-				return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
-			case "q", "esc":
+				if !state.help {
+					cleanup()
+					return runOFNavLoop(ctx, runtime, ofNavRequest{View: ofViewDoctor})
+				}
+			case "q", "Q":
 				return nil
+			case "esc":
+				switch {
+				case state.help:
+					state.help = false
+				case state.detail:
+					state.detail = false
+				case state.query != "":
+					state.query = ""
+					state.cardPage, state.offset = 0, 0
+					state.clampSelection()
+				default:
+					return nil
+				}
+			case "?":
+				state.help = !state.help
+			case "/":
+				state.help = false
+				state.detail = false
+				state.editing = true
+			case "v":
+				if !state.help && !state.detail {
+					state.tableMode = !state.tableMode
+					state.cardPage, state.offset = 0, 0
+					state.growStart = time.Now()
+				}
+			case "tab":
+				state.filterTab = (state.filterTab + 1) % 3
+				state.cardPage, state.offset = 0, 0
+				state.detail = false
+				state.help = false
+				state.growStart = time.Now()
+				state.clampSelection()
+			case "shift-tab":
+				state.filterTab = (state.filterTab + 2) % 3
+				state.cardPage, state.offset = 0, 0
+				state.detail = false
+				state.help = false
+				state.growStart = time.Now()
+				state.clampSelection()
 			case "up", "k":
-				state.move(-1)
+				step := 1
+				if !state.tableMode && !state.detail && state.gridCols == 2 {
+					step = 2
+				}
+				state.move(-step)
 			case "down", "j":
-				state.move(1)
+				step := 1
+				if !state.tableMode && !state.detail && state.gridCols == 2 {
+					step = 2
+				}
+				state.move(step)
+			case "left":
+				if !state.tableMode && !state.detail && state.gridCols == 2 {
+					state.move(-1)
+				} else {
+					state.move(-maxInt(1, state.pageSize))
+				}
+			case "right":
+				if !state.tableMode && !state.detail && state.gridCols == 2 {
+					state.move(1)
+				} else {
+					state.move(maxInt(1, state.pageSize))
+				}
+			case "pgup", "[":
+				if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
+					state.stepCardPage(-1)
+				} else {
+					state.move(-maxInt(1, state.pageSize))
+				}
+			case "pgdown", "]":
+				if !state.tableMode && !state.detail && len(state.cardPages) > 0 {
+					state.stepCardPage(1)
+				} else {
+					state.move(maxInt(1, state.pageSize))
+				}
 			case " ":
 				if current := state.current(); current != nil {
 					if state.marked[current.ID] {
@@ -468,16 +680,43 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 						state.marked[current.ID] = true
 					}
 				}
-			case "d", "tab", "shift-tab", "enter":
-				state.detail = !state.detail
-			case "pgup", "left":
-				state.move(-maxInt(1, state.pageSize))
-			case "pgdown", "right":
-				state.move(maxInt(1, state.pageSize))
+			case "d", "enter":
+				if state.help {
+					state.help = false
+				} else if state.current() != nil {
+					state.detail = !state.detail
+				}
 			case "home":
 				state.selected = 0
+				state.cardPage, state.offset = 0, 0
+				state.clampSelection()
 			case "end":
-				state.selected = maxInt(0, len(state.instances)-1)
+				visible := state.visibleInstances()
+				if len(visible) > 0 {
+					state.selected = len(visible) - 1
+					state.selectedID = visible[state.selected].ID
+					if len(state.cardPages) > 0 {
+						state.cardPage = len(state.cardPages) - 1
+					}
+				}
+			case "y":
+				if current := state.current(); current != nil {
+					node, proto, rttMS, _, laneDesc := resolveInstanceProxyInfo(*current, state.pool, state.proxy, state.tcpRTT)
+					summary := fmt.Sprintf("%s (PID %v)", current.Name, current.PIDs)
+					if current.Proxied {
+						summary = fmt.Sprintf("%s · %s (%s %dms) %s %s", current.Name, node, proto, rttMS, sanitizeProxyURL(current.ProxyURL), laneDesc)
+					}
+					go func(text string) {
+						msg := "已复制 " + ofCut(lsCleanLine(text), 44)
+						if err := copyTerminalText(ctx, strings.TrimSpace(text)); err != nil {
+							msg = "复制失败"
+						}
+						select {
+						case copyCh <- msg:
+						case <-ctx.Done():
+						}
+					}(summary)
+				}
 			case "r":
 				if state.busy != "" {
 					break

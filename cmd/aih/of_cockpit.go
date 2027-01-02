@@ -15,6 +15,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 	"github.com/madou1217/ai_home/internal/runtime/terminaltitle"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 	"golang.org/x/term"
@@ -33,8 +34,17 @@ type cockpitSnapshot struct {
 	accounts    []*lsAccount
 	sessions    []persistent.SessionRow
 	appsRunning int
+	appsProxied int
+	proxy       proxyPoolTelemetry
+	resident    proxycontrol.Status
 	loaded      bool
 	loadedAt    time.Time
+}
+
+type cockpitClickZone struct {
+	x, y, width, height int
+	req                 *ofNavRequest
+	action              string
 }
 
 type cockpitModel struct {
@@ -47,6 +57,7 @@ type cockpitModel struct {
 	sideStops   []ofViewID
 	sideHits    []ofSidebarHit
 	navHits     []ofNavDockHit
+	clickZones  []cockpitClickZone
 	hits        []terminalActionHit
 	help        bool
 	finder      *ofFinderModel
@@ -278,7 +289,21 @@ func runOFCockpit(ctx context.Context, runtime commandRuntime) (bool, error) {
 						}
 						continue
 					}
-					if action := terminalHitAction(model.hits, mouse); action != "" {
+					for _, cz := range model.clickZones {
+						if mouse.y >= cz.y && mouse.y < cz.y+cz.height && mouse.x >= cz.x && mouse.x < cz.x+cz.width {
+							if cz.action == "finder" {
+								key = "ctrl-k"
+								break
+							}
+							if cz.req != nil && cz.req.View != ofViewHome {
+								return true, openView(*cz.req)
+							}
+							break
+						}
+					}
+					if key != "" {
+						// handled via clickZone -> fall through to key dispatch
+					} else if action := terminalHitAction(model.hits, mouse); action != "" {
 						switch {
 						case strings.HasPrefix(action, "view:"):
 							target := ofNavRequest{View: ofViewID(strings.TrimPrefix(action, "view:"))}
@@ -444,6 +469,7 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	m.hits = nil
 	m.sideHits = nil
 	m.navHits = nil
+	m.clickZones = nil
 	if width < 28 || height < 10 {
 		return []string{"  " + ofCut("AI Home · 请放大终端窗口", maxInt(1, width-3)), "  q 退出"}
 	}
@@ -457,6 +483,9 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	stats := []ofStat{
 		{dot: ofGood, words: fmt.Sprintf("%d 运行中", m.snap.sidebar.SessionsRunning)},
 		{dot: ofPink, words: fmt.Sprintf("%d 账号可用", m.snap.sidebar.AccountsOK)},
+	}
+	if egressLbl, rttMS, ok := formatResidentEgressLabel(m.snap.resident, m.snap.proxy); egressLbl != "" && rttMS > 0 {
+		stats = append(stats, ofStat{dot: rttToneRGB(rttMS, ok), words: fmt.Sprintf("%dms", rttMS)})
 	}
 	if m.snap.sidebar.SessionsWaiting > 0 {
 		stats = append(stats, ofStat{dot: ofWarn, words: fmt.Sprintf("%d 待你处理", m.snap.sidebar.SessionsWaiting), hot: true})
@@ -481,12 +510,24 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 		m.sideStops = stops
 	}
 
+	type pendingZone struct {
+		x, lineStart, width, height int
+		req                         *ofNavRequest
+		action                      string
+	}
+	var zones []pendingZone
+	addZone := func(x, lineStart, w, h int, req *ofNavRequest, action string) {
+		if w > 0 && h > 0 {
+			zones = append(zones, pendingZone{x: x, lineStart: lineStart, width: w, height: h, req: req, action: action})
+		}
+	}
+
 	var mainLines []string
 	switch {
 	case m.finder != nil && m.finder.open:
 		mainLines = append(mainLines,
 			ofBold(p, "快速跳转 / 查找"),
-			ofDimText(p, "搜索视图、实时账号、已保存 Server 与全部 49 个 CLI 命令"),
+			ofDimText(p, "搜索视图、实时账号、已保存 Server 与全部 CLI 命令"),
 			"",
 		)
 		mainLines = append(mainLines, m.finder.render(p, s.main, maxInt(10, mid-4), len(top)+4)...)
@@ -498,22 +539,20 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 		)
 		mainLines = append(mainLines, m.renderHelpCard(p, s.main)...)
 	default:
-		// 页头
-		sub := "统一 AI 终端控制面 · 所有指标均来自本机真实运行态与数据库"
-		if m.loading && !m.snap.loaded {
-			sub = ofSpinner(p, m.animFrame) + " 正在读取账号、活跃会话与近 7 天用量…"
-		} else if m.notice != "" {
-			sub = ofInk(p, m.notice, ofWarn)
+		// 0. 霸气 3D 渐变「AI HOME」Hero Banner 卡片（含实时出口延迟、健康脉冲、可点击命令检索条）
+		heroStart := len(mainLines)
+		heroLines, heroProxyLine, heroSearchLine, heroRightX, heroRightW := renderCockpitHeroBanner(p, s.main, m, now)
+		mainLines = append(mainLines, heroLines...)
+		if heroProxyLine >= 0 && heroRightW > 0 {
+			req := ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}
+			addZone(mainX+heroRightX, heroStart+heroProxyLine, heroRightW, 1, &req, "")
 		}
-		pillRight := ofPill(p, "Ctrl+K 查找", ofPink)
-		m.hits = append(m.hits, terminalActionHit{x: mainX + s.main - ofSize(pillRight), y: 3, width: ofSize(pillRight), action: "finder"})
-		mainLines = append(mainLines,
-			ofEnds(ofBold(p, "AI Home 驾驶舱"), pillRight, s.main),
-			ofDimText(p, ofCut(sub, s.main)),
-			"",
-		)
+		if heroSearchLine >= 0 && heroRightW > 0 {
+			addZone(mainX+heroRightX, heroStart+heroSearchLine, heroRightW, 1, nil, "finder")
+		}
+		mainLines = append(mainLines, "")
 
-		// 1. 4 格实时 KPI 瓦片
+		// 1. 4 格实时可点击 KPI 瓦片
 		usageVal := "—"
 		usageSub := ofDimText(p, "近 7 天")
 		if m.snap.usage.HasData {
@@ -524,6 +563,10 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 		if m.snap.sidebar.SessionsWaiting > 0 {
 			sessTone = ofToneWarn
 		}
+		appSub := ofDimText(p, fmt.Sprintf("%d 代理 · %d Server", m.snap.appsProxied, maxInt(1, len(m.snap.servers))))
+		if _, rttMS, ok := formatResidentEgressLabel(m.snap.resident, m.snap.proxy); rttMS > 0 {
+			appSub = ofInk(p, fmt.Sprintf("%dms", rttMS), rttToneRGB(rttMS, ok)) + " " + ofDimText(p, fmt.Sprintf("· %d 代理", m.snap.appsProxied))
+		}
 		tiles := []ofTileSpec{
 			{Title: "账号池 · a", Value: fmt.Sprintf("%d/%d", m.snap.sidebar.AccountsOK, m.snap.sidebar.AccountsTotal), Sub: ofDimText(p, "可用账号"), ValueRGB: ofGood, HasColor: true},
 			{Title: "活跃会话 · w", Value: fmt.Sprint(m.snap.sidebar.SessionsRunning), Sub: func() string {
@@ -533,12 +576,31 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 				return ofDimText(p, fmt.Sprintf("共 %d 条持久会话", m.snap.sidebar.SessionsTotal))
 			}(), Tone: sessTone, ValueRGB: ofPink, HasColor: true},
 			{Title: "用量 · s", Value: usageVal, Sub: usageSub, ValueRGB: ofDeep, HasColor: true},
-			{Title: "应用 / Server", Value: fmt.Sprintf("%d / %d", m.snap.appsRunning, maxInt(1, len(m.snap.servers))), Sub: ofDimText(p, "p 看台 · v Server"), ValueRGB: [3]int{120, 180, 255}, HasColor: true},
+			{Title: "应用 / 代理 · p", Value: fmt.Sprint(m.snap.appsRunning), Sub: appSub, ValueRGB: [3]int{56, 189, 248}, HasColor: true},
 		}
-		mainLines = append(mainLines, ofTileRow(p, s.main, tiles)...)
+		tileStart := len(mainLines)
+		tileRows := ofTileRow(p, s.main, tiles)
+		mainLines = append(mainLines, tileRows...)
+		tileViews := []ofNavRequest{
+			{View: ofViewAccounts},
+			{View: ofViewSessions},
+			{View: ofViewUsage},
+			{View: ofViewApps},
+		}
+		if len(tileRows) <= 5 {
+			each := (s.main - ofCardGap*(len(tiles)-1)) / len(tiles)
+			for i := range tileViews {
+				req := tileViews[i]
+				tw := each
+				if i == len(tiles)-1 {
+					tw = s.main - (each+ofCardGap)*i
+				}
+				addZone(mainX+i*(each+ofCardGap), tileStart, tw, len(tileRows), &req, "")
+			}
+		}
 		mainLines = append(mainLines, "")
 
-		// 2. 双栏实时卡片：谁在做什么 + 账号额度
+		// 2. 双栏实时卡片：谁在做什么 + 账号额度（整卡可鼠标点击进入）
 		whoCard := ofCardSpec{
 			Title: "谁在做什么 · w",
 			Tone:  sessTone,
@@ -549,9 +611,9 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 					}
 					return []string{ofDimText(p, "当前没有活跃持久会话")}
 				}
-				out := make([]string, 0, 5)
+				out := make([]string, 0, 4)
 				for i, it := range m.snap.sidebar.Sessions {
-					if i >= 5 {
+					if i >= 4 {
 						break
 					}
 					sign := ofDimText(p, "○")
@@ -579,10 +641,10 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 				if len(m.snap.sidebar.Accounts) == 0 {
 					return []string{ofDimText(p, "暂无已配置账号快照")}
 				}
-				out := make([]string, 0, 5)
+				out := make([]string, 0, 4)
 				barW := maxInt(6, minInt(14, w-26))
 				for i, a := range m.snap.sidebar.Accounts {
-					if i >= 5 {
+					if i >= 4 {
 						break
 					}
 					right := ofDimText(p, "—")
@@ -596,15 +658,29 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 				return out
 			},
 		}
+		pairStart := len(mainLines)
 		if s.main >= 76 {
-			mainLines = append(mainLines, ofBeside(p, s.main, whoCard, acctCard)...)
+			pairRows := ofBeside(p, s.main, whoCard, acctCard)
+			mainLines = append(mainLines, pairRows...)
+			half := (s.main - ofCardGap) / 2
+			reqSS := ofNavRequest{View: ofViewSessions}
+			reqLS := ofNavRequest{View: ofViewAccounts}
+			addZone(mainX, pairStart, half, len(pairRows), &reqSS, "")
+			addZone(mainX+half+ofCardGap, pairStart, s.main-half-ofCardGap, len(pairRows), &reqLS, "")
 		} else {
-			mainLines = append(mainLines, ofBeside(p, s.main, whoCard)...)
+			r1 := ofBeside(p, s.main, whoCard)
+			mainLines = append(mainLines, r1...)
+			reqSS := ofNavRequest{View: ofViewSessions}
+			addZone(mainX, pairStart, s.main, len(r1), &reqSS, "")
 			mainLines = append(mainLines, "")
-			mainLines = append(mainLines, ofBeside(p, s.main, acctCard)...)
+			p2 := len(mainLines)
+			r2 := ofBeside(p, s.main, acctCard)
+			mainLines = append(mainLines, r2...)
+			reqLS := ofNavRequest{View: ofViewAccounts}
+			addZone(mainX, p2, s.main, len(r2), &reqLS, "")
 		}
 
-		// 3. 近 7 天平滑 Braille 用量波形卡片（与 OpenFactory 主视觉同级冲击力）
+		// 3. 近 7 天平滑 Braille 用量波形卡片（整卡可点击进入用量看板）
 		if m.snap.usage.HasData && len(m.snap.usage.DailyTotal) > 0 {
 			mainLines = append(mainLines, "")
 			peakIdx := 0
@@ -669,23 +745,69 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 					return rows
 				},
 			}
-			mainLines = append(mainLines, ofBeside(p, s.main, waveCard)...)
+			waveStart := len(mainLines)
+			waveRows := ofBeside(p, s.main, waveCard)
+			mainLines = append(mainLines, waveRows...)
+			reqUsage := ofNavRequest{View: ofViewUsage}
+			addZone(mainX, waveStart, s.main, len(waveRows), &reqUsage, "")
 		}
 
-		// 4. 底部工作台快捷卡片
+		// 4. 底部交互式快捷发射台（每个按钮皆可鼠标直点）
 		mainLines = append(mainLines, "")
-		quickCard := ofCardSpec{
-			Title: "快捷工作台 · 按字母直达或按 / 搜索全部命令",
-			Lines: func(w int) []string {
-				row1 := fmt.Sprintf("%s 账号卡片   %s 会话雷达   %s 用量看板   %s 模型工作台",
-					ofPill(p, "a", ofPink), ofPill(p, "w", ofPink), ofPill(p, "s", ofPink), ofPill(p, "m", ofPink))
-				cmdCount := "49"
-				if m.catalog != nil && len(m.catalog.roots) > 0 {
-					cmdCount = fmt.Sprint(len(m.catalog.roots))
+		cmdCount := "65"
+		if m.catalog != nil && len(m.catalog.roots) > 0 {
+			cmdCount = fmt.Sprint(len(m.catalog.roots))
+		}
+		type quickBtn struct {
+			key   string
+			label string
+			rgb   [3]int
+			req   ofNavRequest
+		}
+		row1Btns := []quickBtn{
+			{"a", "账号池", ofPink, ofNavRequest{View: ofViewAccounts}},
+			{"w", "会话雷达", ofPink, ofNavRequest{View: ofViewSessions}},
+			{"s", "用量看板", ofPink, ofNavRequest{View: ofViewUsage}},
+			{"m", "模型工作台", ofPink, ofNavRequest{View: ofViewModels}},
+			{"p", "应用看台", ofGood, ofNavRequest{View: ofViewApps}},
+		}
+		row2Btns := []quickBtn{
+			{"g", "代理出口池", ofDeep, ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}},
+			{"v", "Server", ofDeep, ofNavRequest{View: ofViewServers}},
+			{"D", "系统诊断", ofDeep, ofNavRequest{View: ofViewDoctor}},
+			{"R", "历史续聊", ofDeep, ofNavRequest{View: ofViewResume}},
+			{"/", "全部命令 (" + cmdCount + ")", ofPink, ofNavRequest{View: ofViewCommands}},
+		}
+		quickStart := len(mainLines)
+		renderBtnRow := func(btns []quickBtn, w int, lineIdx int) string {
+			var parts []string
+			curX := 2 // card left border + padding
+			for _, b := range btns {
+				seg := ofPill(p, b.key, b.rgb) + " " + ofInk(p, b.label, ofText)
+				sw := ofSize(seg)
+				gap := 0
+				if len(parts) > 0 {
+					gap = 2
 				}
-				row2 := fmt.Sprintf("%s 应用看台   %s Server     %s 系统诊断   %s 命令导航 (%s)",
-					ofPill(p, "p", ofDeep), ofPill(p, "v", ofDeep), ofPill(p, "D", ofDeep), ofPill(p, "/", ofPink), cmdCount)
-				return []string{ofCut(row1, w), ofCut(row2, w)}
+				if curX-2+gap+sw > w {
+					break
+				}
+				curX += gap
+				req := b.req
+				addZone(mainX+curX, lineIdx, sw, 1, &req, "")
+				parts = append(parts, seg)
+				curX += sw
+			}
+			return strings.Join(parts, "  ")
+		}
+		quickCard := ofCardSpec{
+			Title: "快捷工作台 · 点击按钮或按快捷键直达",
+			Tone:  ofToneDim,
+			Lines: func(w int) []string {
+				return []string{
+					renderBtnRow(row1Btns, w, quickStart+1),
+					renderBtnRow(row2Btns, w, quickStart+2),
+				}
 			},
 		}
 		mainLines = append(mainLines, ofBeside(p, s.main, quickCard)...)
@@ -699,6 +821,22 @@ func (m *cockpitModel) frame(width, height int, now time.Time) []string {
 	visibleMain := mainLines
 	if len(mainLines) > mid && mid > 0 {
 		visibleMain = mainLines[m.offset:minInt(len(mainLines), m.offset+mid)]
+	}
+	// 把逻辑行号换算为当前视口屏幕 1-based 坐标，保证滚动后点击依然像素级精准
+	for _, z := range zones {
+		visStart := maxInt(z.lineStart, m.offset)
+		visEnd := minInt(z.lineStart+z.height-1, m.offset+len(visibleMain)-1)
+		if visEnd < visStart {
+			continue
+		}
+		m.clickZones = append(m.clickZones, cockpitClickZone{
+			x:      z.x,
+			y:      len(top) + 1 + (visStart - m.offset),
+			width:  z.width,
+			height: visEnd - visStart + 1,
+			req:    z.req,
+			action: z.action,
+		})
 	}
 
 	actions := []terminalAction{
@@ -832,15 +970,26 @@ func collectCockpitFastSnapshot(ctx context.Context, runtime commandRuntime, hom
 		}
 	}
 
-	// 3. 本机运行中应用数
+	// 3. 本机运行中应用数与代理实例数 + 实时出口遥测
 	if instances, lErr := appsessions.New(home).List(ctx); lErr == nil {
 		for _, inst := range instances {
 			if inst.Live {
 				out.appsRunning++
+				if inst.Proxied {
+					out.appsProxied++
+				}
 			}
 		}
 	}
 	out.sidebar.AppsRunning = out.appsRunning
+	out.proxy = collectProxyPoolTelemetry(ctx, home, runtime)
+	if client, err := proxycontrol.Load(home); err == nil {
+		pCtx, pCancel := context.WithTimeout(ctx, 400*time.Millisecond)
+		if st, sErr := client.Status(pCtx); sErr == nil {
+			out.resident = st
+		}
+		pCancel()
+	}
 
 	// 4. 已保存 Server 列表
 	if store, err := webuicontrolplaneapi.ListProfiles(ctx, home); err == nil {

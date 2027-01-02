@@ -1,6 +1,8 @@
 package pluginhost
 
 import (
+	"strings"
+
 	"github.com/madou1217/ai_home/internal/adapters/pluginartifact"
 	"github.com/madou1217/ai_home/internal/pluginerr"
 )
@@ -55,6 +57,17 @@ func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance 
 				p.onAudit("plugin-instance-quarantined", map[string]any{"pluginId": spec.PluginID, "instanceId": spec.InstanceID, "code": firstNonEmpty(errorCode(err), "plugin_verification_failed")})
 			}
 			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(spec.Runtime), "process") {
+			if _, err := processSandboxPolicyFor(spec); err != nil {
+				if spec.InstanceID == strictInstance {
+					return nil, err
+				}
+				if p.onAudit != nil {
+					p.onAudit("plugin-instance-quarantined", map[string]any{"pluginId": spec.PluginID, "instanceId": spec.InstanceID, "code": firstNonEmpty(errorCode(err), codeProcessSandboxPolicy)})
+				}
+				continue
+			}
 		}
 		verified = append(verified, spec)
 	}

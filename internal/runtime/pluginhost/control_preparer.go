@@ -407,18 +407,46 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 			continue
 		}
 		manifest, _ := matched["manifest"].(map[string]any)
+		networkFailed := false
 		if enabled && pluginartifact.RequiresTrustedNetworkSignature(manifest) {
 			if err := p.verifyNetworkRecord(matched, validation.ProbeNodeVersion); err != nil {
+				networkFailed = true
 				report.Issues = append(report.Issues, DoctorIssue{Code: "plugin_network_verification_failed", InstanceID: instID, PluginID: pluginID, Detail: firstNonEmpty(errorCode(err), "network_verification_failed")})
 			}
 		}
+		permUnack := false
 		if enabled && hasDeclaredPermissions(manifest) {
 			if stringField(inst, "permissionsAcceptedFingerprint") != pluginartifact.PermissionFingerprint(manifest) {
+				permUnack = true
 				report.Issues = append(report.Issues, DoctorIssue{
 					Code:       CodePermissionsUnacknowledged,
 					InstanceID: instID,
 					PluginID:   pluginID,
 				})
+			}
+		}
+		if enabled && !networkFailed && !activeArtifacts[pluginID+"@"+version] && manifest != nil {
+			cfg, _ := inst["configuration"].(map[string]any)
+			spec := NewPluginSpec(stringField(matched, "directory"), instID, pluginID, version, manifest, cfg)
+			spec.Digest = stringField(matched, "digest")
+			if err := p.prepareViewInstance(doc, &spec, validation.ProbeNodeVersion); err != nil {
+				if !(permUnack && errorCode(err) == CodePermissionsUnacknowledged) {
+					report.Issues = append(report.Issues, DoctorIssue{
+						Code:       firstNonEmpty(errorCode(err), "plugin_verification_failed"),
+						InstanceID: instID,
+						PluginID:   pluginID,
+						Detail:     err.Error(),
+					})
+				}
+			} else if strings.EqualFold(strings.TrimSpace(spec.Runtime), "process") {
+				if _, err := processSandboxPolicyFor(spec); err != nil {
+					report.Issues = append(report.Issues, DoctorIssue{
+						Code:       firstNonEmpty(errorCode(err), codeProcessSandboxPolicy),
+						InstanceID: instID,
+						PluginID:   pluginID,
+						Detail:     err.Error(),
+					})
+				}
 			}
 		}
 	}

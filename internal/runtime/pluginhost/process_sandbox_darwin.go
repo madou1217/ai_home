@@ -32,7 +32,7 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 	if !ok || owner.Uid != 0 {
 		return nil, nil, pluginerr.New(codeProcessSandboxUnavailable, "固定 Seatbelt backend 所有权不可信")
 	}
-	executable, reads, directories, err := processSandboxBootstrap(policy, command)
+	plan, err := processSandboxBootstrap(policy, command)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -40,8 +40,10 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 	profile.WriteString("(version 1)\n(deny default)\n")
 	// Existing stdio pipes are inherited. Reopening stdio may not reach fd3+
 	// or grant access to another process's descriptors.
-	metadataPaths := append([]string{policy.artifact, executable, "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/0", "/dev/fd/1", "/dev/fd/2"}, reads...)
-	metadataPaths = append(metadataPaths, directories...)
+	metadataPaths := append([]string{policy.artifact, plan.executable, "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/0", "/dev/fd/1", "/dev/fd/2"}, plan.reads...)
+	metadataPaths = append(metadataPaths, plan.directories...)
+	metadataPaths = append(metadataPaths, plan.metadata...)
+	metadataPaths = append(metadataPaths, plan.readDataLiterals...)
 	if policy.state != "" {
 		metadataPaths = append(metadataPaths, policy.state)
 	}
@@ -49,10 +51,13 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 	for _, path := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/stdin", "/dev/fd/0"} {
 		processSandboxRule(&profile, "file-read-data", "literal", path)
 	}
+	for _, path := range plan.readDataLiterals {
+		processSandboxRule(&profile, "file-read-data", "literal", path)
+	}
 	for _, path := range []string{"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/fd/1", "/dev/fd/2"} {
 		processSandboxRule(&profile, "file-write-data", "literal", path)
 	}
-	processSandboxRule(&profile, "process-exec", "literal", executable)
+	processSandboxRule(&profile, "process-exec", "literal", plan.executable)
 	// This core owns only the original Cmd. Fork remains denied until a
 	// canonical process broker can own and retire every permitted descendant.
 	profile.WriteString("(allow signal (target self))\n")
@@ -60,11 +65,13 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 		processSandboxRule(&profile, "sysctl-read", "sysctl-name", name)
 	}
 	processSandboxRule(&profile, "file-read*", "subpath", policy.artifact)
-	for _, path := range reads {
+	for _, path := range plan.reads {
 		processSandboxRule(&profile, "file-read*", "literal", path)
+		processSandboxRule(&profile, "file-map-executable", "literal", path)
 	}
-	for _, path := range directories {
+	for _, path := range plan.directories {
 		processSandboxRule(&profile, "file-read*", "subpath", path)
+		processSandboxRule(&profile, "file-map-executable", "subpath", path)
 	}
 	if policy.readState {
 		processSandboxRule(&profile, "file-read*", "subpath", policy.state)
@@ -92,7 +99,7 @@ func platformProcessSandboxCommand(policy processSandboxPolicy, command string, 
 	if sealErr := errors.Join(writeErr, syncErr, closeErr); sealErr != nil {
 		return nil, owned.cleanup, errors.Join(pluginerr.New(codeProcessSandboxUnavailable, "无法封口隔离策略文件"), sealErr)
 	}
-	argv := append([]string{"-f", profilePath, executable}, args...)
+	argv := append([]string{"-f", profilePath, plan.executable}, args...)
 	cmd := exec.Command(processSandboxBackend, argv...)
 	cmd.Dir = policy.artifact
 	cmd.Env = processSandboxEnvironment(env, policy)
@@ -120,7 +127,8 @@ func processSandboxRule(profile *strings.Builder, operation, filter, value strin
 }
 
 func processSandboxEnvironment(env []string, policy processSandboxPolicy) []string {
-	out := make([]string, 0, len(env)+3)
+	out := make([]string, 0, len(env)+4)
+	hasHome := false
 	for _, item := range env {
 		name, _, ok := strings.Cut(item, "=")
 		if !ok || strings.HasPrefix(name, "DYLD_") || strings.HasPrefix(name, "__XPC_DYLD_") || strings.HasPrefix(name, "LD_") {
@@ -129,6 +137,8 @@ func processSandboxEnvironment(env []string, policy processSandboxPolicy) []stri
 		switch name {
 		case "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE", "TMPDIR", "NODE_OPTIONS", "AIH_PLUGIN_STATE_DIR":
 			continue
+		case "HOME":
+			hasHome = true
 		}
 		out = append(out, item)
 	}
@@ -139,58 +149,112 @@ func processSandboxEnvironment(env []string, policy processSandboxPolicy) []stri
 	if policy.state != "" {
 		out = append(out, "AIH_PLUGIN_STATE_DIR="+policy.state)
 	}
+	if !hasHome {
+		out = append(out, "HOME=/nonexistent")
+	}
 	return append(out, "PYTHONNOUSERSITE=1", "PYTHONDONTWRITEBYTECODE=1", "TMPDIR="+tmp)
 }
 
-func processSandboxBootstrap(policy processSandboxPolicy, command string) (string, []string, []string, error) {
+type processSandboxBootstrapPlan struct {
+	executable       string
+	reads            []string
+	directories      []string
+	metadata         []string
+	readDataLiterals []string
+}
+
+type processSandboxOSResource struct {
+	path  string
+	roots []string
+}
+
+const (
+	processSandboxCryptexDyldPath      = "/System/Cryptexes/OS/System/Library/dyld"
+	processSandboxPrebootCryptexRoot   = "/System/Volumes/Preboot/Cryptexes"
+	processSandboxPrebootCryptexDyld   = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld"
+)
+
+func processSandboxBootstrap(policy processSandboxPolicy, command string) (processSandboxBootstrapPlan, error) {
+	var plan processSandboxBootstrapPlan
 	path, err := exec.LookPath(command)
 	if err != nil {
-		return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "无法绑定插件解释器或可执行文件")
+		return plan, pluginerr.New(codeProcessSandboxRuntime, "无法绑定插件解释器或可执行文件")
 	}
 	executable, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(executable) || !processSandboxSafePath(executable) {
-		return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "插件运行时不是可绑定的绝对路径")
+		return plan, pluginerr.New(codeProcessSandboxRuntime, "插件运行时不是可绑定的绝对路径")
 	}
 	info, err := os.Stat(executable)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
-		return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "插件运行时类型或权限不可绑定")
+		return plan, pluginerr.New(codeProcessSandboxRuntime, "插件运行时类型或权限不可绑定")
+	}
+	base := filepath.Base(path)
+	if base == "python3" || strings.HasPrefix(base, "python3.") {
+		// macOS Python.framework bin/python3.x is a thin stub that re-execs
+		// Resources/Python.app/Contents/MacOS/Python via posix_spawn, which
+		// Seatbelt denies under (deny default). Bind the real app binary directly.
+		executable = processSandboxPythonExecutable(executable)
 	}
 	systemRoots, err := processSandboxSystemRoots()
 	if err != nil {
-		return "", nil, nil, err
+		return plan, err
 	}
 	reads := []string{executable}
-	var directories []string
+	var directories, metadata, readDataLiterals []string
 	// Fixed OS resources are canonical and root-controlled before any grant.
 	// In particular, /usr/lib itself is NOT granted as a read-data subtree.
-	for _, resource := range []string{"/usr/lib/dyld", "/System/Library/CoreServices/SystemVersion.plist", "/System/Library/dyld", "/usr/share/locale", "/usr/share/zoneinfo", "/usr/share/icu"} {
-		bound, err := filepath.EvalSymlinks(resource)
+	osResources := []processSandboxOSResource{
+		{path: "/usr/lib/dyld", roots: []string{"/usr/lib"}},
+		{path: "/System/Library/CoreServices/SystemVersion.plist", roots: []string{"/System/Library"}},
+		{path: "/System/Library/dyld", roots: []string{"/System/Library"}},
+		{path: "/usr/share/locale", roots: []string{"/usr/share"}},
+		// On macOS /usr/share/zoneinfo symlinks into /private/var/db/timezone/tz/<ver>/zoneinfo.
+		{path: "/usr/share/zoneinfo", roots: []string{"/usr/share", "/private/var/db/timezone"}},
+		{path: "/usr/share/icu", roots: []string{"/usr/share"}},
+	}
+	for _, resource := range osResources {
+		bound, err := filepath.EvalSymlinks(resource.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // Optional OS resource: absence grants nothing.
 		}
-		root := "/System/Library"
-		if strings.HasPrefix(resource, "/usr/lib/") {
-			root = "/usr/lib"
-		} else if strings.HasPrefix(resource, "/usr/share/") {
-			root = "/usr/share"
-		}
-		canonicalRoot, rootErr := processSandboxDirectory(root)
-		if err != nil || rootErr != nil || bound == canonicalRoot || !processSandboxWithin(canonicalRoot, bound) || !processSandboxTrustedOSPath(bound) {
-			return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "OS bootstrap 资源不能绑定到受信系统边界")
+		if err != nil || !processSandboxTrustedOSPath(bound) || !processSandboxWithinAnyRoot(bound, resource.roots) {
+			return plan, pluginerr.New(codeProcessSandboxRuntime, "OS bootstrap 资源不能绑定到受信系统边界")
 		}
 		info, err := os.Stat(bound)
 		if err != nil {
-			return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "无法确认 OS bootstrap 资源")
+			return plan, pluginerr.New(codeProcessSandboxRuntime, "无法确认 OS bootstrap 资源")
+		}
+		if bound != resource.path {
+			metadata = append(metadata, processSandboxSymlinkChain(resource.path)...)
 		}
 		if info.IsDir() {
 			directories = append(directories, bound)
 		} else if info.Mode().IsRegular() {
 			reads = append(reads, bound)
 		} else {
-			return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "OS bootstrap 资源类型不受支持")
+			return plan, pluginerr.New(codeProcessSandboxRuntime, "OS bootstrap 资源类型不受支持")
 		}
 	}
-	base := filepath.Base(path)
+	// Modern macOS stores the dyld shared cache inside the Cryptex graft point,
+	// and libignition opens "/" plus Cryptex ancestors via openat(2) during dyld4
+	// bootstrap (matching Apple's dyld-support.sb, narrowed strictly to dyld).
+	if cryptexDir, ok, err := processSandboxCryptexDyld(); err != nil {
+		return plan, err
+	} else if ok {
+		directories = append(directories, processSandboxCryptexDyldPath, cryptexDir)
+		metadata = append(metadata, processSandboxSymlinkChain(processSandboxCryptexDyldPath)...)
+		readDataLiterals = append(readDataLiterals,
+			"/",
+			"/System",
+			"/System/Cryptexes",
+			"/System/Cryptexes/OS",
+			"/System/Volumes",
+			"/System/Volumes/Preboot",
+			processSandboxPrebootCryptexRoot,
+			"/System/Volumes/Preboot/Cryptexes/OS",
+		)
+	}
+	var pythonLibrary string
 	switch {
 	case processSandboxWithin(policy.artifact, executable):
 		// A verified native artifact may carry its own adjacent libraries.
@@ -199,37 +263,226 @@ func processSandboxBootstrap(policy processSandboxPolicy, command string) (strin
 	case base == "python3" || strings.HasPrefix(base, "python3."):
 		library, libraryErr := processSandboxPythonLibrary(executable)
 		if libraryErr != nil {
-			return "", nil, nil, libraryErr
+			return plan, libraryErr
 		}
+		pythonLibrary = library
 		directories = append(directories, library)
 	default:
-		return "", nil, nil, pluginerr.New(codeProcessSandboxRuntime, "该外部运行时尚无精确只读 bootstrap 合同")
+		return plan, pluginerr.New(codeProcessSandboxRuntime, "该外部运行时尚无精确只读 bootstrap 合同")
 	}
-	dependencies, frameworks, err := processSandboxMachOLibraries(executable, policy.artifact, systemRoots)
+	dependencies, frameworks, depMetadata, err := processSandboxMachOLibraries(executable, executable, policy.artifact, systemRoots)
 	if err != nil {
-		return "", nil, nil, err
+		return plan, err
 	}
 	reads = append(reads, dependencies...)
 	directories = append(directories, frameworks...)
+	metadata = append(metadata, depMetadata...)
+	if pythonLibrary != "" {
+		extReads, extFrameworks, extMetadata := processSandboxPythonDynloadLibraries(pythonLibrary, executable, policy.artifact, systemRoots)
+		reads = append(reads, extReads...)
+		directories = append(directories, extFrameworks...)
+		metadata = append(metadata, extMetadata...)
+	}
 	slices.Sort(reads)
 	reads = slices.Compact(reads)
 	slices.Sort(directories)
 	directories = slices.Compact(directories)
-	return executable, reads, directories, nil
+	slices.Sort(metadata)
+	metadata = slices.Compact(metadata)
+	slices.Sort(readDataLiterals)
+	readDataLiterals = slices.Compact(readDataLiterals)
+	plan = processSandboxBootstrapPlan{
+		executable:       executable,
+		reads:            reads,
+		directories:      directories,
+		metadata:         metadata,
+		readDataLiterals: readDataLiterals,
+	}
+	return plan, nil
+}
+
+func processSandboxWithinAnyRoot(bound string, roots []string) bool {
+	for _, root := range roots {
+		canonicalRoot, err := processSandboxDirectory(root)
+		if err != nil {
+			continue
+		}
+		if bound != canonicalRoot && processSandboxWithin(canonicalRoot, bound) {
+			return true
+		}
+	}
+	return false
+}
+
+func processSandboxSymlinkChain(path string) []string {
+	cur := filepath.Clean(path)
+	if !filepath.IsAbs(cur) || !processSandboxSafePath(cur) {
+		return nil
+	}
+	out := []string{cur}
+	for hop := 0; hop < 16; hop++ {
+		parts := strings.Split(strings.TrimPrefix(cur, "/"), "/")
+		prefix := ""
+		resolved := false
+		for i, part := range parts {
+			if part == "" {
+				continue
+			}
+			prefix += "/" + part
+			info, err := os.Lstat(prefix)
+			if err != nil {
+				return out
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				out = append(out, prefix)
+				target, err := os.Readlink(prefix)
+				if err != nil {
+					return out
+				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(prefix), target)
+				}
+				tail := append([]string{target}, parts[i+1:]...)
+				next := filepath.Clean(filepath.Join(tail...))
+				if !filepath.IsAbs(next) || !processSandboxSafePath(next) || next == cur {
+					return out
+				}
+				out = append(out, next)
+				cur = next
+				resolved = true
+				break
+			}
+		}
+		if !resolved {
+			break
+		}
+	}
+	return out
+}
+
+func processSandboxCryptexDyld() (string, bool, error) {
+	bound, err := filepath.EvalSymlinks(processSandboxCryptexDyldPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, pluginerr.New(codeProcessSandboxRuntime, "Cryptex dyld 资源不能绑定到受信系统边界")
+	}
+	if bound != processSandboxPrebootCryptexDyld && !processSandboxWithin(processSandboxPrebootCryptexDyld, bound) {
+		return "", false, pluginerr.New(codeProcessSandboxRuntime, "Cryptex dyld 资源不能绑定到受信系统边界")
+	}
+	if !processSandboxTrustedCryptexPath(bound) {
+		return "", false, pluginerr.New(codeProcessSandboxRuntime, "Cryptex dyld 资源不能绑定到受信系统边界")
+	}
+	info, err := os.Stat(bound)
+	if err != nil || !info.IsDir() {
+		return "", false, pluginerr.New(codeProcessSandboxRuntime, "Cryptex dyld 资源类型不受支持")
+	}
+	return bound, true, nil
+}
+
+func processSandboxTrustedCryptexPath(path string) bool {
+	if !filepath.IsAbs(path) || !processSandboxSafePath(path) || filepath.Clean(path) != path {
+		return false
+	}
+	for {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		owner, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != 0 {
+			return false
+		}
+		// Apple's SIP-protected Preboot Cryptex graft mount point carries 0777
+		// root-owned mode; every other ancestor must remain non-group/world-writable.
+		if path == processSandboxPrebootCryptexRoot {
+			if !info.IsDir() {
+				return false
+			}
+		} else if info.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return true
+		}
+		path = parent
+	}
+}
+
+func processSandboxPythonFrameworkVersionDir(executable string) (string, string, bool) {
+	for _, marker := range []string{"/Python.framework/Versions/", "/Python3.framework/Versions/"} {
+		if before, after, ok := strings.Cut(executable, marker); ok {
+			version, _, _ := strings.Cut(after, "/")
+			if processSandboxPythonVersion(version) {
+				return filepath.Join(before+marker, version), version, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func processSandboxPythonExecutable(executable string) string {
+	versionDir, _, ok := processSandboxPythonFrameworkVersionDir(executable)
+	if !ok {
+		return executable
+	}
+	if filepath.Dir(executable) != filepath.Join(versionDir, "bin") {
+		return executable
+	}
+	canonicalVersionDir, err := filepath.EvalSymlinks(versionDir)
+	if err != nil {
+		return executable
+	}
+	candidate := filepath.Join(versionDir, "Resources", "Python.app", "Contents", "MacOS", "Python")
+	real, err := filepath.EvalSymlinks(candidate)
+	if err != nil || !filepath.IsAbs(real) || !processSandboxSafePath(real) || !processSandboxWithin(canonicalVersionDir, real) {
+		return executable
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
+		return executable
+	}
+	return real
+}
+
+func processSandboxPythonDynloadLibraries(library, executable, artifact string, systemRoots []string) ([]string, []string, []string) {
+	dynload := filepath.Join(library, "lib-dynload")
+	entries, err := os.ReadDir(dynload)
+	if err != nil {
+		return nil, nil, nil
+	}
+	var reads, frameworks, metadata []string
+	count := 0
+	for _, entry := range entries {
+		if count >= 256 || !strings.HasSuffix(entry.Name(), ".so") {
+			continue
+		}
+		full := filepath.Join(dynload, entry.Name())
+		info, err := os.Lstat(full)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
+			continue
+		}
+		count++
+		deps, fws, meta, err := processSandboxMachOLibraries(full, executable, artifact, systemRoots)
+		if err != nil {
+			continue // Optional stdlib extension (e.g. Tk) must not block core Python bootstrap.
+		}
+		reads = append(reads, deps...)
+		frameworks = append(frameworks, fws...)
+		metadata = append(metadata, meta...)
+	}
+	return reads, frameworks, metadata
 }
 
 func processSandboxPythonLibrary(executable string) (string, error) {
 	// Framework builds bind only their actual version's stdlib. Never grant
 	// an arbitrary parent directory just because a file is named python3.
-	for _, marker := range []string{"/Python.framework/Versions/", "/Python3.framework/Versions/"} {
-		if before, after, ok := strings.Cut(executable, marker); ok {
-			version, _, _ := strings.Cut(after, "/")
-			if processSandboxPythonVersion(version) {
-				library := filepath.Join(before+marker, version, "lib", "python"+version)
-				if bound, err := processSandboxBoundLibrary(filepath.Join(before+marker, version), library); err == nil {
-					return bound, nil
-				}
-			}
+	if versionDir, version, ok := processSandboxPythonFrameworkVersionDir(executable); ok {
+		library := filepath.Join(versionDir, "lib", "python"+version)
+		if bound, err := processSandboxBoundLibrary(versionDir, library); err == nil {
+			return bound, nil
 		}
 	}
 	version := strings.TrimPrefix(filepath.Base(executable), "python")
@@ -260,9 +513,9 @@ func processSandboxPythonVersion(version string) bool {
 	return ok && major == "3" && err == nil && n >= 0 && strconv.Itoa(n) == minor
 }
 
-func processSandboxMachOLibraries(executable, artifact string, systemRoots []string) ([]string, []string, error) {
-	var reads, frameworks []string
-	pending := []string{executable}
+func processSandboxMachOLibraries(root, executable, artifact string, systemRoots []string) ([]string, []string, []string, error) {
+	var reads, frameworks, metadata []string
+	pending := []string{root}
 	visited := map[string]bool{}
 	for len(pending) != 0 {
 		path := pending[len(pending)-1]
@@ -270,13 +523,13 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 		if visited[path] {
 			continue
 		}
-		if len(visited) >= 64 || !processSandboxSafePath(path) {
-			return nil, nil, pluginerr.New(codeProcessSandboxRuntime, "运行时动态库依赖超出有界 bootstrap 合同")
+		if len(visited) >= 256 || !processSandboxSafePath(path) {
+			return nil, nil, nil, pluginerr.New(codeProcessSandboxRuntime, "运行时动态库依赖超出有界 bootstrap 合同")
 		}
 		visited[path] = true
 		file, closeFile, err := processSandboxOpenMachO(path)
 		if err != nil {
-			return nil, nil, pluginerr.New(codeProcessSandboxRuntime, "运行时不是可解析的原生 Mach-O；不隐式执行 launcher")
+			return nil, nil, nil, pluginerr.New(codeProcessSandboxRuntime, "运行时不是可解析的原生 Mach-O；不隐式执行 launcher")
 		}
 		libraries, importErr := file.ImportedLibraries()
 		var rpaths []string
@@ -286,8 +539,8 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 			}
 		}
 		closeErr := closeFile()
-		if importErr != nil || closeErr != nil || len(libraries) > 128 || len(rpaths) > 32 || len(pending) > 128 {
-			return nil, nil, pluginerr.New(codeProcessSandboxRuntime, "无法完整读取运行时动态库依赖")
+		if importErr != nil || closeErr != nil || len(libraries) > 128 || len(rpaths) > 32 || len(pending) > 256 {
+			return nil, nil, nil, pluginerr.New(codeProcessSandboxRuntime, "无法完整读取运行时动态库依赖")
 		}
 		for _, library := range libraries {
 			candidates := []string{processSandboxExpandLoader(library, path, executable)}
@@ -297,7 +550,7 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 					candidates = append(candidates, filepath.Join(processSandboxExpandLoader(rpath, path, executable), suffix))
 				}
 			}
-			resolved, framework := "", ""
+			resolved, framework, rawCandidate := "", "", ""
 			system := false
 			for _, candidate := range candidates {
 				if !filepath.IsAbs(candidate) || !processSandboxSafePath(candidate) {
@@ -305,7 +558,7 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 				}
 				bound, tree, isSystem, err := processSandboxSystemLibrary(candidate, systemRoots)
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				if isSystem {
 					resolved, framework, system = bound, tree, true
@@ -317,13 +570,17 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 				}
 				if info, err := os.Stat(real); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o022 == 0 {
 					resolved = real
+					rawCandidate = candidate
 					break
 				}
 			}
 			if resolved == "" {
-				return nil, nil, pluginerr.New(codeProcessSandboxRuntime, "动态库无法精确绑定；不回退到宽目录或环境搜索路径")
+				return nil, nil, nil, pluginerr.New(codeProcessSandboxRuntime, "动态库无法精确绑定；不回退到宽目录或环境搜索路径")
 			}
 			reads = append(reads, resolved)
+			if rawCandidate != "" && rawCandidate != resolved {
+				metadata = append(metadata, processSandboxSymlinkChain(rawCandidate)...)
+			}
 			if framework != "" {
 				frameworks = append(frameworks, framework)
 			}
@@ -332,21 +589,27 @@ func processSandboxMachOLibraries(executable, artifact string, systemRoots []str
 			}
 		}
 	}
-	return reads, frameworks, nil
+	return reads, frameworks, metadata, nil
 }
 
 // These exact OS image identities are the only dyld-cache-only exception.
 // The list is independent of LC_LOAD_DYLIB, grants literals only, and still
 // requires the existing canonical parent to be inside a root-controlled OS root.
 var processSandboxDyldCacheImages = map[string]bool{
-	"/usr/lib/libSystem.B.dylib":  true,
-	"/usr/lib/libobjc.A.dylib":    true,
-	"/usr/lib/libc++.1.dylib":     true,
-	"/usr/lib/libc++abi.dylib":    true,
-	"/usr/lib/libresolv.9.dylib":  true,
-	"/usr/lib/libz.1.dylib":       true,
-	"/usr/lib/libiconv.2.dylib":   true,
-	"/usr/lib/libicucore.A.dylib": true,
+	"/usr/lib/libSystem.B.dylib":    true,
+	"/usr/lib/libobjc.A.dylib":      true,
+	"/usr/lib/libc++.1.dylib":       true,
+	"/usr/lib/libc++abi.dylib":      true,
+	"/usr/lib/libresolv.9.dylib":    true,
+	"/usr/lib/libz.1.dylib":         true,
+	"/usr/lib/libbz2.1.0.dylib":     true,
+	"/usr/lib/libedit.3.dylib":      true,
+	"/usr/lib/libexpat.1.dylib":     true,
+	"/usr/lib/libffi.dylib":         true,
+	"/usr/lib/libncurses.5.4.dylib": true,
+	"/usr/lib/libpanel.5.4.dylib":   true,
+	"/usr/lib/libiconv.2.dylib":     true,
+	"/usr/lib/libicucore.A.dylib":   true,
 	"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation":           true,
 	"/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation":                   true,
 	"/System/Library/Frameworks/Security.framework/Versions/A/Security":                       true,
@@ -446,7 +709,11 @@ func processSandboxLibraryAllowed(path, executable, artifact string) bool {
 	if !strings.HasSuffix(path, ".dylib") && !strings.Contains(path, ".framework/") {
 		return false
 	}
-	for _, root := range []string{"/opt/homebrew/Cellar", "/usr/local/Cellar", filepath.Join(filepath.Dir(filepath.Dir(executable)), "lib")} {
+	roots := []string{"/opt/homebrew/Cellar", "/usr/local/Cellar", filepath.Join(filepath.Dir(filepath.Dir(executable)), "lib")}
+	if versionDir, _, ok := processSandboxPythonFrameworkVersionDir(executable); ok {
+		roots = append(roots, versionDir)
+	}
+	for _, root := range roots {
 		if processSandboxWithin(root, path) {
 			return true
 		}

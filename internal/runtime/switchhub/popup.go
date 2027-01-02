@@ -544,7 +544,6 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 		selRef      string
 		status      string
 		statusKind  string
-		confirmR    bool
 		busy        bool
 		usageLoaded bool
 	)
@@ -745,10 +744,7 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 
 		if busy {
 			lines = append(lines, rowWithWidth([]segment{{text: status, style: pal.accent}}, contentW, pal.reset))
-		} else if confirmR {
-			lines = append(lines, rowWithWidth([]segment{
-				{text: "确认切到选中账号并用原会话恢复（重启一次 CLI）？再按 Enter 确认，Esc 取消", style: pal.warn},
-			}, contentW, pal.reset))
+
 		} else if status != "" {
 			stStyle := pal.ok
 			if statusKind == "err" {
@@ -761,9 +757,9 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			lines = append(lines, rowWithWidth([]segment{{text: "就绪", style: pal.dim}}, contentW, pal.reset))
 		}
 
-		footerText := "Enter 切号并恢复原对话   r 刷新   Esc 关闭"
+		footerText := "↑↓ 选号   Enter 切号   r 刷新   Esc 关闭"
 		if proxyOK {
-			footerText = "Enter 无缝切号   u 不断流切号   R 重启恢复   r 刷新   Esc 关闭"
+			footerText = "↑↓/j k 选号   Enter 切号   u 不打断在途   r 刷新   Esc 关闭"
 		}
 		lines = append(lines, rowWithWidth([]segment{{text: footerText, style: pal.dim}}, contentW, pal.reset))
 		if len(lines) > h {
@@ -773,20 +769,21 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 	}
 
 	render := func() { renderer.draw(buildFrame()) }
-	render() // instant first frame
-
-	startFallback := func(item AccountItem) {
-		busy = true
-		status = "正在切号并以原会话恢复..."
-		confirmR = false
-		render()
-		go func() {
-			actx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			defer cancel()
-			err := RestartPaneWithAccount(actx, home, socket, session, paneID, panePID, item)
-			actionCh <- actionResult{err: err}
-		}()
+	// Start selection on the account currently in use (like a radio list), so
+	// opening the popup never visually points at an unrelated account.
+	initCur := currentRef()
+	for i, it := range accounts {
+		if (it.Ref != "" && it.Ref == initCur) ||
+			(proxyOK && it.CLIID != "" && it.CLIID == proxySt.Current.AccountID && it.ProviderID == proxySt.Current.ProviderID) {
+			sel = i
+			selRef = it.Ref
+			break
+		}
 	}
+	if sel >= 0 && sel < len(accounts) && selRef == "" {
+		selRef = accounts[sel].Ref
+	}
+	render() // instant first frame
 
 	reloadBasic := func() {
 		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -865,7 +862,6 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 			}
 		case res := <-actionCh:
 			busy = false
-			confirmR = false
 			if res.err != nil {
 				status = "失败: " + res.err.Error()
 				statusKind = "err"
@@ -895,23 +891,25 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 				if item.Blocked {
 					status = "该账号" + item.BlockLabel + "（认证失效，需重新登录），不能切号"
 					statusKind = "warn"
-					confirmR = false
 					render()
 					continue
 				}
-				if confirmR || !proxyOK {
-					if confirmR {
-						startFallback(item)
-					} else {
-						confirmR = true
-						status = ""
-						render()
-					}
+				if !proxyOK {
+					status = "当前会话未接入热切换代理，本窗口不执行任何重启或命令操作"
+					statusKind = "warn"
+					render()
 					continue
+				}
+				// Selecting the account already active is a no-op: just close cleanly
+				// without aborting its in-flight streams.
+				if item.Ref != "" && item.Ref == proxySt.Current.AccountRef {
+					sessionToast(socket, session, "当前已是 #"+item.CLIID)
+					return 0
 				}
 				target := item
 				busy = true
-				status = "正在无缝切号..."
+				status = "正在切号到 #" + target.CLIID + "..."
+				statusKind = ""
 				render()
 				go func() {
 					actx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -921,29 +919,25 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						actionCh <- actionResult{err: sErr}
 						return
 					}
-					msg := fmt.Sprintf("已无缝切到 #%s（%s），新账号生效", outcome.To.AccountID, outcome.To.ProviderID)
-					actionCh <- actionResult{message: msg}
+					actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s，会话与进程不变", outcome.To.AccountID)}
 				}()
 			case "\x1b[A", "\x1bOA", "k":
 				if sel > 0 {
 					sel--
-					confirmR = false
 					selRef = accounts[sel].Ref
 				}
+				status = ""
+				statusKind = ""
 				render()
 			case "\x1b[B", "\x1bOB", "j":
 				if sel < len(accounts)-1 {
 					sel++
-					confirmR = false
 					selRef = accounts[sel].Ref
 				}
+				status = ""
+				statusKind = ""
 				render()
 			case "\x1b":
-				if confirmR {
-					confirmR = false
-					render()
-					continue
-				}
 				return 0
 			case "u":
 				if proxyOK && sel >= 0 && sel < len(accounts) {
@@ -954,8 +948,13 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 						render()
 						continue
 					}
+					if target.Ref != "" && target.Ref == proxySt.Current.AccountRef {
+						sessionToast(socket, session, "当前已是 #"+target.CLIID)
+						return 0
+					}
 					busy = true
-					status = "正在仅切换账号..."
+					status = "正在平滑切到 #" + target.CLIID + "..."
+					statusKind = ""
 					render()
 					go func() {
 						actx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -965,24 +964,8 @@ func RunPopup(ctx context.Context, opts PopupOptions) int {
 							actionCh <- actionResult{err: sErr}
 							return
 						}
-						actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s（下一次请求起用新账号）", outcome.To.AccountID)}
+						actionCh <- actionResult{message: fmt.Sprintf("已切到 #%s（下一请求生效，未打断在途）", outcome.To.AccountID)}
 					}()
-				}
-			case "R":
-				if sel >= 0 && sel < len(accounts) {
-					if accounts[sel].Blocked {
-						status = "该账号" + accounts[sel].BlockLabel + "，不可切号"
-						statusKind = "warn"
-						render()
-						continue
-					}
-					if confirmR {
-						startFallback(accounts[sel])
-					} else {
-						confirmR = true
-						status = ""
-					}
-					render()
 				}
 			case "r":
 				reloadBasic()

@@ -277,5 +277,5 @@ func CloseClientPopup(ctx context.Context, socket, clientTarget string) {
 func sessionToast(socket, session, message string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	_, _ = runTmux(ctx, socket, "display-message", "-t", "="+session+":", fmt.Sprintf("[aih] %s", message))
+	_, _ = runTmux(ctx, socket, "display-message", "-d", "4000", "-t", "="+session+":", fmt.Sprintf("[aih] %s", message))
 }

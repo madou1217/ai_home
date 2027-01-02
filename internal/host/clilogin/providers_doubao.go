@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
+	doubaoprofileprobe "github.com/madou1217/ai_home/internal/adapters/doubao/profileprobe"
 	doubaostorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/doubao"
 	"github.com/madou1217/ai_home/internal/runtime/mackeychain"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
@@ -98,6 +99,11 @@ func doubaoReadCredential(runtimeDir string) ([]byte, error) {
 	}
 	if subject == "" {
 		return nil, ErrCredentialMissing
+	}
+	if doubaoprofileprobe.NeedsDisplayNameEnrichment(displayName, subject) {
+		if probedName := doubaoprofileprobe.ProbeAccountName(context.Background(), canonicalRoot); probedName != "" {
+			displayName = probedName
+		}
 	}
 	if strings.TrimSpace(displayName) == "" {
 		displayName = "豆包 " + subject

@@ -28,6 +28,7 @@ import (
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/inference"
+	doubaoprofileprobe "github.com/madou1217/ai_home/internal/adapters/doubao/profileprobe"
 	doubaostorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/doubao"
 	"github.com/madou1217/ai_home/internal/runtime/mackeychain"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
@@ -70,13 +71,19 @@ func (execCommandRunner) Run(ctx context.Context, binaryPath string, args []stri
 	return outBuf.String(), errBuf.String(), err
 }
 
+// ProfileUpdater 抽象豆包真实账号名持久化端口（DIP），由 sqliteaccount.Store 实现。
+type ProfileUpdater interface {
+	UpdateDoubaoDisplayName(ctx context.Context, accountRef accountcore.AccountRef, displayName string) (bool, error)
+}
+
 // Source 是豆包账号的模型目录发现适配器。
 type Source struct {
-	aiHomeDir    string
-	hostHomeDir  string
-	runner       CommandRunner
-	materializer doubaostorage.Materializer
-	facts        modelmetadata.ModelFactsRegistrar
+	aiHomeDir      string
+	hostHomeDir    string
+	runner         CommandRunner
+	materializer   doubaostorage.Materializer
+	facts          modelmetadata.ModelFactsRegistrar
+	profileUpdater ProfileUpdater
 }
 
 var _ accountapp.ProviderModelDiscoverer = (*Source)(nil)
@@ -97,6 +104,14 @@ func (*Source) ProviderID() string { return ProviderID }
 func (source *Source) WithModelFacts(registrar modelmetadata.ModelFactsRegistrar) *Source {
 	if source != nil {
 		source.facts = registrar
+	}
+	return source
+}
+
+// WithProfileUpdater 注入真实账号名回写端口，在刷新模型目录时顺带补全尚为占位名的豆包账号展示名。
+func (source *Source) WithProfileUpdater(updater ProfileUpdater) *Source {
+	if source != nil {
+		source.profileUpdater = updater
 	}
 	return source
 }
@@ -202,6 +217,18 @@ func (source *Source) DiscoverModels(
 		_ = source.facts.MergeModelFacts(ProviderID, facts)
 		if accountFacts, ok := source.facts.(modelmetadata.AccountModelFactsRegistrar); ok {
 			_ = accountFacts.MergeAccountModelFacts(ctx, ProviderID, facts)
+		}
+	}
+
+	// 若账号展示名仍为空或回退占位名（如 "豆包 <uid>"），趁当前隔离运行时已预热顺带补全真实账号名。
+	if source.profileUpdater != nil && doubaoprofileprobe.NeedsDisplayNameEnrichment(payload.DisplayName, payload.Subject) {
+		if accountRef, ok := modelmetadata.AccountScope(ctx); ok && accountRef.IsValid() {
+			cliServiceMu.Lock()
+			probedName := doubaoprofileprobe.ProbeAccountName(probeCtx, rootDir)
+			cliServiceMu.Unlock()
+			if probedName != "" {
+				_, _ = source.profileUpdater.UpdateDoubaoDisplayName(ctx, accountRef, probedName)
+			}
 		}
 	}
 	return models, nil

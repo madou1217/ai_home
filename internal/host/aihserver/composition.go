@@ -336,7 +336,7 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		SourceID: "capabilities",
 	})
 	agyModelWires := newAgyModelWires(options.AIHomeDir)
-	modelDiscovery, err := newModelDiscovery(catalog, options.ModelDiscoverers, codexVersions, agyModelWires, modelModalities, options.AIHomeDir)
+	modelDiscovery, err := newModelDiscovery(catalog, options.ModelDiscoverers, codexVersions, agyModelWires, modelModalities, options.AIHomeDir, store)
 	if err != nil {
 		_ = clientVersions.Close()
 		_ = store.Close()
@@ -829,6 +829,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return serverHandlers{}, nil, fmt.Errorf("创建 zcode 身份补全器失败: %w", err)
 	}
 	startZcodeProfileRefresh(ctx, zcodeProfileRefresher, store)
+	startDoubaoProfileRefresh(ctx, aiHomeDir, store)
 	modelUsage, err := newModelUsageRuntime(
 		ctx,
 		aiHomeDir,

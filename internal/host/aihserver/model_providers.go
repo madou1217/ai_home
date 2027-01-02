@@ -49,7 +49,8 @@ type modelProviderContext struct {
 	agyModelWires     agycodeassist.ModelWireWriter
 	modalityRegistrar modelmetadata.ModelDescriptorRegistrar
 	// aiHomeDir 供需要宿主事实的目录源读取（如 zcode 的真实 app_version 缓存）。
-	aiHomeDir string
+	aiHomeDir            string
+	doubaoProfileUpdater doubaomodelcatalog.ProfileUpdater
 }
 
 // modelProviderModule 是一个 Provider（或家族）的模型目录装配单元。
@@ -245,6 +246,9 @@ func buildDoubaoModelProvider(context modelProviderContext) ([]accountapp.Provid
 	source := doubaomodelcatalog.New(context.aiHomeDir)
 	if registrar, ok := context.modalityRegistrar.(modelmetadata.ModelFactsRegistrar); ok {
 		source.WithModelFacts(registrar)
+	}
+	if context.doubaoProfileUpdater != nil {
+		source.WithProfileUpdater(context.doubaoProfileUpdater)
 	}
 	return []accountapp.ProviderModelDiscoverer{source}, nil
 }

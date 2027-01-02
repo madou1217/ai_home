@@ -10,6 +10,7 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	agycodeassist "github.com/madou1217/ai_home/internal/adapters/agy/codeassist"
 	"github.com/madou1217/ai_home/internal/adapters/clientversion"
+	doubaomodelcatalog "github.com/madou1217/ai_home/internal/adapters/doubao/modelcatalog"
 	codexresponses "github.com/madou1217/ai_home/internal/adapters/codex/responses"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/claudenativerelay"
@@ -247,6 +248,7 @@ func newModelDiscovery(
 	agyModelWires agycodeassist.ModelWireWriter,
 	modalityRegistrar modelmetadata.ModelDescriptorRegistrar,
 	aiHomeDir string,
+	doubaoProfileUpdater doubaomodelcatalog.ProfileUpdater,
 ) (*accountapp.ModelDiscovery, error) {
 	strategies := injected
 	if len(strategies) == 0 {
@@ -255,11 +257,12 @@ func newModelDiscovery(
 			CheckRedirect: rejectOAuthRedirect,
 		}
 		built, err := buildModelProviderSources(modelProviderContext{
-			client:            client,
-			codexVersions:     codexVersions,
-			agyModelWires:     agyModelWires,
-			modalityRegistrar: modalityRegistrar,
-			aiHomeDir:         aiHomeDir,
+			client:               client,
+			codexVersions:        codexVersions,
+			agyModelWires:        agyModelWires,
+			modalityRegistrar:    modalityRegistrar,
+			aiHomeDir:            aiHomeDir,
+			doubaoProfileUpdater: doubaoProfileUpdater,
 		})
 		if err != nil {
 			return nil, err

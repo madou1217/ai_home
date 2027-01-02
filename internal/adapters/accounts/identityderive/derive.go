@@ -50,10 +50,16 @@ var (
 	lastNameKeys  = map[string]bool{"lastname": true, "familyname": true, "surname": true}
 )
 
-// 不参与身份提取的子树/键：令牌、密钥、签名、授权。
+// 不参与身份提取的子树/键：令牌、密钥、签名、授权以及二进制文件/钥匙串快照容器。
 var bannedKeyParts = []string{
 	"token", "secret", "password", "passwd", "refresh", "access", "signature",
 	"authorization", "cookie", "apikey", "api_key", "credentialsecret", "privatekey",
+	"libraryfiles", "keychainsnapshot", "databaseb64", "keychainitems",
+}
+
+// 精确匹配的不透明快照容器键，跳过整棵子树避免把路径或 base64 误解析为手机号/昵称。
+var bannedExactKeys = map[string]bool{
+	"files": true,
 }
 
 type candidate struct {
@@ -115,6 +121,9 @@ func (collector *collector) walk(value any, path string, depth int) {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
+			if strings.ContainsAny(key, `/\`) {
+				continue
+			}
 			normalized := normalizeKey(key)
 			if isBannedKey(normalized) {
 				continue
@@ -293,6 +302,9 @@ func normalizeKey(key string) string {
 }
 
 func isBannedKey(key string) bool {
+	if bannedExactKeys[key] {
+		return true
+	}
 	for _, part := range bannedKeyParts {
 		if strings.Contains(key, part) {
 			return true

@@ -510,7 +510,7 @@ func TestServeHTTPInfersZCodeAndKiroSocialHints(t *testing.T) {
 	}
 	jobs := &stubJobs{job: Job{
 		ID: testJobID, ProviderID: "zcode", Purpose: "reauth", AuthMode: "oauth-browser",
-		AuthStrategy: "bigmodel:custom-scheme", Status: "pending",
+		AuthStrategy: "bigmodel:server-flow", Status: "pending",
 		AuthorizationURL: "https://open.bigmodel.cn/authorize", ExpiresAt: time.Now().Add(time.Minute),
 	}}
 	h := newReauthHandler(t, testAuthorizer(true), metaStubDirectory{
@@ -521,8 +521,8 @@ func TestServeHTTPInfersZCodeAndKiroSocialHints(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("zcode status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if jobs.requests[0].AuthStrategy != "bigmodel:custom-scheme" {
-		t.Fatalf("AuthStrategy = %q, want bigmodel:custom-scheme", jobs.requests[0].AuthStrategy)
+	if jobs.requests[0].AuthStrategy != "bigmodel:server-flow" {
+		t.Fatalf("AuthStrategy = %q, want bigmodel:server-flow", jobs.requests[0].AuthStrategy)
 	}
 
 	// Kiro social google credential

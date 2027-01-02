@@ -1291,7 +1291,7 @@ func builtinWorkbuddy() Definition {
 		NativeBoundary: nativeWorkbuddy(),
 		RelayHosts:     relayHostsGoRelay("gateway.openai.chat_completions"),
 		Upstream:       &Upstream{OfficialHosts: []string{"workbuddy.ai"}, DefaultBaseURLs: map[string]string{"default": WorkBuddyBaseURL}},
-		Presentation:   withAPIHost(presentation("workbuddy", "WorkBuddy", "WB", "◉", "green"), "workbuddy.cn"),
+		Presentation:   withAPIHost(presentation("workbuddy", "WorkBuddy", "WB", "◉", "green"), "workbuddy.ai"),
 		Gateway:        GatewayActive,
 		Clients:        clientSupport(false, true),
 		// BaseURLEnv：家族四支共用同一套 CodeBuddy Code runtime，Base URL 覆盖与

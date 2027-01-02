@@ -26,11 +26,27 @@ const (
 	maxErrorLength     = 240
 )
 
-// Manager 按作业启动独立的回环监听器，本身不持有跨作业状态。
-type Manager struct{}
+// Manager 按作业启动独立的回环监听器，并记录活跃监听状态供作业快照接口查询。
+type Manager struct {
+	mu     sync.RWMutex
+	active map[string]accountauth.LoopbackCaptureResult
+}
 
 // New 创建监听管理器。
-func New() *Manager { return &Manager{} }
+func New() *Manager {
+	return &Manager{active: make(map[string]accountauth.LoopbackCaptureResult)}
+}
+
+// Status 返回指定作业当前的本机回调监听状态（存在且仍处于监听期时 ok=true）。
+func (manager *Manager) Status(jobID string) (accountauth.LoopbackCaptureResult, bool) {
+	if manager == nil || strings.TrimSpace(jobID) == "" {
+		return accountauth.LoopbackCaptureResult{}, false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	result, ok := manager.active[jobID]
+	return result, ok
+}
 
 // Attach 启动一个短生命周期回调监听。绑定失败返回 unavailable 而不是错误，
 // 调用方据此在界面上提示手动粘贴回调地址。
@@ -69,9 +85,23 @@ func (manager *Manager) Attach(ctx context.Context, request accountauth.Loopback
 	if len(listeners) == 0 {
 		return accountauth.LoopbackCaptureResult{Status: accountauth.LoopbackStatusUnavailable, Error: compactError(bindErr)}
 	}
+	result := accountauth.LoopbackCaptureResult{
+		Status:       accountauth.LoopbackStatusListening,
+		ListeningURL: target.String(),
+	}
+	manager.mu.Lock()
+	if manager.active == nil {
+		manager.active = make(map[string]accountauth.LoopbackCaptureResult)
+	}
+	manager.active[request.JobID] = result
+	manager.mu.Unlock()
+
 	handler.once = &sync.Once{}
 	handler.stop = func(graceful bool) {
 		handler.once.Do(func() {
+			manager.mu.Lock()
+			delete(manager.active, request.JobID)
+			manager.mu.Unlock()
 			close(handler.finished)
 			if !graceful {
 				_ = server.Close()
@@ -94,10 +124,7 @@ func (manager *Manager) Attach(ctx context.Context, request accountauth.Loopback
 	}
 	go handler.watch(request.ExpiresAt, request.IsActive)
 
-	return accountauth.LoopbackCaptureResult{
-		Status:       accountauth.LoopbackStatusListening,
-		ListeningURL: target.String(),
-	}
+	return result
 }
 
 // callbackTarget 是 redirect_uri 解析后的监听目标。

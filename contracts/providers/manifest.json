@@ -311,6 +311,7 @@
         "api_key_account",
         "model_catalog",
         "quota_usage",
+        "gateway_profile",
         "session_history",
         "usage_scan"
       ],
@@ -2138,8 +2139,7 @@
         "api_key_account",
         "model_catalog",
         "quota_usage",
-        "usage_scan",
-        "gateway_profile"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -2565,6 +2565,7 @@
       "capabilities": [
         "api_key_account",
         "model_catalog",
+        "gateway_profile",
         "session_history",
         "quota_usage",
         "usage_scan"
@@ -2860,6 +2861,7 @@
       "capabilities": [
         "api_key_account",
         "model_catalog",
+        "gateway_profile",
         "session_history",
         "quota_usage",
         "usage_scan"
@@ -3152,6 +3154,7 @@
       "capabilities": [
         "api_key_account",
         "model_catalog",
+        "gateway_profile",
         "session_history",
         "quota_usage",
         "usage_scan"
@@ -3456,12 +3459,13 @@
         "accentVar": "var(--provider-workbuddy)",
         "softVar": "var(--provider-workbuddy-soft)",
         "tagColor": "green",
-        "apiHost": "workbuddy.cn"
+        "apiHost": "workbuddy.ai"
       },
       "gateway": "active",
       "capabilities": [
         "api_key_account",
         "model_catalog",
+        "gateway_profile",
         "session_history",
         "quota_usage",
         "usage_scan"
@@ -3740,6 +3744,7 @@
       "capabilities": [
         "api_key_account",
         "model_catalog",
+        "gateway_profile",
         "session_history",
         "quota_usage",
         "usage_scan"
@@ -4014,7 +4019,6 @@
       "capabilities": [
         "api_key_account",
         "model_catalog",
-        "gateway_profile",
         "session_history",
         "account_session_store",
         "session_runtime",

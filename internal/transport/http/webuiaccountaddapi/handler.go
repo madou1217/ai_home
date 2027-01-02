@@ -244,6 +244,7 @@ type JobSnapshot struct {
 	AuthStrategy      string `json:"authStrategy,omitempty"`
 	AuthProgressState string `json:"authProgressState"`
 	AuthorizationURL  string `json:"authorizationUrl,omitempty"`
+	VerificationURI   string `json:"verificationUri,omitempty"`
 	RedirectURI       string `json:"redirectUri,omitempty"`
 	UserCode          string `json:"userCode,omitempty"`
 	AccountRef        string `json:"accountRef,omitempty"`
@@ -497,6 +498,14 @@ func (handler *Handler) startLoginJob(response http.ResponseWriter, request *htt
 		writeError(response, http.StatusBadGateway, "login_job_start_failed", "CLI 登录作业启动失败", nil)
 		return
 	}
+	progress := strings.TrimSpace(snapshot.Progress)
+	if progress == "" {
+		if strings.TrimSpace(snapshot.AuthURL) != "" {
+			progress = progressAuthURLReady
+		} else {
+			progress = progressStarting
+		}
+	}
 	writeJSON(response, http.StatusOK, pendingResponse{
 		OK:                true,
 		Provider:          provider,
@@ -506,8 +515,10 @@ func (handler *Handler) startLoginJob(response http.ResponseWriter, request *htt
 		Status:            "pending",
 		JobID:             snapshot.ID,
 		AuthorizationURL:  snapshot.AuthURL,
+		UserCode:          snapshot.UserCode,
+		ExpiresAt:         Millis(snapshot.ExpiresAt),
 		PollIntervalMS:    1000,
-		AuthProgressState: progressAwaitingCode,
+		AuthProgressState: progress,
 		DerivedBy:         deriveByGo,
 	})
 }
@@ -558,18 +569,18 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 	if progress == "" {
 		progress = progressStarting
 	}
-	if snapshot.Status == aihloginjob.StatusRunning && progress == progressStarting {
+	if snapshot.Status == aihloginjob.StatusRunning && progress != progressSubmittedCode {
 		lowerLogs := strings.ToLower(snapshot.Logs)
 		switch {
 		case containsAny(lowerLogs, "submitted", "写回", "已回填"):
 			progress = progressSubmittedCode
-		case containsAny(lowerLogs, "trust parent folder", "folder trust"):
-			progress = progressAwaitingFolderTrust
-		case containsAny(lowerLogs, "select login method"):
-			progress = progressAwaitingLoginMethod
 		case containsAny(lowerLogs, "authorization code", "授权码"):
 			progress = progressAwaitingCode
-		case strings.TrimSpace(snapshot.AuthURL) != "":
+		case progress == progressStarting && containsAny(lowerLogs, "trust parent folder", "folder trust"):
+			progress = progressAwaitingFolderTrust
+		case progress == progressStarting && containsAny(lowerLogs, "select login method"):
+			progress = progressAwaitingLoginMethod
+		case progress == progressStarting && strings.TrimSpace(snapshot.AuthURL) != "":
 			progress = progressAuthURLReady
 		}
 	}
@@ -592,6 +603,10 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 	if snapshot.Reauth {
 		purpose = string(accountauth.PurposeReauth)
 	}
+	authMode := "oauth-browser"
+	if strings.EqualFold(strings.TrimSpace(snapshot.Provider), "codex") {
+		authMode = "oauth-device"
+	}
 	failureCode := snapshot.FailureCode
 	if failureCode == "" {
 		failureCode = snapshot.Error
@@ -602,10 +617,12 @@ func loginJobSnapshot(snapshot aihloginjob.Snapshot) JobSnapshot {
 		Purpose:           purpose,
 		Status:            status,
 		GoStatus:          string(snapshot.Status),
-		AuthMode:          "oauth-browser",
+		AuthMode:          authMode,
 		AuthStrategy:      "native-cli",
 		AuthProgressState: progress,
 		AuthorizationURL:  snapshot.AuthURL,
+		VerificationURI:   snapshot.AuthURL,
+		UserCode:          snapshot.UserCode,
 		AccountRef:        snapshot.AccountRef,
 		CLIAccountID:      snapshot.CLIAccountID,
 		FailureCode:       failureCode,
@@ -657,6 +674,18 @@ func (handler *Handler) handleCallback(response http.ResponseWriter, request *ht
 	}
 	job, err := handler.jobs.Complete(request.Context(), jobID, callbackURL)
 	if err != nil {
+		if errors.Is(err, accountauth.ErrJobNotFound) && handler.loginJobs != nil {
+			if _, exists := handler.loginJobs.Get(jobID); exists {
+				if !handler.loginJobs.SubmitCode(jobID, callbackURL) {
+					writeError(response, http.StatusConflict, "job_not_running", "CLI 登录作业不在运行", nil)
+					return
+				}
+				if snapshot, ok := handler.loginJobs.Get(jobID); ok {
+					writeJSON(response, http.StatusOK, jobResponse{OK: true, Job: loginJobSnapshot(snapshot)})
+					return
+				}
+			}
+		}
 		var view *JobSnapshot
 		if current, lookupErr := handler.jobs.GetJob(request.Context(), jobID); lookupErr == nil {
 			view = &current
@@ -803,6 +832,15 @@ func NewJobView(job accountauth.Job) JobSnapshot {
 			logs = "等待授权…"
 		}
 	}
+	rawAuthURL := strings.TrimSpace(job.AuthorizationURL())
+	verificationURI := ""
+	if strings.EqualFold(strings.TrimSpace(job.AuthMode()), "oauth-device") {
+		verificationURI = rawAuthURL
+	}
+	updatedAt := Millis(job.FinishedAt())
+	if updatedAt == 0 {
+		updatedAt = Millis(job.CreatedAt())
+	}
 	return JobSnapshot{
 		ID:                job.ID(),
 		Provider:          job.ProviderID(),
@@ -812,7 +850,8 @@ func NewJobView(job accountauth.Job) JobSnapshot {
 		AuthMode:          job.AuthMode(),
 		AuthStrategy:      job.AuthStrategy(),
 		AuthProgressState: progressState(status, job.AuthMode()),
-		AuthorizationURL:  job.AuthorizationURL(),
+		AuthorizationURL:  rawAuthURL,
+		VerificationURI:   verificationURI,
 		UserCode:          job.UserCode(),
 		AccountRef:        job.AccountRef().String(),
 		CLIAccountID:      job.CLIAccountID().Int64(),
@@ -823,7 +862,7 @@ func NewJobView(job accountauth.Job) JobSnapshot {
 		DisplayName:       account.DisplayName,
 		PlanType:          account.PlanType,
 		CreatedAt:         Millis(job.CreatedAt()),
-		UpdatedAt:         Millis(job.FinishedAt()),
+		UpdatedAt:         updatedAt,
 		FinishedAt:        Millis(job.FinishedAt()),
 		ExpiresAt:         Millis(job.ExpiresAt()),
 	}
@@ -965,7 +1004,7 @@ func writeCallbackError(response http.ResponseWriter, err error, job *JobSnapsho
 	case errors.Is(err, accountauth.ErrJobNotPending):
 		writeError(response, http.StatusConflict, "job_not_pending", "OAuth Job 已被处理或结束", job)
 	case errors.Is(err, accountauth.ErrInvalidCallback):
-		writeError(response, http.StatusBadRequest, "invalid_callback", "OAuth 回调格式无效：请粘贴完整回调地址（形如 http://localhost:1455/auth/callback?code=…&state=…），或只粘贴 code。", job)
+		writeError(response, http.StatusBadRequest, "invalid_callback", "OAuth 回调格式无效：请粘贴授权完成后浏览器地址栏里的完整回调地址（或对应的授权码/参数）。", job)
 	case errors.Is(err, accountauth.ErrStateMismatch):
 		writeError(response, http.StatusBadRequest, "state_mismatch", "OAuth 回调与当前 Job 不匹配", job)
 	case errors.Is(err, accountauth.ErrProviderRejected):

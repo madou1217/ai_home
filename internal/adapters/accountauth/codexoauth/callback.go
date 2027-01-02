@@ -19,12 +19,41 @@ func parseCallback(
 	if rawCallback == "" || len(rawCallback) > maxCallbackBytes {
 		return "", accountauth.ErrInvalidCallback
 	}
-	// 允许只粘贴 code：WebUI 的作业已经绑定唯一的 state，换码失败由 PKCE 兜底。
-	if !strings.Contains(rawCallback, "://") {
-		if !validSecret(strings.TrimSpace(rawCallback)) {
+	// 允许只粘贴 ?code=...&state=... 或裸 code：WebUI 的作业已经绑定唯一的 state，换码失败由 PKCE 兜底。
+	trimmed := strings.TrimSpace(rawCallback)
+	if !strings.Contains(trimmed, "://") {
+		if strings.HasPrefix(trimmed, "?") || strings.Contains(trimmed, "code=") {
+			rawQuery := strings.TrimPrefix(trimmed, "?")
+			if idx := strings.Index(rawQuery, "?"); idx >= 0 {
+				rawQuery = rawQuery[idx+1:]
+			}
+			query, err := url.ParseQuery(rawQuery)
+			if err != nil {
+				return "", accountauth.ErrInvalidCallback
+			}
+			if !uniqueKnownKeys(query, "code", "state", "scope", "error", "error_description") {
+				return "", accountauth.ErrInvalidCallback
+			}
+			if state, found := singleOptionalValue(query, "state"); !found {
+				return "", accountauth.ErrInvalidCallback
+			} else if state != "" && !constantTimeEqual(state, expectedState) {
+				return "", accountauth.ErrStateMismatch
+			}
+			if providerError, found := singleOptionalValue(query, "error"); !found {
+				return "", accountauth.ErrInvalidCallback
+			} else if providerError != "" {
+				return "", accountauth.ErrProviderRejected
+			}
+			code, valid := singleValue(query, "code")
+			if !valid || !validSecret(code) {
+				return "", accountauth.ErrInvalidCallback
+			}
+			return code, nil
+		}
+		if !validSecret(trimmed) {
 			return "", accountauth.ErrInvalidCallback
 		}
-		return strings.TrimSpace(rawCallback), nil
+		return trimmed, nil
 	}
 	callback, err := url.Parse(rawCallback)
 	expected, expectedErr := url.Parse(expectedRedirect)

@@ -19,8 +19,31 @@ func parseCallback(
 	if rawCallback == "" || len(rawCallback) > maxCallbackBytes {
 		return "", accountauth.ErrInvalidCallback
 	}
-	if !strings.Contains(rawCallback, "://") {
-		return parseManualCode(rawCallback, expectedState)
+	trimmed := strings.TrimSpace(rawCallback)
+	if !strings.Contains(trimmed, "://") {
+		if strings.HasPrefix(trimmed, "?") || strings.Contains(trimmed, "code=") {
+			rawQuery := strings.TrimPrefix(trimmed, "?")
+			if idx := strings.Index(rawQuery, "?"); idx >= 0 {
+				rawQuery = rawQuery[idx+1:]
+			}
+			query, err := url.ParseQuery(rawQuery)
+			if err != nil || !onlyAllowedKeys(query, "code", "state", "error", "error_description") {
+				return "", accountauth.ErrInvalidCallback
+			}
+			state, valid := singleValue(query, "state")
+			if !valid || !constantTimeEqual(state, expectedState) {
+				return "", accountauth.ErrStateMismatch
+			}
+			if providerError := query.Get("error"); providerError != "" {
+				return "", accountauth.ErrProviderRejected
+			}
+			code, valid := singleValue(query, "code")
+			if !valid || !validSecret(code) {
+				return "", accountauth.ErrInvalidCallback
+			}
+			return code, nil
+		}
+		return parseManualCode(trimmed, expectedState)
 	}
 	callback, err := url.Parse(rawCallback)
 	expected, expectedErr := url.Parse(expectedRedirect)

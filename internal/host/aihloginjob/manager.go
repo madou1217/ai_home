@@ -47,6 +47,8 @@ var (
 	loginURLPattern = regexp.MustCompile("https://(?:www\\.)?(?:codebuddy|workbuddy)\\.(?:ai|cn)/login\\?[^\\s\"'\x60\x1b]+")
 	// genericAuthURLPattern 捕获 codex/grok/qoder/kimi/cline 等官方 CLI 输出的授权链接。
 	genericAuthURLPattern = regexp.MustCompile("https://[^\\s\"'\x60\x1b]+")
+	deviceCodePattern     = regexp.MustCompile(`\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b`)
+	awaitingCodePattern   = regexp.MustCompile(`(?i)(authorization\s+code|enter\s+.*code|粘贴.*授权码|输入.*授权码)`)
 	siteMenuPattern       = regexp.MustCompile("(?i)Select login method")
 	siteMenuAdvance       = regexp.MustCompile("(?i)Waiting for auth|Successfully|Logged in|登录成功")
 	ansiEscapePattern     = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
@@ -59,6 +61,7 @@ type Snapshot struct {
 	Status       Status
 	Logs         string
 	AuthURL      string
+	UserCode     string
 	AccountRef   string
 	CLIAccountID int64
 	// Reauth 表示这是已有账号的原地重新认证作业。
@@ -135,6 +138,7 @@ type job struct {
 	status    Status
 	logs      strings.Builder
 	authURL   string
+	userCode  string
 	progress  string
 	account   accountcore.Account
 	err       error
@@ -414,6 +418,7 @@ func (manager *Manager) snapshot(entry *job) Snapshot {
 		Status:    entry.status,
 		Logs:      entry.logs.String(),
 		AuthURL:   entry.authURL,
+		UserCode:  entry.userCode,
 		Progress:  entry.progress,
 		StartedAt: entry.started,
 		UpdatedAt: entry.updated,
@@ -482,6 +487,14 @@ func (writer *logWriter) Write(data []byte) (int, error) {
 				writer.entry.progress = "auth_url_ready"
 			}
 		}
+	}
+	if writer.entry.userCode == "" && writer.entry.provider == "codex" {
+		if match := deviceCodePattern.FindStringSubmatch(text); len(match) == 2 {
+			writer.entry.userCode = match[1]
+		}
+	}
+	if writer.entry.progress != "submitted_code" && awaitingCodePattern.MatchString(text) {
+		writer.entry.progress = "awaiting_code"
 	}
 	// 站点菜单只属于 CodeBuddy 家族登录：其它 Provider（agy 的登录方式菜单）
 	// 由各自的 PromptRule 回答，这里再按一次回车会把选择打乱。

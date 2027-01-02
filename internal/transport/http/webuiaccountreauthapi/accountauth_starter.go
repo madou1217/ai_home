@@ -48,6 +48,7 @@ func (starter accountAuthStarter) Start(
 	result, err := starter.jobs.Start(ctx, accountauth.StartRequest{
 		ProviderID:       request.ProviderID,
 		TargetAccountRef: request.AccountRef,
+		AuthMode:         request.AuthMode,
 		AuthStrategy:     request.AuthStrategy,
 		LoginProvider:    request.LoginProvider,
 	})

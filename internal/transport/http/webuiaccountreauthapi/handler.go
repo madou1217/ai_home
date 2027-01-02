@@ -385,6 +385,9 @@ func (handler *Handler) startLoginReauth(
 	startReq Request,
 ) (successResponse, *failure) {
 	accountRef := overview.Account().Ref()
+	if replayed, ok := handler.replay(provider, accountRef); ok {
+		return replayed, nil
+	}
 	if reader, ok := handler.accounts.(interface {
 		GetReauthenticationTarget(context.Context, accountcore.AccountRef) (accountcore.Account, error)
 	}); ok {
@@ -544,6 +547,18 @@ func (handler *Handler) replay(
 		return successResponse{}, false
 	}
 	// 有读端口时以作业真相为准，避免把已经完成的作业当成「仍在进行」。
+	if loginGetter, ok := handler.loginJobs.(interface {
+		Get(string) (aihloginjob.Snapshot, bool)
+	}); ok {
+		if snap, found := loginGetter.Get(entry.jobID); found {
+			if snap.Status != aihloginjob.StatusRunning {
+				handler.forget(provider, entry.jobID)
+				return successResponse{}, false
+			}
+			entry.response.AlreadyRunning = true
+			return entry.response, true
+		}
+	}
 	if reader, ok := handler.jobs.(JobReader); ok {
 		active, err := reader.Active(entry.jobID)
 		if err != nil || !active {
@@ -932,9 +947,9 @@ func inferZcodeReauthHints(payload []byte) (string, string) {
 	active, _ := doc.Credentials["oauth:active_provider"].(string)
 	switch strings.ToLower(strings.TrimSpace(active)) {
 	case "bigmodel":
-		return "bigmodel:custom-scheme", ""
+		return "bigmodel:server-flow", ""
 	case "zai", "zcode":
-		return "zai:custom-scheme", ""
+		return "zai:server-flow", ""
 	default:
 		return "", ""
 	}
@@ -942,11 +957,24 @@ func inferZcodeReauthHints(payload []byte) (string, string) {
 
 func inferKiroReauthHints(payload []byte) (string, string) {
 	var doc struct {
+		Auth struct {
+			AuthMethod string `json:"authMethod"`
+			Provider   string `json:"provider"`
+		} `json:"auth"`
 		SQLite struct {
 			Slots map[string]string `json:"slots"`
 		} `json:"sqlite"`
 	}
-	if json.Unmarshal(payload, &doc) != nil || doc.SQLite.Slots == nil {
+	if json.Unmarshal(payload, &doc) != nil {
+		return "", ""
+	}
+	if lp := normalizeKiroReauthLoginProvider(doc.Auth.Provider); lp != "" {
+		return "social-oauth-device", lp
+	}
+	if strings.EqualFold(strings.TrimSpace(doc.Auth.AuthMethod), "social") {
+		return "social-oauth-device", ""
+	}
+	if doc.SQLite.Slots == nil {
 		return "", ""
 	}
 	if metaRaw := strings.TrimSpace(doc.SQLite.Slots["aih:kiro:auth-meta"]); metaRaw != "" {

@@ -44,6 +44,8 @@ type Dependencies struct {
 	// LoginJobs 让同一 /account-jobs/{id} 端点也能读取 CLI 登录作业（agy/grok/
 	// qoder/kimi/cline/CodeBuddy 家族等）；没有装配时只读 OAuth 作业。
 	LoginJobs LoginJobReader
+	// LoopbackStatus 读取本机回环回调监听的实时状态，避免轮询把已启动的监听覆盖为 unavailable。
+	LoopbackStatus func(jobID string) (accountauth.LoopbackCaptureResult, bool)
 }
 
 // LoginJobReader 是 CLI 登录作业的快照端口（aihloginjob.Manager 实现）。
@@ -53,9 +55,10 @@ type LoginJobReader interface {
 
 // Handler 处理 /v1/management/webui/account-jobs* 请求。
 type Handler struct {
-	authorizer Authorizer
-	jobs       JobReader
-	loginJobs  LoginJobReader
+	authorizer     Authorizer
+	jobs           JobReader
+	loginJobs      LoginJobReader
+	loopbackStatus func(jobID string) (accountauth.LoopbackCaptureResult, bool)
 }
 
 // NewHandler 创建并校验处理器。
@@ -63,7 +66,12 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	if dependencies.Authorizer == nil || dependencies.Jobs == nil {
 		return nil, ErrInvalidDependencies
 	}
-	return &Handler{authorizer: dependencies.Authorizer, jobs: dependencies.Jobs, loginJobs: dependencies.LoginJobs}, nil
+	return &Handler{
+		authorizer:     dependencies.Authorizer,
+		jobs:           dependencies.Jobs,
+		loginJobs:      dependencies.LoginJobs,
+		loopbackStatus: dependencies.LoopbackStatus,
+	}, nil
 }
 
 // ServeHTTP 只支持 GET：作业状态是只读视图。
@@ -115,12 +123,19 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	writeJSON(response, http.StatusOK, map[string]any{
 		"ok":        true,
 		"recovered": job.AuthMode() == "",
-		"job":       SerializeJob(job),
+		"job":       serializeJobWithLoopback(job, handler.loopbackStatus),
 	})
 }
 
 // SerializeJob 把 Job 投影成 Node 的 serializeAuthJob 形状，供快照查询与 SSE 广播复用。
 func SerializeJob(job accountauth.Job) map[string]any {
+	return serializeJobWithLoopback(job, nil)
+}
+
+func serializeJobWithLoopback(
+	job accountauth.Job,
+	loopbackStatus func(jobID string) (accountauth.LoopbackCaptureResult, bool),
+) map[string]any {
 	createdAt := job.CreatedAt().UnixMilli()
 	updatedAt := createdAt
 	if finished := job.FinishedAt(); !finished.IsZero() {
@@ -154,7 +169,7 @@ func SerializeJob(job accountauth.Job) map[string]any {
 			pollIntervalMS = 1000
 		}
 	}
-	callbackStatus, callbackError := callbackCapturePresentation(authMode, job.Status(), job.AuthStrategy(), recovered)
+	callbackStatus, callbackListeningURL, callbackError := callbackCapturePresentation(job.ID(), authMode, job.Status(), job.AuthStrategy(), recovered, loopbackStatus)
 	logs := authProgressLogs(authMode, job.Status(), job.FailureCode(), recovered)
 	lastOutputAt := createdAt
 	if !job.FinishedAt().IsZero() {
@@ -187,7 +202,7 @@ func SerializeJob(job accountauth.Job) map[string]any {
 		"authorizationUrl":        authorizationURL,
 		"redirectUri":             redirectURI,
 		"callbackCaptureStatus":   callbackStatus,
-		"callbackListeningUrl":    "",
+		"callbackListeningUrl":    callbackListeningURL,
 		"callbackCaptureError":    callbackError,
 		"email":                   account.Email,
 		"displayName":             account.DisplayName,
@@ -200,23 +215,39 @@ func SerializeJob(job accountauth.Job) map[string]any {
 
 // callbackCapturePresentation 说明 Go OAuth 作业的本机回调能力。
 //
-// Go 进程当前不监听 loopback 回调端口：HTTP 浏览器流程标记 unavailable，
-// 自定义协议（zcode://）标记 manual_only；设备码流程不需要回调，保持空。
-func callbackCapturePresentation(authMode string, status accountauth.Status, strategy string, recovered bool) (string, string) {
+// 优先返回实时 loopback 监听状态；服务端中介流程（*:server-flow）与设备码流程不依赖本机回调，保持空；
+// 自定义协议（custom-scheme）标记 manual_only。
+func callbackCapturePresentation(
+	jobID string,
+	authMode string,
+	status accountauth.Status,
+	strategy string,
+	recovered bool,
+	loopbackStatus func(jobID string) (accountauth.LoopbackCaptureResult, bool),
+) (string, string, string) {
 	if recovered || status != accountauth.StatusPending && status != accountauth.StatusProcessing {
-		return "", ""
+		return "", "", ""
 	}
 	normalized := strings.ToLower(strings.TrimSpace(authMode))
 	if normalized == "oauth-device" || normalized == "oauth-refresh-token" {
-		return "", ""
+		return "", "", ""
 	}
-	if strings.Contains(strings.ToLower(strategy), "custom-scheme") {
-		return "manual_only", "callback_manual_paste_required"
+	lowerStrategy := strings.ToLower(strings.TrimSpace(strategy))
+	if strings.HasSuffix(lowerStrategy, ":server-flow") {
+		return "", "", ""
+	}
+	if strings.Contains(lowerStrategy, "custom-scheme") {
+		return "manual_only", "", "callback_manual_paste_required"
+	}
+	if loopbackStatus != nil {
+		if res, ok := loopbackStatus(jobID); ok {
+			return string(res.Status), res.ListeningURL, res.Error
+		}
 	}
 	if normalized == "oauth-browser" {
-		return "unavailable", "callback_capture_unavailable"
+		return "unavailable", "", "callback_capture_unavailable"
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // authProgressLogs 给前端一个可读的当前阶段或终态原因；Go OAuth 不采集 CLI stdout。
@@ -284,7 +315,7 @@ func serializeLoginJob(snapshot aihloginjob.Snapshot) map[string]any {
 		"pollIntervalMs":          1000,
 		"verificationUri":         snapshot.AuthURL,
 		"verificationUriComplete": "",
-		"userCode":                "",
+		"userCode":                snapshot.UserCode,
 		"authorizationUrl":        snapshot.AuthURL,
 		"redirectUri":             "",
 		"callbackCaptureStatus":   "",

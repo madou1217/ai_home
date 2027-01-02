@@ -60,6 +60,20 @@ func New(hostHomeDir string) (*Provider, error) {
 // ProviderID 返回规范 Provider ID。
 func (*Provider) ProviderID() string { return providerID }
 
+// BeginWithOptions 接受 WebUI 按合同显式传入的 opencode:device 策略。
+func (provider *Provider) BeginWithOptions(
+	ctx context.Context,
+	options accountauth.BeginOptions,
+) (accountauth.OAuthFlow, error) {
+	strategy := strings.ToLower(strings.TrimSpace(options.AuthStrategy))
+	if strategy != "" && strategy != "opencode:device" {
+		return nil, accountauth.ErrUnsupportedAuthStrategy
+	}
+	return provider.Begin(ctx)
+}
+
+var _ accountauth.OAuthProviderWithOptions = (*Provider)(nil)
+
 // Begin 启动官方 CLI 的设备码登录，并把 user_code 与授权链接交给作业层。
 func (provider *Provider) Begin(ctx context.Context) (accountauth.OAuthFlow, error) {
 	binary, err := providercli.ResolveBinary(providerID, providerID)

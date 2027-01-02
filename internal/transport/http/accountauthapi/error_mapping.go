@@ -23,7 +23,7 @@ func writeApplicationError(response http.ResponseWriter, err error) {
 			response,
 			http.StatusUnprocessableEntity,
 			"unsupported_provider",
-			"当前只支持 Codex 和 Claude OAuth",
+			"当前供应商不支持该 OAuth 认证方式",
 		)
 	case errors.Is(err, accountauth.ErrActiveJobExists):
 		writeAPIError(
@@ -65,7 +65,7 @@ func writeApplicationError(response http.ResponseWriter, err error) {
 			response,
 			http.StatusUnprocessableEntity,
 			"invalid_callback",
-			"OAuth 回调格式无效：请粘贴完整回调地址（形如 http://localhost:1455/auth/callback?code=…&state=…），或只粘贴 code。",
+			"OAuth 回调格式无效：请粘贴授权完成后浏览器地址栏里的完整回调地址（或对应的授权码/参数）。",
 		)
 	case errors.Is(err, accountauth.ErrStateMismatch):
 		writeAPIError(

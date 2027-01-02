@@ -63,6 +63,7 @@ export const PROVIDER_DEFINITIONS = [
       "api_key_account",
       "model_catalog",
       "quota_usage",
+      "gateway_profile",
       "session_history",
       "usage_scan"
     ],
@@ -332,8 +333,7 @@ export const PROVIDER_DEFINITIONS = [
       "api_key_account",
       "model_catalog",
       "quota_usage",
-      "usage_scan",
-      "gateway_profile"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -403,6 +403,7 @@ export const PROVIDER_DEFINITIONS = [
     "capabilities": [
       "api_key_account",
       "model_catalog",
+      "gateway_profile",
       "session_history",
       "quota_usage",
       "usage_scan"
@@ -477,6 +478,7 @@ export const PROVIDER_DEFINITIONS = [
     "capabilities": [
       "api_key_account",
       "model_catalog",
+      "gateway_profile",
       "session_history",
       "quota_usage",
       "usage_scan"
@@ -513,6 +515,7 @@ export const PROVIDER_DEFINITIONS = [
     "capabilities": [
       "api_key_account",
       "model_catalog",
+      "gateway_profile",
       "session_history",
       "quota_usage",
       "usage_scan"
@@ -545,10 +548,11 @@ export const PROVIDER_DEFINITIONS = [
     "accentVar": "var(--provider-workbuddy)",
     "softVar": "var(--provider-workbuddy-soft)",
     "tagColor": "green",
-    "apiHost": "workbuddy.cn",
+    "apiHost": "workbuddy.ai",
     "capabilities": [
       "api_key_account",
       "model_catalog",
+      "gateway_profile",
       "session_history",
       "quota_usage",
       "usage_scan"
@@ -585,6 +589,7 @@ export const PROVIDER_DEFINITIONS = [
     "capabilities": [
       "api_key_account",
       "model_catalog",
+      "gateway_profile",
       "session_history",
       "quota_usage",
       "usage_scan"
@@ -621,7 +626,6 @@ export const PROVIDER_DEFINITIONS = [
     "capabilities": [
       "api_key_account",
       "model_catalog",
-      "gateway_profile",
       "session_history",
       "account_session_store",
       "session_runtime",

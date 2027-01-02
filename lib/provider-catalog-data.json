@@ -178,7 +178,7 @@
       "accentVar": "var(--provider-workbuddy)",
       "softVar": "var(--provider-workbuddy-soft)",
       "tagColor": "green",
-      "apiHost": "workbuddy.cn",
+      "apiHost": "workbuddy.ai",
       "family": "workbuddy",
       "site": "global"
     },

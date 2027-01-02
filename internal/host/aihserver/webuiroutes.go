@@ -873,10 +873,12 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		cloned.URL.RawQuery = request.URL.RawQuery
 		accountDelete.ServeHTTP(response, cloned)
 	})
+	loopbackCapture := oauthloopback.New()
 	accountJobs, err := webuiaccountjobsapi.NewHandler(webuiaccountjobsapi.Dependencies{
-		Authorizer: authorizer,
-		Jobs:       dependencies.AuthJobs,
-		LoginJobs:  dependencies.LoginJobs,
+		Authorizer:     authorizer,
+		Jobs:           dependencies.AuthJobs,
+		LoginJobs:      dependencies.LoginJobs,
+		LoopbackStatus: loopbackCapture.Status,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建账号作业快照接口失败: %w", err)
@@ -1019,7 +1021,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Authorizer: authorizer, AIHomeDir: dependencies.AIHomeDir,
 		Accounts: dependencies.Store, Jobs: reauthStarter,
 		LoginJobs:       dependencies.LoginJobs,
-		LoopbackCapture: oauthloopback.New(),
+		LoopbackCapture: loopbackCapture,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建重新认证接口失败: %w", err)
@@ -1043,7 +1045,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Jobs:            addJobs,
 		LoginJobs:       dependencies.LoginJobs,
 		LocalImporter:   NewAccountJobLocalImporter(dependencies),
-		LoopbackCapture: oauthloopback.New(),
+		LoopbackCapture: loopbackCapture,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建新增账号作业接口失败: %w", err)

@@ -206,8 +206,6 @@ func RestartPaneWithAccount(
 		return errors.New("读取会话 registry 失败，拒绝重启")
 	}
 	receiptPath := regPath + ".exit"
-	_, statErr := os.Stat(receiptPath)
-	hasReceipt := statErr == nil
 	origRom, _ := runTmux(ctx, socket, "show-options", "-p", "-t", chosenPaneID, "-v", "remain-on-exit")
 	if strings.TrimSpace(origRom) == "" {
 		origRom = "off"
@@ -255,7 +253,7 @@ func RestartPaneWithAccount(
 	if err := os.Rename(tmpReg, regPath); err != nil {
 		return err
 	}
-	if hasReceipt == nil || !strings.Contains(newCmd, "AIH_TMUX_EXEC=1") {
+	if !strings.Contains(newCmd, "AIH_TMUX_EXEC=1") {
 		// OpenTmuxReceipt rejects non-empty receipt files (size != 0).
 		if err := writeEmptyReceipt(receiptPath); err != nil {
 			return err

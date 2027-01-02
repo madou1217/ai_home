@@ -55,14 +55,15 @@ type ServerProfileView struct {
 
 // Handler 处理需求管理请求。
 type Handler struct {
-	Authorizer Authorizer
-	Service    *requirements.Service
-	Scheduler  requirements.Scheduler
-	Dispatcher requirements.Dispatcher
-	Servers    func(context.Context) ([]ServerProfileView, error)
-	MaxBody    int64
-	controls   stageControls
-	catalogs   catalogReads
+	Authorizer           Authorizer
+	Service              *requirements.Service
+	Scheduler            requirements.Scheduler
+	Dispatcher           requirements.Dispatcher
+	Servers              func(context.Context) ([]ServerProfileView, error)
+	OrchestrationCatalog func(context.Context) requirements.OrchestrationCatalog
+	MaxBody              int64
+	controls             stageControls
+	catalogs             catalogReads
 }
 
 func (handler *Handler) Close() {
@@ -110,6 +111,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleReorder(response, request)
 	case rest == "servers":
 		handler.handleServers(response, request)
+	case rest == "orchestration-catalog":
+		handler.handleOrchestrationCatalog(response, request)
 	case rest == "scheduler":
 		handler.handleScheduler(response, request)
 	case rest == "scheduler/run":
@@ -355,6 +358,28 @@ func (handler *Handler) handleServers(response http.ResponseWriter, request *htt
 		servers = []ServerProfileView{}
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "servers": servers})
+}
+
+func (handler *Handler) handleOrchestrationCatalog(response http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		methodNotAllowed(response, http.MethodGet)
+		return
+	}
+	catalog := requirements.OrchestrationCatalog{
+		Models:     []requirements.OrchestrationModelOption{},
+		AllEfforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"},
+	}
+	if handler.OrchestrationCatalog != nil {
+		catalog = handler.OrchestrationCatalog(request.Context())
+	}
+	if catalog.Models == nil {
+		catalog.Models = []requirements.OrchestrationModelOption{}
+	}
+	writeJSON(response, http.StatusOK, map[string]any{
+		"ok":      true,
+		"catalog": catalog,
+		"presets": requirements.BuildOrchestrationPresets(),
+	})
 }
 
 func (handler *Handler) handleScheduler(response http.ResponseWriter, request *http.Request) {

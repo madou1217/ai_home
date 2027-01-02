@@ -24,14 +24,14 @@ export default function RequirementStageEvidence({ run }: { run: RequirementStag
       {[
         { title: '用户配置', identity: run.requested as StageIdentity, empty: '未配置', source: '本次运行冻结的请求' },
         { title: '运行环境解析', identity: run.resolved, empty: '尚未解析', source: run.resolved?.evidenceSource || '运行环境回执尚未提供来源' },
-        { title: 'Codex 本轮观测', identity: observed, empty: '尚无原生观测', source: observed?.evidenceSource || '尚无可核实的原生证据来源' }
+        { title: '本轮原生观测', identity: observed, empty: '尚无原生观测', source: observed?.evidenceSource || '尚无可核实的原生证据来源' }
       ].map((column) => <section key={column.title} className={styles.identity}>
         <h5>{column.title}</h5>
         <dl>{FIELDS.map((field) => <div key={field.key}><dt>{field.label}</dt><dd>{identityValue(column.identity, field.key) || <span className={styles.muted}>{column.empty}</span>}</dd></div>)}</dl>
         <small className={styles.evidenceSource}>{column.source}</small>
       </section>)}
     </div>
-    <p className={styles.muted}>观测只说明 Codex 本轮报告的选择；未提供的模型、Effort 或 Fast 回执保持未知，不使用配置值补齐，也不据此判断代理上游的物理模型。</p>
+    <p className={styles.muted}>观测只说明本轮执行回执报告的选择；未提供的模型、Effort 或 Fast 回执保持未知，不使用配置值补齐，也不据此判断代理上游的物理模型。</p>
     <p className={styles.muted}>文件权限、审批与网络访问仅展示原生回执提供的字段。指令中的“只读”或名为 plan 的模式不会生成权限证明；未报告网络权限时保持未知。</p>
     <details className={styles.instructions}><summary>本次 Agent 配置 · {run.requested.name}</summary>
       {run.requested.description ? <p>{run.requested.description}</p> : null}

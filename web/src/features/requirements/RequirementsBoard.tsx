@@ -306,7 +306,7 @@ function DeviceRequirementsBoard() {
 
   const workspaceOption = useCallback((path: string) => workWorkspaces.find((workspace) => workspace.path === path), [workWorkspaces]);
   const stageUnsupportedReason = activeServerProfileId
-    ? '阶段模型流程目前只支持当前 AI Home 本机的 native Codex，不支持远程执行 Server。'
+    ? '阶段模型流程目前只支持当前 AI Home 本机执行，不支持远程执行 Server。'
     : editorWorkspacePath && workspaceOption(editorWorkspacePath)?.kind !== 'local'
       ? '阶段模型流程目前只支持本地项目，不支持 SSH 或 Connector 工作区。'
       : '';

@@ -15,7 +15,7 @@ const DEFAULT_INSTRUCTIONS: Record<RequirementStage, string> = {
 
 export function createStageWorkflow(settings?: Partial<RequirementSchedulerSettings>): RequirementWorkflow {
   const orch = settings?.orchestration;
-  const activeProfile = orch?.mode === 'custom' ? orch.profiles?.[orch.driveMode || 'aih_server'] : undefined;
+  const activeProfile = orch?.mode === 'custom' ? orch.profile : undefined;
   const roleForStage = (phase: RequirementStage) => {
     if (!activeProfile) return undefined;
     if (phase === 'plan') return activeProfile.agents.planner?.enabled ? activeProfile.agents.planner : undefined;
@@ -49,7 +49,7 @@ export function validateStageWorkflow(value: RequirementWorkflow | null | undefi
   if (!value) return undefined;
   if (unsupportedReason) return unsupportedReason;
   const accountRef = workflowAccount(value);
-  if (!accountRef) return '请为三个阶段明确选择同一个本地 Codex 账号。';
+  if (!accountRef) return '请为三个阶段明确选择同一个本机原生账号。';
   if (!catalog || catalog.provider !== 'codex' || catalog.accountRef !== accountRef) return '请先取得所选账号的有效原生模型目录。';
   for (const phase of REQUIREMENT_STAGES) {
     const spec = value[phase];
@@ -115,7 +115,7 @@ export default function RequirementStageConfig({ value, original, onChange, sett
 
   function applyOrchestrationPreset() {
     if (!value || !catalog || settings?.orchestration?.mode !== 'custom') return;
-    const profile = settings.orchestration.profiles?.[settings.orchestration.driveMode || 'aih_server'];
+    const profile = settings.orchestration.profile;
     if (!profile) return;
     const pickRole = (phase: RequirementStage) => {
       if (phase === 'plan') return profile.agents.planner?.enabled ? profile.agents.planner : undefined;

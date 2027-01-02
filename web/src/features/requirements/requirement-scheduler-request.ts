@@ -16,7 +16,7 @@ export async function updateScheduler(settings: RequirementSchedulerSettings, ta
     || saved.provider !== settings.provider || saved.model !== settings.model || saved.accountRef !== settings.accountRef
     || (settings.dynamicParallel === undefined ? saved.dynamicParallel === true : saved.dynamicParallel !== settings.dynamicParallel)
     || saved.maxParallel !== settings.maxParallel
-    || (settings.orchestration && (saved.orchestration?.mode !== settings.orchestration.mode || saved.orchestration?.driveMode !== settings.orchestration.driveMode))) {
+    || (settings.orchestration && saved.orchestration?.mode !== settings.orchestration.mode)) {
     throw new Error(unconfirmed);
   }
   return saved;

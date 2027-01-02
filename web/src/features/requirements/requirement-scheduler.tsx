@@ -6,16 +6,20 @@ import { accountsAPI, modelsAPI } from '@/services/api';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { chatRuntimeProviders } from '@/features/chat-runtime/runtime-provider-registry';
-import { buildEmbeddedEffortMap, cloneProfile, validateProfileClient } from '@/features/toolkit/codex-agents/codex-agents-utils';
-import type { CodexAgentsGlobalResponse } from '@/types';
+import {
+  buildOrchestrationEmbeddedEffortMap,
+  cloneOrchestrationProfile,
+  validateOrchestrationProfile
+} from './requirement-orchestration-utils';
 import {
   requirementsAPI,
+  type RequirementOrchestrationCatalogResponse,
   type RequirementSchedulerOrchestration as SchedulerOrchestrationConfig,
   type RequirementSchedulerSettings,
   type RequirementSnapshot,
   type ServerProfileView
 } from './requirements-api';
-import RequirementSchedulerOrchestration, { buildOrchestrationFromGlobal } from './requirement-scheduler-orchestration';
+import RequirementSchedulerOrchestration, { buildOrchestrationFromPresets } from './requirement-scheduler-orchestration';
 import styles from './requirements.module.css';
 
 function effortFromModel(model: string): string {
@@ -46,7 +50,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const orchCatalogGeneration = useRef(0);
   const [modalTab, setModalTab] = useState<'orchestration' | 'execution'>('orchestration');
   const [orchestrationDraft, setOrchestrationDraft] = useState<SchedulerOrchestrationConfig | null>(null);
-  const [orchCatalogData, setOrchCatalogData] = useState<CodexAgentsGlobalResponse | null>(null);
+  const [orchCatalogData, setOrchCatalogData] = useState<RequirementOrchestrationCatalogResponse | null>(null);
   const [orchCatalogLoading, setOrchCatalogLoading] = useState(false);
   const [orchCatalogError, setOrchCatalogError] = useState('');
   const [schedulerProviders, setSchedulerProviders] = useState<string[]>([]);
@@ -164,7 +168,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const schedulerAccountOptions = useMemo(() => {
     const options: Array<{ label: string; value: string }> = [{ label: '自动选号（推荐）', value: '' }];
     if (schedulerProvider === 'codex') {
-      options.push({ label: '网关池化（Codex Work 推荐）', value: 'gateway' });
+      options.push({ label: '网关池化（推荐）', value: 'gateway' });
     }
     let hasCurrent = schedulerAccountRef === 'gateway';
     for (const account of schedulerAccounts) {
@@ -269,24 +273,21 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       setOrchDraftIfMissing(data);
     } catch (err) {
       if (!current()) return;
-      setOrchCatalogError(err instanceof Error ? err.message : '无法读取 Codex Agents 模型目录与预设');
+      setOrchCatalogError(err instanceof Error ? err.message : '无法读取可用模型目录与编排预设');
     } finally {
       if (current()) setOrchCatalogLoading(false);
     }
   }, [device, isCurrent]);
 
-  function setOrchDraftIfMissing(data: CodexAgentsGlobalResponse) {
-    setOrchestrationDraft((prev) => prev || buildOrchestrationFromGlobal(data, 'single'));
+  function setOrchDraftIfMissing(data: RequirementOrchestrationCatalogResponse) {
+    setOrchestrationDraft((prev) => prev || buildOrchestrationFromPresets(data, 'single'));
   }
 
-  const orchEmbeddedEfforts = useMemo(() => buildEmbeddedEffortMap(orchCatalogData?.catalog), [orchCatalogData?.catalog]);
+  const orchEmbeddedEfforts = useMemo(() => buildOrchestrationEmbeddedEffortMap(orchCatalogData?.catalog), [orchCatalogData?.catalog]);
 
   const orchestrationIssues = useMemo(() => {
     if (!orchestrationDraft || orchestrationDraft.mode !== 'custom') return [];
-    return [
-      ...validateProfileClient(orchestrationDraft.profiles.aih_server, 'aih_server', false, orchEmbeddedEfforts),
-      ...validateProfileClient(orchestrationDraft.profiles.oauth, 'oauth', false, orchEmbeddedEfforts)
-    ];
+    return validateOrchestrationProfile(orchestrationDraft.profile, orchEmbeddedEfforts);
   }, [orchestrationDraft, orchEmbeddedEfforts]);
 
   function closeSettings() {
@@ -304,14 +305,10 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
     setUnconfirmed(false);
     setAccountRequired(false);
     setModalTab(supportsOrchestration ? 'orchestration' : 'execution');
-    if (settings.orchestration) {
+    if (settings.orchestration?.profile) {
       setOrchestrationDraft({
-        mode: settings.orchestration.mode,
-        driveMode: settings.orchestration.driveMode || 'aih_server',
-        profiles: {
-          aih_server: cloneProfile(settings.orchestration.profiles.aih_server),
-          oauth: cloneProfile(settings.orchestration.profiles.oauth)
-        }
+        mode: settings.orchestration.mode === 'custom' ? 'custom' : 'single',
+        profile: cloneOrchestrationProfile(settings.orchestration.profile)
       });
     } else {
       setOrchestrationDraft(null);
@@ -353,15 +350,15 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       let model = values.model || '';
       let reasoningEffort = values.reasoningEffort || '';
       let serviceTier = values.provider === 'codex' ? values.serviceTier || '' : '';
-      if (orchestrationDraft?.mode === 'custom' && values.provider === 'codex') {
-        const activeProf = orchestrationDraft.profiles[orchestrationDraft.driveMode || 'aih_server'];
+      if (orchestrationDraft?.mode === 'custom') {
+        const activeProf = orchestrationDraft.profile;
         const orch = activeProf?.agents?.orchestrator;
         if (orch?.enabled) {
           if (!model && orch.model) {
             model = orch.model;
-            if (!reasoningEffort) reasoningEffort = orch.effort || '';
+            if (!reasoningEffort && values.provider === 'codex') reasoningEffort = orch.effort || '';
           }
-          if (!serviceTier && activeProf.scheduler.speed === 'fast') {
+          if (!serviceTier && activeProf.scheduler.speed === 'fast' && values.provider === 'codex') {
             serviceTier = 'fast';
           }
         }
@@ -394,15 +391,12 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const orchMode = scheduler?.orchestrationMode || snapshot?.settings?.orchestration?.mode || 'single';
   const orchRoles = scheduler?.orchestrationEnabledRoles || [];
   const orchRoleModels = scheduler?.orchestrationRoleModels || {};
-  const orchDrive = scheduler?.orchestrationDriveMode || snapshot?.settings?.orchestration?.driveMode || 'aih_server';
   const orchRoleSummary = orchRoles.map((role) => `${role}: ${orchRoleModels[role] || '默认'}`).join('；');
 
   const schedulerTooltip = [
     orchMode === 'custom'
-      ? `独立多 Agent 编排（${orchDrive === 'oauth' ? 'OAuth 直连' : 'AIH Server'} · ${orchRoles.length}/8 角色）`
-      : orchMode === 'inherit_codex'
-        ? `继承 Codex 全局 Agents（${orchDrive === 'oauth' ? 'OAuth 直连' : 'AIH Server'} · ${orchRoles.length}/8 角色）`
-        : '单执行器模式（可在「编排配置」启用多 Agent 编排）',
+      ? `多 Agent 编排（${orchRoles.length}/8 角色）`
+      : '单执行器模式（可在「编排配置」启用多 Agent 编排）',
     orchRoleSummary ? `角色：${orchRoleSummary}` : '',
     `运行中 ${scheduler?.running ?? '—'}`,
     scheduler?.queued ? `已领取 ${scheduler.queued}` : '',
@@ -432,13 +426,8 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
         {orchMode === 'custom' ? (
           <>
             <Tag color="cyan" style={{ marginInlineEnd: 0 }}>多 Agent · {orchRoles.length}/8</Tag>
-            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{orchDrive === 'oauth' ? 'OAuth' : 'AIH Server'}</Tag>
+            {scheduler?.provider ? <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{scheduler.provider}</Tag> : null}
             {scheduler?.model ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.model}</Tag> : null}
-          </>
-        ) : orchMode === 'inherit_codex' ? (
-          <>
-            <Tag color="cyan" style={{ marginInlineEnd: 0 }}>继承 Agents · {orchRoles.length}/8</Tag>
-            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{orchDrive === 'oauth' ? 'OAuth' : 'AIH Server'}</Tag>
           </>
         ) : (
           <>
@@ -543,7 +532,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
           <Form.Item
             name="accountRef"
             label="执行账号"
-            extra="切换执行端或 Provider 后须重新选择账号；Codex 自动选号使用网关池化。"
+            extra="切换执行端或 Provider 后须重新选择账号；自动选号优先使用可用账号池。"
           >
             <Select
               loading={schedulerOptionsLoading}
@@ -559,7 +548,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
             extra={derivedSchedulerEffort
               ? '该模型的思考强度由模型 ID 决定'
               : schedulerIndependentEffort
-                ? 'Codex 原生会话会消费这个 effort'
+                ? '支持独立思考强度的执行端会消费此配置'
                 : schedulerProvider === 'agy'
                   ? 'AGY 不提供独立 effort，模型变体即强度'
                   : '该 Provider 暂不暴露独立 effort，使用默认值'}
@@ -567,7 +556,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
             <Select disabled={schedulerEffortDisabled} options={schedulerEffortOptions} />
           </Form.Item>
         </div>
-        <Form.Item name="serviceTier" label="服务模式" extra="Codex 执行时传入此模式；保存后用于后续新调度，不改变正在运行的会话。">
+        <Form.Item name="serviceTier" label="服务模式" extra="支持服务档位的执行端生效；保存后用于后续新调度，不改变正在运行的会话。">
           <Select disabled={schedulerProvider !== 'codex'} options={[{ label: '标准模式', value: '' }, { label: 'fast · 快速模式', value: 'fast' }]} />
         </Form.Item>
         <div className={styles.formRow}>

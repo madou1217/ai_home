@@ -1,4 +1,3 @@
-import type { CodexAgentDriveMode, CodexAgentsGlobalResponse, CodexAgentsProfilePair } from '@/types';
 import { listServers, runScheduler, updateScheduler } from './requirement-scheduler-request';
 import { request, unconfirmed } from './requirement-request';
 import { getPublication, prepareReviewSnapshot, publishSource, submitReview } from './requirement-delivery-request';
@@ -152,12 +151,92 @@ export interface Requirement {
   stageAccountIssue?: string;
 }
 
-export type RequirementOrchestrationMode = 'single' | 'inherit_codex' | 'custom';
+export type RequirementAgentRoleId =
+  | 'orchestrator'
+  | 'planner'
+  | 'backend'
+  | 'executor'
+  | 'frontend'
+  | 'reviewer'
+  | 'tester'
+  | 'explorer';
+
+export interface RequirementAgentEntry {
+  enabled: boolean;
+  model: string;
+  effort: string;
+  description?: string;
+  instructions?: string;
+}
+
+export interface RequirementOrchestrationSchedulerPolicy {
+  minEffort: string;
+  maxEffort: string;
+  defaultEffort: string;
+  maxParallelAgents: number;
+  dynamicEffort: boolean;
+  skipPlannerForSimpleTasks: boolean;
+  requireReviewForCriticalTasks: boolean;
+  requireTests: boolean;
+  speed: 'standard' | 'fast';
+}
+
+export interface RequirementDynamicEffortRule {
+  complexity: string;
+  label: string;
+  planner: string;
+  executor: string;
+  reviewer: string;
+}
+
+export interface RequirementOrchestrationProfile {
+  agents: Record<RequirementAgentRoleId, RequirementAgentEntry>;
+  scheduler: RequirementOrchestrationSchedulerPolicy;
+  dynamicEffortMatrix: RequirementDynamicEffortRule[];
+}
+
+export type RequirementOrchestrationMode = 'single' | 'custom';
 
 export interface RequirementSchedulerOrchestration {
   mode: RequirementOrchestrationMode;
-  driveMode: CodexAgentDriveMode;
-  profiles: CodexAgentsProfilePair;
+  profile: RequirementOrchestrationProfile;
+}
+
+export interface RequirementOrchestrationRoleMeta {
+  id: RequirementAgentRoleId;
+  label: string;
+  title: string;
+  duty: string;
+  isPrimary?: boolean;
+  defaultDescription: string;
+  defaultInstructions: string;
+}
+
+export interface RequirementOrchestrationModelOption {
+  id: string;
+  providers: string[];
+  routable: boolean;
+  isAlias?: boolean;
+  supportedEfforts: string[];
+  effortDeclared: boolean;
+  embeddedEffort?: string;
+}
+
+export interface RequirementOrchestrationCatalog {
+  models: RequirementOrchestrationModelOption[];
+  allEfforts: string[];
+}
+
+export interface RequirementOrchestrationPresets {
+  recommended: RequirementOrchestrationProfile;
+  default: RequirementOrchestrationProfile;
+  roles: RequirementOrchestrationRoleMeta[];
+}
+
+export interface RequirementOrchestrationCatalogResponse {
+  ok: boolean;
+  catalog: RequirementOrchestrationCatalog;
+  presets: RequirementOrchestrationPresets;
 }
 
 export interface RequirementSchedulerSettings {
@@ -196,7 +275,6 @@ export interface RequirementSchedulerStatus {
   pendingRework?: number;
   workspaceBlocked?: number;
   orchestrationMode?: RequirementOrchestrationMode;
-  orchestrationDriveMode?: CodexAgentDriveMode;
   orchestrationEnabledRoles?: string[];
   orchestrationRoleModels?: Record<string, string>;
   lastRun: number;
@@ -493,19 +571,9 @@ export const requirementsAPI = {
   },
   updateScheduler,
   runScheduler,
-  getOrchestrationCatalog: async (device: WebUiTransportTarget): Promise<CodexAgentsGlobalResponse> => {
-    const response = await fetchAuthorizedWebUiResource('/v0/webui/codex/agents', {
-      method: 'GET',
-      mode: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: AbortSignal.timeout(20000)
-    }, device);
-    const data = await response.json().catch(() => null);
-    if (!response.ok || data?.ok !== true) {
-      throw new Error(typeof data?.message === 'string' ? data.message : '无法读取可用 Agents 模型目录与预设');
-    }
-    return data as CodexAgentsGlobalResponse;
+  getOrchestrationCatalog: async (device: WebUiTransportTarget): Promise<RequirementOrchestrationCatalogResponse> => {
+    const data = await request(device, 'GET', '/orchestration-catalog', undefined, { timeoutMs: 20000 });
+    return data as RequirementOrchestrationCatalogResponse;
   },
   watch: (handlers: {
     onSnapshot?: (snapshot: RequirementSnapshot) => void;

@@ -19,7 +19,6 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
-	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
 
@@ -617,28 +616,6 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 			var frozen map[string]any
 			if json.Unmarshal(raw, &frozen) == nil && len(frozen) > 0 {
 				policy["requirementOrchestration"] = frozen
-			}
-		}
-		if normalized.Mode == requirements.OrchestrationModeInheritCodex && strings.TrimSpace(dispatcher.AIHomeDir) != "" {
-			if store, err := codexagents.NewStore(dispatcher.AIHomeDir); err == nil {
-				if globalCfg, err := store.Global(ctx); err == nil {
-					drive := normalized.DriveMode
-					if drive == "" {
-						drive = string(globalCfg.DefaultDriveMode)
-					}
-					mode := codexagents.DriveModeAIHServer
-					if drive == string(codexagents.DriveModeOAuth) {
-						mode = codexagents.DriveModeOAuth
-					}
-					if rawProf, err := json.Marshal(globalCfg.Profiles.ProfileFor(mode)); err == nil {
-						var reqProf requirements.OrchestrationProfile
-						if json.Unmarshal(rawProf, &reqProf) == nil {
-							if block := requirements.FormatOrchestrationPrompt(requirements.OrchestrationModeInheritCodex, string(mode), reqProf); block != "" {
-								request.Prompt += block
-							}
-						}
-					}
-				}
 			}
 		}
 	}

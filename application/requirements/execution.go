@@ -141,16 +141,16 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		settings.AccountRef, settings.ReasoningEffort = requirement.AssignedAccountRef, requirement.AssignedEffort
 		settings.ServiceTier = requirement.AssignedServiceTier
 		settings.ServerProfileID, settings.ServerLabel = requirement.AssignedServerProfileID, requirement.AssignedServerLabel
-	} else if !resume && settings.Orchestration != nil && settings.Orchestration.Mode == OrchestrationModeCustom && strings.EqualFold(settings.Provider, "codex") {
-		_, profile := settings.Orchestration.ActiveProfile()
+	} else if !resume && settings.Orchestration != nil && settings.Orchestration.Mode == OrchestrationModeCustom {
+		profile := settings.Orchestration.ActiveProfile()
 		if orch, ok := profile.Agents["orchestrator"]; ok && orch.Enabled {
 			if settings.Model == "" && strings.TrimSpace(orch.Model) != "" {
 				settings.Model = strings.TrimSpace(orch.Model)
-				if settings.ReasoningEffort == "" {
+				if settings.ReasoningEffort == "" && SupportsIndependentEffort(settings.Provider) {
 					settings.ReasoningEffort = strings.ToLower(strings.TrimSpace(orch.Effort))
 				}
 			}
-			if settings.ServiceTier == "" && profile.Scheduler.Speed == "fast" {
+			if settings.ServiceTier == "" && profile.Scheduler.Speed == "fast" && SupportsIndependentEffort(settings.Provider) {
 				settings.ServiceTier = "fast"
 			}
 		}
@@ -176,8 +176,8 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		return Requirement{}, err
 	}
 	if settings.Orchestration != nil && settings.Orchestration.Mode == OrchestrationModeCustom {
-		driveMode, profile := settings.Orchestration.ActiveProfile()
-		if block := FormatOrchestrationPrompt(settings.Orchestration.Mode, driveMode, profile); block != "" {
+		profile := settings.Orchestration.ActiveProfile()
+		if block := FormatOrchestrationPrompt(settings.Orchestration.Mode, profile); block != "" {
 			prompt += block
 		}
 	}

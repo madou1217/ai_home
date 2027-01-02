@@ -621,8 +621,8 @@ func (service *Service) clearLoopMessage(id string) {
 // SetSubmitter 注入工作区提交适配器；服务本身不依赖 Git 或远程 SSH。
 func (service *Service) SetSubmitter(submitter Submitter) { service.submitter = submitter }
 
-// SetEmbeddedEffortResolver injects model-catalog embedded effort lookup so
-// custom scheduler orchestration validates with the same rule as Codex Agents.
+// SetEmbeddedEffortResolver injects model-catalog embedded effort lookup for
+// multi-agent orchestration validation.
 func (service *Service) SetEmbeddedEffortResolver(resolver func(context.Context) map[string]string) {
 	service.embeddedEfforts = resolver
 }

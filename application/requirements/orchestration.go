@@ -1,7 +1,9 @@
 package requirements
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,18 +13,11 @@ import (
 type OrchestrationMode string
 
 const (
-	OrchestrationModeSingle       OrchestrationMode = "single"
-	OrchestrationModeInheritCodex OrchestrationMode = "inherit_codex"
-	OrchestrationModeCustom       OrchestrationMode = "custom"
+	OrchestrationModeSingle OrchestrationMode = "single"
+	OrchestrationModeCustom OrchestrationMode = "custom"
 )
 
-const (
-	OrchestrationDriveAIHServer = "aih_server"
-	OrchestrationDriveOAuth     = "oauth"
-)
-
-// OrchestrationRoleIDs lists the 8 standard multi-agent roles in fixed order,
-// matching internal/runtime/codexagents so the UI editor can be reused verbatim.
+// OrchestrationRoleIDs lists the 8 standard multi-agent roles in fixed order.
 var OrchestrationRoleIDs = []string{
 	"orchestrator",
 	"planner",
@@ -34,6 +29,127 @@ var OrchestrationRoleIDs = []string{
 	"explorer",
 }
 
+// OrchestrationRoleMeta describes display and default prompt metadata for a role.
+type OrchestrationRoleMeta struct {
+	ID                  string `json:"id"`
+	Label               string `json:"label"`
+	Title               string `json:"title"`
+	Duty                string `json:"duty"`
+	IsPrimary           bool   `json:"isPrimary,omitempty"`
+	DefaultDescription  string `json:"defaultDescription"`
+	DefaultInstructions string `json:"defaultInstructions"`
+}
+
+// OrchestrationModelOption describes one routable model candidate in the
+// provider-agnostic orchestration catalog.
+type OrchestrationModelOption struct {
+	ID               string   `json:"id"`
+	Providers        []string `json:"providers"`
+	Routable         bool     `json:"routable"`
+	IsAlias          bool     `json:"isAlias,omitempty"`
+	SupportedEfforts []string `json:"supportedEfforts"`
+	EffortDeclared   bool     `json:"effortDeclared"`
+	EmbeddedEffort   string   `json:"embeddedEffort,omitempty"`
+}
+
+// OrchestrationCatalog lists all routable models and canonical effort levels
+// available to the requirements multi-agent scheduler.
+type OrchestrationCatalog struct {
+	Models     []OrchestrationModelOption `json:"models"`
+	AllEfforts []string                   `json:"allEfforts"`
+}
+
+// EmbeddedEffortMap returns catalog-confirmed embedded effort mappings
+// (lowercase model ID -> reasoning effort).
+func (c OrchestrationCatalog) EmbeddedEffortMap() map[string]string {
+	out := make(map[string]string)
+	for _, opt := range c.Models {
+		if opt.EmbeddedEffort == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(opt.ID))
+		if key != "" {
+			out[key] = opt.EmbeddedEffort
+		}
+	}
+	return out
+}
+
+// OrchestrationPresets bundles built-in role metadata and starter templates.
+type OrchestrationPresets struct {
+	Recommended OrchestrationProfile    `json:"recommended"`
+	Default     OrchestrationProfile    `json:"default"`
+	Roles       []OrchestrationRoleMeta `json:"roles"`
+}
+
+var orchestrationRoleCatalog = []OrchestrationRoleMeta{
+	{
+		ID:                  "orchestrator",
+		Label:               "Orchestrator",
+		Title:               "主控调度",
+		Duty:                "主控、任务调度",
+		IsPrimary:           true,
+		DefaultDescription:  "Primary orchestrator coordinating task decomposition, effort escalation, and subagent delegation.",
+		DefaultInstructions: "Decompose tasks cleanly, delegate parallel read-only exploration and focused implementation to specialized subagents, and require independent verification for critical changes.",
+	},
+	{
+		ID:                  "planner",
+		Label:               "Planner",
+		Title:               "架构规划",
+		Duty:                "架构设计、技术决策",
+		DefaultDescription:  "Architecture design, interface boundaries, technical decision records, and multi-module execution planning.",
+		DefaultInstructions: "Produce concise, boundary-preserving architecture plans with clear invariants, failure modes, and verification criteria.",
+	},
+	{
+		ID:                  "backend",
+		Label:               "Backend",
+		Title:               "核心后端",
+		Duty:                "核心后端、并发限流",
+		DefaultDescription:  "Core backend services, concurrency control, rate limiting, data consistency, and fault tolerance.",
+		DefaultInstructions: "Focus on correctness, lock ordering, transaction boundaries, idempotency, and graceful error handling.",
+	},
+	{
+		ID:                  "executor",
+		Label:               "Executor",
+		Title:               "常规开发",
+		Duty:                "常规业务开发",
+		DefaultDescription:  "Focused feature implementation, business logic delivery, and incremental code changes.",
+		DefaultInstructions: "Implement scoped changes cleanly while keeping modules cohesive and preserving existing behavior.",
+	},
+	{
+		ID:                  "frontend",
+		Label:               "Frontend",
+		Title:               "前端 UI/UX",
+		Duty:                "前端开发、UI/UX",
+		DefaultDescription:  "Frontend components, interactive workflows, state management, accessibility, and visual layout.",
+		DefaultInstructions: "Build accessible, responsive UI components that follow the repository visual guidelines without unnecessary visual clutter.",
+	},
+	{
+		ID:                  "reviewer",
+		Label:               "Reviewer",
+		Title:               "独立审查",
+		Duty:                "独立审查、风险分析",
+		DefaultDescription:  "Independent code review, concurrency/security risk analysis, invariant checks, and regression detection.",
+		DefaultInstructions: "Review diffs critically for regressions, edge cases, race conditions, and requirement gaps before approving.",
+	},
+	{
+		ID:                  "tester",
+		Label:               "Tester",
+		Title:               "测试验证",
+		Duty:                "真实运行验收、压测",
+		DefaultDescription:  "End-to-end verification, real runtime checks, load/stress validation, and edge-case reproduction.",
+		DefaultInstructions: "Verify real builds, live API behavior, and browser interactions; report exact commands and observed evidence.",
+	},
+	{
+		ID:                  "explorer",
+		Label:               "Explorer",
+		Title:               "代码探索",
+		Duty:                "代码探索、调用链分析",
+		DefaultDescription:  "Fast read-only codebase exploration, symbol lookup, call-chain tracing, and dependency mapping.",
+		DefaultInstructions: "Trace symbol references and architectural boundaries rapidly without modifying workspace files.",
+	},
+}
+
 var orchestrationRoleDuty = map[string]string{
 	"orchestrator": "主控、任务调度",
 	"planner":      "架构设计、技术决策",
@@ -41,7 +157,7 @@ var orchestrationRoleDuty = map[string]string{
 	"executor":     "常规业务开发",
 	"frontend":     "前端开发、UI/UX",
 	"reviewer":     "独立审查、风险分析",
-	"tester":       "自动化测试、压测",
+	"tester":       "真实运行验收、压测",
 	"explorer":     "代码探索、调用链分析",
 }
 
@@ -56,19 +172,12 @@ var orchestrationEffortOrder = map[string]int{
 	"ultra":   8,
 }
 
-var orchestrationCrossProviderPrefixes = []string{
-	"gemini-",
-	"claude-",
-	"deepseek-",
-	"kimi-",
-	"minimax-",
-	"doubao-",
-	"qwen-",
-	"glm-",
-	"grok-",
+// OrchestrationRoleCatalog returns a copy of the canonical 8-role metadata list.
+func OrchestrationRoleCatalog() []OrchestrationRoleMeta {
+	return append([]OrchestrationRoleMeta(nil), orchestrationRoleCatalog...)
 }
 
-// OrchestrationAgentEntry mirrors codexagents.AgentEntry JSON fields.
+// OrchestrationAgentEntry configures one specialized role in the scheduler.
 type OrchestrationAgentEntry struct {
 	Enabled      bool   `json:"enabled"`
 	Model        string `json:"model"`
@@ -77,7 +186,7 @@ type OrchestrationAgentEntry struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
-// OrchestrationSchedulerPolicy mirrors codexagents.SchedulerConfig JSON fields.
+// OrchestrationSchedulerPolicy defines effort bounds, concurrency, and review/test gates.
 type OrchestrationSchedulerPolicy struct {
 	MinEffort                     string `json:"minEffort"`
 	MaxEffort                     string `json:"maxEffort"`
@@ -90,7 +199,7 @@ type OrchestrationSchedulerPolicy struct {
 	Speed                         string `json:"speed"`
 }
 
-// OrchestrationDynamicEffortRule mirrors codexagents.DynamicEffortRule JSON fields.
+// OrchestrationDynamicEffortRule maps task complexity to role effort overrides.
 type OrchestrationDynamicEffortRule struct {
 	Complexity string `json:"complexity"`
 	Label      string `json:"label"`
@@ -99,25 +208,51 @@ type OrchestrationDynamicEffortRule struct {
 	Reviewer   string `json:"reviewer"`
 }
 
-// OrchestrationProfile mirrors codexagents.Profile JSON fields.
+// OrchestrationProfile holds the complete provider-agnostic multi-agent plan.
 type OrchestrationProfile struct {
 	Agents              map[string]OrchestrationAgentEntry `json:"agents"`
 	Scheduler           OrchestrationSchedulerPolicy       `json:"scheduler"`
 	DynamicEffortMatrix []OrchestrationDynamicEffortRule   `json:"dynamicEffortMatrix"`
 }
 
-// OrchestrationProfilePair mirrors codexagents.ProfilePair JSON fields.
-type OrchestrationProfilePair struct {
-	AIHServer OrchestrationProfile `json:"aih_server"`
-	OAuth     OrchestrationProfile `json:"oauth"`
+// SchedulerOrchestration defines multi-agent orchestration settings attached to
+// the requirements scheduler. It is intentionally provider-agnostic.
+type SchedulerOrchestration struct {
+	Mode    OrchestrationMode    `json:"mode"`
+	Profile OrchestrationProfile `json:"profile"`
 }
 
-// SchedulerOrchestration defines multi-agent orchestration settings attached to
-// the requirements scheduler.
-type SchedulerOrchestration struct {
-	Mode      OrchestrationMode        `json:"mode"`
-	DriveMode string                   `json:"driveMode"`
-	Profiles  OrchestrationProfilePair `json:"profiles"`
+// UnmarshalJSON accepts the canonical {mode, profile} shape and transparently
+// migrates legacy persisted records that stored {mode, driveMode, profiles}.
+func (o *SchedulerOrchestration) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Mode      OrchestrationMode     `json:"mode"`
+		Profile   *OrchestrationProfile `json:"profile"`
+		DriveMode string                `json:"driveMode"`
+		Profiles  *struct {
+			AIHServer *OrchestrationProfile `json:"aih_server"`
+			OAuth     *OrchestrationProfile `json:"oauth"`
+		} `json:"profiles"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	o.Mode = raw.Mode
+	switch {
+	case raw.Profile != nil:
+		o.Profile = *raw.Profile
+	case raw.Profiles != nil && strings.EqualFold(strings.TrimSpace(raw.DriveMode), "oauth") && raw.Profiles.OAuth != nil:
+		o.Profile = *raw.Profiles.OAuth
+	case raw.Profiles != nil && raw.Profiles.AIHServer != nil:
+		o.Profile = *raw.Profiles.AIHServer
+	case raw.Profiles != nil && raw.Profiles.OAuth != nil:
+		o.Profile = *raw.Profiles.OAuth
+	default:
+		o.Profile = OrchestrationProfile{}
+	}
+	return nil
 }
 
 func defaultOrchestrationMatrix() []OrchestrationDynamicEffortRule {
@@ -132,53 +267,25 @@ func defaultOrchestrationMatrix() []OrchestrationDynamicEffortRule {
 }
 
 func defaultOrchestrationDescription(role string) string {
-	switch role {
-	case "orchestrator":
-		return "Primary orchestrator coordinating task decomposition, effort escalation, and subagent delegation."
-	case "planner":
-		return "Architecture design, interface boundaries, technical decision records, and multi-module execution planning."
-	case "backend":
-		return "Core backend services, concurrency control, rate limiting, data consistency, and fault tolerance."
-	case "executor":
-		return "Focused feature implementation, business logic delivery, and incremental code changes."
-	case "frontend":
-		return "Frontend components, interactive workflows, state management, accessibility, and visual layout."
-	case "reviewer":
-		return "Independent code review, concurrency/security risk analysis, invariant checks, and regression detection."
-	case "tester":
-		return "End-to-end verification, real runtime checks, load/stress validation, and edge-case reproduction."
-	case "explorer":
-		return "Fast read-only codebase exploration, symbol lookup, call-chain tracing, and dependency mapping."
-	default:
-		return ""
+	for _, meta := range orchestrationRoleCatalog {
+		if meta.ID == role {
+			return meta.DefaultDescription
+		}
 	}
+	return ""
 }
 
 // RecommendedOrchestrationProfile returns the recommended 8-agent orchestration preset.
-func RecommendedOrchestrationProfile(driveMode string) OrchestrationProfile {
-	var agents map[string]OrchestrationAgentEntry
-	if strings.EqualFold(strings.TrimSpace(driveMode), OrchestrationDriveOAuth) {
-		agents = map[string]OrchestrationAgentEntry{
-			"orchestrator": {Enabled: true, Model: "gpt-6.2-sol", Effort: "medium"},
-			"planner":      {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
-			"backend":      {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
-			"executor":     {Enabled: true, Model: "gpt-6.1-sol", Effort: "high"},
-			"frontend":     {Enabled: true, Model: "gpt-6.1-sol", Effort: "high"},
-			"reviewer":     {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
-			"tester":       {Enabled: true, Model: "gpt-6.1-sol", Effort: "medium"},
-			"explorer":     {Enabled: true, Model: "gpt-6.1-sol", Effort: "medium"},
-		}
-	} else {
-		agents = map[string]OrchestrationAgentEntry{
-			"orchestrator": {Enabled: true, Model: "gpt-6.2-sol", Effort: "medium"},
-			"planner":      {Enabled: true, Model: "gemini-4-neon", Effort: "high"},
-			"backend":      {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
-			"executor":     {Enabled: true, Model: "gemini-helium", Effort: "high"},
-			"frontend":     {Enabled: true, Model: "gemini-4-neon", Effort: "high"},
-			"reviewer":     {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
-			"tester":       {Enabled: true, Model: "gemini-helium", Effort: "medium"},
-			"explorer":     {Enabled: true, Model: "gemini-helium", Effort: "medium"},
-		}
+func RecommendedOrchestrationProfile() OrchestrationProfile {
+	agents := map[string]OrchestrationAgentEntry{
+		"orchestrator": {Enabled: true, Model: "gpt-6.2-sol", Effort: "medium"},
+		"planner":      {Enabled: true, Model: "gemini-4-neon", Effort: "high"},
+		"backend":      {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
+		"executor":     {Enabled: true, Model: "gemini-helium", Effort: "high"},
+		"frontend":     {Enabled: true, Model: "gemini-4-neon", Effort: "high"},
+		"reviewer":     {Enabled: true, Model: "gpt-6.2-sol", Effort: "high"},
+		"tester":       {Enabled: true, Model: "gemini-helium", Effort: "medium"},
+		"explorer":     {Enabled: true, Model: "gemini-helium", Effort: "medium"},
 	}
 	for _, role := range OrchestrationRoleIDs {
 		entry := agents[role]
@@ -202,9 +309,9 @@ func RecommendedOrchestrationProfile(driveMode string) OrchestrationProfile {
 	}
 }
 
-// HarnessDefaultOrchestrationProfile returns a profile with all 8 agent toggles off.
-func HarnessDefaultOrchestrationProfile(driveMode string) OrchestrationProfile {
-	profile := RecommendedOrchestrationProfile(driveMode)
+// DefaultOrchestrationProfile returns a profile with all 8 role toggles disabled.
+func DefaultOrchestrationProfile() OrchestrationProfile {
+	profile := RecommendedOrchestrationProfile()
 	for _, role := range OrchestrationRoleIDs {
 		entry := profile.Agents[role]
 		entry.Enabled = false
@@ -213,34 +320,28 @@ func HarnessDefaultOrchestrationProfile(driveMode string) OrchestrationProfile {
 	return profile
 }
 
+// BuildOrchestrationPresets returns built-in templates and role definitions.
+func BuildOrchestrationPresets() OrchestrationPresets {
+	return OrchestrationPresets{
+		Recommended: RecommendedOrchestrationProfile(),
+		Default:     DefaultOrchestrationProfile(),
+		Roles:       OrchestrationRoleCatalog(),
+	}
+}
+
 // DefaultSchedulerOrchestration returns the default orchestration configuration (single mode).
 func DefaultSchedulerOrchestration() *SchedulerOrchestration {
 	return &SchedulerOrchestration{
-		Mode:      OrchestrationModeSingle,
-		DriveMode: OrchestrationDriveAIHServer,
-		Profiles: OrchestrationProfilePair{
-			AIHServer: HarnessDefaultOrchestrationProfile(OrchestrationDriveAIHServer),
-			OAuth:     HarnessDefaultOrchestrationProfile(OrchestrationDriveOAuth),
-		},
+		Mode:    OrchestrationModeSingle,
+		Profile: DefaultOrchestrationProfile(),
 	}
-}
-
-func normalizeOrchestrationDriveMode(raw string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), OrchestrationDriveOAuth) {
-		return OrchestrationDriveOAuth
-	}
-	return OrchestrationDriveAIHServer
 }
 
 func normalizeOrchestrationMode(raw OrchestrationMode) OrchestrationMode {
-	switch OrchestrationMode(strings.ToLower(strings.TrimSpace(string(raw)))) {
-	case OrchestrationModeInheritCodex:
-		return OrchestrationModeInheritCodex
-	case OrchestrationModeCustom:
+	if strings.EqualFold(strings.TrimSpace(string(raw)), string(OrchestrationModeCustom)) {
 		return OrchestrationModeCustom
-	default:
-		return OrchestrationModeSingle
 	}
+	return OrchestrationModeSingle
 }
 
 // Normalized returns a normalized deep copy of the orchestration configuration.
@@ -249,18 +350,14 @@ func (o *SchedulerOrchestration) Normalized() *SchedulerOrchestration {
 		return nil
 	}
 	return &SchedulerOrchestration{
-		Mode:      normalizeOrchestrationMode(o.Mode),
-		DriveMode: normalizeOrchestrationDriveMode(o.DriveMode),
-		Profiles: OrchestrationProfilePair{
-			AIHServer: o.Profiles.AIHServer.Normalized(OrchestrationDriveAIHServer),
-			OAuth:     o.Profiles.OAuth.Normalized(OrchestrationDriveOAuth),
-		},
+		Mode:    normalizeOrchestrationMode(o.Mode),
+		Profile: o.Profile.Normalized(),
 	}
 }
 
 // Normalized fills missing roles, policy fields, and dynamic effort matrix rows.
-func (p OrchestrationProfile) Normalized(driveMode string) OrchestrationProfile {
-	base := HarnessDefaultOrchestrationProfile(driveMode)
+func (p OrchestrationProfile) Normalized() OrchestrationProfile {
+	base := DefaultOrchestrationProfile()
 	agents := make(map[string]OrchestrationAgentEntry, len(OrchestrationRoleIDs))
 	for _, role := range OrchestrationRoleIDs {
 		def := base.Agents[role]
@@ -340,16 +437,12 @@ func (p OrchestrationProfile) Normalized(driveMode string) OrchestrationProfile 
 	}
 }
 
-// ActiveProfile returns the normalized drive mode and its profile.
-func (o *SchedulerOrchestration) ActiveProfile() (string, OrchestrationProfile) {
+// ActiveProfile returns the normalized profile.
+func (o *SchedulerOrchestration) ActiveProfile() OrchestrationProfile {
 	if o == nil {
-		return OrchestrationDriveAIHServer, HarnessDefaultOrchestrationProfile(OrchestrationDriveAIHServer)
+		return DefaultOrchestrationProfile()
 	}
-	drive := normalizeOrchestrationDriveMode(o.DriveMode)
-	if drive == OrchestrationDriveOAuth {
-		return drive, o.Profiles.OAuth.Normalized(OrchestrationDriveOAuth)
-	}
-	return drive, o.Profiles.AIHServer.Normalized(OrchestrationDriveAIHServer)
+	return o.Profile.Normalized()
 }
 
 // EnabledRoles returns the enabled agent role IDs in canonical order.
@@ -387,24 +480,8 @@ func (p OrchestrationProfile) RoleModelSummary() map[string]string {
 	return out
 }
 
-func isCrossProviderModelForOAuth(model string) bool {
-	lower := strings.ToLower(strings.TrimSpace(model))
-	if lower == "" {
-		return false
-	}
-	if idx := strings.LastIndex(lower, "/"); idx >= 0 {
-		lower = lower[idx+1:]
-	}
-	for _, prefix := range orchestrationCrossProviderPrefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// Validate validates orchestration settings. Only custom mode enforces both
-// aih_server and oauth profile constraints so single/inherit modes stay lightweight.
+// Validate validates orchestration settings. Only custom mode enforces full
+// role and dynamic-effort bounds so single mode stays lightweight.
 func (o *SchedulerOrchestration) Validate(embeddedEfforts map[string]string) error {
 	if o == nil {
 		return nil
@@ -412,28 +489,20 @@ func (o *SchedulerOrchestration) Validate(embeddedEfforts map[string]string) err
 	rawMode := strings.ToLower(strings.TrimSpace(string(o.Mode)))
 	if rawMode != "" && !slices.Contains([]string{
 		string(OrchestrationModeSingle),
-		string(OrchestrationModeInheritCodex),
 		string(OrchestrationModeCustom),
 	}, rawMode) {
 		return fmt.Errorf("%w: 未知的编排模式 %q", ErrInvalid, o.Mode)
-	}
-	rawDrive := strings.ToLower(strings.TrimSpace(o.DriveMode))
-	if rawDrive != "" && rawDrive != OrchestrationDriveAIHServer && rawDrive != OrchestrationDriveOAuth {
-		return fmt.Errorf("%w: 未知的驱动模式 %q", ErrInvalid, o.DriveMode)
 	}
 	n := o.Normalized()
 	if n.Mode != OrchestrationModeCustom {
 		return nil
 	}
-	if err := validateOrchestrationProfile(n.Profiles.AIHServer, OrchestrationDriveAIHServer, embeddedEfforts); err != nil {
-		return err
-	}
-	return validateOrchestrationProfile(n.Profiles.OAuth, OrchestrationDriveOAuth, embeddedEfforts)
+	return validateOrchestrationProfile(n.Profile, embeddedEfforts)
 }
 
-func validateOrchestrationProfile(p OrchestrationProfile, driveMode string, embeddedEfforts map[string]string) error {
-	p = p.Normalized(driveMode)
-	prefix := fmt.Sprintf("编排配置（%s）", driveMode)
+func validateOrchestrationProfile(p OrchestrationProfile, embeddedEfforts map[string]string) error {
+	p = p.Normalized()
+	const prefix = "多 Agent 编排配置"
 	if p.Scheduler.MaxParallelAgents < 1 || p.Scheduler.MaxParallelAgents > 16 {
 		return fmt.Errorf("%w: %s：最大并行子代理数必须在 1 到 16 之间", ErrInvalid, prefix)
 	}
@@ -482,9 +551,6 @@ func validateOrchestrationProfile(p OrchestrationProfile, driveMode string, embe
 		if strings.TrimSpace(entry.Model) == "" {
 			return fmt.Errorf("%w: %s：%s 已启用，必须选择模型", ErrInvalid, prefix, role)
 		}
-		if driveMode == OrchestrationDriveOAuth && isCrossProviderModelForOAuth(entry.Model) {
-			return fmt.Errorf("%w: %s：%s 在 OAuth 直连驱动下不支持跨 Provider 模型 %q", ErrInvalid, prefix, role, entry.Model)
-		}
 		if _, hasEmbedded := embeddedEfforts[strings.ToLower(strings.TrimSpace(entry.Model))]; !hasEmbedded {
 			if err := checkEffort(role, entry.Effort, false); err != nil {
 				return err
@@ -507,17 +573,17 @@ func validateOrchestrationProfile(p OrchestrationProfile, driveMode string, embe
 	return nil
 }
 
-// FormatOrchestrationPrompt builds a concise prompt block summarizing active
-// multi-agent orchestration roles, policy flags, and dynamic effort rules.
-func FormatOrchestrationPrompt(mode OrchestrationMode, driveMode string, profile OrchestrationProfile) string {
+// FormatOrchestrationPrompt builds a concise, provider-agnostic prompt block
+// summarizing active multi-agent orchestration roles, policy flags, and dynamic effort rules.
+func FormatOrchestrationPrompt(mode OrchestrationMode, profile OrchestrationProfile) string {
 	enabled := profile.EnabledRoles()
 	if len(enabled) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("\n## 多 Agent 调度编排策略\n")
-	fmt.Fprintf(&b, "编排模式：%s；驱动模式：%s；最大并行子代理：%d；速度：%s；推理范围：[%s..%s，默认 %s]。\n",
-		mode, normalizeOrchestrationDriveMode(driveMode), profile.Scheduler.MaxParallelAgents,
+	fmt.Fprintf(&b, "编排模式：%s；最大并行子代理：%d；速度：%s；推理范围：[%s..%s，默认 %s]。\n",
+		mode, profile.Scheduler.MaxParallelAgents,
 		profile.Scheduler.Speed, profile.Scheduler.MinEffort, profile.Scheduler.MaxEffort, profile.Scheduler.DefaultEffort)
 	b.WriteString("已启用角色：\n")
 	for _, role := range enabled {

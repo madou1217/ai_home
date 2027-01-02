@@ -1558,6 +1558,216 @@
   padding: 40px 16px;
 }
 
+.orchSummaryBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control, 10px);
+  background: var(--color-surface);
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.orchDistList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.orchAgentsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.orchAgentCard {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-lg, 12px);
+  background: var(--color-surface);
+  transition: border-color 140ms ease, opacity 140ms ease;
+}
+
+.orchAgentCard[data-enabled='true'] {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--color-surface-sunken) 72%, var(--color-surface));
+}
+
+.orchAgentCard[data-enabled='false'] {
+  opacity: 0.86;
+}
+
+.orchAgentCard[data-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.orchAgentHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.orchAgentTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.orchAgentName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.orchAgentDuty {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.orchAgentControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.95fr);
+  gap: 10px;
+}
+
+.orchField {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orchFieldLabel {
+  font-size: 11px;
+  color: var(--color-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.orchAgentFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.orchAgentError {
+  font-size: 12px;
+  color: var(--color-danger);
+}
+
+.orchAgentAdvanced {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+}
+
+.orchPanel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--hos-radius-lg, 12px);
+  background: color-mix(in srgb, var(--color-surface-sunken) 56%, transparent);
+}
+
+.orchPanelHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.orchPanelTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
+.orchPanelDesc {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.orchSchedGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.orchSchedSwitches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.orchSwitchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.orchPreviewBox {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control, 10px);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+  max-height: 280px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 920px) {
+  .orchAgentsGrid,
+  .orchSchedSwitches {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .orchSchedGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .orchAgentControls,
+  .orchSchedGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .deliveryBoard {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
-import { CODEX_AGENT_ROLES } from '@/features/toolkit/codex-agents/codex-agents-utils';
+import { REQUIREMENT_AGENT_ROLES } from './requirement-orchestration-utils';
 import type { Requirement, RequirementSchedulerSettings } from './requirements-api';
 import { REQUIREMENT_STAGES, STAGE_NAME, type StageAgentSpec } from './requirement-stage-types';
 
@@ -12,13 +12,11 @@ function identity(spec: StageAgentSpec | RequirementSchedulerSettings, automatic
 function orchestrationSummary(settings: RequirementSchedulerSettings) {
   const orch = settings.orchestration;
   if (!orch || orch.mode === 'single') return '单执行器模式';
-  const drive = orch.driveMode === 'oauth' ? 'OAuth 直连' : 'AIH Server';
-  if (orch.mode === 'inherit_codex') return `继承 Codex 全局 Agents（${drive}）`;
-  const profile = orch.profiles?.[orch.driveMode || 'aih_server'];
-  const roles = profile ? CODEX_AGENT_ROLES.filter((role) => profile.agents[role]?.enabled) : [];
+  const profile = orch.profile;
+  const roles = profile ? REQUIREMENT_AGENT_ROLES.filter((role) => profile.agents[role]?.enabled) : [];
   return roles.length > 0
-    ? `独立多 Agent 编排（${drive} · ${roles.length}/8）：${roles.join(', ')}`
-    : `独立多 Agent 编排（${drive} · 未启用子代理，按 Harness 默认）`;
+    ? `多 Agent 编排（${roles.length}/8）：${roles.join(', ')}`
+    : '多 Agent 编排（未启用子角色，沿用默认调度）';
 }
 
 interface Props {

@@ -155,7 +155,6 @@ type SchedulerStatus struct {
 	PendingRework             int               `json:"pendingRework,omitempty"`
 	WorkspaceBlocked          int               `json:"workspaceBlocked,omitempty"`
 	OrchestrationMode         string            `json:"orchestrationMode,omitempty"`
-	OrchestrationDriveMode    string            `json:"orchestrationDriveMode,omitempty"`
 	OrchestrationEnabledRoles []string          `json:"orchestrationEnabledRoles,omitempty"`
 	OrchestrationRoleModels   map[string]string `json:"orchestrationRoleModels,omitempty"`
 	LastRun                   int64             `json:"lastRun"`

@@ -11,7 +11,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/requirementruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/inprocesshttp"
-	"github.com/madou1217/ai_home/internal/transport/http/webuicodexagentsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuirequirementsapi"
 )
 
@@ -63,14 +62,17 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 	}
 	service := requirements.NewService(store, modelClient, time.Now)
 	service.SetSubmitter(requirementruntime.NewCheckpointSubmitter(dependencies.AIHomeDir, dependencies.HostHomeDir))
-	service.SetEmbeddedEffortResolver(func(callCtx context.Context) map[string]string {
-		return webuicodexagentsapi.BuildEmbeddedEffortMap(
+	readOrchestrationCatalog := func(callCtx context.Context) requirements.OrchestrationCatalog {
+		return buildRequirementsOrchestrationCatalog(
 			callCtx,
 			dependencies.AIHomeDir,
 			dependencies.ModelModalities,
 			dependencies.ModelAliasDisplay,
 			dependencies.ChatModels,
 		)
+	}
+	service.SetEmbeddedEffortResolver(func(callCtx context.Context) map[string]string {
+		return readOrchestrationCatalog(callCtx).EmbeddedEffortMap()
 	})
 	dispatcher := requirementruntime.NewWorkDispatcher(
 		chat,
@@ -121,6 +123,7 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 		return nil, nil, handlerErr
 	}
 	handler.Servers = serverProfiles.List
+	handler.OrchestrationCatalog = readOrchestrationCatalog
 	dispatcher.SetStageCredentials(ctx, dependencies.StageCredentials, service.Notify)
 	runtime := &requirementsRuntime{store: store, scheduler: scheduler, dispatcher: dispatcher, handler: handler}
 	scheduler.Start(ctx)

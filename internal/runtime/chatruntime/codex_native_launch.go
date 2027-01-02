@@ -196,31 +196,57 @@ func (s *Service) applyCodexAgentsArgs(ctx context.Context, opts *CodexDriverOpt
 	)
 	if orch := requirementOrchestration(opts.Session); orch != nil {
 		mode := strings.ToLower(strings.TrimSpace(asString(orch["mode"])))
-		switch mode {
-		case "single":
+		if mode != "custom" {
 			return
-		case "custom":
-			rawProfiles, marshalErr := json.Marshal(orch["profiles"])
+		}
+		var profile codexagents.Profile
+		if rawProfile, ok := orch["profile"]; ok && rawProfile != nil {
+			b, marshalErr := json.Marshal(rawProfile)
+			if marshalErr != nil || json.Unmarshal(b, &profile) != nil {
+				return
+			}
+		} else if rawProfiles, ok := orch["profiles"]; ok && rawProfiles != nil {
+			b, marshalErr := json.Marshal(rawProfiles)
 			if marshalErr != nil {
 				return
 			}
 			var pair codexagents.ProfilePair
-			if unmarshalErr := json.Unmarshal(rawProfiles, &pair); unmarshalErr != nil {
+			if json.Unmarshal(b, &pair) != nil {
 				return
 			}
-			mat, matErr := codexagents.MaterializeCustom(s.opts.AIHomeDir, "requirements", driveMode, pair.ProfileFor(driveMode))
-			if matErr != nil {
-				return
-			}
-			agentArgs = codexagents.BuildCLIArgs(opts.Args, mat)
-		default:
-			agentArgs, err = codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
+			profile = pair.ProfileFor(driveMode)
+		} else {
+			return
 		}
+		if driveMode == codexagents.DriveModeOAuth {
+			fallbackModel := ""
+			if opts.Session != nil {
+				fallbackModel = strings.TrimSpace(asString(opts.Session.RuntimeBinding["model"]))
+			}
+			for role, entry := range profile.Agents {
+				if entry.Enabled && codexagents.IsCrossProviderModelForOAuth(entry.Model) {
+					if fallbackModel != "" && !codexagents.IsCrossProviderModelForOAuth(fallbackModel) {
+						entry.Model = fallbackModel
+					} else {
+						entry.Enabled = false
+					}
+					profile.Agents[role] = entry
+				}
+			}
+		}
+		mat, matErr := codexagents.MaterializeCustom(s.opts.AIHomeDir, "requirements", driveMode, profile)
+		if matErr != nil {
+			return
+		}
+		agentArgs = codexagents.BuildCLIArgs(opts.Args, mat)
 	} else {
 		agentArgs, err = codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
 	}
 	if err != nil || len(agentArgs) == 0 {
 		return
+	}
+	if len(opts.Args) == 0 {
+		opts.Args = []string{"app-server", "--listen", "stdio://", "-c", "thread_unload_delay_secs=0"}
 	}
 	at := len(opts.Args)
 	for i, arg := range opts.Args {

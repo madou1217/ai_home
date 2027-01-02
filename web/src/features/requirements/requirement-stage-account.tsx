@@ -38,7 +38,7 @@ export function useStageAccounts(enabled: boolean, accountRef: string) {
   }, [enabled, reload]);
 
   const selected = enabled && !loading && !failed ? options.find((option) => option.value === accountRef && !option.disabled) : undefined;
-  const problem = loading ? '' : failed ? '账号列表读取失败，请刷新后重试。' : !options.length ? '尚无本地 Codex 账号。'
+  const problem = loading ? '' : failed ? '账号列表读取失败，请刷新后重试。' : !options.length ? '尚无可用的本机原生账号。'
     : accountRef && !selected ? '当前账号不可用，请选择其他账号或恢复后刷新。' : '';
   return { accountRef, options, selected, loading, problem, refresh: () => { setLoading(true); setReload((n) => n + 1); } };
 }
@@ -52,7 +52,7 @@ export default function RequirementStageAccount({ accounts, previousRef, onSelec
   const { options, accountRef, loading, problem } = accounts;
   const previous = options.find((option) => option.value === previousRef);
   return <div className={styles.accountLine}>
-    <strong>本地 Codex 账号</strong>
+    <strong>本机原生账号</strong>
     <Select aria-label="阶段执行账号" showSearch optionFilterProp="label" style={{ width: 320, maxWidth: '100%' }}
       placeholder="选择 Plan、Do 和 Review 的账号" value={accountRef || undefined} options={options}
       loading={loading} disabled={loading} onChange={onSelect} />

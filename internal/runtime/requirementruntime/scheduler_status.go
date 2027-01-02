@@ -2,12 +2,10 @@ package requirementruntime
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
-	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 )
 
 // Status preserves the legacy Go port. Unavailable counts are not evidence
@@ -63,37 +61,10 @@ func (scheduler *Scheduler) StatusFromSnapshot(snapshot requirements.Snapshot) r
 	if orch := settings.Orchestration; orch != nil {
 		normalized := orch.Normalized()
 		status.OrchestrationMode = string(normalized.Mode)
-		switch normalized.Mode {
-		case requirements.OrchestrationModeCustom:
-			drive, profile := normalized.ActiveProfile()
-			status.OrchestrationDriveMode = drive
+		if normalized.Mode == requirements.OrchestrationModeCustom {
+			profile := normalized.ActiveProfile()
 			status.OrchestrationEnabledRoles = profile.EnabledRoles()
 			status.OrchestrationRoleModels = profile.RoleModelSummary()
-		case requirements.OrchestrationModeInheritCodex:
-			status.OrchestrationDriveMode = normalized.DriveMode
-			if strings.TrimSpace(scheduler.AIHomeDir) != "" {
-				if store, err := codexagents.NewStore(scheduler.AIHomeDir); err == nil {
-					readCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-					cfg, readErr := store.Global(readCtx)
-					cancel()
-					if readErr == nil {
-						mode := codexagents.DriveModeAIHServer
-						if normalized.DriveMode == string(codexagents.DriveModeOAuth) {
-							mode = codexagents.DriveModeOAuth
-						} else if normalized.DriveMode == "" {
-							mode = cfg.DefaultDriveMode
-						}
-						status.OrchestrationDriveMode = string(mode)
-						if raw, err := json.Marshal(cfg.Profiles.ProfileFor(mode)); err == nil {
-							var profile requirements.OrchestrationProfile
-							if json.Unmarshal(raw, &profile) == nil {
-								status.OrchestrationEnabledRoles = profile.EnabledRoles()
-								status.OrchestrationRoleModels = profile.RoleModelSummary()
-							}
-						}
-					}
-				}
-			}
 		}
 	}
 	for i := range snapshot.Requirements {

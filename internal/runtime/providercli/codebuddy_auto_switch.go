@@ -804,17 +804,21 @@ func (proxy *codebuddyAutoSwitchProxy) recordCooldown(
 	if !until.After(now) {
 		until = now.Add(runtimecore.GuessedCooldown)
 	}
-	persistWait := until.Sub(now)
-	if persistWait > runtimecore.MaxCooldownHint {
-		// 领域只允许 24h 的 cooldown 提示；真实的更长恢复时刻仍用于本进程等待。
-		persistWait = runtimecore.MaxCooldownHint
-	}
+	persistWait := autoSwitchPersistWait(now, until)
 	if proxy.registry != nil {
 		if route, err := runtimecore.NewModelRoute(account.ref, model); err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			transition, recordErr := proxy.registry.RecordFailure(ctx, route, kind, persistWait)
 			cancel()
-			if recordErr == nil && transition.CoolingDown() && transition.CooldownUntil().After(until) {
+			if recordErr != nil {
+				proxy.logf(
+					"记录账号模型冷却失败：%s #%s（模型 %s）: %v",
+					account.providerID,
+					account.displayID,
+					autoSwitchModelLabel(model),
+					recordErr,
+				)
+			} else if transition.CoolingDown() && transition.CooldownUntil().After(until) {
 				until = transition.CooldownUntil()
 			}
 		}

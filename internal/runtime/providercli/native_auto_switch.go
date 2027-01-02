@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/providerlaunch"
+	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -30,6 +31,23 @@ type nativeAutoSwitchProxy interface {
 type autoSwitchUsageConfig struct {
 	Enabled               bool
 	RemainingThresholdBPS int
+}
+
+// autoSwitchPersistWait 把冷却剩余时间规整为运行态契约要求的整毫秒。
+//
+// 上游 resetAt 通常只有毫秒精度，而 time.Now() 带纳秒；直接相减得到的 Duration
+// 会被 runtimecore.NewFailure 以 retryAfter%time.Millisecond != 0 拒绝，导致冷却
+// 只留在内存、无法持久化到账号列表。按毫秒差计算既不丢恢复时刻，也保证写库成功。
+func autoSwitchPersistWait(now, until time.Time) time.Duration {
+	waitMS := until.UnixMilli() - now.UnixMilli()
+	if waitMS <= 0 {
+		waitMS = 1
+	}
+	if limitMS := runtimecore.MaxCooldownHint.Milliseconds(); waitMS > limitMS {
+		// 领域只允许 24h 的 cooldown 提示；真实的更长恢复时刻仍由调用方留在内存等待。
+		waitMS = limitMS
+	}
+	return time.Duration(waitMS) * time.Millisecond
 }
 
 // newNativeAutoSwitch creates the appropriate transparent loopback proxy for

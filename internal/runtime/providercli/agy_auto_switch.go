@@ -1324,16 +1324,21 @@ func (proxy *agyAutoSwitchProxy) recordCooldown(
 	if !until.After(now) {
 		until = now.Add(runtimecore.GuessedCooldown)
 	}
-	persistWait := until.Sub(now)
-	if persistWait > runtimecore.MaxCooldownHint {
-		persistWait = runtimecore.MaxCooldownHint
-	}
+	persistWait := autoSwitchPersistWait(now, until)
 	if proxy.registry != nil && strings.TrimSpace(model) != "" {
 		if route, err := runtimecore.NewModelRoute(account.ref, model); err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			transition, recordErr := proxy.registry.RecordFailure(ctx, route, kind, persistWait)
 			cancel()
-			if recordErr == nil && transition.CoolingDown() && transition.CooldownUntil().After(until) {
+			if recordErr != nil {
+				proxy.logf(
+					"记录账号模型冷却失败：%s #%s（模型 %s）: %v",
+					account.providerID,
+					account.displayID,
+					autoSwitchModelLabel(model),
+					recordErr,
+				)
+			} else if transition.CoolingDown() && transition.CooldownUntil().After(until) {
 				until = transition.CooldownUntil()
 			}
 		}

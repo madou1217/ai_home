@@ -204,6 +204,39 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) st
 		switch hit.action {
 		case "back-servers":
 			m.returnRequested = true
+		case "alert-prev":
+			alerts := lsCollectAlerts(m, time.Now())
+			if len(alerts) > 0 {
+				m.alertIdx = (m.alertIdx - 1 + len(alerts)) % len(alerts)
+				m.alertPausedAt = time.Now()
+			}
+		case "alert-next":
+			alerts := lsCollectAlerts(m, time.Now())
+			if len(alerts) > 0 {
+				m.alertIdx = (m.alertIdx + 1) % len(alerts)
+				m.alertPausedAt = time.Now()
+			}
+		case "alert-jump":
+			targetKey := hit.provider
+			if targetKey == "" {
+				targetKey = m.activeAlertKey
+			}
+			m.jumpToAlert(targetKey)
+		case "detail-back":
+			m.detail = false
+			m.detailConfirmAction = ""
+			m.offset = 0
+		case "detail-prev":
+			m.moveSelection(-1)
+			m.detailConfirmAction = ""
+			m.offset = 0
+		case "detail-next":
+			m.moveSelection(1)
+			m.detailConfirmAction = ""
+			m.offset = 0
+		case "detail-refresh-usage", "detail-set-default", "detail-toggle-enabled",
+			"detail-open-usage", "detail-open-models", "detail-copy-ref", "detail-copy-cmd":
+			return hit.action
 		case "open-usage":
 			r := ofNavRequest{View: ofViewUsage}
 			m.jumpTarget = &r

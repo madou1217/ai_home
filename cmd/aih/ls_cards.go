@@ -66,10 +66,7 @@ func lsStructuredQuotas(a *lsAccount) []lsQuotaRow {
 				continue
 			}
 			win := humanizeLSWindow(bucket.Window, 0)
-			label := win
-			if strings.TrimSpace(group.Key) != "" && len(doc.QuotaGroups) > 1 {
-				label = group.Key + " " + win
-			}
+			label := lsQuotaLabel(group.Key, win, len(doc.QuotaGroups), false)
 			add(label, *bucket.RemainingPct, lsResetAtMS(bucket.ResetAtMS))
 		}
 	}
@@ -79,10 +76,11 @@ func lsStructuredQuotas(a *lsAccount) []lsQuotaRow {
 				continue
 			}
 			label := strings.TrimPrefix(obs.QuotaKey, "rate_limit:")
+			poolKey := ""
 			if strings.HasPrefix(label, "gemini_") {
-				label = "Gemini"
+				poolKey = "gemini"
 			} else if strings.HasPrefix(label, "claude_gpt_") {
-				label = "Claude & GPT"
+				poolKey = "claude_gpt"
 			} else {
 				continue
 			}
@@ -90,7 +88,7 @@ func lsStructuredQuotas(a *lsAccount) []lsQuotaRow {
 			if obs.WindowMinutes > 360 {
 				win = "week"
 			}
-			add(label+" "+win, *obs.RemainingPct, obs.ExpectedResetAtMS)
+			add(lsQuotaLabel(poolKey, win, 2, false), *obs.RemainingPct, obs.ExpectedResetAtMS)
 		}
 	}
 	if len(out) == 0 {
@@ -394,110 +392,8 @@ func lsRenderAccountCardsPaged(
 	return pageLines, cardRanges, cols, pageKeys, activePage
 }
 
-// lsDetailView 渲染选中账号的完整详情卡片视图（Enter 打开，Esc 返回）。
+// lsDetailView 兼容旧调用方，直接委托至交互式账号详情工作室（ls_detail_studio.go）。
 func lsDetailView(p pickerPalette, m *lsScreenModel, a *lsAccount, width int, now time.Time) []string {
-	if a == nil {
-		return ofCard(p, "账号详情", []string{ofDimText(p, "未选中任何账号")}, width, ofToneDim)
-	}
-	brand := ofBrandOf(a.Account.Provider)
-	sign, statusText := lsStatus(p, a, lsAccountActivity(a, m.activities), m.animFrame)
-	header := fmt.Sprintf("%s %s #%d", brand.sign, brand.name, a.Account.CLIAccountID)
-	inner := maxInt(16, width-4)
-
-	kv := func(k, v string) string {
-		if strings.TrimSpace(stripANSI(v)) == "" {
-			return ""
-		}
-		return ofPad(ofDimText(p, k), 14) + ofCut(v, maxInt(6, inner-14))
-	}
-
-	overview := []string{
-		kv("状态", sign+" "+func() string {
-			if statusText != "" {
-				return statusText
-			}
-			return ofInk(p, "正常可用", ofGood)
-		}()),
-		kv("身份", lsIdentityText(p, a, 0)),
-	}
-	if a.Account.Email != "" {
-		overview = append(overview, kv("邮箱", ofInk(p, a.Account.Email, ofText)))
-	}
-	if a.PlanLabel != "" {
-		overview = append(overview, kv("套餐", ofBold(p, a.PlanLabel)))
-	}
-	if a.APIKeyMode {
-		modeStr := "API Key"
-		if a.BaseURL != "" {
-			modeStr += " · " + a.BaseURL
-		}
-		overview = append(overview, kv("认证模式", modeStr))
-		if a.MaskedKey != "" {
-			overview = append(overview, kv("密钥摘要", ofDimText(p, a.MaskedKey)))
-		}
-	}
-	if a.Account.AccountRef != "" {
-		overview = append(overview, kv("AccountRef", ofDimText(p, a.Account.AccountRef)))
-	}
-	if m.data.Source != nil {
-		overview = append(overview, kv("来源 Server", ofInk(p, m.data.Source.Name, ofPink)+" "+ofDimText(p, m.data.Source.ProfileID)))
-	} else {
-		overview = append(overview, kv("来源", "本机数据库"))
-	}
-	if len(a.Throttle) > 0 {
-		overview = append(overview, kv("限流信息", ofInk(p, strings.Join(a.Throttle, " · "), ofWarn)))
-	}
-
-	filtered := make([]string, 0, len(overview))
-	for _, row := range overview {
-		if row != "" {
-			filtered = append(filtered, row)
-		}
-	}
-
-	out := ofCardMeta(p, header, "Enter / Esc 返回", filtered, width, ofTonePink)
-
-	// 完整额度窗口卡片
-	quotas := lsStructuredQuotas(a)
-	if len(quotas) > 0 {
-		out = append(out, "")
-		qLines := make([]string, 0, len(quotas)*2)
-		for i, q := range quotas {
-			if i > 0 {
-				qLines = append(qLines, "")
-			}
-			resetStr := ""
-			if q.resetAtMS > 0 {
-				resetStr = ofDimText(p, quotaResetText("", time.UnixMilli(q.resetAtMS), now))
-			}
-			qLines = append(qLines, ofEnds(ofPercent(p, q.remaining)+"  "+ofBold(p, q.label), resetStr, inner))
-			from, to := ofHeat(q.remaining, a.Account.Provider)
-			qLines = append(qLines, ofMeter(p, q.remaining, inner, from, to))
-		}
-		out = append(out, ofCardMeta(p, "额度窗口", fmt.Sprintf("%d 项", len(quotas)), qLines, width, ofToneDim)...)
-	}
-
-	// 近 7 天本机用量卡片
-	if u, ok := lsLookupAccountUsage(a, m.usageByAccount); ok && u.TotalTokens > 0 {
-		out = append(out, "")
-		uLines := []string{
-			ofEnds(
-				ofBold(p, formatTokenCount(u.FreshTotal))+" "+ofDimText(p, "新 tokens")+" · "+ofDimText(p, formatTokenCount(u.CacheTotal)+" 缓存"),
-				ofDimText(p, fmt.Sprintf("%d 次调用 · %s", u.Calls, formatUsageCost(u.CostUSD))),
-				inner,
-			),
-			"",
-		}
-		uLines = append(uLines, ofCurve(p, u.DailyTotal, inner, 4, brand.from, brand.to, 1.0, 0)...)
-		out = append(out, ofCardMeta(p, "近 7 天本机用量", "今日 "+formatTokenCount(u.TodayTotal), uLines, width, ofToneDim)...)
-	}
-
-	// 快捷操作提示卡片
-	out = append(out, "")
-	actLines := []string{
-		ofPill(p, "y", ofPink) + "  " + ofBold(p, "复制账号引用") + "  " + ofDimText(p, a.Account.Provider+" "+strconv.FormatInt(a.Account.CLIAccountID, 10)),
-		ofPill(p, "Esc", ofDim) + "  " + ofDimText(p, "返回账号卡片网格"),
-	}
-	out = append(out, ofCard(p, "可执行动作", actLines, width, ofToneDim)...)
-	return out
+	lines, _ := lsRenderDetailStudio(p, m, a, m.flatAccounts(), width, now)
+	return lines
 }

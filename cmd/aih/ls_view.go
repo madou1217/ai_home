@@ -331,20 +331,22 @@ func lsViewRow(p pickerPalette, l lsViewLayout, a *lsAccount, activity lsActivit
 
 func lsViewHelp(p pickerPalette, width int, back, remote bool) []string {
 	keys := []pickerKeyLabel{
-		{"↑ ↓ ← →", "选择账号卡片 / 行"},
-		{"Enter", "打开 / 关闭账号详情"},
+		{"↑ ↓ ← →", "选择账号卡片 / 行（详情内 ←→ 切换上下账号）"},
+		{"Enter", "打开 / 关闭交互式账号详情工作室"},
+		{"!", "直达顶部轮播的警示账号并打开详情"},
+		{", / .", "手动切换上一条 / 下一条警示账号"},
 		{"v", "切换卡片网格 / 紧凑表格"},
+		{"详情 r / d / e", "刷新上游实时额度 / 设为默认 / 启用停用（二次确认）"},
+		{"详情 u / m / c", "直达厂商用量看板 / 模型目录 / 复制刷新命令"},
 		{"y", "复制当前选中账号引用"},
 		{"Tab / Shift Tab", "切换状态筛选"},
-		{"鼠标", "单击选卡片、双击详情、滚轮滚动"},
+		{"鼠标", "点警示条直达详情、单击选行/卡、双击详情、滚轮翻页"},
 		{"pgup pgdn", "翻页"},
 		{"home end", "首个 / 末个账号"},
 		{"/", "筛选账号、套餐、状态"},
 		{"Ctrl+K", "打开全局快速跳转 / 查找"},
-		{"enter", "保留筛选并退出输入"},
-		{"esc", "关闭详情 / 清空筛选 / 退出"},
-		{"ctrl u", "清空筛选词"},
-		{"r", "立即刷新"},
+		{"esc", "取消确认 / 关闭详情 / 清空筛选 / 退出"},
+		{"r", "刷新列表与用量"},
 		{"?", "打开 / 关闭本页"},
 		{"q", "退出"},
 	}
@@ -435,28 +437,14 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	tableOuterW := layout.outerW
 	inner := maxInt(20, tableOuterW-4)
 
-	// 页头：标题 + 最紧张账号提示 / 副标题 / 筛选 / 列头。
+	// 页头：标题 + 同步时间 + 状态提示 / 筛选标签轨 + 右侧可交互轮播警示栏 / 列头。
 	pill := ""
-	var tightest *lsAccount
-	var tightestPct float64
-	for _, a := range lsBaseAccounts(m.data) {
-		if a.APIKeyMode || !a.Configured || !a.Account.Enabled || a.RuntimeBlocked {
-			continue
+	if m.toast != "" && now.Before(m.toastUntil) {
+		tt := m.toastTone
+		if tt == ([3]int{}) {
+			tt = ofGood
 		}
-		w := lsWindowsOf(a)
-		for _, v := range []*float64{w.short, w.long} {
-			if v != nil && *v <= 20 && (tightest == nil || *v < tightestPct) {
-				tightest, tightestPct = a, *v
-			}
-		}
-	}
-	switch {
-	case tightest != nil:
-		pill = ofPill(p, fmt.Sprintf("! %s #%d 只剩 %d%%", ofBrandOf(tightest.Account.Provider).name, tightest.Account.CLIAccountID, truncateLSPercent(tightestPct)), ofWarn)
-	case errs > 0:
-		pill = ofPill(p, fmt.Sprintf("! %d 个账号需要处理", errs), ofWarn)
-	case ok > 0:
-		pill = ofPill(p, fmt.Sprintf("%d 个可用", ok), ofGood)
+		pill = ofPill(p, m.toast, tt)
 	}
 	sub := fmt.Sprintf("%d 个账号 · %d 个 Provider", total, len(groups))
 	if disabled > 0 {
@@ -474,15 +462,32 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	headRowY := len(top) + 1
 	tabRowY := len(top) + 2
 	third := m.tabsLine(p, s.main, mainStartX, tabRowY)
+	alerts := lsCollectAlerts(m, now)
 	switch {
 	case m.editing:
 		query := truncateInputTail(m.query, maxInt(4, s.main-30))
 		third = ofEnds(ofInk(p, "❯", ofPink)+" "+query+ofInk(p, "▏", ofPink), ofWhisperText(p, "enter 保留  esc 清空"), s.main)
 	case strings.TrimSpace(m.query) != "":
 		third = ofDimText(p, "筛选 ") + ofInk(p, "❯", ofPink) + " " + ofHeroInk(p, lsCleanLine(m.query))
-	}
-	if m.toast != "" && now.Before(m.toastUntil) {
-		pill = ofPill(p, "· "+m.toast, ofGood)
+	default:
+		if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && len(alerts) > 0 {
+			tabW := ofSize(third)
+			alertBudget := s.main - tabW - 2
+			if alertBudget >= 24 {
+				alertStr, alertHits := lsRenderAlertTicker(p, m, alerts, alertBudget, mainStartX+s.main, tabRowY)
+				if alertStr != "" {
+					third = ofEnds(third, alertStr, s.main)
+					m.hits = append(m.hits, alertHits...)
+				}
+			} else if pill == "" {
+				// 极窄终端下退化到页头紧凑提示，仍保持精准模型池口径与可点击跳转
+				cur := alerts[maxInt(0, m.alertIdx)%len(alerts)]
+				m.activeAlertKey = cur.AccountKey
+				pill = ofPill(p, cur.Icon+" "+ofCut(cur.Summary, 24)+" ↗", cur.Tone)
+			}
+		} else if len(alerts) == 0 {
+			m.activeAlertKey = ""
+		}
 	}
 	useCards := !m.tableMode && s.main >= 62 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
 	modeHint := ""
@@ -536,6 +541,8 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	body := make([]string, 0, 64)
 	keepFrom, keepTo := -1, -1
 	var cardRanges map[string][2]int
+	var tableRowRanges map[string][2]int
+	var detailHits []lsDetailLineHit
 	m.gridCols = 1
 	switch {
 	case m.finder != nil && m.finder.open:
@@ -546,7 +553,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		body = lsViewHelp(p, s.main, m.returnToServers, m.data.Source != nil)
 	case m.detail:
 		m.cardPages, m.cardTotalPages = nil, 0
-		body = lsDetailView(p, m, m.selectedAccount(flat), s.main, now)
+		body, detailHits = lsRenderDetailStudio(p, m, m.selectedAccount(flat), flat, s.main, now)
 	case useCards:
 		var pageKeys [][]string
 		var activePage int
@@ -556,6 +563,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		m.cardTotalPages = len(pageKeys)
 	default:
 		m.cardPages, m.cardTotalPages = nil, 0
+		tableRowRanges = make(map[string][2]int, len(flat))
 		if len(groups) == 0 {
 			msg := "当前范围暂无账号"
 			if strings.TrimSpace(m.query) != "" {
@@ -579,7 +587,8 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 				if b := lsStatusBucket(a, activity); b == "error" {
 					tone = ofToneWarn
 				}
-				sel := lsAccountKey(a) == m.selectedKey
+				k := lsAccountKey(a)
+				sel := k == m.selectedKey
 				rowStart := cardStart + 1 + len(lines)
 				rowLine := ofCursor(p, sel) + lsViewRow(p, layout, a, activity, lsRotationFor(a, m.rotationStart, now), m.animFrame, maxInt(12, inner-2))
 				lines = append(lines, ofPick(sel, rowLine))
@@ -588,6 +597,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 					lines = append(lines, ofCut(r, inner))
 				}
 				rowEnd := cardStart + len(lines)
+				tableRowRanges[k] = [2]int{rowStart, rowEnd}
 				if sel {
 					keepFrom, keepTo = rowStart, rowEnd
 				}
@@ -615,11 +625,23 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		{"?", "键位", "?"},
 		{"q", "退出", "q"},
 	}
+	if m.activeAlertKey != "" {
+		actions = append([]terminalAction{{"!", "警示直达", "!"}}, actions...)
+	}
 	switch {
 	case m.finder != nil && m.finder.open:
 		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", "enter"}, {"Esc", "关闭查找", "esc"}}
 	case m.detail:
-		actions = []terminalAction{{"↑↓", "滚动", ""}, {"y", "复制引用", "y"}, {"Esc", "返回列表", "esc"}, {"q", "退出", "q"}}
+		actions = []terminalAction{
+			{"←→", "切账号", ""},
+			{"r", "刷新额度", "detail-refresh-usage"},
+			{"d", "设为默认", "detail-set-default"},
+			{"e", "启停", "detail-toggle-enabled"},
+			{"u", "用量", "detail-open-usage"},
+			{"m", "模型", "detail-open-models"},
+			{"y", "复制", "detail-copy-ref"},
+			{"Esc", "返回", "esc"},
+		}
 	case m.help:
 		actions = []terminalAction{{"Esc", "返回", "esc"}, {"?", "关闭", "?"}, {"q", "退出", "q"}}
 	case m.editing:
@@ -646,6 +668,36 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		}
 		window, offset = ofWindow(body, room, m.offset, kf, kt)
 		m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
+	}
+	if m.detail && len(detailHits) > 0 {
+		for _, dh := range detailHits {
+			visRow := dh.lineIdx - offset
+			if visRow < 0 || visRow >= len(window) {
+				continue
+			}
+			m.hits = append(m.hits, lsHit{
+				x:      mainStartX + dh.relX,
+				y:      len(top) + len(head) + visRow + 1,
+				width:  dh.width,
+				action: dh.action,
+			})
+		}
+	}
+	if !useCards && !m.detail && !m.help && len(tableRowRanges) > 0 {
+		for k, rg := range tableRowRanges {
+			visStart := maxInt(rg[0]-offset, 0)
+			visEnd := minInt(rg[1]-offset, len(window)-1)
+			if visEnd < visStart {
+				continue
+			}
+			m.cardHits = append(m.cardHits, lsCardHit{
+				x:      mainStartX,
+				y:      len(top) + len(head) + visStart + 1,
+				width:  tableOuterW,
+				height: visEnd - visStart + 1,
+				key:    k,
+			})
+		}
 	}
 	if useCards && len(cardRanges) > 0 {
 		halfW := (s.main - ofCardGap) / 2

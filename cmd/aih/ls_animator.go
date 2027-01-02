@@ -78,9 +78,11 @@ func runLSAnimated(
 	actCh := make(chan map[string]lsActivity, 1)
 	usageCh := make(chan ofFastUsageSnapshot, 1)
 	copyCh := make(chan string, 1)
+	detailActCh := make(chan lsDetailActionResult, 2)
 	refreshInFlight := false
 	actInFlight := false
 	usageInFlight := false
+	lastAlertStep := 0
 
 	requestUsage := func() {
 		if usageInFlight || data.Source != nil || strings.TrimSpace(aiHomeDir) == "" {
@@ -214,7 +216,21 @@ func runLSAnimated(
 			draw()
 		case msg := <-copyCh:
 			model.toast = msg
+			model.toastTone = ofGood
 			model.toastUntil = time.Now().Add(3 * time.Second)
+			draw()
+		case res := <-detailActCh:
+			model.detailBusy = false
+			model.detailBusyLabel = ""
+			model.detailConfirmAction = ""
+			model.toast = res.msg
+			model.toastTone = res.tone
+			model.toastUntil = time.Now().Add(4 * time.Second)
+			if res.reload {
+				model.syncing = true
+				requestRefresh()
+				requestUsage()
+			}
 			draw()
 		case ev, open := <-inputCh:
 			if !open || ev.err != nil {
@@ -287,12 +303,19 @@ func runLSAnimated(
 					model.help = false
 				} else {
 					model.detail = !model.detail
+					model.detailConfirmAction = ""
 					model.offset = 0
 				}
 			case "esc":
 				switch {
+				case model.detail && model.detailConfirmAction != "":
+					model.detailConfirmAction = ""
+					model.toast = "已取消操作"
+					model.toastTone = ofDim
+					model.toastUntil = time.Now().Add(2 * time.Second)
 				case model.detail:
 					model.detail = false
+					model.detailConfirmAction = ""
 					model.offset = 0
 				case model.help:
 					model.help = false
@@ -340,11 +363,149 @@ func runLSAnimated(
 					model.freeScroll = false
 					model.growStart = time.Now()
 				}
-			case "y", "Y":
+			case "!":
 				if model.editing {
+					appendQuery("!")
+				} else if !model.help && model.activeAlertKey != "" {
+					model.jumpToAlert(model.activeAlertKey)
+				}
+			case ",", "<":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					alerts := lsCollectAlerts(model, time.Now())
+					if len(alerts) > 0 {
+						model.alertIdx = (model.alertIdx - 1 + len(alerts)) % len(alerts)
+						model.alertPausedAt = time.Now()
+					}
+				}
+			case ".", ">":
+				if model.editing {
+					appendQuery(ev.key)
+				} else if !model.detail && !model.help {
+					alerts := lsCollectAlerts(model, time.Now())
+					if len(alerts) > 0 {
+						model.alertIdx = (model.alertIdx + 1) % len(alerts)
+						model.alertPausedAt = time.Now()
+					}
+				}
+			case "detail-refresh-usage":
+				if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+					if model.data != nil && model.data.Source != nil {
+						model.syncing = true
+						requestRefresh()
+						model.toast = "正在重读远端额度缓存…"
+						model.toastTone = ofPink
+						model.toastUntil = time.Now().Add(3 * time.Second)
+					} else if !model.detailBusy {
+						model.detailBusy = true
+						model.detailBusyLabel = "刷新上游额度…"
+						targetAcc := acc
+						go func() {
+							res := lsExecuteDetailManagementAction(ctx, runtime, targetAcc, "detail-refresh-usage")
+							select {
+							case detailActCh <- res:
+							case <-ctx.Done():
+							}
+						}()
+					}
+				}
+			case "d", "detail-set-default":
+				if ev.key == "d" && model.editing {
+					appendQuery("d")
+				} else if model.detail {
+					if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+						switch {
+						case model.data != nil && model.data.Source != nil:
+							model.toast = "远端只读模式，不支持修改默认账号"
+							model.toastTone = ofWarn
+							model.toastUntil = time.Now().Add(3 * time.Second)
+						case acc.Account.IsDefault:
+							model.toast = "当前已是该 Provider 默认账号"
+							model.toastTone = ofDim
+							model.toastUntil = time.Now().Add(2 * time.Second)
+						case !model.detailBusy:
+							model.detailBusy = true
+							model.detailBusyLabel = "设置默认账号…"
+							targetAcc := acc
+							go func() {
+								res := lsExecuteDetailManagementAction(ctx, runtime, targetAcc, "detail-set-default")
+								select {
+								case detailActCh <- res:
+								case <-ctx.Done():
+								}
+							}()
+						}
+					}
+				}
+			case "e", "detail-toggle-enabled":
+				if ev.key == "e" && model.editing {
+					appendQuery("e")
+				} else if model.detail {
+					if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+						if model.data != nil && model.data.Source != nil {
+							model.toast = "远端只读模式，不支持启停账号"
+							model.toastTone = ofWarn
+							model.toastUntil = time.Now().Add(3 * time.Second)
+						} else if !model.detailBusy {
+							now := time.Now()
+							if model.detailConfirmAction == "toggle" && now.Before(model.detailConfirmUntil) {
+								model.detailConfirmAction = ""
+								model.detailBusy = true
+								model.detailBusyLabel = "更新启停状态…"
+								targetAcc := acc
+								go func() {
+									res := lsExecuteDetailManagementAction(ctx, runtime, targetAcc, "detail-toggle-enabled")
+									select {
+									case detailActCh <- res:
+									case <-ctx.Done():
+									}
+								}()
+							} else {
+								model.detailConfirmAction = "toggle"
+								model.detailConfirmUntil = now.Add(5 * time.Second)
+							}
+						}
+					}
+				}
+			case "u", "detail-open-usage":
+				if ev.key == "u" && model.editing {
+					appendQuery("u")
+				} else if model.detail {
+					if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+						return true, lsNavJumpError{req: ofNavRequest{View: ofViewUsage, Provider: acc.Account.Provider}}
+					}
+				}
+			case "detail-open-models":
+				if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+					return true, lsNavJumpError{req: ofNavRequest{View: ofViewModels, Provider: acc.Account.Provider}}
+				}
+			case "c", "detail-copy-cmd":
+				if ev.key == "c" && model.editing {
+					appendQuery("c")
+				} else if model.detail {
+					if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+						cmdText := lsDetailCopyCommand(acc)
+						go func(text string) {
+							msg := "已复制命令 " + text
+							if err := copyTerminalText(ctx, text); err != nil {
+								msg = "复制失败"
+							}
+							select {
+							case copyCh <- msg:
+							case <-ctx.Done():
+							}
+						}(cmdText)
+					}
+				}
+			case "y", "Y", "detail-copy-ref":
+				if ev.key != "detail-copy-ref" && model.editing {
 					appendQuery(ev.key)
 				} else if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
 					ref := acc.Account.Provider + " " + strconv.FormatInt(acc.Account.CLIAccountID, 10)
+					if model.detail {
+						ref = lsDetailCopyRef(acc)
+					}
 					go func(text string) {
 						msg := "已复制 " + text
 						if err := copyTerminalText(ctx, text); err != nil {
@@ -394,7 +555,8 @@ func runLSAnimated(
 			case "left":
 				if !model.editing {
 					if model.detail {
-						model.detail = false
+						model.moveSelection(-1)
+						model.detailConfirmAction = ""
 						model.offset = 0
 					} else if !model.tableMode && model.gridCols == 2 {
 						model.moveSelection(-1)
@@ -427,7 +589,11 @@ func runLSAnimated(
 			case "m":
 				if model.editing {
 					appendQuery(ev.key)
-				} else if !model.detail && !model.help {
+				} else if model.detail {
+					if acc := model.selectedAccount(model.flatAccounts()); acc != nil {
+						return true, lsNavJumpError{req: ofNavRequest{View: ofViewModels, Provider: acc.Account.Provider}}
+					}
+				} else if !model.help {
 					return true, lsNavJumpError{req: ofNavRequest{View: ofViewModels}}
 				}
 			case "p":
@@ -452,7 +618,11 @@ func runLSAnimated(
 				if ev.key == "l" && model.editing {
 					appendQuery(ev.key)
 				} else if !model.editing {
-					if !model.tableMode && model.gridCols == 2 {
+					if model.detail && ev.key == "right" {
+						model.moveSelection(1)
+						model.detailConfirmAction = ""
+						model.offset = 0
+					} else if !model.tableMode && model.gridCols == 2 {
 						model.moveSelection(1)
 					} else {
 						model.freeScroll = true
@@ -504,9 +674,24 @@ func runLSAnimated(
 				}
 			case "r":
 				if !model.editing {
-					model.syncing = true
-					requestRefresh()
-					requestUsage()
+					if model.detail && (model.data == nil || model.data.Source == nil) {
+						if acc := model.selectedAccount(model.flatAccounts()); acc != nil && !model.detailBusy {
+							model.detailBusy = true
+							model.detailBusyLabel = "刷新上游额度…"
+							targetAcc := acc
+							go func() {
+								res := lsExecuteDetailManagementAction(ctx, runtime, targetAcc, "detail-refresh-usage")
+								select {
+								case detailActCh <- res:
+								case <-ctx.Done():
+								}
+							}()
+						}
+					} else {
+						model.syncing = true
+						requestRefresh()
+						requestUsage()
+					}
 				}
 			case "tab", "shift-tab":
 				if !model.editing {
@@ -540,14 +725,28 @@ func runLSAnimated(
 			}
 		case <-animTick.C:
 			needDraw := false
-			if terminalMotionEnabled() && (hasActiveAccount() || model.syncing) {
+			if terminalMotionEnabled() && (hasActiveAccount() || model.syncing || model.detailBusy) {
 				model.animFrame++
+				needDraw = true
+			}
+			if model.detailConfirmAction != "" && !time.Now().Before(model.detailConfirmUntil) {
+				model.detailConfirmAction = ""
 				needDraw = true
 			}
 			step := int(time.Since(model.rotationStart) / lsRotationStep)
 			if step != lastRotationStep {
 				lastRotationStep = step
 				needDraw = true
+			}
+			alertStep := int(time.Since(model.rotationStart) / lsAlertRotateInterval)
+			if alertStep != lastAlertStep {
+				lastAlertStep = alertStep
+				if !model.detail && !model.help && !model.editing && (model.finder == nil || !model.finder.open) && time.Since(model.alertPausedAt) >= 5*time.Second {
+					if alerts := lsCollectAlerts(model, time.Now()); len(alerts) > 1 {
+						model.alertIdx = (model.alertIdx + 1) % len(alerts)
+						needDraw = true
+					}
+				}
 			}
 			if needDraw {
 				draw()

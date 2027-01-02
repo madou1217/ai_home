@@ -45,16 +45,24 @@ type lsScreenModel struct {
 	cardPage        int
 	cardTotalPages  int
 	freeScroll      bool
-	lastClickKey    string
-	lastClickAt     time.Time
-	toast           string
-	toastUntil      time.Time
-	growStart       time.Time
-	finder          *ofFinderModel
-	jumpTarget      *ofNavRequest
-	navHits         []ofNavDockHit
-	footerHits      []terminalActionHit
-	offset          int
+	lastClickKey        string
+	lastClickAt         time.Time
+	toast               string
+	toastTone           [3]int
+	toastUntil          time.Time
+	growStart           time.Time
+	finder              *ofFinderModel
+	jumpTarget          *ofNavRequest
+	navHits             []ofNavDockHit
+	footerHits          []terminalActionHit
+	alertIdx            int
+	alertPausedAt       time.Time
+	activeAlertKey      string
+	detailBusy          bool
+	detailBusyLabel     string
+	detailConfirmAction string
+	detailConfirmUntil  time.Time
+	offset              int
 	scrollStart     int
 	scrollEnd       int
 	scrollTotal     int

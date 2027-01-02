@@ -64,6 +64,7 @@ type execCoreProcess struct {
 
 func defaultSpawnCore(_ context.Context, binaryPath string, args []string) (CoreProcess, error) {
 	cmd := exec.Command(binaryPath, args...)
+	detachPoolCore(cmd)
 	cmd.Stdin = nil
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard

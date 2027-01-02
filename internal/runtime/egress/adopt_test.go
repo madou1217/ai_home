@@ -160,6 +160,12 @@ func TestPoolHandoffAdoptsRunningCoreAcrossServerRestart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(env.dir, "run", "egress-pool", "state.json")); err != nil {
 		t.Fatalf("重启交接应保留 state.json: %v", err)
 	}
+	// 源文件每次启动都会被重写：只改 mtime、节点内容不变时仍必须接管，
+	// 并把 SourceRevision 对齐到新值（否则车道解析会判 generation 失效）。
+	bumped := time.Now().Add(time.Second)
+	if err := os.Chtimes(filepath.Join(env.dir, "proxy-pool.json"), bumped, bumped); err != nil {
+		t.Fatalf("bump proxy-pool.json mtime: %v", err)
+	}
 
 	env.setAlive(1001, false)
 	env.setAlive(1002, true)

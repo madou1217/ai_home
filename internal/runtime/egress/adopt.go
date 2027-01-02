@@ -47,33 +47,40 @@ func (s *PoolSupervisor) adoptRunningPoolCore(
 	if alive(state.OwnerPID) || !alive(state.CorePID) {
 		return PoolStartResult{}, false
 	}
-	if state.CoreKind != string(core.Kind) ||
-		state.ControllerPort != s.controllerPort ||
-		state.Secret == "" ||
-		state.ProxyURL != fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort) {
+	skip := func(reason string) (PoolStartResult, bool) {
+		if s.logger != nil {
+			s.logger("egress-pool adoption skipped: " + reason)
+		}
 		return PoolStartResult{}, false
 	}
+	if state.CoreKind != string(core.Kind) {
+		return skip("core_kind_mismatch")
+	}
+	if state.ControllerPort != s.controllerPort || state.Secret == "" ||
+		state.ProxyURL != fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort) {
+		return skip("listener_or_controller_mismatch")
+	}
 	if command := processCommand(ctx, state.CorePID); command != "" && !looksLikeAIHPoolCore(command) {
-		return PoolStartResult{}, false
+		return skip("core_identity_mismatch")
 	}
 	fingerprint := engineFingerprint(nodes)
 	if state.EngineFingerprint == "" || state.EngineFingerprint != fingerprint {
-		return PoolStartResult{}, false
+		return skip("engine_fingerprint_mismatch")
 	}
+	// 节点源文件每次启动都会被重写（内容与指纹可能相同），因此不能用
+	// SourceRevision 拒绝接管；节点指纹一致才是配置兼容的权威判据。接管后
+	// 把 SourceRevision 对齐到当前值，让车道解析立刻认为 generation 有效。
 	revision := egresssource.Read(s.aiHomeDir).String()
-	if state.SourceRevision != "" && state.SourceRevision != revision {
-		return PoolStartResult{}, false
-	}
 	names, entries, err := adoptedPoolEntries(s.aiHomeDir, state, nodes)
 	if err != nil || len(names) == 0 {
-		return PoolStartResult{}, false
+		return skip("config_node_mapping_mismatch")
 	}
 	ctrl := NewControllerClient(state.ControllerPort, state.Secret, s.mgr.httpClient)
 	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	proxies, err := ctrl.GetProxies(reqCtx)
 	cancel()
 	if err != nil {
-		return PoolStartResult{}, false
+		return skip("controller_unavailable")
 	}
 	activeIndex := 0
 	if group, ok := proxies[poolGlobalGroup(state)]; ok {
@@ -86,6 +93,7 @@ func (s *PoolSupervisor) adoptRunningPoolCore(
 	}
 
 	adopted := clonePoolStateForOwner(state, s.ownerPID)
+	adopted.SourceRevision = revision
 	source := indexSourceNodes(data.Nodes)
 	s.mgr.syncMu.Lock()
 	s.mgr.health.bindSourceEntries(entries, source)

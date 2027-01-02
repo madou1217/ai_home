@@ -127,11 +127,15 @@ func renderClipListSongPorcelain(runtime commandRuntime, items []clipboard.Item,
 	}
 
 	now := time.Now()
-	idxW, pinW, kindW, ageW, sizeW := 6, 2, 6, 15, 8
-	if h.inner < 80 {
+	rowW := minInt(h.width, 114) - 8
+	if rowW < 48 {
+		rowW = 48
+	}
+	idxW, pinW, kindW, ageW, sizeW := 5, 2, 5, 13, 8
+	if rowW < 80 {
 		ageW = 10
 	}
-	prevW := maxInt(16, h.inner-idxW-pinW-kindW-ageW-sizeW-8)
+	prevW := maxInt(16, rowW-idxW-pinW-kindW-ageW-sizeW-8)
 
 	h.Section("最近记录", ofWhisperText(p, "输入 aih clip 进入交互预览工作台"))
 	h.Row(ofPad(ofDimText(p, "序号"), idxW) + " " +
@@ -140,7 +144,7 @@ func renderClipListSongPorcelain(runtime commandRuntime, items []clipboard.Item,
 		ofPad(ofDimText(p, "内容摘要"), prevW) + "  " +
 		ofLeft(ofDimText(p, "大小"), sizeW) + "  " +
 		ofLeft(ofDimText(p, "最近时间"), ageW))
-	h.Row(ofRuleLine(p, h.inner))
+	h.Row(ofRuleLine(p, rowW))
 
 	for i, item := range items {
 		shortID := item.ID
@@ -253,8 +257,12 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		h.Section("内容预览", ofDimText(p, fmt.Sprintf("%d 行 · %d 字符", len(rawLines), utf8.RuneCountInString(text))))
 
 		const maxLines = 42
+		rowW := minInt(h.width, 114) - 8
+		if rowW < 40 {
+			rowW = 40
+		}
 		numW := len(strconv.Itoa(minInt(len(rawLines), maxLines))) + 1
-		contentW := maxInt(16, h.inner-numW-5)
+		contentW := maxInt(16, rowW-numW-4)
 		boxLines := make([]string, 0, minInt(len(rawLines), maxLines)+2)
 		shown := 0
 		for idx, raw := range rawLines {

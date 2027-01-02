@@ -11,7 +11,7 @@ func modelsBrowserDetails(p pickerPalette, m *modelsBrowserModel, model *harness
 	if model == nil {
 		return []string{ofDimText(p, "没有匹配的模型"), "", ofDimText(p, "Esc 清空搜索；Tab 切换能力范围")}
 	}
-	lines := []string{ofBold(p, "模型详情"), ""}
+	lines := []string{}
 	add := func(label string, values []string) {
 		if len(values) == 0 {
 			return

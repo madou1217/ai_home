@@ -21,8 +21,9 @@ func (m *commandNavigatorModel) frame(width, height int, now time.Time) []string
 		entry = entries[selected]
 		m.location.selected = entry.key
 	}
-	bodyRoom := height - 8
-	room := maxInt(1, bodyRoom/2)
+	bodyRoom := maxInt(4, height-8)
+	cardRoom := maxInt(2, bodyRoom-2)
+	room := maxInt(1, cardRoom/2)
 	if room != m.listRoom {
 		m.listRoom = room
 		m.ensureSelection(entries, selected, now, true)
@@ -60,33 +61,39 @@ func (m *commandNavigatorModel) frame(width, height int, now time.Time) []string
 		x += ofSize(text) + 2
 	}
 	lines = append(lines, row(strings.Join(groups, "  ")), "")
-	listWidth, detailWidth := inner, inner
-	if width >= 100 {
-		listWidth = minInt(50, maxInt(36, inner*2/5))
-		detailWidth = inner - listWidth - 4
+	listOuterW, detailOuterW := inner, 0
+	if width >= 100 && !m.detail && !m.help {
+		listOuterW = minInt(54, maxInt(40, inner*2/5+4))
+		detailOuterW = inner - listOuterW - ofCardGap
+	}
+	listWidth := maxInt(16, listOuterW-4)
+	detailWidth := maxInt(16, inner-4)
+	if detailOuterW > 0 {
+		detailWidth = maxInt(16, detailOuterW-4)
 	}
 	details := navigatorEntryDetails(p, m, entry, detailWidth)
 	if m.detail || m.help {
-		details = navigatorEntryDetails(p, m, entry, inner)
+		details = navigatorEntryDetails(p, m, entry, maxInt(16, inner-4))
 		if m.help {
-			details = navigatorKeyDetails(p, inner)
+			details = navigatorKeyDetails(p, maxInt(16, inner-4))
 		}
 	}
-	m.detailRoom, m.detailTotal = bodyRoom, len(details)
-	m.detailOffset = maxInt(0, minInt(m.detailOffset, len(details)-bodyRoom))
+	m.detailRoom, m.detailTotal = cardRoom, len(details)
+	m.detailOffset = maxInt(0, minInt(m.detailOffset, len(details)-cardRoom))
 	at, _ := m.motion.position(now)
 	at = maxInt(0, minInt(at, len(entries)-room))
 	m.paintOffset = at
-	list := make([]string, bodyRoom)
+	list := make([]string, cardRoom)
 	for index := 0; index < room && at+index < len(entries); index++ {
 		candidate := entries[at+index]
 		label := candidate.key
 		if m.location.path != "" && m.location.query == "" {
 			label = strings.TrimPrefix(label, m.location.path+" ")
 		}
-		mark, name := "  ", ofInk(p, label, ofText)
-		if candidate.key == m.location.selected {
-			mark, name = ofInk(p, "› ", ofPink), ofBold(p, name)
+		sel := candidate.key == m.location.selected
+		name := ofInk(p, label, ofText)
+		if sel {
+			name = ofBold(p, name)
 		}
 		kind, tone := "用法", ofDim
 		if len(m.catalog.children[candidate.key]) > 0 {
@@ -94,32 +101,38 @@ func (m *commandNavigatorModel) frame(width, height int, now time.Time) []string
 		} else if action := navigatorEntryAction(candidate); len(action.args) > 0 {
 			kind, tone = "打开", ofPink
 		}
-		line := ofEnds(mark+name, ofInk(p, kind, tone), listWidth)
-		if candidate.key == m.location.selected && p.selectedRowBG() != "" {
-			line = cliKeepBG(ofPad(line, listWidth), p.selectedRowBG())
-			line = p.selectedRowBG() + line + "\x1b[0m"
-		}
-		list[index*2] = line
-		list[index*2+1] = "  " + ofDimText(p, ofCut(lsCleanLine(candidate.doc.Description), maxInt(1, listWidth-2)))
-		m.rowHits[6+index*2], m.rowHits[7+index*2] = candidate.key, candidate.key
+		line := ofEnds(ofCursor(p, sel)+name, ofInk(p, kind, tone), listWidth)
+		list[index*2] = ofPick(sel, line)
+		list[index*2+1] = ofPick(sel, "  "+ofDimText(p, ofCut(lsCleanLine(candidate.doc.Description), maxInt(1, listWidth-2))))
+		m.rowHits[7+index*2], m.rowHits[8+index*2] = candidate.key, candidate.key
 	}
 	if len(entries) == 0 {
 		list[0] = ofDimText(p, "没有匹配的命令 · Esc 清空")
 	}
-	for i := 0; i < bodyRoom; i++ {
-		line := list[i]
-		if m.detail || m.help {
-			line = ""
-			if m.detailOffset+i < len(details) {
-				line = details[m.detailOffset+i]
-			}
-		} else if width >= 100 {
-			right := ""
-			if m.detailOffset+i < len(details) {
-				right = details[m.detailOffset+i]
-			}
-			line = ofPad(line, listWidth) + "  " + ofDimText(p, "│") + " " + right
+	detailSlice := make([]string, cardRoom)
+	for i := 0; i < cardRoom; i++ {
+		if m.detailOffset+i < len(details) {
+			detailSlice[i] = details[m.detailOffset+i]
 		}
+	}
+	var framed []string
+	switch {
+	case m.help:
+		framed = ofCard(p, "命令导航键位", detailSlice, inner, ofTonePink)
+	case m.detail:
+		framed = ofCard(p, "命令用法与示例", detailSlice, inner, ofTonePink)
+	case detailOuterW > 0:
+		lc := ofCardMeta(p, fmt.Sprintf("命令列表, %d", len(entries)), "", list, listOuterW, ofTonePink)
+		dc := ofCardMeta(p, "命令用法与示例", "", detailSlice, detailOuterW, ofToneDim)
+		gap := strings.Repeat(" ", ofCardGap)
+		framed = make([]string, len(lc))
+		for i := range lc {
+			framed[i] = ofPad(lc[i], listOuterW) + gap + ofPad(dc[i], detailOuterW)
+		}
+	default:
+		framed = ofCard(p, fmt.Sprintf("命令列表, %d", len(entries)), list, inner, ofTonePink)
+	}
+	for _, line := range framed {
 		lines = append(lines, row(line))
 	}
 	notice := m.notice

@@ -306,10 +306,7 @@ func ssRowLines(
 	expanded bool,
 	filterQuery string,
 ) []string {
-	gutter := "  "
-	if selected {
-		gutter = ofBold(p, ofInk(p, "> ", ofPink))
-	}
+	gutter := ofCursor(p, selected)
 	b := ofBrandOf(row.Provider)
 	account := strings.TrimSpace(globalSessionAccount(row, labels))
 	whoPlain := b.name

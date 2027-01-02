@@ -29,7 +29,24 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		}
 		state = mark + " " + state + " · " + doctorElapsed(now.Sub(m.started))
 	}
-	lines := []string{row(ofTopBar(p, inner, "Doctor", stats)), row(state)}
+	// OpenFactory 风格状态块条（直观映射每项体检状态：通过/留意/失败/进行中）
+	blockTones := make([]ofTone, 0, len(m.checks))
+	for _, ch := range m.checks {
+		if ch.result == nil {
+			blockTones = append(blockTones, ofToneDim)
+			continue
+		}
+		switch ch.result.Status {
+		case "fail":
+			blockTones = append(blockTones, ofToneBad)
+		case "warn":
+			blockTones = append(blockTones, ofToneWarn)
+		default:
+			blockTones = append(blockTones, ofToneGood)
+		}
+	}
+	statusBar := ofBlocks(p, blockTones, minInt(inner, 64))
+	lines := []string{row(ofTopBar(p, inner, "Doctor", stats)), row(ofEnds(state, statusBar, inner))}
 	tabParts := []string{}
 	x := 3
 	for i, title := range []string{"全部", "需留意", "通过"} {
@@ -52,16 +69,19 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		tabs += "  " + ofDimText(p, "⌕ "+m.query)
 	}
 	lines = append(lines, row(tabs), "")
-	room := height - 7
+	room := maxInt(2, height-9) // reserve 2 rows for card borders
 	visible := m.visible()
 	selected := m.selection(visible)
 	if len(visible) > 0 {
 		m.selected = m.checks[visible[selected]].id
 	}
-	listWidth := inner
-	if width >= 100 {
-		listWidth = 34
+	listOuterW := inner
+	detailOuterW := 0
+	if width >= 100 && !m.help {
+		listOuterW = 38
+		detailOuterW = inner - listOuterW - ofCardGap
 	}
+	listWidth := maxInt(16, listOuterW-4)
 	m.listRoom = room
 	start := maxInt(0, selected-room+1)
 	start = minInt(start, maxInt(0, len(visible)-room))
@@ -70,18 +90,16 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		check := m.checks[visible[start+line]]
 		mark, tone := doctorCheckSign(check, m.frame, p)
 		label := doctorCheckLabel(check)
-		if check.id == m.selected {
+		sel := check.id == m.selected
+		if sel {
 			label = ofBold(p, label)
-			mark = ofInk(p, "›", ofPink) + " " + mark
-		} else {
-			mark = "  " + mark
 		}
-		text := mark + " " + ofInk(p, label, tone)
+		text := ofCursor(p, sel) + mark + " " + ofInk(p, label, tone)
 		if m.query != "" {
 			text = terminalHighlight(text, m.query, p)
 		}
-		list[line] = ofCut(text, listWidth)
-		m.rowHits[5+line] = check.id
+		list[line] = ofPick(sel, ofCut(text, listWidth))
+		m.rowHits[6+line] = check.id
 	}
 	if len(visible) == 0 {
 		msg := "此状态暂无检查项"
@@ -91,31 +109,54 @@ func (m *doctorScreenModel) draw(width, height int, now time.Time) []string {
 		list[0] = ofDimText(p, ofCut(msg, listWidth))
 	}
 	var detail []string
+	detailTone := ofToneDim
 	if m.help {
-		detail = doctorScreenKeys(inner)
+		detail = doctorScreenKeys(maxInt(16, inner-4))
+		detailTone = ofTonePink
 	} else if len(visible) > 0 {
-		detailWidth := inner
-		if width >= 100 {
-			detailWidth = inner - listWidth - 4
+		selCheck := m.checks[visible[selected]]
+		if selCheck.result != nil {
+			switch selCheck.result.Status {
+			case "fail":
+				detailTone = ofToneBad
+			case "warn":
+				detailTone = ofToneWarn
+			default:
+				detailTone = ofToneGood
+			}
 		}
-		detail = doctorScreenDetail(p, m.checks[visible[selected]], detailWidth, now)
+		detailWidth := maxInt(16, inner-4)
+		if detailOuterW > 0 {
+			detailWidth = maxInt(16, detailOuterW-4)
+		}
+		detail = doctorScreenDetail(p, selCheck, detailWidth, now)
 	}
 	m.detailRoom, m.detailTotal = room, len(detail)
 	m.detailOffset = maxInt(0, minInt(m.detailOffset, len(detail)-room))
+	detailSlice := make([]string, room)
 	for i := 0; i < room; i++ {
-		line := list[i]
-		if m.help || width < 100 && m.detail {
-			line = ""
-			if i+m.detailOffset < len(detail) {
-				line = detail[i+m.detailOffset]
-			}
-		} else if width >= 100 {
-			right := ""
-			if i+m.detailOffset < len(detail) {
-				right = detail[i+m.detailOffset]
-			}
-			line = ofPad(list[i], listWidth) + "  " + ofDimText(p, "│") + " " + right
+		if i+m.detailOffset < len(detail) {
+			detailSlice[i] = detail[i+m.detailOffset]
 		}
+	}
+	var framed []string
+	switch {
+	case m.help:
+		framed = ofCard(p, "诊断键位", detailSlice, inner, ofTonePink)
+	case width < 100 && m.detail:
+		framed = ofCard(p, "检查详情与建议", detailSlice, inner, detailTone)
+	case detailOuterW > 0:
+		lc := ofCardMeta(p, fmt.Sprintf("诊断项, %d", len(visible)), "", list, listOuterW, ofTonePink)
+		dc := ofCardMeta(p, "检查详情与建议", "", detailSlice, detailOuterW, detailTone)
+		gap := strings.Repeat(" ", ofCardGap)
+		framed = make([]string, len(lc))
+		for i := range lc {
+			framed[i] = ofPad(lc[i], listOuterW) + gap + ofPad(dc[i], detailOuterW)
+		}
+	default:
+		framed = ofCard(p, fmt.Sprintf("诊断项, %d", len(visible)), list, inner, ofTonePink)
+	}
+	for _, line := range framed {
 		lines = append(lines, row(line))
 	}
 	note := "只读诊断 · 不自动修复"

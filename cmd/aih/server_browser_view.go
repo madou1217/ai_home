@@ -4,6 +4,9 @@ import (
 	"fmt"
 )
 
+// server_browser_view.go：OpenFactory 双栏卡片风格 Server 选择器。
+// 选中 Server 卡片以完整品牌圆角边框高亮（严禁左侧粗竖条），宽屏双列排布、窄屏单列排布。
+
 func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, width, height int) []string {
 	p := newPickerPalette()
 	inner := maxInt(1, width-5)
@@ -14,72 +17,117 @@ func buildServerBrowserFrame(m *serverBrowserModel, view serverBrowserView, widt
 	}
 	entries := m.filtered()
 	m.selected = maxInt(0, minInt(m.selected, len(entries)-1))
-	headerRows, footerRows, stride := 6, 3, 3
-	if height < 12 {
-		headerRows, footerRows, stride = 3, 2, 2
-	}
-	m.pageSize = maxInt(1, (height-headerRows-footerRows)/stride)
-	start := m.selected / m.pageSize * m.pageSize
-	end := minInt(len(entries), start+m.pageSize)
 
+	stats := []ofStat{
+		{dot: ofPink, words: fmt.Sprintf("%d 个连接", len(entries))},
+		{dot: ofDim, words: view.scope},
+	}
 	lines := []string{
-		row(ofTopBar(p, inner, "Server", nil)),
+		row(ofTopBar(p, inner, "Server", stats)),
 		row(ofDimText(p, "选择 → 查看"+view.content+" → 返回 · 不更改默认 Server")),
 		"",
-		row(ofEnds(ofBold(p, "选择 Server"), ofDimText(p, view.scope), inner)),
+		row(ofEnds(ofBold(p, "选择 Server"), ofPill(p, view.content, ofPink), inner)),
 	}
-	query := ofDimText(p, "↑↓ / Tab 选择 · Enter / 点击查看")
+	query := ofDimText(p, "↑↓ / Tab 选择 · Enter / 点击卡片查看 · / 筛选")
 	if m.editing {
 		query = ofInk(p, "❯ ", ofPink) + truncateInputTail(m.query, maxInt(1, inner-3)) + ofInk(p, "▏", ofPink)
 	} else if m.query != "" {
 		query = ofDimText(p, "筛选 ") + ofBold(p, m.query)
 	}
 	lines = append(lines, row(query), "")
-	if height < 12 {
+	footerRows := 3
+	if height < 14 {
 		lines = []string{lines[0], lines[3], row(query)}
+		footerRows = 2
 	}
-	for i := start; i < end; i++ {
-		entry := entries[i]
-		name, meta := lsCleanLine(entry.name), ""
+
+	bodyRoom := maxInt(5, height-len(lines)-footerRows)
+	// 每张卡片占 5 行 + 1 行间距 = 6 行；宽屏双列每行 2 张卡片
+	cols := 1
+	if inner >= ofGridMinTwoCols && len(entries) > 1 {
+		cols = 2
+	}
+	rowsPerPage := maxInt(1, (bodyRoom+1)/6)
+	m.pageSize = rowsPerPage * cols
+	start := m.selected / m.pageSize * m.pageSize
+	end := minInt(len(entries), start+m.pageSize)
+	halfW := (inner - ofCardGap) / 2
+
+	makeCard := func(entry serverBrowserEntry, selected bool) ofCardSpec {
+		badge := ""
 		if entry.local {
-			meta = "LOCAL"
+			badge = ofPill(p, "LOCAL", ofGood)
 		} else if entry.active {
-			meta = "★ 默认"
+			badge = ofPill(p, "★ 默认", ofPink)
 		}
-		selected := i == m.selected
-		mark := "  "
-		if selected {
-			mark = ofInk(p, "› ", ofPink)
-			name = ofBold(p, name)
-		}
-		if meta != "" {
-			// Reserve the right-hand marker before clipping long profile names.
-			name = ofCut(name, maxInt(1, inner-4-ofSize(meta)))
-		}
-		first := ofEnds(mark+name, ofDimText(p, meta), inner-2)
-		detail := lsCleanLine(entry.endpoint)
+		endpoint := lsCleanLine(entry.endpoint)
 		if entry.local {
-			detail = view.localEndpoint
+			endpoint = view.localEndpoint
 		}
-		if !entry.local && !entry.keyConfigured {
-			detail += " · 未配置管理密钥"
-		}
-		second := "  " + ofDimText(p, ofCut(detail, inner-4))
-		y := len(lines) + 1
-		if selected && p.selectedRowBG() != "" {
-			bg := p.selectedRowBG()
-			lines = append(lines, row(bg+ofPad(first, inner)+"\x1b[0m"), row(bg+ofPad(second, inner)+"\x1b[0m"))
-		} else {
-			lines = append(lines, row(first), row(second))
-		}
-		m.hits = append(m.hits, serverBrowserHit{y, i}, serverBrowserHit{y + 1, i})
-		if stride == 3 {
-			lines = append(lines, "")
+		return ofCardSpec{
+			Selected: selected,
+			Tone:     ofToneDim,
+			Lines: func(w int) []string {
+				icon := ofInk(p, "⬡", ofDeep)
+				if entry.local {
+					icon = ofInk(p, "◆", ofGood)
+				}
+				name := ofCut(lsCleanLine(entry.name), maxInt(6, w-ofSize(badge)-6))
+				if selected {
+					name = ofBold(p, name)
+				}
+				line1 := ofEnds(ofCursor(p, selected)+icon+" "+name, badge, w)
+				line2 := "  " + ofDimText(p, ofCut(endpoint, maxInt(6, w-2)))
+				var statusLine string
+				switch {
+				case entry.local:
+					statusLine = "  " + ofInk(p, "● 本机直读", ofGood) + "  " + ofDimText(p, "Enter 查看"+view.content)
+				case entry.keyConfigured:
+					statusLine = "  " + ofInk(p, "● 已配置管理密钥", ofGood) + "  " + ofDimText(p, entry.id)
+				default:
+					statusLine = "  " + ofInk(p, "○ 未配置管理密钥", ofWarn) + "  " + ofDimText(p, entry.id)
+				}
+				return []string{line1, line2, ofCut(statusLine, w)}
+			},
 		}
 	}
+
 	if len(entries) == 0 {
-		lines = append(lines, row(ofDimText(p, "没有匹配的 Server · Esc 清空筛选")))
+		for _, cl := range ofCard(p, "", []string{ofDimText(p, "没有匹配的 Server · Esc 清空筛选")}, inner, ofToneDim) {
+			lines = append(lines, row(cl))
+		}
+	} else {
+		for i := start; i < end; i += cols {
+			if i > start {
+				lines = append(lines, "")
+			}
+			cardY := len(lines) + 1
+			if cols == 2 && i+1 < end {
+				c1 := makeCard(entries[i], i == m.selected)
+				c2 := makeCard(entries[i+1], i+1 == m.selected)
+				rendered := ofBeside(p, inner, c1, c2)
+				for _, r := range rendered {
+					lines = append(lines, row(r))
+				}
+				m.hits = append(m.hits,
+					serverBrowserHit{x: 3, y: cardY, width: halfW, height: len(rendered), index: i},
+					serverBrowserHit{x: 3 + halfW + ofCardGap, y: cardY, width: inner - halfW - ofCardGap, height: len(rendered), index: i + 1},
+				)
+			} else {
+				c1 := makeCard(entries[i], i == m.selected)
+				cardW := inner
+				if cols == 2 && len(entries) > 1 {
+					cardW = halfW
+				}
+				rendered := ofBeside(p, cardW, c1)
+				for _, r := range rendered {
+					lines = append(lines, row(r))
+				}
+				m.hits = append(m.hits, serverBrowserHit{x: 3, y: cardY, width: cardW, height: len(rendered), index: i})
+			}
+		}
 	}
+
 	for len(lines) < height-footerRows {
 		lines = append(lines, "")
 	}

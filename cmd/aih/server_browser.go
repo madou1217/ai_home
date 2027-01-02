@@ -29,7 +29,7 @@ type serverBrowserModel struct {
 	hits     []serverBrowserHit
 }
 
-type serverBrowserHit struct{ y, index int }
+type serverBrowserHit struct{ x, y, width, height, index int }
 
 func (m *serverBrowserModel) filtered() []serverBrowserEntry {
 	out := make([]serverBrowserEntry, 0, len(m.entries))
@@ -160,7 +160,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 						model.move(mouse.wheel)
 					} else if mouse.button == 0 {
 						for _, hit := range model.hits {
-							if mouse.y == hit.y && mouse.x >= 3 && mouse.x < width-1 {
+							if mouse.y >= hit.y && mouse.y < hit.y+hit.height && mouse.x >= hit.x && mouse.x < hit.x+hit.width {
 								model.selected, openSelected = hit.index, true
 								break
 							}

@@ -14,13 +14,14 @@ import (
 )
 
 var (
-	clipOFTxt  = [3]int{236, 236, 241}
-	clipOFDim  = [3]int{146, 146, 160}
-	clipOFPink = [3]int{240, 120, 190}
-	clipOFGood = [3]int{127, 209, 160}
-	clipOFWarn = [3]int{242, 192, 99}
-	clipOFBad  = [3]int{242, 116, 96}
-	clipOFSky  = [3]int{120, 180, 255}
+	clipOFTxt    = [3]int{236, 236, 241}
+	clipOFDim    = [3]int{146, 146, 160}
+	clipOFPink   = [3]int{34, 211, 238}
+	clipOFViolet = [3]int{168, 85, 247}
+	clipOFGood   = [3]int{127, 209, 160}
+	clipOFWarn   = [3]int{242, 192, 99}
+	clipOFBad    = [3]int{242, 116, 96}
+	clipOFSky    = [3]int{120, 180, 255}
 )
 
 // renderFrame renders the interactive clipboard picker in the OpenFactory visual language:
@@ -94,8 +95,8 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 		return "  " + clipPad(clipCut(text, avail), avail) + "  "
 	}
 
-	// Top bar.
-	leftTop := ink("■", clipOFPink) + " " + bold("AI Home") + " " + dim("剪贴板")
+	// Top bar: unified AI Home Prism brand header.
+	leftTop := ink("◆", clipOFPink) + " " + bold(ink("AI HOME", clipOFViolet)) + " " + dim("剪贴板")
 	rightTop := ink("●", clipOFGood) + " " + fmt.Sprintf("%d/%d 条", len(s.filtered), len(s.allRows))
 	if s.kindFilter != "" {
 		rightTop = pill(string(s.kindFilter), clipOFSky) + "   " + rightTop
@@ -142,6 +143,16 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 		s.scroll = 0
 	}
 
+	splitPreview := avail >= 100
+	listOuterW := avail
+	previewOuterW := 0
+	if splitPreview {
+		previewOuterW = minClipInt(46, maxClipInt(34, avail*2/5))
+		listOuterW = avail - previewOuterW - 2
+	}
+	listInnerW := maxClipInt(16, listOuterW-4)
+	previewInnerW := maxClipInt(12, previewOuterW-4)
+
 	cardTitle := fmt.Sprintf("历史, %d/%d", len(s.filtered), len(s.allRows))
 	if s.query != "" || s.searching {
 		cardTitle = fmt.Sprintf("搜索结果, %d/%d", len(s.filtered), len(s.allRows))
@@ -156,33 +167,38 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 		edgeRGB = clipMixRGB(clipOFPink, bgBase, 0.35)
 		titleRGB = clipOFPink
 	}
-	head := " " + clipCut(cardTitle, maxClipInt(4, cardInner-2)) + " "
-	headStyled := ink(head, titleRGB)
-	lines = append(lines, frameRow(rawInk("╭─", edgeRGB)+headStyled+rawInk(strings.Repeat("─", maxClipInt(0, avail-3-clipDisplayWidth(head)))+"╮", edgeRGB)))
 
 	raisedBG := ""
 	if !s.noColor {
 		raisedBG = fmt.Sprintf("\x1b[48;2;%d;%d;%dm", raisedRGB[0], raisedRGB[1], raisedRGB[2])
 	}
-	drawCardRow := func(text string, selected bool) string {
-		cell := clipPad(clipCut(text, cardInner), cardInner)
-		if selected && !s.noColor {
-			cell = strings.ReplaceAll(cell, "\x1b[49m", raisedBG)
-			cell = strings.ReplaceAll(cell, "\x1b[0m", "\x1b[0m"+raisedBG)
-			return frameRow(rawInk("│", edgeRGB) + raisedBG + " " + cell + " \x1b[49m" + rawInk("│", edgeRGB))
+	buildCardBox := func(title string, body []string, outerW int, borderRGB, tRGB [3]int, selIdx int) []string {
+		innerW := maxClipInt(8, outerW-4)
+		hText := " " + clipCut(title, maxClipInt(4, innerW-2)) + " "
+		outBox := make([]string, 0, len(body)+2)
+		outBox = append(outBox, rawInk("╭─", borderRGB)+ink(hText, tRGB)+rawInk(strings.Repeat("─", maxClipInt(0, outerW-3-clipDisplayWidth(hText)))+"╮", borderRGB))
+		for i, text := range body {
+			cell := clipPad(clipCut(text, innerW), innerW)
+			if i == selIdx && !s.noColor {
+				cell = strings.ReplaceAll(cell, "\x1b[49m", raisedBG)
+				cell = strings.ReplaceAll(cell, "\x1b[0m", "\x1b[0m"+raisedBG)
+				outBox = append(outBox, rawInk("│", borderRGB)+raisedBG+" "+cell+" \x1b[49m"+rawInk("│", borderRGB))
+			} else {
+				outBox = append(outBox, rawInk("│", borderRGB)+" "+cell+" "+rawInk("│", borderRGB))
+			}
 		}
-		return frameRow(rawInk("│", edgeRGB) + " " + cell + " " + rawInk("│", edgeRGB))
+		outBox = append(outBox, rawInk("╰"+strings.Repeat("─", outerW-2)+"╯", borderRGB))
+		return outBox
 	}
 
+	listRows := make([]string, 0, listHeight)
+	selectedVisualRow := -1
 	if len(s.filtered) == 0 {
 		msg := dim("没有匹配的剪贴板记录")
 		if len(s.allRows) == 0 {
 			msg = dim("剪贴板历史为空")
 		}
-		lines = append(lines, drawCardRow(msg, false))
-		for i := 1; i < listHeight; i++ {
-			lines = append(lines, drawCardRow("", false))
-		}
+		listRows = append(listRows, msg)
 	} else {
 		end := s.scroll + listHeight
 		if end > len(s.filtered) {
@@ -191,9 +207,12 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 		for idx := s.scroll; idx < end; idx++ {
 			row := s.filtered[idx]
 			selected := idx == s.selected
+			if selected {
+				selectedVisualRow = len(listRows)
+			}
 			gutter := "  "
 			if selected {
-				gutter = ink("> ", clipOFPink)
+				gutter = ink("▸ ", clipOFPink)
 			}
 			pin := " "
 			if row.Pinned {
@@ -204,7 +223,7 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 			case clipboard.KindLink:
 				kindRGB = clipOFPink
 			case clipboard.KindImage:
-				kindRGB = [3]int{176, 130, 255}
+				kindRGB = clipOFViolet
 			case clipboard.KindFile:
 				kindRGB = clipOFGood
 			}
@@ -225,13 +244,64 @@ func renderFrame(out io.Writer, s *pickerState, width, height int, now time.Time
 				preview = bold(preview)
 			}
 			prefix := gutter + pin + " " + idxText + " " + kindBadge + " " + age + "  "
-			lines = append(lines, drawCardRow(prefix+clipCut(preview, maxClipInt(4, cardInner-clipDisplayWidth(prefix))), selected))
-		}
-		for rendered := end - s.scroll; rendered < listHeight; rendered++ {
-			lines = append(lines, drawCardRow("", false))
+			listRows = append(listRows, prefix+clipCut(preview, maxClipInt(4, listInnerW-clipDisplayWidth(prefix))))
 		}
 	}
-	lines = append(lines, frameRow(rawInk("╰"+strings.Repeat("─", avail-2)+"╯", edgeRGB)))
+	for len(listRows) < listHeight {
+		listRows = append(listRows, "")
+	}
+
+	if splitPreview {
+		prevRows := make([]string, 0, listHeight)
+		if cur == nil {
+			prevRows = append(prevRows, dim("未选中剪贴板条目"))
+		} else {
+			sid := cur.ID
+			if len(sid) > 12 {
+				sid = sid[:12]
+			}
+			kindStr := strings.ToUpper(string(cur.Kind))
+			if kindStr == "" {
+				kindStr = "TEXT"
+			}
+			meta := fmt.Sprintf("#%d · %s · %s", cur.Index, formatShortAge(now, cur.LastSeenAtMs), sid)
+			prevRows = append(prevRows,
+				clipEnds(pill(kindStr, clipOFPink), dim(meta), previewInnerW),
+				"",
+				dim("完整预览"),
+			)
+			rawPrev := sanitizeSingleLine(cur.Preview)
+			if rawPrev == "" {
+				prevRows = append(prevRows, dim("（无文本预览）"))
+			} else {
+				for _, wl := range clipWrapPlain(rawPrev, previewInnerW, maxClipInt(3, listHeight-8)) {
+					prevRows = append(prevRows, ink(wl, clipOFTxt))
+				}
+			}
+			prevRows = append(prevRows, "")
+			if cur.Pinned {
+				prevRows = append(prevRows, ink("★ 已置顶", clipOFWarn))
+			}
+			prevRows = append(prevRows, dim("Enter 复制到剪贴板 · y 输出到 stdout"))
+		}
+		for len(prevRows) < listHeight {
+			prevRows = append(prevRows, "")
+		}
+		if len(prevRows) > listHeight {
+			prevRows = prevRows[:listHeight]
+		}
+		leftBox := buildCardBox(cardTitle, listRows, listOuterW, edgeRGB, titleRGB, selectedVisualRow)
+		prevEdge := clipMixRGB(clipOFPink, bgBase, 0.35)
+		rightBox := buildCardBox("内容预览", prevRows, previewOuterW, prevEdge, clipOFPink, -1)
+		for i := range leftBox {
+			lines = append(lines, frameRow(clipPad(leftBox[i], listOuterW)+"  "+clipPad(rightBox[i], previewOuterW)))
+		}
+	} else {
+		leftBox := buildCardBox(cardTitle, listRows, avail, edgeRGB, titleRGB, selectedVisualRow)
+		for _, r := range leftBox {
+			lines = append(lines, frameRow(r))
+		}
+	}
 
 	// Footer: plain text key legend + toast/confirm pill on right.
 	rightFoot := ""
@@ -327,6 +397,39 @@ func maxClipInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func minClipInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func clipWrapPlain(text string, width, maxLines int) []string {
+	if width <= 0 || maxLines <= 0 {
+		return nil
+	}
+	var out []string
+	var cur strings.Builder
+	curW := 0
+	for _, r := range text {
+		rw := clipRuneWidth(r)
+		if curW+rw > width && curW > 0 {
+			out = append(out, cur.String())
+			if len(out) >= maxLines {
+				return out
+			}
+			cur.Reset()
+			curW = 0
+		}
+		cur.WriteRune(r)
+		curW += rw
+	}
+	if cur.Len() > 0 && len(out) < maxLines {
+		out = append(out, cur.String())
+	}
+	return out
 }
 
 func clipStripANSI(s string) string {

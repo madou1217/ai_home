@@ -67,7 +67,14 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		s.row(appDeskTabs(p, state, s.avail)),
 	)
 
-	cardInner := s.avail - 4
+	splitDetail := state.detail && s.avail >= 104 && state.current() != nil
+	listOuterW := s.avail
+	detailOuterW := 0
+	if splitDetail {
+		detailOuterW = minInt(46, maxInt(36, s.avail*2/5))
+		listOuterW = s.avail - detailOuterW - ofCardGap
+	}
+	cardInner := maxInt(16, listOuterW-4)
 	cardLines := make([]string, 0, len(state.instances)+2)
 	cardTone := ofToneDim
 	if len(state.instances) == 0 {
@@ -82,7 +89,7 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 	} else {
 		// Reserve stable header/footer space and detail rows before paging.
 		room := maxInt(1, height-11)
-		if state.detail {
+		if state.detail && !splitDetail {
 			room = maxInt(1, room-10)
 		}
 		state.pageSize = room
@@ -112,41 +119,71 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 			cardTitle += fmt.Sprintf(" · %d-%d", state.offset+1, minInt(len(state.instances), state.offset+state.pageSize))
 		}
 	}
-	for _, l := range ofCard(p, cardTitle, cardLines, s.avail, cardTone) {
-		lines = append(lines, s.row(l))
+
+	buildDetailLines := func(dw int) []string {
+		current := state.current()
+		if current == nil {
+			return nil
+		}
+		var detailLines []string
+		if strings.TrimSpace(current.Path) != "" {
+			detailLines = append(detailLines, ofDimText(p, "路径  ")+ofCut(ofTildePath(current.Path), maxInt(8, dw-6)))
+		}
+		if current.ProfileDir != "" {
+			detailLines = append(detailLines, ofDimText(p, "配置  ")+ofCut(ofTildePath(current.ProfileDir), maxInt(8, dw-6)))
+		}
+		if current.Proxied {
+			proxyLine := sanitizeProxyURL(current.ProxyURL)
+			if mode := strings.TrimSpace(current.ProxyMode); mode != "" {
+				proxyLine += " (" + mode + ")"
+			}
+			detailLines = append(detailLines, ofDimText(p, "代理  ")+ofCut(proxyLine, maxInt(8, dw-6)))
+			if current.ProxyRegion != "" {
+				detailLines = append(detailLines, ofDimText(p, "地区  ")+strings.ToUpper(current.ProxyCountry)+" "+current.ProxyRegion)
+			}
+			switch current.ProxyHealth {
+			case "down":
+				detailLines = append(detailLines, ofInk(p, "⚠ 代理已断开  "+current.ProxyHealthDetail, ofWarn))
+			case "ok":
+				detailLines = append(detailLines, ofInk(p, "● 代理端口可达", ofGood))
+			}
+		}
+		detailLines = append(detailLines, ofDimText(p, "启动  ")+time.UnixMilli(current.StartedAtMs).Format("2006-01-02 15:04:05"))
+		if current.ExitedAtMs > 0 {
+			detailLines = append(detailLines, ofDimText(p, "结束  ")+time.UnixMilli(current.ExitedAtMs).Format("2006-01-02 15:04:05"))
+		}
+		detailLines = append(detailLines, ofDimText(p, "ID    ")+ofCut(current.ID, maxInt(8, dw-6)))
+		if current.Adopted {
+			detailLines = append(detailLines, ofDimText(p, "模式  复用已有实例（单实例应用）"))
+		}
+		return detailLines
 	}
 
-	if state.detail {
-		if current := state.current(); current != nil {
-			lines = append(lines, s.row(""))
-			detailLines := []string{
-				ofDimText(p, "路径      ") + ofCut(ofTildePath(current.Path), maxInt(8, cardInner-10)),
-			}
-			if current.ProfileDir != "" {
-				detailLines = append(detailLines, ofDimText(p, "配置      ")+ofCut(ofTildePath(current.ProfileDir), maxInt(8, cardInner-10)))
-			}
-			if current.Proxied {
-				detailLines = append(detailLines, ofDimText(p, "代理      ")+ofCut(sanitizeProxyURL(current.ProxyURL)+" ("+current.ProxyMode+")", maxInt(8, cardInner-10)))
-				if current.ProxyRegion != "" {
-					detailLines = append(detailLines, ofDimText(p, "地区      ")+strings.ToUpper(current.ProxyCountry)+" "+current.ProxyRegion)
+	if splitDetail {
+		detailLines := buildDetailLines(maxInt(12, detailOuterW-4))
+		maxH := maxInt(len(cardLines), len(detailLines))
+		for len(cardLines) < maxH {
+			cardLines = append(cardLines, "")
+		}
+		for len(detailLines) < maxH {
+			detailLines = append(detailLines, "")
+		}
+		lc := ofCard(p, cardTitle, cardLines, listOuterW, cardTone)
+		dc := ofCard(p, "详情 · d 收起", detailLines, detailOuterW, ofTonePink)
+		gap := strings.Repeat(" ", ofCardGap)
+		for i := range lc {
+			lines = append(lines, s.row(ofPad(lc[i], listOuterW)+gap+ofPad(dc[i], detailOuterW)))
+		}
+	} else {
+		for _, l := range ofCard(p, cardTitle, cardLines, s.avail, cardTone) {
+			lines = append(lines, s.row(l))
+		}
+		if state.detail {
+			if detailLines := buildDetailLines(maxInt(16, s.avail-4)); len(detailLines) > 0 {
+				lines = append(lines, s.row(""))
+				for _, l := range ofCard(p, "详情 · d 收起", detailLines, s.avail, ofTonePink) {
+					lines = append(lines, s.row(l))
 				}
-				switch current.ProxyHealth {
-				case "down":
-					detailLines = append(detailLines, ofInk(p, "⚠ 代理已断开  "+current.ProxyHealthDetail, ofWarn))
-				case "ok":
-					detailLines = append(detailLines, ofInk(p, "● 代理端口可达", ofGood))
-				}
-			}
-			detailLines = append(detailLines, ofDimText(p, "启动      ")+time.UnixMilli(current.StartedAtMs).Format("2006-01-02 15:04:05"))
-			if current.ExitedAtMs > 0 {
-				detailLines = append(detailLines, ofDimText(p, "结束      ")+time.UnixMilli(current.ExitedAtMs).Format("2006-01-02 15:04:05"))
-			}
-			detailLines = append(detailLines, ofDimText(p, "ID        ")+current.ID)
-			if current.Adopted {
-				detailLines = append(detailLines, ofDimText(p, "模式      复用已有实例（单实例应用）"))
-			}
-			for _, l := range ofCard(p, "详情 · d 收起", detailLines, s.avail, ofTonePink) {
-				lines = append(lines, s.row(l))
 			}
 		}
 	}
@@ -171,6 +208,11 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 		{"Tab", "视图"}, {"↑↓", "选择"}, {"←→", "翻页"}, {"space", "标记"}, {"d", "详情"},
 		{"r", "续约"}, {"x", "结束"}, {"X", "全结束"}, {"q", "退出"},
 	}
+	if height > 0 {
+		for len(lines) < height-2 {
+			lines = append(lines, "")
+		}
+	}
 	lines = append(lines, s.row(""), s.row(ofFoot(p, keys, time.Now().Format("15:04"), s.avail)))
 	if height > 0 && len(lines) > height {
 		foot := lines[len(lines)-1]
@@ -180,10 +222,7 @@ func renderAppDesk(output io.Writer, state *appDeskState) {
 }
 
 func renderOFInstanceLine(p pickerPalette, instance appsessions.Instance, selected, marked bool, width int) string {
-	gutter := "  "
-	if selected {
-		gutter = ofInk(p, "> ", ofPink)
-	}
+	gutter := ofCursor(p, selected)
 	mark := " "
 	if marked {
 		mark = ofInk(p, "◆", ofPink)

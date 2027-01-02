@@ -12,7 +12,7 @@ func (m *modelsBrowserModel) itemLines(p pickerPalette, index, width int) []stri
 	marker := "  "
 	selected := index == m.selected
 	if selected {
-		marker = ofInk(p, "› ", ofPink)
+		marker = ofInk(p, "▸ ", ofPink)
 	}
 	space := strings.Repeat(" ", displayWidth(prefix)+2)
 	lines := []string{}
@@ -100,33 +100,36 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 		}
 	}
 	lines = append(lines, row(crumb), row(query), row(m.tabsLine(p, inner)), "")
-	listWidth, detailWidth := inner, 0
-	if width >= 100 && m.selection() != nil {
-		listWidth = minInt(62, maxInt(38, inner/2))
-		detailWidth = inner - listWidth - 3
+	// Reserve 2 rows for top/bottom rounded card borders inside body viewport.
+	cardRoom := maxInt(1, m.room-2)
+	listOuterWidth, detailOuterWidth := inner, 0
+	if width >= 100 && m.selection() != nil && m.overlay == "" {
+		listOuterWidth = minInt(62, maxInt(40, inner/2))
+		detailOuterWidth = inner - listOuterWidth - ofCardGap
 	}
-	infoWidth := detailWidth
-	if infoWidth == 0 {
-		infoWidth = inner
+	listWidth := maxInt(16, listOuterWidth-4)
+	infoWidth := maxInt(16, detailOuterWidth-4)
+	if detailOuterWidth == 0 {
+		infoWidth = maxInt(16, inner-4)
 	}
 	details := modelsBrowserDetails(p, m, m.selection(), infoWidth)
 	if m.overlay != "" {
-		details = modelsBrowserDetails(p, m, m.selection(), inner)
+		details = modelsBrowserDetails(p, m, m.selection(), maxInt(16, inner-4))
 		if m.overlay == "help" {
-			details = modelsBrowserHelp(p, inner, m.back)
+			details = modelsBrowserHelp(p, maxInt(16, inner-4), m.back)
 		}
 	}
 	m.detailTotal = len(details)
-	m.detailOffset = maxInt(0, minInt(m.detailOffset, len(details)-m.room))
+	m.detailOffset = maxInt(0, minInt(m.detailOffset, len(details)-cardRoom))
 	target := minInt(m.top, maxInt(0, len(m.visible)-1))
 	if m.selected < target {
 		target = m.selected
 	}
-	if m.selected >= m.fitEnd(p, target, listWidth, m.room) {
+	if m.selected >= m.fitEnd(p, target, listWidth, cardRoom) {
 		// Anchor near the selection directly. End on a large catalog must not
 		// repeatedly lay out every intervening page before painting a frame.
 		target = m.selected
-		for target > 0 && m.fitEnd(p, target-1, listWidth, m.room) > m.selected {
+		for target > 0 && m.fitEnd(p, target-1, listWidth, cardRoom) > m.selected {
 			target--
 		}
 	}
@@ -139,17 +142,18 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 	at, _ := m.motion.position(now)
 	at = maxInt(0, minInt(at, maxInt(0, len(m.visible)-1)))
 	m.paintOffset = at
-	end := m.fitEnd(p, at, listWidth, m.room)
+	end := m.fitEnd(p, at, listWidth, cardRoom)
 	m.pageSize = maxInt(1, end-at)
 	body := []string{}
 	for index := at; index < end; index++ {
 		item := m.itemLines(p, index, listWidth)
 		for i, line := range item {
-			if len(body) >= m.room {
+			if len(body) >= cardRoom {
 				break
 			}
 			if i < len(item)-1 && m.overlay == "" {
-				m.rowHits[6+len(body)] = index
+				// Top header takes 5 rows + 1 row for card top border = row 7 (1-indexed)
+				m.rowHits[7+len(body)] = index
 			}
 			body = append(body, line)
 		}
@@ -161,24 +165,41 @@ func (m *modelsBrowserModel) frame(width, height int, now time.Time) []string {
 		}
 		body = []string{ofDimText(p, message)}
 	}
-	for i := 0; i < m.room; i++ {
-		left := ""
-		if i < len(body) {
-			left = body[i]
+	for len(body) < cardRoom {
+		body = append(body, "")
+	}
+	detailSlice := make([]string, cardRoom)
+	for i := 0; i < cardRoom; i++ {
+		if m.detailOffset+i < len(details) {
+			detailSlice[i] = details[m.detailOffset+i]
 		}
-		if m.overlay != "" {
-			left = ""
-			if m.detailOffset+i < len(details) {
-				left = details[m.detailOffset+i]
-			}
-		} else if detailWidth > 0 {
-			right := ""
-			if m.detailOffset+i < len(details) {
-				right = details[m.detailOffset+i]
-			}
-			left = ofPad(left, listWidth) + " " + ofDimText(p, "│") + " " + right
+	}
+	var framed []string
+	switch {
+	case m.overlay != "":
+		overlayTitle := "模型详情"
+		if m.overlay == "help" {
+			overlayTitle = "键位"
 		}
-		lines = append(lines, row(left))
+		framed = ofCard(p, overlayTitle, detailSlice, inner, ofTonePink)
+	case detailOuterWidth > 0:
+		listTitle := fmt.Sprintf("模型目录, %d", len(m.visible))
+		listCard := ofCardSpec{Title: listTitle, Tone: ofTonePink, Lines: func(int) []string { return body }}
+		detailCard := ofCardSpec{Title: "模型详情", Tone: ofToneDim, Lines: func(int) []string { return detailSlice }}
+		// Build side-by-side with exact listOuterWidth and detailOuterWidth
+		lc := ofCardMeta(p, listCard.Title, "", body, listOuterWidth, listCard.Tone)
+		dc := ofCardMeta(p, detailCard.Title, "", detailSlice, detailOuterWidth, detailCard.Tone)
+		gap := strings.Repeat(" ", ofCardGap)
+		framed = make([]string, len(lc))
+		for i := range lc {
+			framed[i] = ofPad(lc[i], listOuterWidth) + gap + ofPad(dc[i], detailOuterWidth)
+		}
+	default:
+		listTitle := fmt.Sprintf("模型目录, %d", len(m.visible))
+		framed = ofCard(p, listTitle, body, inner, ofTonePink)
+	}
+	for _, line := range framed {
+		lines = append(lines, row(line))
 	}
 	notice := m.notice
 	if notice == "" {

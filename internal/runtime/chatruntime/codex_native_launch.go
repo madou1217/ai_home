@@ -2,6 +2,7 @@ package chatruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -177,11 +178,47 @@ func detectCodexAppServerDriveMode(args []string) codexagents.DriveMode {
 	return codexagents.DriveModeOAuth
 }
 
+func requirementOrchestration(session *Session) map[string]any {
+	if session == nil {
+		return nil
+	}
+	orch, _ := session.RuntimeBinding["requirementOrchestration"].(map[string]any)
+	return orch
+}
+
 func (s *Service) applyCodexAgentsArgs(ctx context.Context, opts *CodexDriverOptions, accountRef string, driveMode codexagents.DriveMode) {
 	if s == nil || opts == nil || strings.TrimSpace(s.opts.AIHomeDir) == "" {
 		return
 	}
-	agentArgs, err := codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
+	var (
+		agentArgs []string
+		err       error
+	)
+	if orch := requirementOrchestration(opts.Session); orch != nil {
+		mode := strings.ToLower(strings.TrimSpace(asString(orch["mode"])))
+		switch mode {
+		case "single":
+			return
+		case "custom":
+			rawProfiles, marshalErr := json.Marshal(orch["profiles"])
+			if marshalErr != nil {
+				return
+			}
+			var pair codexagents.ProfilePair
+			if unmarshalErr := json.Unmarshal(rawProfiles, &pair); unmarshalErr != nil {
+				return
+			}
+			mat, matErr := codexagents.MaterializeCustom(s.opts.AIHomeDir, "requirements", driveMode, pair.ProfileFor(driveMode))
+			if matErr != nil {
+				return
+			}
+			agentArgs = codexagents.BuildCLIArgs(opts.Args, mat)
+		default:
+			agentArgs, err = codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
+		}
+	} else {
+		agentArgs, err = codexagents.ResolveCLIArgs(ctx, s.opts.AIHomeDir, accountRef, driveMode, opts.Args)
+	}
 	if err != nil || len(agentArgs) == 0 {
 		return
 	}

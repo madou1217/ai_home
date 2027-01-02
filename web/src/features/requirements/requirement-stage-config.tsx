@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Input, Select, Switch, Tag } from 'antd';
+import { Input, Select, Switch, Tag, message } from 'antd';
+import Button from '@/components/ui/AppButton';
 import RequirementStageAccount, { useStageAccounts } from './requirement-stage-account';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import { requirementsAPI, type RequirementSchedulerSettings } from './requirements-api';
@@ -13,13 +14,27 @@ const DEFAULT_INSTRUCTIONS: Record<RequirementStage, string> = {
 };
 
 export function createStageWorkflow(settings?: Partial<RequirementSchedulerSettings>): RequirementWorkflow {
-  const stage = (phase: RequirementStage): StageAgentSpec => ({
-    name: phase === 'plan' ? 'Planner' : phase === 'do' ? 'Implementer' : 'Reviewer',
-    developerInstructions: DEFAULT_INSTRUCTIONS[phase], provider: 'codex',
-    accountRef: settings?.provider === 'codex' && settings.accountRef?.startsWith('acct_') ? settings.accountRef : '',
-    model: settings?.provider === 'codex' ? settings.model || '' : '',
-    reasoningEffort: settings?.reasoningEffort || '', serviceTier: settings?.serviceTier || ''
-  });
+  const orch = settings?.orchestration;
+  const activeProfile = orch?.mode === 'custom' ? orch.profiles?.[orch.driveMode || 'aih_server'] : undefined;
+  const roleForStage = (phase: RequirementStage) => {
+    if (!activeProfile) return undefined;
+    if (phase === 'plan') return activeProfile.agents.planner?.enabled ? activeProfile.agents.planner : undefined;
+    if (phase === 'review') return activeProfile.agents.reviewer?.enabled ? activeProfile.agents.reviewer : undefined;
+    if (activeProfile.agents.executor?.enabled) return activeProfile.agents.executor;
+    return activeProfile.agents.orchestrator?.enabled ? activeProfile.agents.orchestrator : undefined;
+  };
+  const stage = (phase: RequirementStage): StageAgentSpec => {
+    const role = roleForStage(phase);
+    const tier = activeProfile?.scheduler.speed === 'fast' ? 'fast' : (settings?.serviceTier || 'default');
+    return {
+      name: phase === 'plan' ? 'Planner' : phase === 'do' ? 'Implementer' : 'Reviewer',
+      developerInstructions: role?.instructions?.trim() || DEFAULT_INSTRUCTIONS[phase], provider: 'codex',
+      accountRef: settings?.provider === 'codex' && settings.accountRef?.startsWith('acct_') ? settings.accountRef : '',
+      model: role?.model?.trim() || (settings?.provider === 'codex' ? settings.model || '' : ''),
+      reasoningEffort: role?.effort?.trim() || settings?.reasoningEffort || '',
+      serviceTier: tier
+    };
+  };
   return { plan: stage('plan'), do: stage('do'), review: stage('review') };
 }
 
@@ -98,11 +113,48 @@ export default function RequirementStageConfig({ value, original, onChange, sett
     onChange?.({ plan: bind('plan'), do: bind('do'), review: bind('review') });
   }
 
+  function applyOrchestrationPreset() {
+    if (!value || !catalog || settings?.orchestration?.mode !== 'custom') return;
+    const profile = settings.orchestration.profiles?.[settings.orchestration.driveMode || 'aih_server'];
+    if (!profile) return;
+    const pickRole = (phase: RequirementStage) => {
+      if (phase === 'plan') return profile.agents.planner?.enabled ? profile.agents.planner : undefined;
+      if (phase === 'review') return profile.agents.reviewer?.enabled ? profile.agents.reviewer : undefined;
+      if (profile.agents.executor?.enabled) return profile.agents.executor;
+      return profile.agents.orchestrator?.enabled ? profile.agents.orchestrator : undefined;
+    };
+    const next = { ...value };
+    let applied = 0;
+    for (const phase of REQUIREMENT_STAGES) {
+      const role = pickRole(phase);
+      if (!role) continue;
+      const matched = catalog.models.find((item) => item.id === role.model);
+      if (!matched) continue;
+      const effort = matched.supportedEfforts?.includes(role.effort) ? role.effort : next[phase].reasoningEffort;
+      const tier = profile.scheduler.speed === 'fast' && catalog.serviceTiers.includes('fast') ? 'fast' : (catalog.serviceTiers.includes('default') ? 'default' : next[phase].serviceTier);
+      next[phase] = {
+        ...next[phase],
+        model: matched.id,
+        reasoningEffort: effort,
+        serviceTier: tier,
+        ...(role.instructions?.trim() ? { developerInstructions: role.instructions.trim() } : {})
+      };
+      applied++;
+    }
+    onChange?.(next);
+    if (applied > 0) message.success(`已按调度编排填充 ${applied} 个阶段`);
+    else message.info('编排中的模型不在当前账号原生目录内，未覆盖原配置');
+  }
+
   const invalid = validateStageWorkflow(value, catalog, unsupportedReason);
+  const canFillFromOrch = Boolean(enabled && catalog && settings?.orchestration?.mode === 'custom');
   return <section className={styles.configuration} aria-label="Plan Do Review 阶段配置">
     <div className={styles.heading}>
       <div><strong>分阶段 Agent 与模型</strong><p>每个阶段使用独立会话，分别保存配置和执行结果。</p></div>
-      {allowDisable ? <Switch aria-label="启用 Plan Do Review 阶段流程" checked={enabled} onChange={(checked) => onChange?.(checked ? createStageWorkflow(settings) : null)} /> : <Tag>仅用于新修订</Tag>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {canFillFromOrch ? <Button size="small" onClick={applyOrchestrationPreset}>按调度编排填充</Button> : null}
+        {allowDisable ? <Switch aria-label="启用 Plan Do Review 阶段流程" checked={enabled} onChange={(checked) => onChange?.(checked ? createStageWorkflow(settings) : null)} /> : <Tag>仅用于新修订</Tag>}
+      </div>
     </div>
     {!enabled ? <p className={styles.muted}>未启用阶段流程。现有执行、需求优化和人工 Review 保留原有记录，不补记模型阶段。</p> : <>
       {!unsupportedReason ? <RequirementStageAccount accounts={accounts} previousRef={workflowAccount(original)} onSelect={selectAccount}

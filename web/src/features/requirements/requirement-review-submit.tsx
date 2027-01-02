@@ -5,6 +5,7 @@ import { Form, Input, Modal, message } from 'antd';
 import Button from '@/components/ui/AppButton';
 import { requirementsAPI, type Requirement } from './requirements-api';
 import { hasReviewedSubmission } from './requirement-review-status';
+import { canPublishSource, hasPublishedSource } from './requirement-publication-details';
 import RequirementReviewSnapshotPanel from './requirement-review-snapshot';
 import useRequirementStageRuns from './use-requirement-stage-runs';
 import styles from './requirement-execution.module.css';
@@ -22,15 +23,17 @@ interface Props {
   supported: boolean;
   onCancel: () => void;
   onSubmitted: (requirement: Requirement) => Promise<void>;
+  onProceedToPublication?: (requirement: Requirement) => void;
 }
 
-export default function RequirementReviewSubmit({ requirement, currentRequirement, device, supported, onCancel, onSubmitted }: Props) {
+export default function RequirementReviewSubmit({ requirement, currentRequirement, device, supported, onCancel, onSubmitted, onProceedToPublication }: Props) {
   const { isCurrent } = useDeviceOperationScope(device);
   const [form] = Form.useForm<ReviewValues>();
   const sending = useRef(false);
   const [busy, setBusy] = useState<'preparing' | 'submitting' | null>(null);
   const [failure, setFailure] = useState('');
   const [held, setHeld] = useState(false);
+  const [completedItem, setCompletedItem] = useState<Requirement | null>(null);
   // A live refresh may invalidate the dialog, never advance the reviewer's
   // consent. Only an explicit preparation here can replace the pinned card.
   const [context, setContext] = useState(requirement);
@@ -103,9 +106,37 @@ export default function RequirementReviewSubmit({ requirement, currentRequiremen
       const updated = await requirementsAPI.submit(context, reviewSummary, device);
       if (!isCurrent()) return;
       message.success('Review 已记录，验收快照已保存');
+      if (onProceedToPublication && canPublishSource(updated) && !hasPublishedSource(updated)) {
+        setCompletedItem(updated);
+        setContext(updated);
+        return;
+      }
       await onSubmitted(updated);
     } catch (error) { failed(error); }
     finally { sending.current = false; setBusy(null); }
+  }
+
+  if (completedItem) {
+    return (
+      <Modal
+        open
+        title="验收已完成 · 源码分支交付"
+        onCancel={() => void onSubmitted(completedItem)}
+        footer={[
+          <Button key="later" onClick={() => void onSubmitted(completedItem)}>暂不发布，关闭</Button>,
+          <Button key="publish" type="primary" onClick={() => onProceedToPublication?.(completedItem)}>下一步：提交到源码分支</Button>
+        ]}
+        width={640}
+        destroyOnClose
+      >
+        <p className={styles.publicationTitle}>{completedItem.title} · 修订 {completedItem.executionRevision}</p>
+        <p className={styles.muted}>人工验收已记录并原子保存快照。如需同步到独立源码分支以解除下游依赖，请点击下一步核对交付计划；远程推送与部署仍需后续步骤确认。</p>
+        <dl className={styles.snapshotMeta}>
+          <div><dt>验收快照 SHA</dt><dd><code>{completedItem.commitSha}</code></dd></div>
+          <div><dt>工作区</dt><dd><code>{completedItem.workspacePath}</code></dd></div>
+        </dl>
+      </Modal>
+    );
   }
 
   return (

@@ -2,9 +2,12 @@ package requirementruntime
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 )
 
 // Status preserves the legacy Go port. Unavailable counts are not evidence
@@ -55,9 +58,58 @@ func (scheduler *Scheduler) StatusFromSnapshot(snapshot requirements.Snapshot) r
 		DynamicParallel:   settings.DynamicParallel,
 		EffectiveParallel: scheduler.service.EffectiveParallel(settings),
 		MaxParallel:       settings.MaxParallel,
+		OrchestrationMode: string(requirements.OrchestrationModeSingle),
+	}
+	if orch := settings.Orchestration; orch != nil {
+		normalized := orch.Normalized()
+		status.OrchestrationMode = string(normalized.Mode)
+		switch normalized.Mode {
+		case requirements.OrchestrationModeCustom:
+			drive, profile := normalized.ActiveProfile()
+			status.OrchestrationDriveMode = drive
+			status.OrchestrationEnabledRoles = profile.EnabledRoles()
+			status.OrchestrationRoleModels = profile.RoleModelSummary()
+		case requirements.OrchestrationModeInheritCodex:
+			status.OrchestrationDriveMode = normalized.DriveMode
+			if strings.TrimSpace(scheduler.AIHomeDir) != "" {
+				if store, err := codexagents.NewStore(scheduler.AIHomeDir); err == nil {
+					readCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+					cfg, readErr := store.Global(readCtx)
+					cancel()
+					if readErr == nil {
+						mode := codexagents.DriveModeAIHServer
+						if normalized.DriveMode == string(codexagents.DriveModeOAuth) {
+							mode = codexagents.DriveModeOAuth
+						} else if normalized.DriveMode == "" {
+							mode = cfg.DefaultDriveMode
+						}
+						status.OrchestrationDriveMode = string(mode)
+						if raw, err := json.Marshal(cfg.Profiles.ProfileFor(mode)); err == nil {
+							var profile requirements.OrchestrationProfile
+							if json.Unmarshal(raw, &profile) == nil {
+								status.OrchestrationEnabledRoles = profile.EnabledRoles()
+								status.OrchestrationRoleModels = profile.RoleModelSummary()
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	for i := range snapshot.Requirements {
 		item := &snapshot.Requirements[i]
+		if item.Status == requirements.StatusReady && item.WorkspaceBlockedBy != "" {
+			status.WorkspaceBlocked++
+		}
+		if item.ReviewVerdict == "changes_requested" || item.Status == requirements.StatusBlocked || item.OutcomePending() {
+			status.PendingRework++
+		}
+		if item.Status == requirements.StatusReview && isPendingAcceptance(*item) {
+			status.PendingAcceptance++
+		}
+		if item.Status == requirements.StatusDone && item.CommitSHA != "" && item.ReviewSnapshot != nil && item.ReviewedAt > 0 && item.Publication == nil {
+			status.PendingPublication++
+		}
 		// A hold still reserves capacity in RunOnce and checkExecutionCapacity,
 		// but it is not a running model or a request for user input.
 		if item.OutcomePending() {
@@ -78,4 +130,19 @@ func (scheduler *Scheduler) StatusFromSnapshot(snapshot requirements.Snapshot) r
 	status.LastError = scheduler.lastError
 	scheduler.mu.Unlock()
 	return status
+}
+
+func isPendingAcceptance(item requirements.Requirement) bool {
+	if item.Workflow != nil {
+		return item.ReviewVerdict == "approve"
+	}
+	if strings.TrimSpace(item.SessionID) == "" || strings.TrimSpace(item.TurnID) == "" || len(item.Steps) == 0 {
+		return false
+	}
+	for _, step := range item.Steps {
+		if step.Status != "done" || strings.TrimSpace(step.OutputSummary) == "" || step.CompletedAt == 0 {
+			return false
+		}
+	}
+	return true
 }

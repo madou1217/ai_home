@@ -254,17 +254,18 @@ type Requirement struct {
 
 // SchedulerSettings 是调度器的 AI 执行目标配置。
 type SchedulerSettings struct {
-	Enabled         bool   `json:"enabled"`
-	ServerProfileID string `json:"serverProfileId"`
-	ServerLabel     string `json:"serverLabel"`
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	AccountRef      string `json:"accountRef"`
-	ReasoningEffort string `json:"reasoningEffort"`
-	ServiceTier     string `json:"serviceTier,omitempty"`
-	DynamicParallel bool   `json:"dynamicParallel"`
-	MaxParallel     int    `json:"maxParallel"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	Enabled         bool                    `json:"enabled"`
+	ServerProfileID string                  `json:"serverProfileId"`
+	ServerLabel     string                  `json:"serverLabel"`
+	Provider        string                  `json:"provider"`
+	Model           string                  `json:"model"`
+	AccountRef      string                  `json:"accountRef"`
+	ReasoningEffort string                  `json:"reasoningEffort"`
+	ServiceTier     string                  `json:"serviceTier,omitempty"`
+	DynamicParallel bool                    `json:"dynamicParallel"`
+	MaxParallel     int                     `json:"maxParallel"`
+	Orchestration   *SchedulerOrchestration `json:"orchestration,omitempty"`
+	UpdatedAt       int64                   `json:"updatedAt"`
 }
 
 // DefaultSchedulerSettings 只给启用与并行度，不再硬编码 Provider/Model。
@@ -307,6 +308,9 @@ func (settings SchedulerSettings) Normalized() SchedulerSettings {
 		settings.MaxParallel = max(dynamicFloor, settings.MaxParallel)
 	}
 	settings.MaxParallel = min(parallelCeiling, settings.MaxParallel)
+	if settings.Orchestration != nil {
+		settings.Orchestration = settings.Orchestration.Normalized()
+	}
 	return settings
 }
 
@@ -324,6 +328,8 @@ type Event struct {
 	Progress      int    `json:"progress,omitempty"`
 	Revision      int    `json:"revision,omitempty"`
 	Actor         string `json:"actor,omitempty"`
+	ActorSource   string `json:"actorSource,omitempty"`
+	ReviewRunID   string `json:"reviewRunId,omitempty"`
 }
 
 // RequirementPatch 是局部更新；nil 表示不修改。

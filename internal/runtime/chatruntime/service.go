@@ -433,8 +433,15 @@ func (s *Service) CreateSession(ctx context.Context, in CreateSessionInput) (*Se
 	}
 	// Prepare retains this draft in the driver. Give it the same frozen
 	// claim that subsequent actors will read from the persisted session.
+	binding := map[string]any{}
 	if stage, ok := draft.Policy["requirementStage"].(map[string]any); ok {
-		draft.RuntimeBinding = map[string]any{"requirementStage": CloneMap(stage)}
+		binding["requirementStage"] = CloneMap(stage)
+	}
+	if orch, ok := draft.Policy["requirementOrchestration"].(map[string]any); ok {
+		binding["requirementOrchestration"] = CloneMap(orch)
+	}
+	if len(binding) > 0 {
+		draft.RuntimeBinding = binding
 	}
 	prepared, err := s.actors.Prepare(ctx, draft)
 	if err != nil {
@@ -1225,11 +1232,17 @@ func (r *defaultDriverRegistry) resolveChatDriver(_ context.Context, sess *Sessi
 
 func (r *defaultDriverRegistry) resolveCodexEntry(ctx context.Context, sess *Session, rt RuntimeDescriptor) (*DriverEntry, error) {
 	s := r.svc
+	pool := s.codexPool
+	if requirementOrchestration(sess) != nil {
+		// Dedicated app-server process keeps requirement-level multi-agent -c flags
+		// isolated from the shared interactive CodexClientPool.
+		pool = nil
+	}
 	opts := CodexDriverOptions{
 		Session:            sess,
 		Runtime:            rt,
 		Client:             s.opts.CodexRPCClient,
-		Pool:               s.codexPool,
+		Pool:               pool,
 		Store:              s.publisher,
 		ModelCatalog:       s.modelResolver,
 		AIHomeDir:          s.opts.AIHomeDir,

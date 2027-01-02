@@ -92,13 +92,15 @@ func decodeRequirementWorkflow(raw string, requirement *requirements.Requirement
 }
 
 type eventMetadata struct {
-	StageRunID string `json:"stageRunId,omitempty"`
-	TurnID     string `json:"turnId,omitempty"`
-	StepIndex  int    `json:"stepIndex"`
-	StepStatus string `json:"stepStatus,omitempty"`
-	Progress   int    `json:"progress,omitempty"`
-	Revision   int    `json:"revision,omitempty"`
-	Actor      string `json:"actor,omitempty"`
+	StageRunID  string `json:"stageRunId,omitempty"`
+	TurnID      string `json:"turnId,omitempty"`
+	StepIndex   int    `json:"stepIndex"`
+	StepStatus  string `json:"stepStatus,omitempty"`
+	Progress    int    `json:"progress,omitempty"`
+	Revision    int    `json:"revision,omitempty"`
+	Actor       string `json:"actor,omitempty"`
+	ActorSource string `json:"actorSource,omitempty"`
+	ReviewRunID string `json:"reviewRunId,omitempty"`
 }
 
 func encodeEventMetadata(event requirements.Event) ([]byte, error) {
@@ -106,6 +108,7 @@ func encodeEventMetadata(event requirements.Event) ([]byte, error) {
 		StageRunID: event.StageRunID, TurnID: event.TurnID,
 		StepIndex: event.StepIndex, StepStatus: event.StepStatus,
 		Progress: event.Progress, Revision: event.Revision, Actor: event.Actor,
+		ActorSource: event.ActorSource, ReviewRunID: event.ReviewRunID,
 	})
 }
 
@@ -122,6 +125,8 @@ func decodeEventMetadata(raw string, event *requirements.Event) error {
 	event.Progress = metadata.Progress
 	event.Revision = metadata.Revision
 	event.Actor = metadata.Actor
+	event.ActorSource = metadata.ActorSource
+	event.ReviewRunID = metadata.ReviewRunID
 	return nil
 }
 

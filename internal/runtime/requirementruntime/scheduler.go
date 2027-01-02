@@ -4,6 +4,7 @@ package requirementruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -18,6 +19,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/codexagents"
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
 
@@ -34,6 +36,7 @@ type Scheduler struct {
 	// Inspector 用于服务重启后判定卡片的会话是否仍活着；为空时跳过对账。
 	Inspector       SessionInspector
 	RemoteInspector func(ctx context.Context, profileID string) (SessionInspector, error)
+	AIHomeDir       string
 	lastReconcile   int64
 	loadVersion     int64             // last observed revision, protected by runMu
 	accountWaits    map[string]string // only accessed under runMu
@@ -607,6 +610,37 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 	}
 	if request.ServiceTier != "" {
 		policy["serviceTier"] = request.ServiceTier
+	}
+	if request.Orchestration != nil {
+		normalized := request.Orchestration.Normalized()
+		if raw, err := json.Marshal(normalized); err == nil {
+			var frozen map[string]any
+			if json.Unmarshal(raw, &frozen) == nil && len(frozen) > 0 {
+				policy["requirementOrchestration"] = frozen
+			}
+		}
+		if normalized.Mode == requirements.OrchestrationModeInheritCodex && strings.TrimSpace(dispatcher.AIHomeDir) != "" {
+			if store, err := codexagents.NewStore(dispatcher.AIHomeDir); err == nil {
+				if globalCfg, err := store.Global(ctx); err == nil {
+					drive := normalized.DriveMode
+					if drive == "" {
+						drive = string(globalCfg.DefaultDriveMode)
+					}
+					mode := codexagents.DriveModeAIHServer
+					if drive == string(codexagents.DriveModeOAuth) {
+						mode = codexagents.DriveModeOAuth
+					}
+					if rawProf, err := json.Marshal(globalCfg.Profiles.ProfileFor(mode)); err == nil {
+						var reqProf requirements.OrchestrationProfile
+						if json.Unmarshal(rawProf, &reqProf) == nil {
+							if block := requirements.FormatOrchestrationPrompt(requirements.OrchestrationModeInheritCodex, string(mode), reqProf); block != "" {
+								request.Prompt += block
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	if strings.TrimSpace(request.WorkspacePath) == "" {
 		return requirements.WorkHandle{}, fmt.Errorf("work_workspace_path_required")

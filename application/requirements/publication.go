@@ -155,7 +155,7 @@ func (service *Service) PublishSourcePlan(ctx context.Context, id string, expect
 	version := current.UpdatedAt
 	current.Publication, current.UpdatedAt = &receipt, max(service.Now(), version+1)
 	event := Event{ID: "evt_pub_" + receipt.OperationID, RequirementID: id, Kind: "source.published", Message: "已创建源码版本分支 " + receipt.SourceRef + "，提交 " + receipt.SourceCommit,
-		At: receipt.PublishedAt, StepIndex: -1, Revision: receipt.Revision, Actor: "user", Progress: current.Progress}
+		At: receipt.PublishedAt, StepIndex: -1, Revision: receipt.Revision, Actor: "user", ActorSource: ActorSourceFromContext(ctx), ReviewRunID: approvedReviewRunID(current), Progress: current.Progress}
 	if err := service.store.SaveRequirementEdit(persist, current, version, event); err != nil {
 		saved, again := service.store.GetRequirement(persist, id)
 		if again == nil && saved.Publication != nil && *saved.Publication == receipt {

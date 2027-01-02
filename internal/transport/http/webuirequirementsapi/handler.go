@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
 )
 
 const (
@@ -276,6 +277,13 @@ func (handler *Handler) handleResume(response http.ResponseWriter, request *http
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
 }
 
+func actorSourceForRequest(request *http.Request) string {
+	if webuipublicalias.OriginalPath(request.Context()) != "" {
+		return "webui_operator"
+	}
+	return "management_api"
+}
+
 func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http.Request, id string) {
 	if request.Method != http.MethodPost {
 		methodNotAllowed(response, "POST")
@@ -285,7 +293,8 @@ func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http
 	if !decodeJSON(response, request, handler.MaxBody, &input) {
 		return
 	}
-	submitted, err := handler.Service.SubmitReview(request.Context(), id, input)
+	input.ActorSource = actorSourceForRequest(request)
+	submitted, err := handler.Service.SubmitReview(requirements.WithActorSource(request.Context(), input.ActorSource), id, input)
 	if err != nil {
 		writeServiceError(response, err)
 		return
@@ -356,17 +365,18 @@ func (handler *Handler) handleScheduler(response http.ResponseWriter, request *h
 		// PATCH replaces the whole configuration. Require the original version
 		// even on first save (explicit zero), never infer it from current state.
 		var input struct {
-			Enabled         *bool   `json:"enabled"`
-			ServerProfileID *string `json:"serverProfileId"`
-			ServerLabel     *string `json:"serverLabel"`
-			Provider        *string `json:"provider"`
-			Model           *string `json:"model"`
-			AccountRef      *string `json:"accountRef"`
-			ReasoningEffort *string `json:"reasoningEffort"`
-			ServiceTier     string  `json:"serviceTier"`
-			DynamicParallel *bool   `json:"dynamicParallel"`
-			MaxParallel     *int    `json:"maxParallel"`
-			UpdatedAt       *int64  `json:"updatedAt"`
+			Enabled         *bool                                `json:"enabled"`
+			ServerProfileID *string                              `json:"serverProfileId"`
+			ServerLabel     *string                              `json:"serverLabel"`
+			Provider        *string                              `json:"provider"`
+			Model           *string                              `json:"model"`
+			AccountRef      *string                              `json:"accountRef"`
+			ReasoningEffort *string                              `json:"reasoningEffort"`
+			ServiceTier     string                               `json:"serviceTier"`
+			DynamicParallel *bool                                `json:"dynamicParallel"`
+			MaxParallel     *int                                 `json:"maxParallel"`
+			Orchestration   *requirements.SchedulerOrchestration `json:"orchestration,omitempty"`
+			UpdatedAt       *int64                               `json:"updatedAt"`
 		}
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
@@ -380,24 +390,31 @@ func (handler *Handler) handleScheduler(response http.ResponseWriter, request *h
 			writeError(response, http.StatusUnprocessableEntity, "requirements_invalid", "请提交完整调度配置，自动选号须显式传空账号")
 			return
 		}
+		orchestration := input.Orchestration
 		// Older clients can still edit fixed settings. Never silently turn an
-		// adaptive ceiling into fixed concurrency on an old form submission.
-		if input.DynamicParallel == nil {
+		// adaptive ceiling into fixed concurrency or wipe multi-agent orchestration.
+		if input.DynamicParallel == nil || orchestration == nil {
 			current, err := handler.Service.Settings(request.Context())
 			if err != nil {
 				writeServiceError(response, err)
 				return
 			}
-			if current.DynamicParallel {
-				writeServiceError(response, requirements.ErrSchedulerConflict)
-				return
+			if input.DynamicParallel == nil {
+				if current.DynamicParallel {
+					writeServiceError(response, requirements.ErrSchedulerConflict)
+					return
+				}
+				input.DynamicParallel = new(bool)
 			}
-			input.DynamicParallel = new(bool)
+			if orchestration == nil {
+				orchestration = current.Orchestration
+			}
 		}
 		updated, err := handler.Service.UpdateSettings(request.Context(), requirements.SchedulerSettings{
 			Enabled: *input.Enabled, ServerProfileID: *input.ServerProfileID, ServerLabel: *input.ServerLabel,
 			Provider: *input.Provider, Model: *input.Model, AccountRef: *input.AccountRef, ReasoningEffort: *input.ReasoningEffort,
-			ServiceTier: input.ServiceTier, DynamicParallel: *input.DynamicParallel, MaxParallel: *input.MaxParallel, UpdatedAt: *input.UpdatedAt,
+			ServiceTier: input.ServiceTier, DynamicParallel: *input.DynamicParallel, MaxParallel: *input.MaxParallel,
+			Orchestration: orchestration, UpdatedAt: *input.UpdatedAt,
 		})
 		if err != nil {
 			writeServiceError(response, err)
@@ -512,12 +529,14 @@ func (handler *Handler) readSnapshot(ctx context.Context) (map[string]any, error
 		status = handler.Scheduler.Status()
 	}
 	return map[string]any{
-		"supportsPublishedDependencies": true,
-		"supportsVersionedEdits":        true,
-		"supportsVersionedDispatch":     true,
-		"supportsVersionedScheduler":    true,
-		"supportsDynamicParallel":       true,
-		"supportsAtomicReview":          true,
+		"supportsPublishedDependencies":  true,
+		"supportsVersionedEdits":         true,
+		"supportsVersionedDispatch":      true,
+		"supportsVersionedScheduler":     true,
+		"supportsDynamicParallel":        true,
+		"supportsAtomicReview":           true,
+		"supportsSchedulerOrchestration": true,
+		"supportsDeliveryClosure":        true,
 
 		"requirements": snapshot.Requirements,
 		"settings":     snapshot.Settings,

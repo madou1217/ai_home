@@ -87,7 +87,7 @@ function executionLabel(value: string): string {
   return EXECUTION_LABEL[value] || (value ? value : '自动选号');
 }
 
-type StageFilter = 'overview' | RequirementStatus;
+type StageFilter = 'overview' | 'delivery' | RequirementStatus;
 
 const STAGE_ORDER: RequirementStatus[] = [
   'idea', 'ready', 'queued', 'running', 'waiting', 'paused', 'completed', 'review', 'done', 'blocked', 'archived'
@@ -354,9 +354,28 @@ function DeviceRequirementsBoard() {
       return `${item.title} ${item.description} ${workspaceName(item)} ${item.workspacePath}`.toLowerCase().includes(needle);
     });
   }, [requirements, query, workspaceFilter, workspaceName]);
-  const visibleRequirements = useMemo(() => (
-    stageFilter === 'overview' ? filtered.filter((item) => item.status !== 'archived') : filtered.filter((item) => item.status === stageFilter)
-  ), [filtered, stageFilter]);
+  const deliveryGroups = useMemo(() => {
+    const items = filtered.filter((item) => item.status !== 'archived');
+    const pendingAcceptance = items.filter((item) => item.status === 'review' && canOpenRequirementReview(item));
+    const pendingPublication = items.filter((item) => canPublishSource(item) && !hasPublishedSource(item));
+    const pendingRework = items.filter((item) => item.reviewVerdict === 'changes_requested' || outcomePending(item) || item.status === 'blocked');
+    const ids = new Set<string>();
+    for (const group of [pendingAcceptance, pendingPublication, pendingRework]) {
+      for (const item of group) ids.add(item.id);
+    }
+    return {
+      pendingAcceptance,
+      pendingPublication,
+      pendingRework,
+      all: items.filter((item) => ids.has(item.id)),
+      count: ids.size
+    };
+  }, [filtered]);
+  const visibleRequirements = useMemo(() => {
+    if (stageFilter === 'overview') return filtered.filter((item) => item.status !== 'archived');
+    if (stageFilter === 'delivery') return deliveryGroups.all;
+    return filtered.filter((item) => item.status === stageFilter);
+  }, [deliveryGroups.all, filtered, stageFilter]);
   const workspaceSummary = useMemo(() => {
     const items = filtered.filter((item) => item.status !== 'archived');
     return {
@@ -392,7 +411,7 @@ function DeviceRequirementsBoard() {
   }, [filtered]);
 
   const activeStage = useMemo<RequirementStatus>(() => {
-    if (stageFilter !== 'overview') return stageFilter;
+    if (stageFilter !== 'overview' && stageFilter !== 'delivery') return stageFilter;
     return STAGE_ORDER.find((status) => stageCounts[status] > 0) || 'idea';
   }, [stageCounts, stageFilter]);
 
@@ -842,6 +861,16 @@ function DeviceRequirementsBoard() {
               <span>执行中<strong>{workspaceSummary.active}</strong></span>
               <WorkspaceWaits waiting={workspaceSummary.workspaceWaits} requirements={requirements} onOpen={openDetail} />
               <span>已验收<strong>{workspaceSummary.done}</strong></span>
+              {deliveryGroups.pendingAcceptance.length ? (
+                <button type="button" className={`${styles.pulseAction} ${styles.pulseAccent}`} onClick={() => setStageFilter('delivery')}>
+                  待验收<strong>{deliveryGroups.pendingAcceptance.length}</strong>
+                </button>
+              ) : null}
+              {deliveryGroups.pendingPublication.length ? (
+                <button type="button" className={`${styles.pulseAction} ${styles.pulseWarn}`} onClick={() => setStageFilter('delivery')}>
+                  待发分支<strong>{deliveryGroups.pendingPublication.length}</strong>
+                </button>
+              ) : null}
               {workspaceSummary.source ? <span>分支<strong>{workspaceSummary.source}</strong></span> : null}
               {workspaceSummary.blocked ? <span className={styles.pulseDanger}>受阻<strong>{workspaceSummary.blocked}</strong></span> : null}
               {workspaceSummary.rework ? <span className={styles.pulseWarn}>待纠偏<strong>{workspaceSummary.rework}</strong></span> : null}
@@ -865,6 +894,19 @@ function DeviceRequirementsBoard() {
             >
               <span>全部活动</span>
               <strong>{filtered.length - stageCounts.archived}</strong>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stageFilter === 'delivery'}
+              className={styles.stagePill}
+              data-active={stageFilter === 'delivery'}
+              data-empty={deliveryGroups.count === 0}
+              onClick={() => setStageFilter(stageFilter === 'delivery' ? 'overview' : 'delivery')}
+              title="集中处理待人工验收、待提交源码分支、待纠偏与结果待核对的需求"
+            >
+              <span>待交付</span>
+              <strong>{deliveryGroups.count}</strong>
             </button>
             {STAGE_ORDER.map((status) => (
               <button
@@ -1018,7 +1060,67 @@ function DeviceRequirementsBoard() {
               ) : null}
             </div>
           );
-        })() : (
+        })() : stageFilter === 'delivery' ? (
+        <section key="kanban-delivery" className={`${styles.deliveryBoard} aih-fade-in`} aria-label="待交付处理视图">
+          {deliveryGroups.count === 0 ? (
+            <div className="hud-panel hud-panel--sm" style={{ padding: '32px 20px' }}>
+              <HudStateView
+                compact
+                code="DELIVERY_CLEAR"
+                title="暂无待交付需求"
+                description="当前没有待人工验收、待提交源码分支或待纠偏/核对的需求。"
+              />
+            </div>
+          ) : (
+            <>
+              <section className={`${styles.deliverySection} hud-panel hud-panel--sm`}>
+                <div className={styles.deliverySectionHead}>
+                  <div>
+                    <strong>待人工验收</strong>
+                    <span>独立 Review 已通过或已完成执行证据采集，等待确认验收快照（未验收会持续占用非并行工作区）。</span>
+                  </div>
+                  <Tag color="purple" style={{ marginInlineEnd: 0 }}>{deliveryGroups.pendingAcceptance.length}</Tag>
+                </div>
+                {deliveryGroups.pendingAcceptance.length ? (
+                  <div className={styles.deliveryGrid}>
+                    {deliveryGroups.pendingAcceptance.map((item) => renderCard(item))}
+                  </div>
+                ) : <span className={styles.stageLaneEmpty}>暂无待人工验收项</span>}
+              </section>
+
+              <section className={`${styles.deliverySection} hud-panel hud-panel--sm`}>
+                <div className={styles.deliverySectionHead}>
+                  <div>
+                    <strong>待提交源码分支</strong>
+                    <span>已完成验收快照，但尚未创建独立源码分支回执（启用“要求前置源码分支”的下游任务将在此等待）。</span>
+                  </div>
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>{deliveryGroups.pendingPublication.length}</Tag>
+                </div>
+                {deliveryGroups.pendingPublication.length ? (
+                  <div className={styles.deliveryGrid}>
+                    {deliveryGroups.pendingPublication.map((item) => renderCard(item))}
+                  </div>
+                ) : <span className={styles.stageLaneEmpty}>暂无待提交源码分支项</span>}
+              </section>
+
+              <section className={`${styles.deliverySection} hud-panel hud-panel--sm`}>
+                <div className={styles.deliverySectionHead}>
+                  <div>
+                    <strong>待纠偏 / 结果待核对 / 受阻</strong>
+                    <span>需要补充指导、核对阶段结果或解除阻塞条件后才能继续推进交付。</span>
+                  </div>
+                  <Tag color="orange" style={{ marginInlineEnd: 0 }}>{deliveryGroups.pendingRework.length}</Tag>
+                </div>
+                {deliveryGroups.pendingRework.length ? (
+                  <div className={styles.deliveryGrid}>
+                    {deliveryGroups.pendingRework.map((item) => renderCard(item))}
+                  </div>
+                ) : <span className={styles.stageLaneEmpty}>暂无待纠偏或受阻项</span>}
+              </section>
+            </>
+          )}
+        </section>
+        ) : (
         <section key={`kanban-${activeStage}`} className={`${styles.stageBoard} hud-panel hud-panel--sm aih-fade-in`}>
           <div className={styles.stageBoardHead}>
             <div>
@@ -1162,6 +1264,11 @@ function DeviceRequirementsBoard() {
         currentRequirement={requirements.find((item) => item.id === reviewing.id)}
         onCancel={() => setReviewing(null)}
         onSubmitted={async (updated) => { setReviewing(null); await onExecutionChanged(updated); }}
+        onProceedToPublication={(updated) => {
+          setReviewing(null);
+          void onExecutionChanged(updated);
+          setSourcePublishing(updated);
+        }}
       /> : null}
 
       {sourcePublishing ? <RequirementSourcePublication key={sourcePublishing.id} device={target} supported={snapshot?.supportsAtomicReview === true}

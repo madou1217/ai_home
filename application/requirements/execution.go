@@ -141,6 +141,19 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		settings.AccountRef, settings.ReasoningEffort = requirement.AssignedAccountRef, requirement.AssignedEffort
 		settings.ServiceTier = requirement.AssignedServiceTier
 		settings.ServerProfileID, settings.ServerLabel = requirement.AssignedServerProfileID, requirement.AssignedServerLabel
+	} else if !resume && settings.Orchestration != nil && settings.Orchestration.Mode == OrchestrationModeCustom && strings.EqualFold(settings.Provider, "codex") {
+		_, profile := settings.Orchestration.ActiveProfile()
+		if orch, ok := profile.Agents["orchestrator"]; ok && orch.Enabled {
+			if settings.Model == "" && strings.TrimSpace(orch.Model) != "" {
+				settings.Model = strings.TrimSpace(orch.Model)
+				if settings.ReasoningEffort == "" {
+					settings.ReasoningEffort = strings.ToLower(strings.TrimSpace(orch.Effort))
+				}
+			}
+			if settings.ServiceTier == "" && profile.Scheduler.Speed == "fast" {
+				settings.ServiceTier = "fast"
+			}
+		}
 	}
 	if settings.Provider == "" || settings.Model == "" {
 		service.submitMu.Unlock()
@@ -161,6 +174,12 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 	if err != nil {
 		service.submitMu.Unlock()
 		return Requirement{}, err
+	}
+	if settings.Orchestration != nil && settings.Orchestration.Mode == OrchestrationModeCustom {
+		driveMode, profile := settings.Orchestration.ActiveProfile()
+		if block := FormatOrchestrationPrompt(settings.Orchestration.Mode, driveMode, profile); block != "" {
+			prompt += block
+		}
 	}
 	now := service.Now()
 	requirement.Status, requirement.ProgressNote = StatusQueued, "已领取，正在建立执行会话"
@@ -191,6 +210,7 @@ func (service *Service) startExecution(ctx context.Context, dispatcher Dispatche
 		ServerProfileID: settings.ServerProfileID, Provider: settings.Provider, Model: settings.Model,
 		AccountRef: settings.AccountRef, Effort: settings.ReasoningEffort, ServiceTier: settings.ServiceTier,
 		GoalObjective: requirement.GoalObjective(), Steps: append([]Step(nil), requirement.Steps...),
+		Orchestration: settings.Orchestration,
 	})
 	if startErr == nil && strings.TrimSpace(handle.SessionID) == "" {
 		startErr = fmt.Errorf("执行器没有返回会话 ID")

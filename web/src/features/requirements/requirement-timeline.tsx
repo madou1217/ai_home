@@ -93,6 +93,8 @@ export default function RequirementTimeline({ requirement, device }: { requireme
                 <div><dt>事件类型</dt><dd>{event.kind}</dd></div>
                 <div><dt>事件 ID</dt><dd>{event.id}</dd></div>
                 {event.stageRunId ? <div><dt>阶段运行</dt><dd>{event.stageRunId}</dd></div> : null}
+                {event.reviewRunId ? <div><dt>关联审查运行</dt><dd>{event.reviewRunId}</dd></div> : null}
+                {event.actorSource ? <div><dt>操作来源</dt><dd>{event.actorSource === 'webui_operator' ? 'WebUI 操作员' : event.actorSource === 'management_api' ? '管理 API' : event.actorSource}</dd></div> : null}
                 {event.turnId ? <div><dt>执行轮次</dt><dd>{event.turnId}</dd></div> : null}
                 {event.stepStatus ? <div><dt>步骤状态</dt><dd>{event.stepStatus}</dd></div> : null}
                 {typeof event.progress === 'number' ? <div><dt>进度</dt><dd>{event.progress}%</dd></div> : null}

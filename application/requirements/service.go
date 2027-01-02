@@ -14,16 +14,17 @@ import (
 
 // Service 是需求管理的应用服务：所有写操作在这里校验状态机与工作区约束。
 type Service struct {
-	stageRuntime   StageRuntime
-	liveStageTurns sync.Map
-	store          Store
-	model          ModelClient
-	submitter      Submitter
-	clock          func() time.Time
-	newID          func(prefix string) string
-	submitMu       sync.Mutex
-	budget         atomic.Pointer[parallelBudget]
-	executionLocks sync.Map
+	stageRuntime    StageRuntime
+	liveStageTurns  sync.Map
+	store           Store
+	model           ModelClient
+	submitter       Submitter
+	embeddedEfforts func(context.Context) map[string]string
+	clock           func() time.Time
+	newID           func(prefix string) string
+	submitMu        sync.Mutex
+	budget          atomic.Pointer[parallelBudget]
+	executionLocks  sync.Map
 
 	subscribersMu sync.Mutex
 	subscribers   map[int]chan struct{}
@@ -620,6 +621,12 @@ func (service *Service) clearLoopMessage(id string) {
 // SetSubmitter 注入工作区提交适配器；服务本身不依赖 Git 或远程 SSH。
 func (service *Service) SetSubmitter(submitter Submitter) { service.submitter = submitter }
 
+// SetEmbeddedEffortResolver injects model-catalog embedded effort lookup so
+// custom scheduler orchestration validates with the same rule as Codex Agents.
+func (service *Service) SetEmbeddedEffortResolver(resolver func(context.Context) map[string]string) {
+	service.embeddedEfforts = resolver
+}
+
 // Submit 在 Review 通过后创建隔离的工作区提交凭证，并把需求推进到 done。
 // 重复提交是幂等的：已提交需求直接返回已有记录。
 
@@ -651,6 +658,15 @@ func (service *Service) UpdateSettings(ctx context.Context, settings SchedulerSe
 	}
 	if settings.MaxParallel < 1 || settings.MaxParallel > parallelCeiling || settings.DynamicParallel && settings.MaxParallel < dynamicFloor {
 		return SchedulerSettings{}, fmt.Errorf("%w: 固定并行数须为 1–10，动态上限须为 4–10", ErrInvalid)
+	}
+	if settings.Orchestration != nil {
+		var embedded map[string]string
+		if service.embeddedEfforts != nil {
+			embedded = service.embeddedEfforts(ctx)
+		}
+		if err := settings.Orchestration.Validate(embedded); err != nil {
+			return SchedulerSettings{}, err
+		}
 	}
 	settings = settings.Normalized()
 	settings.UpdatedAt = max(service.Now(), current.UpdatedAt+1)

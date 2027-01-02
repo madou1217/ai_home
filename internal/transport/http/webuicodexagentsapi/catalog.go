@@ -252,6 +252,19 @@ func detectCatalogEmbeddedEffort(
 	return ""
 }
 
+// BuildEmbeddedEffortMap returns catalog-confirmed embedded effort mappings
+// (lowercase model ID -> reasoning effort) for external validation callers such
+// as the requirements scheduler orchestration validator.
+func BuildEmbeddedEffortMap(
+	ctx context.Context,
+	aiHomeDir string,
+	ladders modelmetadata.ReasoningLadderReader,
+	aliases modelalias.DisplayReader,
+	routable RoutableModelReader,
+) map[string]string {
+	return buildModelCatalog(ctx, aiHomeDir, "", ladders, aliases, routable).EmbeddedEffortMap()
+}
+
 // EmbeddedEffortMap 返回目录确认为自带推理强度的模型映射（小写模型 ID -> 推理强度）。
 func (c ModelCatalog) EmbeddedEffortMap() map[string]string {
 	out := make(map[string]string)

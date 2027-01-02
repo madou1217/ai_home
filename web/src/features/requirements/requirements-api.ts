@@ -1,3 +1,4 @@
+import type { CodexAgentDriveMode, CodexAgentsGlobalResponse, CodexAgentsProfilePair } from '@/types';
 import { listServers, runScheduler, updateScheduler } from './requirement-scheduler-request';
 import { request, unconfirmed } from './requirement-request';
 import { getPublication, prepareReviewSnapshot, publishSource, submitReview } from './requirement-delivery-request';
@@ -151,6 +152,14 @@ export interface Requirement {
   stageAccountIssue?: string;
 }
 
+export type RequirementOrchestrationMode = 'single' | 'inherit_codex' | 'custom';
+
+export interface RequirementSchedulerOrchestration {
+  mode: RequirementOrchestrationMode;
+  driveMode: CodexAgentDriveMode;
+  profiles: CodexAgentsProfilePair;
+}
+
 export interface RequirementSchedulerSettings {
   enabled: boolean;
   serverProfileId: string;
@@ -162,6 +171,7 @@ export interface RequirementSchedulerSettings {
   serviceTier?: string;
   dynamicParallel?: boolean;
   maxParallel: number;
+  orchestration?: RequirementSchedulerOrchestration;
 	updatedAt: number;
 }
 
@@ -181,6 +191,14 @@ export interface RequirementSchedulerStatus {
   unconfirmed?: number;
   queued: number;
   ready: number;
+  pendingAcceptance?: number;
+  pendingPublication?: number;
+  pendingRework?: number;
+  workspaceBlocked?: number;
+  orchestrationMode?: RequirementOrchestrationMode;
+  orchestrationDriveMode?: CodexAgentDriveMode;
+  orchestrationEnabledRoles?: string[];
+  orchestrationRoleModels?: Record<string, string>;
   lastRun: number;
   lastError: string;
 }
@@ -199,6 +217,8 @@ export interface RequirementSnapshot {
   supportsVersionedScheduler?: boolean;
   supportsDynamicParallel?: boolean;
   supportsAtomicReview?: boolean;
+  supportsSchedulerOrchestration?: boolean;
+  supportsDeliveryClosure?: boolean;
   requirements: Requirement[];
   settings: RequirementSchedulerSettings;
   scheduler: RequirementSchedulerStatus;
@@ -217,6 +237,8 @@ export interface RequirementEvent {
   progress?: number;
   revision?: number;
   actor?: string;
+  actorSource?: string;
+  reviewRunId?: string;
   stage?: RequirementStage;
   stageRunId?: string;
   turnId?: string;
@@ -282,6 +304,8 @@ function snapshotFrom(payload: any): RequirementSnapshot {
     supportsVersionedScheduler: data.supportsVersionedScheduler === true && Number.isSafeInteger(data.settings?.updatedAt) && data.settings.updatedAt >= 0,
     supportsDynamicParallel: data.supportsDynamicParallel === true,
     supportsAtomicReview: data.supportsAtomicReview === true,
+    supportsSchedulerOrchestration: data.supportsSchedulerOrchestration === true,
+    supportsDeliveryClosure: data.supportsDeliveryClosure === true,
     requirements: Array.isArray(data.requirements) ? data.requirements : [],
 		settings: data.settings || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, updatedAt: 0 },
 		scheduler: data.scheduler || { enabled: true, serverProfileId: '', serverLabel: '', provider: '', model: '', accountRef: '', reasoningEffort: '', maxParallel: 2, running: 0, queued: 0, ready: 0, lastRun: 0, lastError: '' },
@@ -469,6 +493,20 @@ export const requirementsAPI = {
   },
   updateScheduler,
   runScheduler,
+  getOrchestrationCatalog: async (device: WebUiTransportTarget): Promise<CodexAgentsGlobalResponse> => {
+    const response = await fetchAuthorizedWebUiResource('/v0/webui/codex/agents', {
+      method: 'GET',
+      mode: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000)
+    }, device);
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.ok !== true) {
+      throw new Error(typeof data?.message === 'string' ? data.message : '无法读取可用 Agents 模型目录与预设');
+    }
+    return data as CodexAgentsGlobalResponse;
+  },
   watch: (handlers: {
     onSnapshot?: (snapshot: RequirementSnapshot) => void;
     onConnected?: () => void;

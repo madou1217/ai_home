@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExclamationCircleOutlined, RobotOutlined, SettingOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, message } from 'antd';
+import { Form, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Tag, message } from 'antd';
 import Button from '@/components/ui/AppButton';
 import { accountsAPI, modelsAPI } from '@/services/api';
 import { useDeviceOperationScope } from '@/hooks/use-device-operation-scope';
 import type { WebUiTransportTarget } from '@/services/webui-auth-transport';
 import { chatRuntimeProviders } from '@/features/chat-runtime/runtime-provider-registry';
-import { requirementsAPI, type RequirementSchedulerSettings, type RequirementSnapshot, type ServerProfileView } from './requirements-api';
+import { buildEmbeddedEffortMap, cloneProfile, validateProfileClient } from '@/features/toolkit/codex-agents/codex-agents-utils';
+import type { CodexAgentsGlobalResponse } from '@/types';
+import {
+  requirementsAPI,
+  type RequirementSchedulerOrchestration as SchedulerOrchestrationConfig,
+  type RequirementSchedulerSettings,
+  type RequirementSnapshot,
+  type ServerProfileView
+} from './requirements-api';
+import RequirementSchedulerOrchestration, { buildOrchestrationFromGlobal } from './requirement-scheduler-orchestration';
 import styles from './requirements.module.css';
 
 function effortFromModel(model: string): string {
@@ -31,8 +40,15 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
   const [accountRequired, setAccountRequired] = useState(false);
   const supported = snapshot?.supportsVersionedScheduler === true;
   const supportsDynamic = snapshot?.supportsDynamicParallel === true;
+  const supportsOrchestration = snapshot?.supportsSchedulerOrchestration === true;
   const stale = Boolean(draft && (draft.updatedAt !== snapshot?.settings.updatedAt || unconfirmed));
   const catalogGeneration = useRef(0);
+  const orchCatalogGeneration = useRef(0);
+  const [modalTab, setModalTab] = useState<'orchestration' | 'execution'>('orchestration');
+  const [orchestrationDraft, setOrchestrationDraft] = useState<SchedulerOrchestrationConfig | null>(null);
+  const [orchCatalogData, setOrchCatalogData] = useState<CodexAgentsGlobalResponse | null>(null);
+  const [orchCatalogLoading, setOrchCatalogLoading] = useState(false);
+  const [orchCatalogError, setOrchCatalogError] = useState('');
   const [schedulerProviders, setSchedulerProviders] = useState<string[]>([]);
   const [schedulerModels, setSchedulerModels] = useState<Record<string, string[]>>({});
   const [schedulerLabels, setSchedulerLabels] = useState<Record<string, Record<string, string>>>({});
@@ -241,9 +257,43 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
     });
     void loadSchedulerOptions(serverProfileId || '');
   }
+  const loadOrchestrationCatalog = useCallback(async () => {
+    const generation = ++orchCatalogGeneration.current;
+    const current = () => generation === orchCatalogGeneration.current && isCurrent();
+    setOrchCatalogLoading(true);
+    setOrchCatalogError('');
+    try {
+      const data = await requirementsAPI.getOrchestrationCatalog(device);
+      if (!current()) return;
+      setOrchCatalogData(data);
+      setOrchDraftIfMissing(data);
+    } catch (err) {
+      if (!current()) return;
+      setOrchCatalogError(err instanceof Error ? err.message : '无法读取 Codex Agents 模型目录与预设');
+    } finally {
+      if (current()) setOrchCatalogLoading(false);
+    }
+  }, [device, isCurrent]);
+
+  function setOrchDraftIfMissing(data: CodexAgentsGlobalResponse) {
+    setOrchestrationDraft((prev) => prev || buildOrchestrationFromGlobal(data, 'single'));
+  }
+
+  const orchEmbeddedEfforts = useMemo(() => buildEmbeddedEffortMap(orchCatalogData?.catalog), [orchCatalogData?.catalog]);
+
+  const orchestrationIssues = useMemo(() => {
+    if (!orchestrationDraft || orchestrationDraft.mode !== 'custom') return [];
+    return [
+      ...validateProfileClient(orchestrationDraft.profiles.aih_server, 'aih_server', false, orchEmbeddedEfforts),
+      ...validateProfileClient(orchestrationDraft.profiles.oauth, 'oauth', false, orchEmbeddedEfforts)
+    ];
+  }, [orchestrationDraft, orchEmbeddedEfforts]);
+
   function closeSettings() {
     catalogGeneration.current++;
+    orchCatalogGeneration.current++;
     setDraft(null);
+    setOrchestrationDraft(null);
   }
   function openSchedulerSettings() {
     if (!snapshot || !isCurrent() || writing.current) return;
@@ -253,6 +303,19 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       : { fixed: settings.maxParallel, dynamic: 10 };
     setUnconfirmed(false);
     setAccountRequired(false);
+    setModalTab(supportsOrchestration ? 'orchestration' : 'execution');
+    if (settings.orchestration) {
+      setOrchestrationDraft({
+        mode: settings.orchestration.mode,
+        driveMode: settings.orchestration.driveMode || 'aih_server',
+        profiles: {
+          aih_server: cloneProfile(settings.orchestration.profiles.aih_server),
+          oauth: cloneProfile(settings.orchestration.profiles.oauth)
+        }
+      });
+    } else {
+      setOrchestrationDraft(null);
+    }
     setDraft(settings);
     const provider = settings?.provider || '';
     const model = settings?.model || '';
@@ -269,9 +332,15 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       maxParallel: settings.maxParallel || 2
     });
     void loadSchedulerOptions(settings.serverProfileId);
+    void loadOrchestrationCatalog();
   }
   function saveSchedulerSettings() {
     if (!draft || stale || !supported || !currentProfile) return;
+    if (orchestrationIssues.length > 0) {
+      setModalTab('orchestration');
+      message.warning(`多 Agent 编排存在 ${orchestrationIssues.length} 项约束冲突，请修正后再保存`);
+      return;
+    }
     const generation = catalogGeneration.current;
     return perform(async () => {
       const values = await schedulerForm.validateFields();
@@ -280,30 +349,67 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       const selected = serverProfiles.find(row => row.id === profile);
       if (profile && !selected) throw new Error('原执行端不可用，请重新核对。');
       if (accountRequired || values.accountRef === undefined) throw new Error('请选择执行账号，或明确选择自动选号。');
-      const changed = profile !== draft.serverProfileId || (values.provider || '') !== draft.provider || (values.model || '') !== draft.model;
-      if ((changed || values.enabled) && (!values.provider || !values.model)) throw new Error('请先核对执行端并选择 Provider 和模型。');
+
+      let model = values.model || '';
+      let reasoningEffort = values.reasoningEffort || '';
+      let serviceTier = values.provider === 'codex' ? values.serviceTier || '' : '';
+      if (orchestrationDraft?.mode === 'custom' && values.provider === 'codex') {
+        const activeProf = orchestrationDraft.profiles[orchestrationDraft.driveMode || 'aih_server'];
+        const orch = activeProf?.agents?.orchestrator;
+        if (orch?.enabled) {
+          if (!model && orch.model) {
+            model = orch.model;
+            if (!reasoningEffort) reasoningEffort = orch.effort || '';
+          }
+          if (!serviceTier && activeProf.scheduler.speed === 'fast') {
+            serviceTier = 'fast';
+          }
+        }
+      }
+
+      const changed = profile !== draft.serverProfileId || (values.provider || '') !== draft.provider || model !== draft.model;
+      if ((changed || values.enabled) && (!values.provider || !model)) {
+        setModalTab('execution');
+        throw new Error('请先核对执行端并选择 Provider 和模型。');
+      }
       // Do not adopt settings from a newer SSE snapshot while editing an old form.
       try {
         await requirementsAPI.updateScheduler({
           updatedAt: draft.updatedAt, enabled: values.enabled, serverProfileId: profile, serverLabel: selected?.label || '',
-          provider: values.provider || '', model: values.model || '', accountRef: values.accountRef,
-          reasoningEffort: values.reasoningEffort || '', serviceTier: values.provider === 'codex' ? values.serviceTier || '' : '',
+          provider: values.provider || '', model, accountRef: values.accountRef,
+          reasoningEffort, serviceTier,
           dynamicParallel: supportsDynamic ? values.dynamicParallel === true : undefined,
-          maxParallel: values.maxParallel ?? draft.maxParallel
+          maxParallel: values.maxParallel ?? draft.maxParallel,
+          orchestration: supportsOrchestration && orchestrationDraft ? orchestrationDraft : undefined
         }, device);
       } catch (error) {
         setUnconfirmed(true);
         throw error;
       }
       closeSettings();
-      return '调度器配置已保存';
+      return '调度器编排配置已保存';
     });
   }
 
+  const orchMode = scheduler?.orchestrationMode || snapshot?.settings?.orchestration?.mode || 'single';
+  const orchRoles = scheduler?.orchestrationEnabledRoles || [];
+  const orchRoleModels = scheduler?.orchestrationRoleModels || {};
+  const orchDrive = scheduler?.orchestrationDriveMode || snapshot?.settings?.orchestration?.driveMode || 'aih_server';
+  const orchRoleSummary = orchRoles.map((role) => `${role}: ${orchRoleModels[role] || '默认'}`).join('；');
+
   const schedulerTooltip = [
+    orchMode === 'custom'
+      ? `独立多 Agent 编排（${orchDrive === 'oauth' ? 'OAuth 直连' : 'AIH Server'} · ${orchRoles.length}/8 角色）`
+      : orchMode === 'inherit_codex'
+        ? `继承 Codex 全局 Agents（${orchDrive === 'oauth' ? 'OAuth 直连' : 'AIH Server'} · ${orchRoles.length}/8 角色）`
+        : '单执行器模式（可在「编排配置」启用多 Agent 编排）',
+    orchRoleSummary ? `角色：${orchRoleSummary}` : '',
     `运行中 ${scheduler?.running ?? '—'}`,
     scheduler?.queued ? `已领取 ${scheduler.queued}` : '',
     scheduler?.unconfirmed ? `保留名额 ${scheduler.unconfirmed}` : '',
+    scheduler?.pendingAcceptance ? `待验收 ${scheduler.pendingAcceptance}` : '',
+    scheduler?.pendingPublication ? `待发分支 ${scheduler.pendingPublication}` : '',
+    scheduler?.workspaceBlocked ? `工作区阻塞 ${scheduler.workspaceBlocked}` : '',
     scheduler?.dynamicParallel
       ? `动态并行 ${scheduler.effectiveParallel ?? '—'} / ${scheduler.maxParallel}`
       : `并行上限 ${scheduler?.maxParallel ?? 2}`,
@@ -323,9 +429,24 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       <span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时' : '断开'}</span>
       <div className={styles.schedulerMeta}>
         <Tag color="purple" style={{ marginInlineEnd: 0 }}>{scheduler?.serverLabel || '本地'}</Tag>
-        <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{scheduler?.provider || '未配置'}</Tag>
-        <Tag color="cyan" style={{ marginInlineEnd: 0 }}>{scheduler?.model || '未配置'}</Tag>
-        {scheduler?.reasoningEffort ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.reasoningEffort}</Tag> : null}
+        {orchMode === 'custom' ? (
+          <>
+            <Tag color="cyan" style={{ marginInlineEnd: 0 }}>多 Agent · {orchRoles.length}/8</Tag>
+            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{orchDrive === 'oauth' ? 'OAuth' : 'AIH Server'}</Tag>
+            {scheduler?.model ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.model}</Tag> : null}
+          </>
+        ) : orchMode === 'inherit_codex' ? (
+          <>
+            <Tag color="cyan" style={{ marginInlineEnd: 0 }}>继承 Agents · {orchRoles.length}/8</Tag>
+            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{orchDrive === 'oauth' ? 'OAuth' : 'AIH Server'}</Tag>
+          </>
+        ) : (
+          <>
+            <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{scheduler?.provider || '未配置'}</Tag>
+            <Tag color="cyan" style={{ marginInlineEnd: 0 }}>{scheduler?.model || '未配置'}</Tag>
+            {scheduler?.reasoningEffort ? <Tag style={{ marginInlineEnd: 0 }}>{scheduler.reasoningEffort}</Tag> : null}
+          </>
+        )}
         {scheduler?.serviceTier ? <Tag color="gold" style={{ marginInlineEnd: 0 }}>{scheduler.serviceTier}</Tag> : null}
       </div>
       <span className={styles.schedulerStat} title={schedulerTooltip}>
@@ -335,13 +456,66 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
       </span>
       <Space size={4}>
         <Button size="small" icon={<ThunderboltOutlined />} disabled={busy || !snapshot} onClick={() => void runScheduler()}>运行</Button>
-        <Button size="small" icon={<SettingOutlined />} disabled={busy || !snapshot} onClick={openSchedulerSettings}>配置</Button>
+        <Button size="small" icon={<SettingOutlined />} disabled={busy || !snapshot} onClick={openSchedulerSettings}>编排配置</Button>
       </Space>
     </div>
-    <Modal open={Boolean(draft)} title="调度器配置" onCancel={() => { if (!writing.current) closeSettings(); }}
-      confirmLoading={busy} okButtonProps={{ disabled: stale || !supported || !currentProfile || accountRequired }} onOk={() => void saveSchedulerSettings()} okText="保存" width={560} destroyOnClose>
+    <Modal
+      open={Boolean(draft)}
+      title="调度器与多 Agent 编排配置"
+      onCancel={() => { if (!writing.current) closeSettings(); }}
+      confirmLoading={busy}
+      okButtonProps={{ disabled: stale || !supported || !currentProfile || accountRequired || orchestrationIssues.length > 0 }}
+      onOk={() => void saveSchedulerSettings()}
+      okText="保存"
+      width={1020}
+      style={{ top: 24, maxWidth: 'calc(100vw - 32px)' }}
+      styles={{ body: { maxHeight: 'calc(100dvh - 200px)', overflowY: 'auto', paddingRight: 4 } }}
+      destroyOnClose
+    >
       {stale ? <p role="status">配置已变化或保存结果待核对。请保留草稿，刷新后重新打开核对账号。</p> : null}
       {!supported ? <p role="status">请先升级需求服务再修改调度配置。</p> : null}
+      <div className={styles.schedulerModalBar}>
+        <Segmented
+          size="small"
+          value={modalTab}
+          onChange={(val) => setModalTab(val as 'orchestration' | 'execution')}
+          options={[
+            { label: '多 Agent 编排', value: 'orchestration' },
+            { label: '执行端与并行控制', value: 'execution' }
+          ]}
+        />
+        <div className={styles.schedulerModalMeta}>
+          <Tag bordered={false} color={snapshot?.settings?.enabled ? 'success' : 'default'} style={{ marginInlineEnd: 0 }}>
+            {snapshot?.settings?.enabled ? '自动调度已启用' : '自动调度已暂停'}
+          </Tag>
+          <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+            {schedulerServerOptions.find((o) => o.value === schedulerServerProfileId)?.label.split(' · ')[0] || '本地'}
+          </Tag>
+          <Tag bordered={false} style={{ marginInlineEnd: 0 }}>
+            {schedulerProvider || '未选 Provider'}{schedulerModel ? ` / ${schedulerModel}` : ''}
+          </Tag>
+        </div>
+      </div>
+
+      {supportsOrchestration ? (
+        <div style={{ display: modalTab === 'orchestration' ? 'block' : 'none' }}>
+          <RequirementSchedulerOrchestration
+            value={orchestrationDraft}
+            onChange={setOrchestrationDraft}
+            catalogData={orchCatalogData}
+            loading={orchCatalogLoading}
+            error={orchCatalogError}
+            onReloadCatalog={() => void loadOrchestrationCatalog()}
+            disabled={busy}
+          />
+        </div>
+      ) : modalTab === 'orchestration' ? (
+        <div className={styles.inlineNote} role="status">
+          <ExclamationCircleOutlined /> 当前需求服务版本暂不支持多 Agent 编排配置，请先升级服务后使用。
+        </div>
+      ) : null}
+
+      <div style={{ display: modalTab === 'execution' ? 'block' : 'none' }}>
       <Form form={schedulerForm} layout="vertical" disabled={busy}>
         {schedulerProvider && !schedulerOptionsLoading && !schedulerProviderAvailable ? (
           <div className={styles.inlineError} role="status">
@@ -413,6 +587,7 @@ export default function RequirementScheduler({ snapshot, device, live, onChange 
         </div>
         <div className={styles.muted}>Provider / 模型 / 执行账号均来自当前服务器的可用账号与模型目录；执行账号留空即自动选号。AGY 的思考强度编码在模型变体（如 -low / -high / -xhigh）中，选中模型即选中强度。</div>
       </Form>
+      </div>
     </Modal>
   </>;
 }

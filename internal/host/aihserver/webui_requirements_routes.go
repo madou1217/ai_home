@@ -11,6 +11,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/requirementruntime"
 	"github.com/madou1217/ai_home/internal/transport/http/inprocesshttp"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicodexagentsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuirequirementsapi"
 )
 
@@ -62,6 +63,15 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 	}
 	service := requirements.NewService(store, modelClient, time.Now)
 	service.SetSubmitter(requirementruntime.NewCheckpointSubmitter(dependencies.AIHomeDir, dependencies.HostHomeDir))
+	service.SetEmbeddedEffortResolver(func(callCtx context.Context) map[string]string {
+		return webuicodexagentsapi.BuildEmbeddedEffortMap(
+			callCtx,
+			dependencies.AIHomeDir,
+			dependencies.ModelModalities,
+			dependencies.ModelAliasDisplay,
+			dependencies.ChatModels,
+		)
+	})
 	dispatcher := requirementruntime.NewWorkDispatcher(
 		chat,
 		dependencies.Store,
@@ -100,6 +110,7 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 	}
 	scheduler := requirementruntime.NewScheduler(service, dispatcher, time.Now)
+	scheduler.AIHomeDir = dependencies.AIHomeDir
 	scheduler.Inspector = chat
 	scheduler.RemoteInspector = func(ctx context.Context, profileID string) (requirementruntime.SessionInspector, error) {
 		return dispatcher.RemoteChats.For(ctx, profileID)

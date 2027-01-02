@@ -1,6 +1,10 @@
 package webuirequirementsapi
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/madou1217/ai_home/application/requirements"
+)
 
 func (handler *Handler) handlePublication(response http.ResponseWriter, request *http.Request, id string) {
 	switch request.Method {
@@ -21,7 +25,8 @@ func (handler *Handler) handlePublication(response http.ResponseWriter, request 
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
 		}
-		item, err := handler.Service.PublishSourcePlan(request.Context(), id, input.ExpectedRevision, input.ExpectedSnapshotSHA, input.ExpectedOperationID)
+		ctx := requirements.WithActorSource(request.Context(), actorSourceForRequest(request))
+		item, err := handler.Service.PublishSourcePlan(ctx, id, input.ExpectedRevision, input.ExpectedSnapshotSHA, input.ExpectedOperationID)
 		if err != nil {
 			writeServiceError(response, err)
 			return

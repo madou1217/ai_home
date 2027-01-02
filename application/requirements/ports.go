@@ -65,6 +65,7 @@ type WorkRequest struct {
 	GoalObjective   string
 	Steps           []Step
 	ServiceTier     string
+	Orchestration   *SchedulerOrchestration
 }
 
 // WorkHandle 是执行器创建会话后的身份与最终分配。
@@ -133,22 +134,30 @@ type DispatchSummary struct {
 
 // SchedulerStatus 是调度器对外状态。
 type SchedulerStatus struct {
-	Enabled           bool   `json:"enabled"`
-	ServerProfileID   string `json:"serverProfileId"`
-	ServerLabel       string `json:"serverLabel"`
-	Provider          string `json:"provider"`
-	Model             string `json:"model"`
-	AccountRef        string `json:"accountRef"`
-	ReasoningEffort   string `json:"reasoningEffort"`
-	ServiceTier       string `json:"serviceTier,omitempty"`
-	DynamicParallel   bool   `json:"dynamicParallel"`
-	EffectiveParallel int    `json:"effectiveParallel"`
-	MaxParallel       int    `json:"maxParallel"`
-	Running           int    `json:"running"`
-	Unconfirmed       int    `json:"unconfirmed"`
-	Unavailable       bool   `json:"unavailable,omitempty"`
-	Queued            int    `json:"queued"`
-	Ready             int    `json:"ready"`
-	LastRun           int64  `json:"lastRun"`
-	LastError         string `json:"lastError"`
+	Enabled                   bool              `json:"enabled"`
+	ServerProfileID           string            `json:"serverProfileId"`
+	ServerLabel               string            `json:"serverLabel"`
+	Provider                  string            `json:"provider"`
+	Model                     string            `json:"model"`
+	AccountRef                string            `json:"accountRef"`
+	ReasoningEffort           string            `json:"reasoningEffort"`
+	ServiceTier               string            `json:"serviceTier,omitempty"`
+	DynamicParallel           bool              `json:"dynamicParallel"`
+	EffectiveParallel         int               `json:"effectiveParallel"`
+	MaxParallel               int               `json:"maxParallel"`
+	Running                   int               `json:"running"`
+	Unconfirmed               int               `json:"unconfirmed"`
+	Unavailable               bool              `json:"unavailable,omitempty"`
+	Queued                    int               `json:"queued"`
+	Ready                     int               `json:"ready"`
+	PendingAcceptance         int               `json:"pendingAcceptance,omitempty"`
+	PendingPublication        int               `json:"pendingPublication,omitempty"`
+	PendingRework             int               `json:"pendingRework,omitempty"`
+	WorkspaceBlocked          int               `json:"workspaceBlocked,omitempty"`
+	OrchestrationMode         string            `json:"orchestrationMode,omitempty"`
+	OrchestrationDriveMode    string            `json:"orchestrationDriveMode,omitempty"`
+	OrchestrationEnabledRoles []string          `json:"orchestrationEnabledRoles,omitempty"`
+	OrchestrationRoleModels   map[string]string `json:"orchestrationRoleModels,omitempty"`
+	LastRun                   int64             `json:"lastRun"`
+	LastError                 string            `json:"lastError"`
 }

@@ -8,14 +8,18 @@ export async function listServers(target: WebUiTransportTarget): Promise<ServerP
   return servers;
 }
 
-export async function updateScheduler(settings: RequirementSchedulerSettings, target: WebUiTransportTarget) {
+export async function updateScheduler(settings: RequirementSchedulerSettings, target: WebUiTransportTarget): Promise<RequirementSchedulerSettings> {
   if (!Number.isSafeInteger(settings.updatedAt) || settings.updatedAt < 0) throw new Error('请刷新调度配置');
   const { settings: saved } = await request(target, 'PATCH', '/scheduler', settings);
   if (!Number.isSafeInteger(saved?.updatedAt) || saved.updatedAt <= settings.updatedAt
     || saved.enabled !== settings.enabled || saved.serverProfileId !== settings.serverProfileId
     || saved.provider !== settings.provider || saved.model !== settings.model || saved.accountRef !== settings.accountRef
     || (settings.dynamicParallel === undefined ? saved.dynamicParallel === true : saved.dynamicParallel !== settings.dynamicParallel)
-    || saved.maxParallel !== settings.maxParallel) throw new Error(unconfirmed);
+    || saved.maxParallel !== settings.maxParallel
+    || (settings.orchestration && (saved.orchestration?.mode !== settings.orchestration.mode || saved.orchestration?.driveMode !== settings.orchestration.driveMode))) {
+    throw new Error(unconfirmed);
+  }
+  return saved;
 }
 
 export async function runScheduler(target: WebUiTransportTarget): Promise<RequirementSchedulerStatus> {

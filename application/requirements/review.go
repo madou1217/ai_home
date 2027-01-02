@@ -14,6 +14,7 @@ type ReviewSubmission struct {
 	ExpectedSnapshotSHA string `json:"expectedSnapshotSha"`
 	ExpectedRevision    int    `json:"expectedRevision"`
 	ExpectedUpdatedAt   *int64 `json:"expectedUpdatedAt,omitempty"`
+	ActorSource         string `json:"actorSource,omitempty"`
 }
 
 // SubmitReview persists approval and completion in one versioned transaction.
@@ -96,12 +97,17 @@ func (s *Service) saveReview(ctx context.Context, id string, in *ReviewSubmissio
 	if err := s.requireReviewable(ctx, current, current.ExecutionRevision); err != nil {
 		return Requirement{}, err
 	}
+	actorSource := ActorSourceFromContext(ctx)
+	if in != nil && strings.TrimSpace(in.ActorSource) != "" {
+		actorSource = strings.TrimSpace(in.ActorSource)
+	}
+	reviewRunID := approvedReviewRunID(current)
 	events := make([]Event, 0, 2)
 	if !approved {
-		events = append(events, s.approveCandidate(&current, summary))
+		events = append(events, s.approveCandidate(&current, summary, actorSource, reviewRunID))
 	}
 	if finish {
-		events = append(events, s.closeCandidate(&current))
+		events = append(events, s.closeCandidate(&current, actorSource, reviewRunID))
 	}
 	if len(events) == 0 {
 		return current, nil
@@ -113,7 +119,7 @@ func (s *Service) saveReview(ctx context.Context, id string, in *ReviewSubmissio
 	return current, nil
 }
 
-func (s *Service) approveCandidate(current *Requirement, summary string) Event {
+func (s *Service) approveCandidate(current *Requirement, summary, actorSource, reviewRunID string) Event {
 	candidate := current.ReviewSnapshot
 	current.ReviewSummary, current.ReviewedAt, current.ReviewedRevision = summary, max(s.Now(), current.UpdatedAt+1, candidate.CreatedAt), current.ExecutionRevision
 	current.ReviewedCommitSHA, current.ReviewedCommitMode = candidate.CommitSHA, candidate.Mode
@@ -121,15 +127,15 @@ func (s *Service) approveCandidate(current *Requirement, summary string) Event {
 	current.UpdatedAt = current.ReviewedAt
 	return Event{ID: s.newID("evt"), RequirementID: current.ID, Kind: "review.approved",
 		Message: summary + "\n验收快照：" + current.ReviewedCommitSHA, At: current.ReviewedAt,
-		StepIndex: -1, Revision: current.ExecutionRevision, Actor: "reviewer", Progress: current.Progress}
+		StepIndex: -1, Revision: current.ExecutionRevision, Actor: "reviewer", ActorSource: actorSource, ReviewRunID: reviewRunID, Progress: current.Progress}
 }
 
-func (s *Service) closeCandidate(current *Requirement) Event {
+func (s *Service) closeCandidate(current *Requirement, actorSource, reviewRunID string) Event {
 	now := max(s.Now(), current.UpdatedAt+1, current.ReviewedAt)
 	current.Status, current.CommitSHA, current.CommitMode = StatusDone, current.ReviewedCommitSHA, current.ReviewedCommitMode
 	current.CommitError, current.LastError = "", ""
 	current.SubmittedAt, current.CompletedAt, current.UpdatedAt = now, now, now
 	current.Progress, current.ProgressNote, current.CurrentAction, current.NextAction = 100, "已保存本轮验收快照", "验收完成", ""
 	return Event{ID: s.newID("evt"), RequirementID: current.ID, Kind: "submitted", Message: "验收快照已保存：" + current.CommitSHA,
-		At: now, StepIndex: -1, Revision: current.ExecutionRevision, Actor: "system", Progress: 100}
+		At: now, StepIndex: -1, Revision: current.ExecutionRevision, Actor: "system", ActorSource: actorSource, ReviewRunID: reviewRunID, Progress: 100}
 }

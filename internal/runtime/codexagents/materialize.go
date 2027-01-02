@@ -113,6 +113,39 @@ func InsertSubcommandArgs(args []string, extra []string) []string {
 // Materialize 将生效的 Agents 配置物化到 AIHomeDir 下的独立角色 TOML 目录。
 // 注意：刻意不写到 $CODEX_HOME/agents/，避免 Codex 0.179+ 自动扫描产生重复或缺 name 告警。
 func Materialize(aiHomeDir string, resolution Resolution) (MaterializedResult, error) {
+	roleDir := RoleDirectory(strings.TrimSpace(aiHomeDir), resolution)
+	return materializeToDir(roleDir, resolution)
+}
+
+// MaterializeCustom writes a custom orchestration profile (for example from the
+// requirements scheduler) into an isolated namespace under run/codex-agents/<namespace>/<driveMode>/
+// without touching global/account Codex Agents directories or $CODEX_HOME/agents/.
+func MaterializeCustom(aiHomeDir, namespace string, mode DriveMode, profile Profile) (MaterializedResult, error) {
+	if mode != DriveModeOAuth {
+		mode = DriveModeAIHServer
+	}
+	normalized := profile.Normalize(mode)
+	enabled := normalized.EnabledRoleIDs()
+	resolution := Resolution{
+		DriveMode:    mode,
+		Source:       SourceGlobal,
+		AccountMode:  OverrideInherit,
+		Active:       len(enabled) > 0,
+		EnabledRoles: enabled,
+		Effective:    normalized,
+	}
+	ns := strings.TrimSpace(namespace)
+	if ns == "" || !safeRefPattern.MatchString(ns) {
+		ns = "custom"
+	}
+	roleDir := ""
+	if root := strings.TrimSpace(aiHomeDir); root != "" {
+		roleDir = filepath.Join(root, "run", "codex-agents", ns, string(mode))
+	}
+	return materializeToDir(roleDir, resolution)
+}
+
+func materializeToDir(roleDir string, resolution Resolution) (MaterializedResult, error) {
 	result := MaterializedResult{
 		Resolution:        resolution,
 		Speed:             resolution.Effective.Scheduler.Speed,
@@ -121,15 +154,11 @@ func Materialize(aiHomeDir string, resolution Resolution) (MaterializedResult, e
 	if !resolution.Active {
 		return result, nil
 	}
-	root := strings.TrimSpace(aiHomeDir)
-	if root != "" {
-		roleDir := RoleDirectory(root, resolution)
-		if roleDir != "" {
-			if err := os.MkdirAll(roleDir, 0o700); err != nil {
-				return MaterializedResult{}, fmt.Errorf("创建 Codex Agents 配置目录失败: %w", err)
-			}
-			result.RoleDir = roleDir
+	if roleDir != "" {
+		if err := os.MkdirAll(roleDir, 0o700); err != nil {
+			return MaterializedResult{}, fmt.Errorf("创建 Codex Agents 配置目录失败: %w", err)
 		}
+		result.RoleDir = roleDir
 	}
 
 	eff := resolution.Effective

@@ -305,10 +305,7 @@ func renderClipShowSongPorcelain(runtime commandRuntime, item clipboard.Item, co
 		h.Section("内容预览", ofDimText(p, fmt.Sprintf("%d 行 · %d 字符", len(rawLines), utf8.RuneCountInString(text))))
 
 		const maxLines = 42
-		rowW := minInt(h.width, 114) - 8
-		if rowW < 40 {
-			rowW = 40
-		}
+		rowW := maxInt(40, h.inner)
 		numW := len(strconv.Itoa(minInt(len(rawLines), maxLines))) + 1
 		contentW := maxInt(16, rowW-numW-4)
 		boxLines := make([]string, 0, minInt(len(rawLines), maxLines)+2)

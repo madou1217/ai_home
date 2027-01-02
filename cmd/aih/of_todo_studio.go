@@ -101,8 +101,11 @@ func renderTodoHelpHUD(runtime commandRuntime) bool {
 	if !ok {
 		return false
 	}
-	p := h.p
-	h.Lead(ofDimText(p, "与 WebUI「Markdown 编辑器 → 待办」共享同一底层存储，终端与浏览器实时双向同步"))
+	h.Block(func(view *cliHUD) {
+		for _, line := range ofWrap("与 WebUI「Markdown 编辑器 → 待办」共享同一底层存储，终端与浏览器实时双向同步", ofLayoutAvailWidth(view.width)) {
+			view.Lead(ofDimText(view.p, line))
+		}
+	})
 	h.Section("常用命令", "")
 	h.KV("aih todo", "进入全屏交互式待办工作台（鼠标点击 / 快捷键 / 分组进度）", 22)
 	h.KV("aih todo ls", "列出待办清单（支持 --open / --done / --all / --group / --json）", 22)

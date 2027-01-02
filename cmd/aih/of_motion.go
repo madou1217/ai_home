@@ -239,17 +239,5 @@ func ofDayGroupHeaderCN(tsMs int64, now time.Time) string {
 
 // ofHUDCardInnerWidth 返回 newCLIHUD / ofLayout 卡片内行的真实可用列宽，防止任何宽度下出现右缘 `...` 截断。
 func ofHUDCardInnerWidth(termWidth int) int {
-	safeW := termWidth
-	if safeW > 114 {
-		safeW = 114
-	}
-	if safeW > 8 && safeW >= termWidth-1 {
-		safeW = termWidth - 1
-	}
-	// ofLayout 两侧各留 2 列外边距，card 边框 `│ ` 与 ` │` 各占 2 列 → 总计 8 列
-	inner := safeW - 8
-	if inner < 36 {
-		inner = 36
-	}
-	return inner
+	return ofLayoutCardInnerWidth(termWidth)
 }

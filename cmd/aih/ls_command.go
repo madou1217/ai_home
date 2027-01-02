@@ -130,11 +130,25 @@ func writeLSHelp(output io.Writer, palette terminalPalette, target string) {
 			{Key: "aih <name|glob> ls", Value: h.p.dim("通配符快速匹配 Provider")},
 		})
 		h.Section("交互与行为", "BEHAVIOR")
-		h.Row(h.p.dim("· aih server ls 与无值 --server 共用选择页，Enter / 点击查看，q / Esc 返回；不改默认连接。"))
-		h.Row(h.p.dim("· 默认读取本机；--server 按名称 / ID / 唯一子串选择，active 使用当前已选 Server。"))
-		h.Row(h.p.dim("· 远端直接读取公开额度快照，后台补运行态；失败不回退本机，r 只重读缓存，不打上游。"))
-		h.Row(h.p.dim("· 按 Provider 分卡片：状态点、#id、身份、套餐与 5 小时 / 周期两条细线额度条，紧张账号卡片转暖色。"))
-		h.Row(h.p.dim("· 管道 / TERM=dumb 输出纯文本；NO_COLOR 保留无色交互；Ctrl+C 返回 130。"))
+		behaviors := []string{
+			"aih server ls 与无值 --server 共用选择页，Enter / 点击查看，q / Esc 返回；不改默认连接。",
+			"默认读取本机；--server 按名称 / ID / 唯一子串选择，active 使用当前已选 Server。",
+			"远端直接读取公开额度快照，后台补运行态；失败不回退本机，r 只重读缓存，不打上游。",
+			"按 Provider 分卡片：状态点、#id、身份、套餐与 5 小时 / 周期两条细线额度条，紧张账号卡片转暖色。",
+			"管道 / TERM=dumb 输出纯文本；NO_COLOR 保留无色交互；Ctrl+C 返回 130。",
+		}
+		h.Block(func(view *cliHUD) {
+			for _, item := range behaviors {
+				wrapped := ofWrap(item, maxInt(16, view.inner-2))
+				for i, line := range wrapped {
+					prefix := "  "
+					if i == 0 {
+						prefix = "· "
+					}
+					view.Row(view.p.dim(prefix + line))
+				}
+			}
+		})
 		h.Section("示例", "EXAMPLES")
 		h.KVGrid([]cliKV{
 			{Key: "aih ls", Value: h.p.dim("全部账号总览")},

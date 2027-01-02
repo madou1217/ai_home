@@ -104,12 +104,15 @@ func renderOFHelp(p pickerPalette, width int, text string) string {
 
 	h := &cliHUD{p: p, width: width, inner: usageInnerWidth(width)}
 	h.lines = append(h.lines, ofTopMark(page, "帮助"))
+	leadW := ofLayoutAvailWidth(width)
 	for i, l := range lead {
 		if i == 0 {
-			h.Lead(ofBold(p, l))
+			for _, w := range ofWrap(l, leadW) {
+				h.Lead(ofBold(p, w))
+			}
 			continue
 		}
-		for _, w := range ofWrap(l, h.inner) {
+		for _, w := range ofWrap(l, leadW) {
 			h.Lead(ofDimText(p, w))
 		}
 	}

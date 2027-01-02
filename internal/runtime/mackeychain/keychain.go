@@ -239,6 +239,12 @@ func isolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath stri
 	return filepath.Join(dir, base+".keychain-db"), filepath.Join(dir, "."+base+".pass")
 }
 
+func isolatedKeychainLockPath(canonicalProfile string) string {
+	parent := filepath.Dir(canonicalProfile)
+	base := filepath.Base(canonicalProfile)
+	return filepath.Join(parent, ".keychains", "."+base+".lock")
+}
+
 func legacyIsolatedKeychainPaths(canonicalProfile string) (keychainPath, passPath string) {
 	dir := filepath.Join(canonicalProfile, "Library", "Keychains")
 	return filepath.Join(dir, IsolatedKeychainFilename), filepath.Join(dir, passphraseFilename)
@@ -279,7 +285,19 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
 		return "", err
 	}
+	release := acquireKeychainLock(isolatedKeychainLockPath(canonicalProfile))
+	defer release()
+	return s.ensureIsolatedLocked(ctx, canonicalProfile, keychainPath, passPath)
+}
 
+// ensureIsolatedLocked 在已持有账号钥匙串文件锁的前提下完成建库、绑定、解锁与无超时配置。
+//
+// 严格顺序保证（macOS Security.framework 关键约束）：
+//  1. 先 list-keychains + default-keychain（仅修改 plist，不触发钥匙串加密头读写）；
+//  2. 先 unlock-keychain（静默解锁，不弹 SecurityAgent 密码框）；
+//  3. 仅在解锁成功之后，且新建库或当前尚未配置 no-timeout 时，才执行 set-keychain-settings；
+//     绝不在锁定状态下调用 set-keychain-settings，避免弹窗或中断写坏钥匙串尾部设置块。
+func (s *Service) ensureIsolatedLocked(ctx context.Context, canonicalProfile, keychainPath, passPath string) (string, error) {
 	// 自动迁移旧版位于 $HOME/Library/Keychains/aih-account.keychain-db 的隔离钥匙串。
 	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
 		legacyKC, legacyPass := legacyIsolatedKeychainPaths(canonicalProfile)
@@ -295,8 +313,10 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 
 	passphrase := readOptionalPassphrase(passPath)
 	profileEnv := withIsolatedHomeEnv(s.baseEnv(), canonicalProfile)
+	created := false
 
 	if _, statErr := os.Stat(keychainPath); os.IsNotExist(statErr) {
+		created = true
 		passphrase = ""
 		_ = atomicWritePrivateFile(passPath, []byte("\n"), 0o600)
 		createOut := s.runner().Run(ctx, securityBinaryPath, []string{"create-keychain", "-p", passphrase, keychainPath}, profileEnv, defaultCommandTimeout)
@@ -306,9 +326,6 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 	} else if statErr != nil {
 		return "", fmt.Errorf("%w: %v", ErrIsolatedCreateFailed, statErr)
 	}
-
-	// 取消自动锁定超时与休眠锁定，避免长生命周期桌面应用或后台 CLI 服务半途被锁。
-	_ = s.runner().Run(ctx, securityBinaryPath, []string{"set-keychain-settings", keychainPath}, profileEnv, defaultCommandTimeout)
 
 	listOut := s.runner().Run(ctx, securityBinaryPath, []string{"list-keychains", "-d", "user", "-s", keychainPath}, profileEnv, defaultCommandTimeout)
 	if listOut.Err != nil || listOut.ExitCode != 0 {
@@ -322,11 +339,27 @@ func (s *Service) EnsureIsolated(ctx context.Context, profileDir, hostHomeDir st
 	if unlockOut.Err != nil || unlockOut.ExitCode != 0 {
 		return "", fmt.Errorf("%w: unlock-keychain exit=%d", ErrIsolatedCreateFailed, unlockOut.ExitCode)
 	}
+	// 仅在钥匙串已解锁后，且尚未处于 no-timeout（无休眠锁定）状态时写入设置，
+	// 既避免锁态调用引发 SecurityAgent 弹窗，又避免每次 CLI 启动都重复改写 .keychain-db。
+	if created || !s.hasNoLockKeychainSettings(ctx, keychainPath, profileEnv) {
+		_ = s.runner().Run(ctx, securityBinaryPath, []string{"set-keychain-settings", keychainPath}, profileEnv, defaultCommandTimeout)
+	}
 	actual := s.readDefaultKeychain(ctx, profileEnv)
 	if actual == "" || filepath.Clean(actual) != filepath.Clean(keychainPath) {
 		return "", ErrReferenceVerifyFailed
 	}
 	return keychainPath, nil
+}
+
+// hasNoLockKeychainSettings 查询已解锁钥匙串是否已配置 no-timeout 且无 lock-on-sleep。
+// 仅可在 unlock-keychain 成功之后调用，避免对锁定钥匙串触发系统查询弹窗。
+func (s *Service) hasNoLockKeychainSettings(ctx context.Context, keychainPath string, profileEnv []string) bool {
+	infoOut := s.runner().Run(ctx, securityBinaryPath, []string{"show-keychain-info", keychainPath}, profileEnv, defaultCommandTimeout)
+	if infoOut.Err != nil || infoOut.ExitCode != 0 {
+		return false
+	}
+	combined := infoOut.Stdout + "\n" + infoOut.Stderr
+	return strings.Contains(combined, "no-timeout") && !strings.Contains(combined, "lock-on-sleep")
 }
 
 // GenericPasswordItem 表示隔离钥匙串里按 service/account 保存的一条通用凭据项。
@@ -495,6 +528,8 @@ func (s *Service) ImportSnapshot(ctx context.Context, profileDir string, snap Ke
 	if err := ensurePrivateDir(filepath.Dir(keychainPath)); err != nil {
 		return "", err
 	}
+	release := acquireKeychainLock(isolatedKeychainLockPath(canonicalProfile))
+	defer release()
 
 	if err := atomicWritePrivateFile(passPath, []byte(strings.TrimSpace(snap.Passphrase)+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("%w: write passphrase: %v", ErrIsolatedCreateFailed, err)
@@ -502,10 +537,10 @@ func (s *Service) ImportSnapshot(ctx context.Context, profileDir string, snap Ke
 	if err := atomicWritePrivateFile(keychainPath, rawDB, 0o600); err != nil {
 		return "", fmt.Errorf("%w: write keychain db: %v", ErrIsolatedCreateFailed, err)
 	}
-	return s.EnsureIsolated(ctx, canonicalProfile, hostHomeDir)
+	return s.ensureIsolatedLocked(ctx, canonicalProfile, keychainPath, passPath)
 }
 
-// RemoveIsolated 删除账号投影在兄弟 `.keychains/` 目录下对应的隔离钥匙串及口令文件（幂等）。
+// RemoveIsolated 删除账号投影在兄弟 `.keychains/` 目录下对应的隔离钥匙串、口令与锁文件（幂等）。
 func (s *Service) RemoveIsolated(profileDir string) {
 	if !s.isDarwin() || strings.TrimSpace(profileDir) == "" {
 		return
@@ -515,6 +550,7 @@ func (s *Service) RemoveIsolated(profileDir string) {
 	keychainPath, passPath := isolatedKeychainPaths(canonicalProfile)
 	_ = os.Remove(keychainPath)
 	_ = os.Remove(passPath)
+	_ = os.Remove(isolatedKeychainLockPath(canonicalProfile))
 }
 
 func atomicWritePrivateFile(target string, data []byte, mode os.FileMode) error {

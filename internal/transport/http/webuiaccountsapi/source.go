@@ -224,6 +224,10 @@ func (source *SQLiteSource) attachFreeLimits(accountRows []Row) {
 		if strings.TrimSpace(row.Provider) == "" || strings.TrimSpace(row.AccountRef) == "" {
 			continue
 		}
+		// OpenCode 免费额度按会话 ID 计算；偶尔遗留的账号级文件不代表账号不可用。
+		if strings.EqualFold(strings.TrimSpace(row.Provider), "opencode") {
+			continue
+		}
 		until, _, limited := freelimit.Lookup(source.home, row.Provider, row.AccountRef, now)
 		if !limited {
 			continue

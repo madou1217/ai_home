@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -60,7 +59,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexhostauth"
 	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
-	"github.com/madou1217/ai_home/internal/runtime/freelimit"
 	"github.com/madou1217/ai_home/internal/runtime/launchsettings"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providersettings"
@@ -844,40 +842,14 @@ func (app *App) run(
 	explicitServer := containsLaunchArgument(launchArguments, "--server")
 	// opencode ≥2 的凭据库是共享 opencode.db；会话启动把本次账号切成 active，
 	// 否则会跑在 db 里上一次激活的账号上（auth.json 只对 v1 生效）。
+	// 免费额度按会话亲和键计算，切换账号不会重置旧会话；启动前把已限额的旧会话
+	// 迁移到新会话 ID（保留历史），不再写账号级 free-limit 记录。
 	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") &&
 		opencodecli.IsSession(launchArguments) {
 		if err := app.ensureOpenCodeActiveCredential(ctx, plan); err != nil {
 			return err
 		}
-	}
-	// 免费额度是账号级事实且不经过本机网关：从会话输出识别 429 后落一条宿主记录，
-	// 让裸启动选号跳过它，并把恢复时间直接告诉用户。
-	var outputTap func(string)
-	var limitFired atomic.Bool
-	var tapAccountRef string
-	outputTapRequiresInput := false
-	if !explicitServer && strings.EqualFold(strings.TrimSpace(providerID), "opencode") && opencodecli.IsSession(launchArguments) {
-		if native, ok := plan.Native(); ok {
-			accountRef := native.AccountRef().String()
-			accountID := native.CLIAccountID().Int64()
-			tapAccountRef = accountRef
-			// 交互式 TUI 启动时会回放 resume 历史的旧限流文案；必须等用户提交
-			// 真实模型消息后才开始识别，避免把旧记录误记到本次切换的账号上。
-			outputTapRequiresInput = opencodecli.IsInteractive(launchArguments)
-			outputTap = func(string) {
-				limitFired.Store(true)
-				until := time.Now().Add(freelimit.DefaultCooldown)
-				_ = freelimit.Record(app.aiHomeDir, providerID, accountRef, until, "free_usage_limit")
-				if app.stderr != nil {
-					_, _ = fmt.Fprintf(
-						app.stderr,
-						"\n[aih] opencode #%d 免费额度已用尽，约 %s 恢复；本次会话无法继续。\n[aih] 换账号继续：aih opencode <其它账号编号>（裸启动会自动跳过已限账号）\n",
-						accountID,
-						until.Format("15:04"),
-					)
-				}
-			}
-		}
+		launchArguments = app.repairOpenCodeLimitedSessions(ctx, launchArguments, opencodecli.IsInteractive(launchArguments))
 	}
 	var egressOptions providercli.RunOptions
 	var launchEgress runtimeegress.LaunchEgress
@@ -947,19 +919,12 @@ func (app *App) run(
 	}
 	runProvider := func() error {
 		return app.runner.RunWithOptions(ctx, plan, launchArguments, providercli.RunOptions{
-			ExtraEnv:               extraEnv,
-			UnsetEnv:               egressOptions.UnsetEnv,
-			ExtraArguments:         accountOverrides.Args,
-			OutputTap:              outputTap,
-			OutputTapRequiresInput: outputTapRequiresInput,
+			ExtraEnv:       extraEnv,
+			UnsetEnv:       egressOptions.UnsetEnv,
+			ExtraArguments: accountOverrides.Args,
 		})
 	}
 	runErr := runProvider()
-	// 会话正常结束且没有出现过限流信号：额度已恢复，清掉旧记录，
-	// 否则账号页/选号会按过期的恢复时间继续显示 blocked。
-	if runErr == nil && outputTap != nil && !limitFired.Load() && tapAccountRef != "" {
-		_ = freelimit.Clear(app.aiHomeDir, providerID, tapAccountRef)
-	}
 	// 官方 CLI 缺失时不要只把 exec 错误抛给用户：说明原因、给出安装器，
 	// 交互式终端直接询问 [Y/n]，安装成功后用同一份计划重试一次。
 	if runErr != nil && hasCLITarget && errors.Is(runErr, providercli.ErrProviderBinaryNotFound) {

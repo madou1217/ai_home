@@ -1,8 +1,8 @@
 // Package freelimit 记录 Provider 账号的免费额度用尽事实（until + 原因）。
 //
-// 免费层（如 OpenCode zen 的 -free 模型）按账号配额；上游 429 FreeUsageLimitError
-// 不进本机网关，所以由 CLI 会话侧在输出里识别后落一条宿主级记录：裸启动选号据此
-// 跳过已受限账号，`aih opencode --dry-run` 也能看到恢复时间。
+// 免费层 429 不进本机网关时，由 CLI 会话侧识别后落一条宿主级记录，裸启动选号据此
+// 跳过已受限账号。注意 OpenCode v2 的免费额度按会话亲和键（session id）计算，
+// 账号级记录不适用，调用方不应为 opencode 写入本记录。
 package freelimit
 
 import (

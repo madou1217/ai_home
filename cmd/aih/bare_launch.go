@@ -301,8 +301,12 @@ func launchCredentialEligibility() (launchselection.Eligibility, func()) {
 	}
 	return func(candidate launchselection.Candidate) (bool, string) {
 		home := bareLaunchHomeDir()
-		if until, _, limited := freelimit.Lookup(home, candidate.Provider, candidate.AccountRef, time.Now()); limited {
-			return false, fmt.Sprintf("免费额度已用尽（约 %s 恢复）", until.Format("15:04"))
+		// OpenCode free-limit 按会话亲和键（session id）计算，账号仍可用于新会话；
+		// 不能把旧会话的 free-limit 当成账号级不可用，否则会错误跳过健康账号。
+		if !strings.EqualFold(strings.TrimSpace(candidate.Provider), "opencode") {
+			if until, _, limited := freelimit.Lookup(home, candidate.Provider, candidate.AccountRef, time.Now()); limited {
+				return false, fmt.Sprintf("免费额度已用尽（约 %s 恢复）", until.Format("15:04"))
+			}
 		}
 		probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer probeCancel()

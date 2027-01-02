@@ -414,7 +414,9 @@ func runTodoAddCLI(store *todolist.Store, args []string, runtime commandRuntime)
 	}
 	t := created[0]
 	if jsonOut {
-		return writeJSONStdout(runtime, map[string]any{
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{
 			"ok":   true,
 			"id":   t.ID,
 			"task": t,

@@ -115,9 +115,14 @@ func startProviderTerminalTitle(ctx context.Context, opts providerTitleOptions) 
 // runProviderTitleRenderer is the renderer-process loop: facts, watchers,
 // rotator and the 120ms working animation. It writes OSC titles directly to
 // the terminal handed down by the host process.
-func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, switchEvents <-chan sessionevents.AccountSwitch) {
+func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, switchEvents <-chan sessionevents.AccountSwitch, heartbeat func()) {
 	if opts.Stdout == nil {
 		opts.Stdout = os.Stdout
+	}
+	beat := func() {
+		if heartbeat != nil {
+			heartbeat()
+		}
 	}
 	facts := &providerTitleFacts{opts: opts, hostname: localHostname()}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -160,6 +165,7 @@ func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, sw
 		}
 	}
 	render := func(event *providerTitleEvent, tick bool) {
+		beat()
 		if event != nil && event.AccountSwitch != nil {
 			facts.accountSwitched(*event.AccountSwitch)
 		}
@@ -200,15 +206,19 @@ func runProviderTitleRenderer(ctx context.Context, opts providerTitleOptions, sw
 			// Hook events often coincide with a provider writing its session
 			// title. Refresh the native-title lookup on the next render, while
 			// keeping the last good title visible until the new one arrives.
+			beat()
 			facts.invalidateNativeTitle()
 			render(&event, false)
 		case event := <-switchEvents:
+			beat()
 			render(&providerTitleEvent{AccountSwitch: &event}, false)
 		case <-spinnerC:
+			beat()
 			if working {
 				writeTitle(rotator.Spin(frames, time.Now()), false)
 			}
 		case <-ticker.C:
+			beat()
 			render(nil, true)
 		}
 	}

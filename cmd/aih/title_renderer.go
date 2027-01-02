@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -102,6 +103,11 @@ func runTitleRenderer(args []string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The renderer loop reads facts from disk and SQLite; a wedged lookup must
+	// not freeze the terminal title forever. Exit on stall so the supervising
+	// host restarts the renderer with fresh facts.
+	heartbeat := titlehost.NewHeartbeat(15*time.Second, time.Second, func() { os.Exit(1) })
+	heartbeat.Start(ctx)
 	events := make(chan sessionevents.AccountSwitch, 16)
 	go func() {
 		defer cancel()
@@ -123,14 +129,14 @@ func runTitleRenderer(args []string) int {
 		if err := json.Unmarshal(config.Provider, &spec); err != nil {
 			return 2
 		}
-		runProviderTitleRenderer(ctx, spec.options(), events)
+		runProviderTitleRenderer(ctx, spec.options(), events, heartbeat.Beat)
 		return 0
 	case "native":
 		var spec nativeTitleSpec
 		if err := json.Unmarshal(config.Native, &spec); err != nil || spec.Home == "" {
 			return 2
 		}
-		nativeterminal.RunTitleRenderer(ctx, spec.Home, spec.Entry, os.Stdout, events)
+		nativeterminal.RunTitleRenderer(ctx, spec.Home, spec.Entry, os.Stdout, events, heartbeat.Beat)
 		return 0
 	default:
 		return 2

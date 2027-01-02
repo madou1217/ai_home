@@ -14,7 +14,13 @@ import (
 // RunTitleRenderer consumes existing read models only: no quota refresh or
 // network calls. It runs inside the independent title renderer process; the
 // mux pane title survives attach/detach and is visible to existing collectors.
-func RunTitleRenderer(ctx context.Context, home string, entry Entry, output io.Writer, switchEvents <-chan sessionevents.AccountSwitch) {
+func RunTitleRenderer(ctx context.Context, home string, entry Entry, output io.Writer, switchEvents <-chan sessionevents.AccountSwitch, heartbeat func()) {
+	beat := func() {
+		if heartbeat != nil {
+			heartbeat()
+		}
+	}
+	beat()
 	if intentField(os.Getenv("AIH_RUNTIME_USAGE"), "show") == "0" {
 		return
 	}
@@ -52,6 +58,7 @@ func RunTitleRenderer(ctx context.Context, home string, entry Entry, output io.W
 		lastWritten = title
 	}
 	render := func(forceWrite bool) {
+		beat()
 		current, _, err := readEntryPath(home, entry)
 		if err == nil {
 			entry = current
@@ -92,12 +99,15 @@ func RunTitleRenderer(ctx context.Context, home string, entry Entry, output io.W
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			beat()
 			render(true)
 		case <-spinnerC:
+			beat()
 			if working {
 				writeTitle(rotator.Spin(currentFrames, time.Now()), false)
 			}
 		case event := <-switchEvents:
+			beat()
 			currentAccount = event.To
 			cache.usage = terminaltitle.UsageSnapshot{}
 			cache.usageAt = time.Time{}

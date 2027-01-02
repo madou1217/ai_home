@@ -123,6 +123,33 @@ type supervisor struct {
 	poll    time.Duration
 }
 
+// executableStamp fingerprints the on-disk renderer executable. Atomic rename
+// changes the inode while some build/install paths rewrite the file in place
+// and keep the inode; checking size and mtime as well catches both.
+type executableStamp struct {
+	info    os.FileInfo
+	size    int64
+	modTime time.Time
+}
+
+func statExecutable(path string) (executableStamp, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return executableStamp{}, err
+	}
+	return executableStamp{info: info, size: info.Size(), modTime: info.ModTime()}, nil
+}
+
+func (s executableStamp) same(other executableStamp) bool {
+	if s.info == nil || other.info == nil {
+		return false
+	}
+	if !os.SameFile(s.info, other.info) {
+		return false
+	}
+	return s.size == other.size && s.modTime.Equal(other.modTime)
+}
+
 type rendererChild struct {
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
@@ -139,10 +166,10 @@ func (s *supervisor) run() {
 		restart  *time.Timer
 		restartC <-chan time.Time
 		backoff  = restartBackoffMin
-		binInfo  os.FileInfo
+		binStamp executableStamp
 	)
-	if info, err := os.Stat(s.exePath); err == nil {
-		binInfo = info
+	if stamp, err := statExecutable(s.exePath); err == nil {
+		binStamp = stamp
 	}
 
 	scheduleRestart := func() {
@@ -162,8 +189,8 @@ func (s *supervisor) run() {
 		child = c
 		waitCh = c.wait
 		backoff = restartBackoffMin
-		if info, statErr := os.Stat(s.exePath); statErr == nil {
-			binInfo = info
+		if stamp, statErr := statExecutable(s.exePath); statErr == nil {
+			binStamp = stamp
 		}
 	}
 	startChild()
@@ -187,14 +214,14 @@ func (s *supervisor) run() {
 				startChild()
 			}
 		case <-ticker.C:
-			info, err := os.Stat(s.exePath)
+			stamp, err := statExecutable(s.exePath)
 			if err != nil {
 				continue
 			}
-			if binInfo != nil && os.SameFile(binInfo, info) {
+			if binStamp.info != nil && binStamp.same(stamp) {
 				continue
 			}
-			binInfo = info
+			binStamp = stamp
 			if child != nil {
 				stopChild(child)
 				child = nil

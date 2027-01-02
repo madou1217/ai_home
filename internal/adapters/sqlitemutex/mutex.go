@@ -47,17 +47,24 @@ type mutexMethods struct {
 
 type recursiveMutex struct {
 	mu     sync.Mutex
-	cond   *sync.Cond
-	locked bool
-	owner  uint64
-	depth  int
+	owner  atomic.Uintptr
+	depth  int32
 	static bool
 }
+
+const fastHandleSlots = 65536
 
 var (
 	staticMu     sync.Mutex
 	staticByID   = make(map[int32]uintptr)
-	liveByHandle sync.Map
+
+	// fastSlots 为高频锁查找提供 O(1) 无锁索引（1..fastHandleSlots-1），
+	// 避免每次 sqlite3_mutex_enter/leave 走 sync.Map 哈希查找。
+	slotMu       sync.Mutex
+	nextSlot     uintptr = 1
+	freeSlots    []uintptr
+	fastSlots    [fastHandleSlots]atomic.Pointer[recursiveMutex]
+	overflowByID sync.Map
 
 	installOnce sync.Once
 	installed   atomic.Bool
@@ -130,9 +137,26 @@ func mutexEnd(tls *libc.TLS) int32 {
 
 func newRecursiveMutex(static bool) uintptr {
 	m := &recursiveMutex{static: static}
-	m.cond = sync.NewCond(&m.mu)
-	h := uintptr(unsafe.Pointer(m))
-	liveByHandle.Store(h, m)
+	slotMu.Lock()
+	var h uintptr
+	if n := len(freeSlots); n > 0 {
+		h = freeSlots[n-1]
+		freeSlots = freeSlots[:n-1]
+	} else if nextSlot < fastHandleSlots {
+		h = nextSlot
+		nextSlot++
+	}
+	slotMu.Unlock()
+	if h > 0 && h < fastHandleSlots {
+		fastSlots[h].Store(m)
+		return h
+	}
+	// 超过 65535 个并发活跃锁的极端场景回落到指针句柄 + sync.Map。
+	h = uintptr(unsafe.Pointer(m))
+	if h < fastHandleSlots {
+		h += fastHandleSlots
+	}
+	overflowByID.Store(h, m)
 	return h
 }
 
@@ -140,7 +164,10 @@ func lookup(h uintptr) *recursiveMutex {
 	if h == 0 {
 		return nil
 	}
-	v, ok := liveByHandle.Load(h)
+	if h < fastHandleSlots {
+		return fastSlots[h].Load()
+	}
+	v, ok := overflowByID.Load(h)
 	if !ok {
 		return nil
 	}
@@ -169,7 +196,14 @@ func mutexFree(tls *libc.TLS, h uintptr) {
 	if m == nil || m.static {
 		return
 	}
-	liveByHandle.Delete(h)
+	if h > 0 && h < fastHandleSlots {
+		fastSlots[h].Store(nil)
+		slotMu.Lock()
+		freeSlots = append(freeSlots, h)
+		slotMu.Unlock()
+		return
+	}
+	overflowByID.Delete(h)
 }
 
 func mutexEnter(tls *libc.TLS, h uintptr) {
@@ -177,7 +211,7 @@ func mutexEnter(tls *libc.TLS, h uintptr) {
 	if m == nil {
 		return
 	}
-	m.lock()
+	m.lock(ownerID(tls))
 }
 
 func mutexTry(tls *libc.TLS, h uintptr) int32 {
@@ -185,7 +219,7 @@ func mutexTry(tls *libc.TLS, h uintptr) int32 {
 	if m == nil {
 		return int32(sqlite3.SQLITE_BUSY)
 	}
-	if m.tryLock() {
+	if m.tryLock(ownerID(tls)) {
 		return int32(sqlite3.SQLITE_OK)
 	}
 	return int32(sqlite3.SQLITE_BUSY)
@@ -196,46 +230,60 @@ func mutexLeave(tls *libc.TLS, h uintptr) {
 	if m == nil {
 		return
 	}
-	m.unlock()
+	m.unlock(ownerID(tls))
 }
 
-func (m *recursiveMutex) lock() {
-	gid := currentGID()
-	m.mu.Lock()
-	for m.locked && m.owner != gid {
-		m.cond.Wait()
+// ownerID 返回当前 SQLite 调用线程的 O(1) 唯一所有权标识。
+//
+// modernc.org/sqlite 为每条连接分配独立的 *libc.TLS（并在每次 C ABI 调用中透传），
+// 直接用其指针地址即可 O(1) 零分配识别重入者；仅在极少数 tls==nil 的边界场景回落到
+// runtime.Stack 解析 goroutine ID（此前热路径每次 enter/leave 都调 runtime.Stack，
+// 导致打开 aih.db 遍历模型行时单次启动被拖慢 500x~1000x 而卡死）。
+func ownerID(tls *libc.TLS) uintptr {
+	if tls != nil {
+		return uintptr(unsafe.Pointer(tls))
 	}
-	m.locked = true
-	m.owner = gid
-	m.depth++
-	m.mu.Unlock()
+	gid := uintptr(currentGID())
+	if gid == 0 {
+		return 1
+	}
+	return gid
 }
 
-func (m *recursiveMutex) tryLock() bool {
-	gid := currentGID()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.locked && m.owner != gid {
+func (m *recursiveMutex) lock(owner uintptr) {
+	if m.owner.Load() == owner {
+		m.depth++
+		return
+	}
+	if !m.mu.TryLock() {
+		m.mu.Lock()
+	}
+	m.owner.Store(owner)
+	m.depth = 1
+}
+
+func (m *recursiveMutex) tryLock(owner uintptr) bool {
+	if m.owner.Load() == owner {
+		m.depth++
+		return true
+	}
+	if !m.mu.TryLock() {
 		return false
 	}
-	m.locked = true
-	m.owner = gid
-	m.depth++
+	m.owner.Store(owner)
+	m.depth = 1
 	return true
 }
 
-func (m *recursiveMutex) unlock() {
-	gid := currentGID()
-	m.mu.Lock()
-	if m.locked && m.owner == gid && m.depth > 0 {
-		m.depth--
-		if m.depth == 0 {
-			m.locked = false
-			m.owner = 0
-			m.cond.Signal()
-		}
+func (m *recursiveMutex) unlock(owner uintptr) {
+	if m.owner.Load() != owner || m.depth <= 0 {
+		return
 	}
-	m.mu.Unlock()
+	m.depth--
+	if m.depth == 0 {
+		m.owner.Store(0)
+		m.mu.Unlock()
+	}
 }
 
 func currentGID() uint64 {

@@ -240,7 +240,7 @@ func parseOpenCodeAccountTestArgs(arguments []string) (opencodeAccountTestOption
 			}
 			options.timeout = value
 		case strings.HasPrefix(argument, "--"):
-			return options, fmt.Errorf("未知参数:", argument)
+			return options, fmt.Errorf("未知参数: %s", argument)
 		default:
 			options.targets = append(options.targets, argument)
 		}

@@ -28,6 +28,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/effortbinding"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/internal/adapters/opencode/clilaunch"
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	opencodecontent "github.com/madou1217/ai_home/internal/host/aihdefault/content/opencode"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
@@ -435,6 +436,10 @@ func openCodeRelayEnvironment(configContent string) []string {
 		environment = append(environment, entry)
 	}
 	environment = append(environment, "OPENCODE_CONFIG_CONTENT="+configContent)
+	cliConfig, err := clilaunch.MergeCLIConfigDisableSessionTabs("")
+	if err == nil {
+		environment = append(environment, "OPENCODE_CLI_CONFIG_CONTENT="+cliConfig)
+	}
 	return environment
 }
 

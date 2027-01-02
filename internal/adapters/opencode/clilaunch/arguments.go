@@ -165,3 +165,26 @@ func flagTakesValue(argument string) bool {
 	}
 	return false
 }
+
+// MergeCLIConfigDisableSessionTabs 把 OpenCode TUI 的 session tabs 关闭写入
+// OPENCODE_CLI_CONFIG_CONTENT。AIH 的账号、出口和 tmux 面板都按“一个进程一个会话”
+// 设计；OpenCode 内部 tabs 共用同一账号/终端且 tabs.json 按 cwd 共享，会破坏边界。
+func MergeCLIConfigDisableSessionTabs(existing string) (string, error) {
+	document := map[string]any{}
+	if trimmed := strings.TrimSpace(existing); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &document); err != nil {
+			return "", fmt.Errorf("OPENCODE_CLI_CONFIG_CONTENT 不是 JSON 对象: %w", err)
+		}
+	}
+	tabs, ok := document["tabs"].(map[string]any)
+	if !ok {
+		tabs = map[string]any{}
+	}
+	tabs["mode"] = "off"
+	document["tabs"] = tabs
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}

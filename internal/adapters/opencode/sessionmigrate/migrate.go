@@ -93,14 +93,19 @@ func RepairLaunchSessions(ctx context.Context, opts Options) ([]Migration, error
 		}
 		candidates = append(candidates, id)
 	}
-	if explicit := explicitSessionArgument(opts.Arguments); explicit != "" {
+	if explicit := ExplicitSessionArgument(opts.Arguments); explicit != "" {
 		addCandidate(explicit)
-	} else if wantsContinue(opts.Arguments) {
-		addCandidate(latestSessionForDirectory(ctx, db, workDir))
-	}
-	if opts.Interactive {
-		for _, id := range tabSessionIDs(tabsPath, workDir) {
-			addCandidate(id)
+	} else {
+		if WantsContinue(opts.Arguments) {
+			addCandidate(latestSessionForDirectory(ctx, db, workDir))
+		}
+		if opts.Interactive {
+			// session tabs 关闭后 OpenCode 不一定再写 tabs.json；当前目录最新会话
+			// 才是用户刚用过、最可能命中会话级 free-limit 的那个。
+			addCandidate(latestSessionForDirectory(ctx, db, workDir))
+			for _, id := range tabSessionIDs(tabsPath, workDir) {
+				addCandidate(id)
+			}
 		}
 	}
 	if len(candidates) == 0 {
@@ -177,7 +182,7 @@ func openReadWrite(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func explicitSessionArgument(arguments []string) string {
+func ExplicitSessionArgument(arguments []string) string {
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
 		switch {
@@ -194,7 +199,7 @@ func explicitSessionArgument(arguments []string) string {
 	return ""
 }
 
-func wantsContinue(arguments []string) bool {
+func WantsContinue(arguments []string) bool {
 	for _, argument := range arguments {
 		if argument == "--continue" || argument == "-c" {
 			return true

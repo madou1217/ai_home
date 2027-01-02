@@ -831,6 +831,19 @@ func (app *App) run(
 			launchArguments = cleaned
 			interactiveModelEnv = map[string]string{"OPENCODE_CONFIG_CONTENT": merged}
 		}
+		// OpenCode 自带 session tabs 会把多个会话塞进同一终端，共用同一账号/出口，
+		// 且 tabs.json 按 cwd 共享；AIH 的 tmux 面板、账号与出口都是“一进程一会话”，
+		// 因此 AIH 启动的交互 TUI 关闭内部 tabs。
+		if opencodecli.IsInteractive(launchArguments) {
+			mergedCLI, mergeErr := opencodecli.MergeCLIConfigDisableSessionTabs(os.Getenv("OPENCODE_CLI_CONFIG_CONTENT"))
+			if mergeErr != nil {
+				return fmt.Errorf("OpenCode CLI 配置无效: %w", mergeErr)
+			}
+			if interactiveModelEnv == nil {
+				interactiveModelEnv = map[string]string{}
+			}
+			interactiveModelEnv["OPENCODE_CLI_CONFIG_CONTENT"] = mergedCLI
+		}
 		// 显式 --server 时由远端决定凭据与网络；否则会话必须用私有 server，
 		// 不能连 XDG_STATE_HOME 里按宿主共享的 service.json（跨账号复用凭据/出口）。
 		if !containsLaunchArgument(launchArguments, "--server") {

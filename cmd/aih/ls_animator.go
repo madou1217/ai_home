@@ -234,12 +234,15 @@ func runLSAnimated(
 				continue
 			}
 			if ev.mouse != nil {
-				model.handleMouse(*ev.mouse, width, height)
+				synth := model.handleMouse(*ev.mouse, width, height)
 				if model.returnRequested {
 					return true, paintErr
 				}
-				draw()
-				continue
+				if synth == "" {
+					draw()
+					continue
+				}
+				ev.key = synth
 			}
 			if ev.key == "" {
 				continue
@@ -330,6 +333,8 @@ func runLSAnimated(
 				} else if !model.detail && !model.help {
 					model.tableMode = !model.tableMode
 					model.offset = 0
+					model.cardPage = 0
+					model.freeScroll = false
 					model.growStart = time.Now()
 				}
 			case "y", "Y":
@@ -393,7 +398,8 @@ func runLSAnimated(
 					} else if !model.tableMode && model.gridCols == 2 {
 						model.moveSelection(-1)
 					} else {
-						model.offset -= maxInt(1, model.pageSize)
+						model.freeScroll = true
+						model.offset = maxInt(0, model.offset-maxInt(1, model.pageSize))
 					}
 				}
 			case "right", "l":
@@ -403,33 +409,52 @@ func runLSAnimated(
 					if !model.tableMode && model.gridCols == 2 {
 						model.moveSelection(1)
 					} else {
-						model.offset += maxInt(1, model.pageSize)
+						model.freeScroll = true
+						model.offset = minInt(maxInt(0, model.scrollTotal-model.pageSize), model.offset+maxInt(1, model.pageSize))
 					}
 				}
-			case "pgup":
-				if model.detail || model.help {
-					model.offset -= maxInt(1, model.pageSize)
+			case "pgup", "[":
+				if ev.key == "[" && model.editing {
+					appendQuery(ev.key)
+				} else if model.detail || model.help {
+					model.freeScroll = true
+					model.offset = maxInt(0, model.offset-maxInt(1, model.pageSize))
+				} else if !model.tableMode && len(model.cardPages) > 0 {
+					model.stepCardPage(-1)
 				} else {
-					model.moveSelection(-maxInt(2, model.gridCols*2))
+					model.freeScroll = true
+					model.offset = maxInt(0, model.offset-maxInt(1, model.pageSize))
 				}
-			case "pgdown":
-				if model.detail || model.help {
-					model.offset += maxInt(1, model.pageSize)
+			case "pgdown", "]":
+				if ev.key == "]" && model.editing {
+					appendQuery(ev.key)
+				} else if model.detail || model.help {
+					model.freeScroll = true
+					model.offset = minInt(maxInt(0, model.scrollTotal-model.pageSize), model.offset+maxInt(1, model.pageSize))
+				} else if !model.tableMode && len(model.cardPages) > 0 {
+					model.stepCardPage(1)
 				} else {
-					model.moveSelection(maxInt(2, model.gridCols*2))
+					model.freeScroll = true
+					model.offset = minInt(maxInt(0, model.scrollTotal-model.pageSize), model.offset+maxInt(1, model.pageSize))
 				}
 			case "home":
+				model.freeScroll = false
 				if model.detail || model.help {
 					model.offset = 0
 				} else if flat := model.flatAccounts(); len(flat) > 0 {
 					model.selectedKey = lsAccountKey(flat[0])
+					model.cardPage = 0
 					model.offset = 0
 				}
 			case "end":
+				model.freeScroll = false
 				if model.detail || model.help {
 					model.offset = model.scrollTotal
 				} else if flat := model.flatAccounts(); len(flat) > 0 {
 					model.selectedKey = lsAccountKey(flat[len(flat)-1])
+					if len(model.cardPages) > 0 {
+						model.cardPage = len(model.cardPages) - 1
+					}
 				}
 			case "r":
 				if !model.editing {

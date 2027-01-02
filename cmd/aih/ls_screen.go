@@ -41,6 +41,10 @@ type lsScreenModel struct {
 	tableMode       bool
 	selectedKey     string
 	gridCols        int
+	cardPages       [][]string // 每页包含的完整卡片 key 列表（保证零半截卡片）
+	cardPage        int
+	cardTotalPages  int
+	freeScroll      bool
 	lastClickKey    string
 	lastClickAt     time.Time
 	toast           string
@@ -48,6 +52,7 @@ type lsScreenModel struct {
 	growStart       time.Time
 	finder          *ofFinderModel
 	jumpTarget      *ofNavRequest
+	footerHits      []terminalActionHit
 	offset          int
 	scrollStart     int
 	scrollEnd       int

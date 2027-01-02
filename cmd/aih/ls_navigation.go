@@ -27,8 +27,34 @@ func (m *lsScreenModel) changeTab(delta int) {
 		}
 	}
 	m.offset = 0
+	m.cardPage = 0
+	m.freeScroll = false
 	m.help = false
 	m.detail = false
+	m.growStart = time.Now()
+}
+
+// stepCardPage 在卡片网格模式下按整页翻页，并把焦点同步移动到目标页首张卡片，
+// 确保翻页/滚轮/点击 ‹ › 永远可靠直达最后一页、绝不回弹。
+func (m *lsScreenModel) stepCardPage(delta int) {
+	if len(m.cardPages) == 0 {
+		return
+	}
+	next := m.cardPage + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(m.cardPages) {
+		next = len(m.cardPages) - 1
+	}
+	if next == m.cardPage {
+		return
+	}
+	m.cardPage = next
+	if len(m.cardPages[next]) > 0 {
+		m.selectedKey = m.cardPages[next][0]
+	}
+	m.freeScroll = false
 	m.growStart = time.Now()
 }
 
@@ -77,6 +103,7 @@ func (m *lsScreenModel) moveSelection(delta int) {
 		next = len(accounts) - 1
 	}
 	m.selectedKey = lsAccountKey(accounts[next])
+	m.freeScroll = false
 }
 
 func (m *lsScreenModel) filteredGroups() []lsGroup {
@@ -133,22 +160,32 @@ func (m *lsScreenModel) tabsLine(p pickerPalette, width, x, y int) string {
 	return strings.Join(parts, "  ")
 }
 
-func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
+func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) string {
 	if ev.release {
-		return
+		return ""
 	}
 	if ev.wheel != 0 {
-		m.offset += ev.wheel * 3
-		return
+		if !m.tableMode && !m.detail && !m.help && (m.finder == nil || !m.finder.open) && len(m.cardPages) > 1 {
+			if ev.wheel > 0 {
+				m.stepCardPage(1)
+			} else {
+				m.stepCardPage(-1)
+			}
+			return ""
+		}
+		m.freeScroll = true
+		maxOff := maxInt(0, m.scrollTotal-m.pageSize)
+		m.offset = maxInt(0, minInt(maxOff, m.offset+ev.wheel*3))
+		return ""
 	}
 	if ev.button != 0 {
-		return
+		return ""
 	}
 	if m.finder != nil && m.finder.open {
 		if idx, ok := m.finder.rowHits[ev.y]; ok {
 			m.finder.selected = idx
 		}
-		return
+		return ""
 	}
 	for _, hit := range m.hits {
 		if ev.y != hit.y || ev.x < hit.x || ev.x >= hit.x+hit.width {
@@ -160,6 +197,8 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 		case "tab":
 			m.tab = hit.tab
 			m.offset = 0
+			m.cardPage = 0
+			m.freeScroll = false
 			m.help = false
 			m.detail = false
 			m.growStart = time.Now()
@@ -170,25 +209,59 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 				m.provider = hit.provider
 			}
 			m.offset = 0
+			m.cardPage = 0
+			m.freeScroll = false
 			m.detail = false
 			m.growStart = time.Now()
+		case "mode-cards":
+			if m.tableMode {
+				m.tableMode = false
+				m.offset = 0
+				m.cardPage = 0
+				m.freeScroll = false
+				m.growStart = time.Now()
+			}
+		case "mode-table":
+			if !m.tableMode {
+				m.tableMode = true
+				m.offset = 0
+				m.freeScroll = false
+				m.growStart = time.Now()
+			}
 		case "toggle-view":
 			m.tableMode = !m.tableMode
 			m.offset = 0
+			m.cardPage = 0
+			m.freeScroll = false
 			m.growStart = time.Now()
 		case "next-tab":
 			m.changeTab(1)
 		case "prev-page":
-			m.offset -= maxInt(1, m.pageSize)
+			if !m.tableMode && !m.detail && !m.help && len(m.cardPages) > 0 {
+				m.stepCardPage(-1)
+			} else {
+				m.freeScroll = true
+				m.offset = maxInt(0, m.offset-maxInt(1, m.pageSize))
+			}
 		case "next-page":
-			m.offset += maxInt(1, m.pageSize)
+			if !m.tableMode && !m.detail && !m.help && len(m.cardPages) > 0 {
+				m.stepCardPage(1)
+			} else {
+				m.freeScroll = true
+				maxOff := maxInt(0, m.scrollTotal-m.pageSize)
+				m.offset = minInt(maxOff, m.offset+maxInt(1, m.pageSize))
+			}
 		}
-		return
+		return ""
+	}
+	if action := terminalHitAction(m.footerHits, ev); action != "" {
+		return action
 	}
 	if !m.detail && !m.help {
 		for _, card := range m.cardHits {
 			if ev.y >= card.y && ev.y < card.y+card.height && ev.x >= card.x && ev.x < card.x+card.width {
 				now := time.Now()
+				m.freeScroll = false
 				if card.key == m.lastClickKey && now.Sub(m.lastClickAt) >= 50*time.Millisecond && now.Sub(m.lastClickAt) <= 450*time.Millisecond {
 					m.selectedKey = card.key
 					m.detail = true
@@ -198,19 +271,25 @@ func (m *lsScreenModel) handleMouse(ev terminalMouseEvent, width, height int) {
 				}
 				m.lastClickKey = card.key
 				m.lastClickAt = now
-				return
+				return ""
 			}
 		}
 	}
+	return ""
 }
 
 func lsPageLabel(offset, room, total int) string {
 	if total <= room {
 		return fmt.Sprintf("%d 行", total)
 	}
-	// The last page may overlap the previous one to avoid an almost-empty screen.
 	pages := (total + room - 1) / room
-	page := (offset+room-1)/room + 1
+	if offset >= total-room {
+		return fmt.Sprintf("‹ %d/%d ›", pages, pages)
+	}
+	page := offset/room + 1
+	if offset > 0 && offset%room != 0 && page < pages {
+		page++
+	}
 	if page > pages {
 		page = pages
 	}

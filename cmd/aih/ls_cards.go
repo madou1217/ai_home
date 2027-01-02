@@ -262,23 +262,28 @@ func lsAccountCardSpec(
 	}
 }
 
-// lsRenderAccountCards 生成响应式账号卡片网格，并记录每张卡片的精确命中区与滚动行范围。
-func lsRenderAccountCards(
+type lsCardRowBlock struct {
+	lines []string
+	keys  []string
+}
+
+// lsRenderAccountCardsPaged 把账号卡片按「完整卡片行」装入整页，确保每一页里的每一张卡片
+// 均从上边框到下边框 100% 完整显示，绝不在顶部或底部腰斩卡片。
+func lsRenderAccountCardsPaged(
 	p pickerPalette,
 	m *lsScreenModel,
 	accounts []*lsAccount,
-	width int,
+	width, room int,
 	grow float64,
 	now time.Time,
-) (body []string, keepFrom, keepTo int, cardRanges map[string][2]int, cols int) {
+) (pageLines []string, cardRanges map[string][2]int, cols int, pageKeys [][]string, activePage int) {
 	cardRanges = make(map[string][2]int, len(accounts))
-	keepFrom, keepTo = -1, -1
 	if len(accounts) == 0 {
 		msg := "当前范围暂无账号"
 		if strings.TrimSpace(m.query) != "" {
 			msg = "没有匹配「" + truncateDisplay(m.query, 28) + "」的账号，Esc 清空筛选"
 		}
-		return ofCard(p, "", []string{ofDimText(p, msg)}, width, ofToneDim), -1, -1, cardRanges, 1
+		return ofCard(p, "", []string{ofDimText(p, msg)}, width, ofToneDim), cardRanges, 1, nil, 0
 	}
 
 	cols = 1
@@ -289,12 +294,11 @@ func lsRenderAccountCards(
 	if cols == 1 {
 		halfW = width
 	}
+	remote := m.data.Source != nil
 
+	// 1. 先按行构造不可分割的卡片行块（每行 1 或 2 张等高卡片）
+	rowBlocks := make([]lsCardRowBlock, 0, (len(accounts)+cols-1)/cols)
 	for i := 0; i < len(accounts); i += cols {
-		if i > 0 {
-			body = append(body, "")
-		}
-		rowStart := len(body)
 		if cols == 2 && i+1 < len(accounts) {
 			a1, a2 := accounts[i], accounts[i+1]
 			k1, k2 := lsAccountKey(a1), lsAccountKey(a2)
@@ -307,17 +311,12 @@ func lsRenderAccountCards(
 				sCopy := s
 				u2 = &sCopy
 			}
-			remote := m.data.Source != nil
 			c1 := lsAccountCardSpec(p, a1, lsAccountActivity(a1, m.activities), u1, k1 == m.selectedKey, remote, lsRotationFor(a1, m.rotationStart, now), m.animFrame, grow, now)
 			c2 := lsAccountCardSpec(p, a2, lsAccountActivity(a2, m.activities), u2, k2 == m.selectedKey, remote, lsRotationFor(a2, m.rotationStart, now), m.animFrame, grow, now)
-			rendered := ofBeside(p, width, c1, c2)
-			body = append(body, rendered...)
-			rowEnd := len(body) - 1
-			cardRanges[k1] = [2]int{rowStart, rowEnd}
-			cardRanges[k2] = [2]int{rowStart, rowEnd}
-			if k1 == m.selectedKey || k2 == m.selectedKey {
-				keepFrom, keepTo = rowStart, rowEnd
-			}
+			rowBlocks = append(rowBlocks, lsCardRowBlock{
+				lines: ofBeside(p, width, c1, c2),
+				keys:  []string{k1, k2},
+			})
 		} else {
 			a1 := accounts[i]
 			k1 := lsAccountKey(a1)
@@ -326,21 +325,73 @@ func lsRenderAccountCards(
 				sCopy := s
 				u1 = &sCopy
 			}
-			c1 := lsAccountCardSpec(p, a1, lsAccountActivity(a1, m.activities), u1, k1 == m.selectedKey, m.data.Source != nil, lsRotationFor(a1, m.rotationStart, now), m.animFrame, grow, now)
+			c1 := lsAccountCardSpec(p, a1, lsAccountActivity(a1, m.activities), u1, k1 == m.selectedKey, remote, lsRotationFor(a1, m.rotationStart, now), m.animFrame, grow, now)
 			cardW := width
 			if cols == 2 && len(accounts) > 1 {
 				cardW = halfW
 			}
-			rendered := ofBeside(p, cardW, c1)
-			body = append(body, rendered...)
-			rowEnd := len(body) - 1
-			cardRanges[k1] = [2]int{rowStart, rowEnd}
-			if k1 == m.selectedKey {
-				keepFrom, keepTo = rowStart, rowEnd
+			rowBlocks = append(rowBlocks, lsCardRowBlock{
+				lines: ofBeside(p, cardW, c1),
+				keys:  []string{k1},
+			})
+		}
+	}
+
+	// 2. 把完整卡片行装入整页：只要下一整行（含行间 1 空行）放不下就换下一页，零半截卡片
+	var pages [][]lsCardRowBlock
+	var cur []lsCardRowBlock
+	curH := 0
+	for _, rb := range rowBlocks {
+		h := len(rb.lines)
+		needed := h
+		if len(cur) > 0 {
+			needed++ // 卡片行之间的 1 行呼吸留白
+		}
+		if len(cur) > 0 && curH+needed > room {
+			pages = append(pages, cur)
+			cur = []lsCardRowBlock{rb}
+			curH = h
+		} else {
+			cur = append(cur, rb)
+			curH += needed
+		}
+	}
+	if len(cur) > 0 {
+		pages = append(pages, cur)
+	}
+
+	pageKeys = make([][]string, len(pages))
+	activePage = 0
+	foundSelected := false
+	for pi, pg := range pages {
+		for _, rb := range pg {
+			for _, k := range rb.keys {
+				pageKeys[pi] = append(pageKeys[pi], k)
+				if k == m.selectedKey {
+					activePage = pi
+					foundSelected = true
+				}
 			}
 		}
 	}
-	return body, keepFrom, keepTo, cardRanges, cols
+	if !foundSelected && m.cardPage >= 0 && m.cardPage < len(pages) {
+		activePage = m.cardPage
+	}
+
+	// 3. 仅渲染当前整页，并记录当前页每张卡片的精确行区间
+	pg := pages[activePage]
+	for ri, rb := range pg {
+		if ri > 0 {
+			pageLines = append(pageLines, "")
+		}
+		start := len(pageLines)
+		pageLines = append(pageLines, rb.lines...)
+		end := len(pageLines) - 1
+		for _, k := range rb.keys {
+			cardRanges[k] = [2]int{start, end}
+		}
+	}
+	return pageLines, cardRanges, cols, pageKeys, activePage
 }
 
 // lsDetailView 渲染选中账号的完整详情卡片视图（Enter 打开，Esc 返回）。

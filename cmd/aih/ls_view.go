@@ -187,10 +187,15 @@ func lsPlainIdentity(a *lsAccount) string {
 		}
 		return lsCleanLine(a.Account.DisplayName)
 	}
-	for _, s := range []string{a.Account.Email, a.Account.DisplayName} {
-		if strings.TrimSpace(s) != "" {
-			return lsCleanLine(s)
+	best := ""
+	for _, s := range append(append([]string(nil), a.IdentityVariants...), a.Account.Email, a.Account.DisplayName) {
+		c := lsCleanLine(s)
+		if displayWidth(c) > displayWidth(best) {
+			best = c
 		}
+	}
+	if best != "" {
+		return best
 	}
 	return "未识别身份"
 }
@@ -380,6 +385,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	s := newOFScreen(p, width)
 	m.hits = nil
 	m.cardHits = nil
+	m.footerHits = nil
 	groups := m.filteredGroups()
 	flat := m.flatAccounts()
 	m.ensureSelection(flat)
@@ -474,13 +480,24 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 	}
 	useCards := !m.tableMode && s.main >= 62 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
 	modeHint := ""
-	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) {
-		modeLabel := "卡片"
-		if !useCards {
-			modeLabel = "列表"
+	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.main >= 62 {
+		cardBtn := ofDimText(p, " 卡片 ")
+		listBtn := ofDimText(p, " 列表 ")
+		if useCards {
+			cardBtn = ofPill(p, "卡片", ofPink)
+		} else {
+			listBtn = ofPill(p, "列表", ofPink)
 		}
-		modeHint = ofDimText(p, "v "+modeLabel)
-		m.hits = append(m.hits, lsHit{x: mainStartX + s.main - ofSize(modeHint), y: 4, width: ofSize(modeHint), action: "toggle-view"})
+		vKey := ofDimText(p, "v")
+		modeHint = cardBtn + " " + listBtn + " " + vKey
+		totalW := ofSize(modeHint)
+		cardW := ofSize(cardBtn)
+		listW := ofSize(listBtn)
+		startX := mainStartX + s.main - totalW
+		m.hits = append(m.hits,
+			lsHit{x: startX, y: 4, width: cardW, action: "mode-cards"},
+			lsHit{x: startX + cardW + 1, y: 4, width: listW + 2, action: "mode-table"},
+		)
 	}
 	columns := ""
 	if !useCards && layout.meters > 0 && !m.help && !m.detail && (m.finder == nil || !m.finder.open) {
@@ -503,21 +520,33 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		head = append(head, "")
 	}
 
-	// 主体：全局查找 / 键位帮助 / 账号详情 / OpenFactory 卡片网格 / 紧凑表格。
+	mid := height - len(top) - 2
+	room := maxInt(1, mid-len(head))
+
+	// 主体：全局查找 / 键位帮助 / 账号详情 / 整页不腰斩卡片网格 / 宋式紧凑表格。
 	body := make([]string, 0, 64)
 	keepFrom, keepTo := -1, -1
 	var cardRanges map[string][2]int
 	m.gridCols = 1
 	switch {
 	case m.finder != nil && m.finder.open:
-		body = m.finder.render(p, s.main, maxInt(10, height-len(top)-len(head)-2), len(top)+len(head)+1)
+		m.cardPages, m.cardTotalPages = nil, 0
+		body = m.finder.render(p, s.main, maxInt(10, room), len(top)+len(head)+1)
 	case m.help:
+		m.cardPages, m.cardTotalPages = nil, 0
 		body = lsViewHelp(p, s.main, m.returnToServers, m.data.Source != nil)
 	case m.detail:
+		m.cardPages, m.cardTotalPages = nil, 0
 		body = lsDetailView(p, m, m.selectedAccount(flat), s.main, now)
 	case useCards:
-		body, keepFrom, keepTo, cardRanges, m.gridCols = lsRenderAccountCards(p, m, flat, s.main, grow, now)
+		var pageKeys [][]string
+		var activePage int
+		body, cardRanges, m.gridCols, pageKeys, activePage = lsRenderAccountCardsPaged(p, m, flat, s.main, room, grow, now)
+		m.cardPages = pageKeys
+		m.cardPage = activePage
+		m.cardTotalPages = len(pageKeys)
 	default:
+		m.cardPages, m.cardTotalPages = nil, 0
 		if len(groups) == 0 {
 			msg := "当前范围暂无账号"
 			if strings.TrimSpace(m.query) != "" {
@@ -566,35 +595,72 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		}
 	}
 
-	keys := []ofKey{{"↑↓←→", "选择"}, {"Enter", "详情"}, {"v", "卡片/列表"}, {"Tab", "状态"}, {"/", "筛选"}, {"y", "复制"}, {"Ctrl+K", "跳转"}, {"?", "键位"}, {"q", "退出"}}
+	actions := []terminalAction{
+		{"↑↓←→", "选择", ""},
+		{"Enter", "详情", "enter"},
+		{"v", "卡片/列表", "v"},
+		{"Tab", "状态", "tab"},
+		{"/", "筛选", "/"},
+		{"y", "复制", "y"},
+		{"Ctrl+K", "跳转", "ctrl-k"},
+		{"?", "键位", "?"},
+		{"q", "退出", "q"},
+	}
 	switch {
 	case m.finder != nil && m.finder.open:
-		keys = []ofKey{{"↑↓", "选择"}, {"Enter", "跳转"}, {"Esc", "关闭查找"}}
+		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", "enter"}, {"Esc", "关闭查找", "esc"}}
 	case m.detail:
-		keys = []ofKey{{"↑↓", "滚动"}, {"y", "复制引用"}, {"Esc", "返回列表"}, {"q", "退出"}}
+		actions = []terminalAction{{"↑↓", "滚动", ""}, {"y", "复制引用", "y"}, {"Esc", "返回列表", "esc"}, {"q", "退出", "q"}}
 	case m.help:
-		keys = []ofKey{{"esc", "返回"}, {"?", "关闭"}, {"q", "退出"}}
+		actions = []terminalAction{{"Esc", "返回", "esc"}, {"?", "关闭", "?"}, {"q", "退出", "q"}}
 	case m.editing:
-		keys = []ofKey{{"enter", "保留筛选"}, {"ctrl u", "清空"}, {"esc", "清空并退出"}}
+		actions = []terminalAction{{"Enter", "保留筛选", "enter"}, {"Ctrl+U", "清空", "ctrl-u"}, {"Esc", "清空并退出", "esc"}}
 	}
 	if m.returnToServers && !m.editing && !m.detail && (m.finder == nil || !m.finder.open) {
-		keys[len(keys)-1] = ofKey{"q / Esc", "返回 Server"}
+		actions[len(actions)-1] = terminalAction{"q / Esc", "返回 Server", "q"}
 	}
 
-	mid := height - len(top) - 2
-	room := maxInt(1, mid-len(head))
-	window, offset := ofWindow(body, room, m.offset, keepFrom, keepTo)
-	m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
+	var window []string
+	var offset int
+	if useCards {
+		// 卡片模式按整页渲染，整页直接展示，绝不裁切半截卡片
+		window = body
+		if len(window) > room {
+			window = window[:room]
+		}
+		offset = 0
+		m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = 0, len(window), len(window), room
+	} else {
+		kf, kt := keepFrom, keepTo
+		if m.freeScroll {
+			kf, kt = -1, -1
+		}
+		window, offset = ofWindow(body, room, m.offset, kf, kt)
+		m.scrollStart, m.scrollEnd, m.scrollTotal, m.pageSize = offset, offset+len(window), len(body), room
+	}
 	if useCards && len(cardRanges) > 0 {
 		halfW := (s.main - ofCardGap) / 2
-		for idx, a := range flat {
+		pageKeyList := flat
+		if m.cardPage >= 0 && m.cardPage < len(m.cardPages) {
+			byKey := make(map[string]*lsAccount, len(flat))
+			for _, a := range flat {
+				byKey[lsAccountKey(a)] = a
+			}
+			pageKeyList = make([]*lsAccount, 0, len(m.cardPages[m.cardPage]))
+			for _, k := range m.cardPages[m.cardPage] {
+				if a := byKey[k]; a != nil {
+					pageKeyList = append(pageKeyList, a)
+				}
+			}
+		}
+		for idx, a := range pageKeyList {
 			k := lsAccountKey(a)
 			rg, ok := cardRanges[k]
 			if !ok {
 				continue
 			}
-			visStart := maxInt(rg[0], offset)
-			visEnd := minInt(rg[1], offset+len(window)-1)
+			visStart := maxInt(rg[0], 0)
+			visEnd := minInt(rg[1], len(window)-1)
 			if visEnd < visStart {
 				continue
 			}
@@ -609,7 +675,7 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 			}
 			m.cardHits = append(m.cardHits, lsCardHit{
 				x:      x,
-				y:      len(top) + len(head) + (visStart - offset) + 1,
+				y:      len(top) + len(head) + visStart + 1,
 				width:  w,
 				height: visEnd - visStart + 1,
 				key:    k,
@@ -617,12 +683,26 @@ func buildLSFrame(m *lsScreenModel, width int, height int, now time.Time) ([]str
 		}
 	}
 	right := now.Format("15:04")
-	if len(body) > room {
+	hasPager := false
+	if useCards && m.cardTotalPages > 1 {
+		right = fmt.Sprintf("‹ %d/%d ›", m.cardPage+1, m.cardTotalPages)
+		hasPager = true
+	} else if !useCards && len(body) > room {
 		right = lsPageLabel(offset, room, len(body))
-		x := 3 + s.avail - ofSize(right)
-		m.hits = append(m.hits, lsHit{x: x, y: height, width: 2, action: "prev-page"}, lsHit{x: x + ofSize(right) - 2, y: height, width: 2, action: "next-page"})
+		hasPager = true
 	}
-	foot := []string{s.row(""), s.row(ofFoot(p, keys, right, s.avail))}
+	if hasPager {
+		rw := ofSize(right)
+		x := 3 + s.avail - rw
+		half := maxInt(2, rw/2)
+		m.hits = append(m.hits,
+			lsHit{x: x, y: height, width: half, action: "prev-page"},
+			lsHit{x: x + half, y: height, width: maxInt(2, rw-half), action: "next-page"},
+		)
+	}
+	footBar, footHits := terminalActionBar(p, actions, right, s.avail, 3, height)
+	m.footerHits = footHits
+	foot := []string{s.row(""), s.row(footBar)}
 
 	s.sideLines = lsSideLines(p, m, collectLSGroups(m.data, ""), s.side, mid, ok, active, throttled, errs, disabled)
 	mainLines := append(append([]string(nil), head...), window...)

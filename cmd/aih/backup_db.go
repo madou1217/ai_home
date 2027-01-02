@@ -42,7 +42,7 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 		return nil
 
 	case "create", "add":
-		if err := rejectExtraPositionals(positionals); err != nil {
+		if err := backupDBRejectExtraPositionals(positionals); err != nil {
 			return err
 		}
 		note := strings.TrimSpace(flags["note"])
@@ -65,9 +65,9 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 			return writeJSONDocument(runtime.stdout, map[string]any{"ok": true, "backup": m})
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 数据库备份已创建并校验通过：%s\n", m.ID)
-		_, _ = fmt.Fprintf(runtime.stdout, "  位置: %s\n", fmtBackupDir(home, m.ID))
+		_, _ = fmt.Fprintf(runtime.stdout, "  位置: %s\n", backupDBDirText(home, m.ID))
 		_, _ = fmt.Fprintf(runtime.stdout, "  大小: 压缩后 %.1f MB / 原始 %.1f MB（SHA-256 %s）\n",
-			float64(m.CompressedSize)/(1<<20), float64(m.Size)/(1<<20), shortHex(m.SHA256))
+			float64(m.CompressedSize)/(1<<20), float64(m.Size)/(1<<20), backupDBShortHex(m.SHA256))
 		_, _ = fmt.Fprintf(runtime.stdout, "  耗时: %.1fs（integrity_check=ok，超出保留份数的旧备份已自动清理）\n", float64(m.DurationMS)/1000)
 		return nil
 
@@ -175,7 +175,7 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 			return writeJSONDocument(runtime.stdout, map[string]any{"ok": true, "settings": current})
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "自动备份: %s（间隔 %d 分钟，最多保留 %d 份，磁盘最小空闲 %d GB）\n",
-			onOffText(current.AutoEnabled), current.IntervalMinutes, current.MaxCount, current.MinFreeGB)
+			backupDBOnOffText(current.AutoEnabled), current.IntervalMinutes, current.MaxCount, current.MinFreeGB)
 		return nil
 
 	case "restore":
@@ -268,7 +268,7 @@ func writeBackupDBOverview(out io.Writer, ov dbbackup.Overview) {
 	}
 	_, _ = fmt.Fprintf(out, "健康状态: %s（%s，%s）\n", ov.Health.State, ov.Health.Message, healthAt)
 	_, _ = fmt.Fprintf(out, "自动备份: %s（每 %d 分钟，最多 %d 份） · 已存 %d 份（压缩共 %.1f MB）\n",
-		onOffText(ov.Settings.AutoEnabled), ov.Settings.IntervalMinutes, ov.Settings.MaxCount, len(ov.Backups), float64(ov.TotalCompressedBytes)/(1<<20))
+		backupDBOnOffText(ov.Settings.AutoEnabled), ov.Settings.IntervalMinutes, ov.Settings.MaxCount, len(ov.Backups), float64(ov.TotalCompressedBytes)/(1<<20))
 	if ov.PendingRestore != nil {
 		_, _ = fmt.Fprintf(out, "待应用恢复: %s（下次服务重启时自动应用，可执行 aih backup db cancel-restore 取消）\n", ov.PendingRestore.ID)
 	}
@@ -283,12 +283,12 @@ func writeBackupDBOverview(out io.Writer, ov dbbackup.Overview) {
 	_, _ = fmt.Fprintln(out, "ID                        创建时间            来源        压缩后/原始(MB)    校验    备注")
 	for _, m := range ov.Backups {
 		_, _ = fmt.Fprintf(out, "%-25s %-19s %-11s %6.0f/%-7.0f %-7s %s\n",
-			m.ID, m.CreatedAt.Local().Format("2006-01-02 15:04:05"), truncateRunesSimple(m.Source, 10),
-			float64(m.CompressedSize)/(1<<20), float64(m.Size)/(1<<20), m.VerifyState, truncateRunesSimple(m.Note, 24))
+			m.ID, m.CreatedAt.Local().Format("2006-01-02 15:04:05"), backupDBTruncate(m.Source, 10),
+			float64(m.CompressedSize)/(1<<20), float64(m.Size)/(1<<20), m.VerifyState, backupDBTruncate(m.Note, 24))
 	}
 }
 
-func rejectExtraPositionals(p []string) error {
+func backupDBRejectExtraPositionals(p []string) error {
 	if len(p) > 0 {
 		return fmt.Errorf("该命令不接受位置参数: %s", strings.Join(p, " "))
 	}
@@ -302,25 +302,25 @@ func backupFirstPositional(p []string) string {
 	return strings.TrimSpace(p[0])
 }
 
-func onOffText(on bool) string {
+func backupDBOnOffText(on bool) string {
 	if on {
 		return "开"
 	}
 	return "关"
 }
 
-func shortHex(s string) string {
+func backupDBShortHex(s string) string {
 	if len(s) > 16 {
 		return s[:16]
 	}
 	return s
 }
 
-func fmtBackupDir(home, id string) string {
+func backupDBDirText(home, id string) string {
 	return strings.TrimRight(home, "/") + "/backups/database/" + id
 }
 
-func truncateRunesSimple(s string, n int) string {
+func backupDBTruncate(s string, n int) string {
 	r := []rune(strings.ReplaceAll(s, "\n", " "))
 	if len(r) <= n {
 		return string(r)

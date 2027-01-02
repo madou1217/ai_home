@@ -260,7 +260,7 @@ func detectDarkBackground(input *os.File, out *os.File) (bool, string) {
 	}
 	// Preserve every non-OSC user byte verbatim (no TrimSpace that would eat
 	// Space or CR keys pressed during the probe window).
-	pending := string(osc11AnyRe.ReplaceAllBytes(collected, nil))
+	pending := string(osc11AnyRe.ReplaceAll(collected, nil))
 	prefixIdx := osc11PrefixRe.FindIndex(collected)
 	if prefixIdx != nil {
 		rest := collected[prefixIdx[1]:]

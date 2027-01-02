@@ -95,6 +95,7 @@ func runOpenCodeAccountTest(arguments []string) int {
 	if binaryErr == nil && containsString(modes, "cli") {
 		hostCredentials = loadHostOpenCodeCredentials(ctx, binary)
 	}
+	accountLanes := loadOpenCodeAccountLanes(home)
 	catalog, catalogErr := providers.NewCatalog(providers.BuiltinManifest())
 	if catalogErr != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "aih:", catalogErr)
@@ -135,7 +136,7 @@ func runOpenCodeAccountTest(arguments []string) int {
 				if snapshotErr != nil {
 					result.detail = "读取账号凭据失败: " + snapshotErr.Error()
 				} else {
-					result.passed, result.detail = testOpenCodeCLI(testCtx, binary, snapshot.Credential(), hostCredentials, options.model)
+					result.passed, result.detail = testOpenCodeCLI(testCtx, binary, snapshot.Credential(), hostCredentials, options.model, accountLanes[testCase.accountRef])
 				}
 			}
 		}
@@ -520,7 +521,7 @@ func compactErrorBody(body []byte) string {
 	return text
 }
 
-func testOpenCodeCLI(ctx context.Context, binary string, credential accountapp.Credential, hostCredentials map[string]hostOpenCodeRecord, model string) (bool, string) {
+func testOpenCodeCLI(ctx context.Context, binary string, credential accountapp.Credential, hostCredentials map[string]hostOpenCodeRecord, model, proxyURL string) (bool, string) {
 	record, accountID, expires, ok := opencodeCredentialRecord(credential)
 	if !ok {
 		return false, "非 OAuth 凭据，跳过 CLI 测试"
@@ -568,7 +569,7 @@ func testOpenCodeCLI(ctx context.Context, binary string, credential accountapp.C
 	if err := os.WriteFile(credentialFile, credentialBytes, 0o600); err != nil {
 		return false, err.Error()
 	}
-	environment := isolatedOpenCodeEnv(root)
+	environment := isolatedOpenCodeEnv(root, proxyURL)
 	importCommand := exec.CommandContext(ctx, binary, "--standalone", "auth", "import", credentialFile)
 	importCommand.Env = environment
 	if output, err := importCommand.CombinedOutput(); err != nil {
@@ -590,7 +591,7 @@ func testOpenCodeCLI(ctx context.Context, binary string, credential accountapp.C
 	return false, "CLI 输出缺少 OPENCODE_OK: " + compactText(combined)
 }
 
-func isolatedOpenCodeEnv(root string) []string {
+func isolatedOpenCodeEnv(root, proxyURL string) []string {
 	base := os.Environ()
 	kept := make([]string, 0, len(base)+6)
 	for _, entry := range base {
@@ -611,7 +612,36 @@ func isolatedOpenCodeEnv(root string) []string {
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		"TERM=xterm-256color",
 	)
+	if proxyURL = strings.TrimSpace(proxyURL); proxyURL != "" {
+		kept = append(kept,
+			"HTTP_PROXY="+proxyURL,
+			"HTTPS_PROXY="+proxyURL,
+			"ALL_PROXY="+proxyURL,
+			"http_proxy="+proxyURL,
+			"https_proxy="+proxyURL,
+			"all_proxy="+proxyURL,
+		)
+	}
 	return kept
+}
+
+// loadOpenCodeAccountLanes 读取出口池运行态里账号绑定的本地车道代理，
+// 让隔离 CLI 测试与真实 aih opencode 启动走同一条账号出口。
+func loadOpenCodeAccountLanes(home string) map[string]string {
+	if strings.TrimSpace(home) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "run", "egress-pool", "state.json"))
+	if err != nil {
+		return nil
+	}
+	var state struct {
+		Lanes map[string]string `json:"lanes"`
+	}
+	if json.Unmarshal(raw, &state) != nil {
+		return nil
+	}
+	return state.Lanes
 }
 
 func compactProcessOutput(output []byte, err error) string {

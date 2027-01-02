@@ -105,7 +105,7 @@ func TestReadActivityCodebuddyLiveStateOverridesGenericThinking(t *testing.T) {
 	}
 }
 
-func TestReadActivityCodebuddyLiveStateOverridesStaleReasoning(t *testing.T) {
+func TestReadActivityCodebuddyReasoningTextWinsOverLiveState(t *testing.T) {
 	const projectDir = "Users-model-proj"
 	hostHome := t.TempDir()
 	transcript := `{"type":"message","role":"user","content":"hello","timestamp":1700000000000}` + "\n" +
@@ -117,8 +117,8 @@ func TestReadActivityCodebuddyLiveStateOverridesStaleReasoning(t *testing.T) {
 		`[12/31/2026, 3:18:39 PM.255] [Info] [pid=4129] [SessionRunStateMachine] transition | sessionId=` + codebuddyStateTestSID + ` | event=MODEL_STREAM_STARTED | from=model_requesting | to=model_streaming | lifecycle=running | busy=true`,
 	}, time.Time{})
 	got := ReadActivity(context.Background(), Options{HostHomeDir: hostHome}, "codebuddy", codebuddyStateTestSID, projectDir)
-	if !got.Active || got.Kind != "streaming" || got.Text != "模型输出中" {
-		t.Fatalf("activity = %+v, want live streaming state over stale reasoning text", got)
+	if !got.Active || got.Kind != "reasoning" || got.Text != "Inspect the repository layout" {
+		t.Fatalf("activity = %+v, want latest reasoning text over generic live streaming label", got)
 	}
 }
 

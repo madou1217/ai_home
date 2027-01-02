@@ -19,11 +19,11 @@
   left: 0;
   right: 0;
   height: 2px;
-  z-index: 980;
+  z-index: 1220;
   pointer-events: none;
   overflow: hidden;
   opacity: 1;
-  transition: opacity 240ms ease;
+  transition: opacity 260ms ease;
 }
 
 .topLaserExiting {
@@ -44,20 +44,29 @@
   animation: aihLaserLoop 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-/* 页面级居中过渡幕布：毛玻璃轻覆盖，绝不破坏页面布局，淡出后自动卸载 */
+/* 页面级居中过渡幕布：毛玻璃轻覆盖工作区（避开顶栏 60px 与侧栏 260px），淡出后自动卸载 */
 .veilOverlay {
   position: fixed;
-  inset: 60px 0 0 0;
-  z-index: 960;
+  top: 60px;
+  left: 260px;
+  right: 0;
+  bottom: 0;
+  z-index: 1200;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  background: rgba(7, 13, 24, 0.56);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(7, 13, 24, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   opacity: 1;
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (max-width: 992px) {
+  .veilOverlay {
+    left: 0;
+  }
 }
 
 .veilExiting {

@@ -85,7 +85,10 @@ func Install() error {
 		}
 		tls := libc.NewTLS()
 		defer tls.Close()
-		rc := sqlite3.Xsqlite3_config(tls, int32(sqlite3.SQLITE_CONFIG_MUTEX), uintptr(unsafe.Pointer(&methods)))
+		bp := tls.Alloc(8)
+		defer tls.Free(8)
+		rc := sqlite3.Xsqlite3_config(tls, int32(sqlite3.SQLITE_CONFIG_MUTEX), libc.VaList(bp, uintptr(unsafe.Pointer(&methods))))
+		runtime.KeepAlive(&methods)
 		if rc != sqlite3.SQLITE_OK {
 			installErr = fmt.Errorf("sqlite3_config(SQLITE_CONFIG_MUTEX) failed rc=%d", rc)
 			_, _ = fmt.Fprintf(os.Stderr, "[sqlitemutex] 无法注入进程内互斥锁: %v\n", installErr)

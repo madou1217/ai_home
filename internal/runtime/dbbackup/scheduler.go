@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 )
 
-// RunHealthCheck 在后台对活库执行 PRAGMA quick_check(1) 并持久化结果供 CLI/API 查看。
+// RunHealthCheck 在后台对活库执行 PRAGMA quick_check(1) 并持久化结果供 CLI/API/SSE 查看。
 func RunHealthCheck(ctx context.Context, aiHomeDir string) Health {
 	started := time.Now()
 	s := NewService(aiHomeDir)
@@ -18,6 +19,7 @@ func RunHealthCheck(ctx context.Context, aiHomeDir string) Health {
 	h := Health{CheckedAt: time.Now(), State: "error"}
 	if err != nil {
 		h.Message = err.Error()
+		s.recordHealth(h)
 		return h
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -26,13 +28,14 @@ func RunHealthCheck(ctx context.Context, aiHomeDir string) Health {
 	if openErr != nil {
 		h.Message = openErr.Error()
 		h.DurationMS = time.Since(started).Milliseconds()
-		s.recordHealth(checkCtx, h)
+		s.recordHealth(h)
 		return h
 	}
 	defer db.Close()
 	var result string
 	qErr := db.QueryRowContext(checkCtx, "PRAGMA quick_check(1)").Scan(&result)
 	h.DurationMS = time.Since(started).Milliseconds()
+	h.CheckedAt = time.Now()
 	if qErr != nil {
 		h.State = "corrupt"
 		if ctx.Err() != nil || checkCtx.Err() != nil {
@@ -48,38 +51,45 @@ func RunHealthCheck(ctx context.Context, aiHomeDir string) Health {
 		h.State = "corrupt"
 		h.Message = result
 	}
-	s.recordHealth(context.Background(), h)
+	s.recordHealth(h)
 	return h
 }
 
-func (s *Service) recordHealth(ctx context.Context, h Health) {
+func (s *Service) recordHealth(h Health) {
 	s.healthMu.Lock()
 	s.lastHealth = h
 	s.healthMu.Unlock()
+
 	dbPath, err := s.dbPath()
-	if err != nil {
-		return
+	if err == nil {
+		encoded, encErr := json.Marshal(h)
+		if encErr == nil {
+			writeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_ = appstate.UpdateKV(writeCtx, dbPath, healthKVKey, func(_ string, _ bool) (string, error) {
+				return string(encoded), nil
+			})
+			cancel()
+		}
 	}
-	encoded, err := json.Marshal(h)
-	if err != nil {
-		return
-	}
-	writeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	_ = appstate.UpdateKV(writeCtx, dbPath, healthKVKey, func(_ string, _ bool) (string, error) {
-		return string(encoded), nil
-	})
+	s.notifySubs()
 }
 
-// StartScheduler 启动后台自动备份与健康自检；ctx 取消时自动退出。
+// StartScheduler 启动后台持续监控、深度健康自检与自动备份；ctx 取消或调用返回的 stop 时退出。
 func StartScheduler(ctx context.Context, aiHomeDir string) func() {
 	svc := NewService(aiHomeDir)
 	loopCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
+	var wg sync.WaitGroup
+
+	wg.Add(1)
 	go func() {
-		defer close(done)
+		defer wg.Done()
+		svc.startMonitorLoop(loopCtx)
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		svc.cleanupStaleTemps()
-		// 服务起来后先稳定 45 秒再做首轮检查，不抢启动窗口。
 		timer := time.NewTimer(45 * time.Second)
 		defer timer.Stop()
 		select {
@@ -87,9 +97,6 @@ func StartScheduler(ctx context.Context, aiHomeDir string) func() {
 			return
 		case <-timer.C:
 		}
-
-		lastHealthRun := time.Now()
-		_ = RunHealthCheck(loopCtx, aiHomeDir)
 		maybeAutoBackup(loopCtx, svc)
 
 		ticker := time.NewTicker(1 * time.Minute)
@@ -99,17 +106,14 @@ func StartScheduler(ctx context.Context, aiHomeDir string) func() {
 			case <-loopCtx.Done():
 				return
 			case <-ticker.C:
-				if time.Since(lastHealthRun) >= 24*time.Hour {
-					lastHealthRun = time.Now()
-					_ = RunHealthCheck(loopCtx, aiHomeDir)
-				}
 				maybeAutoBackup(loopCtx, svc)
 			}
 		}
 	}()
+
 	return func() {
 		cancel()
-		<-done
+		wg.Wait()
 	}
 }
 
@@ -138,6 +142,5 @@ func maybeAutoBackup(ctx context.Context, svc *Service) {
 	if err != nil {
 		return
 	}
-	// 后台自动任务由 job goroutine 执行；此处只在启动日志记录已触发。
 	log.Printf("[dbbackup] auto backup started (job=%s interval=%dmin keep=%d)", job.ID, st.IntervalMinutes, st.MaxCount)
 }

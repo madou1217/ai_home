@@ -231,6 +231,15 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 		}
 		return nil
 
+	case "monitor", "watch":
+		return runBackupDBMonitorCommand(ctx, home, flags, jsonOut, runtime)
+
+	case "events":
+		return runBackupDBMonitorEventsCommand(ctx, home, flags, jsonOut, runtime)
+
+	case "monitor-config":
+		return runBackupDBMonitorConfigCommand(ctx, home, flags, jsonOut, runtime)
+
 	case "cancel-restore":
 		if err := service.CancelRestore(); err != nil {
 			return err
@@ -256,6 +265,9 @@ func writeBackupDBUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih backup db restore <ID> --dry-run 预览恢复计划并确认备份可读")
 	_, _ = fmt.Fprintln(output, "  aih backup db restore <ID> --yes     校验并暂存恢复副本，重启服务在开库前原子替换")
 	_, _ = fmt.Fprintln(output, "  aih backup db health                 立即对当前活库执行 PRAGMA quick_check")
+	_, _ = fmt.Fprintln(output, "  aih backup db monitor [--watch] [--interval 秒] [--json]  查看持续健康监控指标与趋势（在线读 server，离线回落快照）")
+	_, _ = fmt.Fprintln(output, "  aih backup db events [--limit N] [--json]   查看持续监控记录的最近数据库异常事件")
+	_, _ = fmt.Fprintln(output, "  aih backup db monitor-config [--enable|--disable] [--sample-seconds N] [--health-interval 分钟] [--wal-warn-mb N] [--latency-warn-ms N]")
 	_, _ = fmt.Fprintln(output, "  aih backup db cancel-restore         取消尚未重启应用的恢复暂存")
 }
 
@@ -269,6 +281,8 @@ func writeBackupDBOverview(out io.Writer, ov dbbackup.Overview) {
 	_, _ = fmt.Fprintf(out, "健康状态: %s（%s，%s）\n", ov.Health.State, ov.Health.Message, healthAt)
 	_, _ = fmt.Fprintf(out, "自动备份: %s（每 %d 分钟，最多 %d 份） · 已存 %d 份（压缩共 %.1f MB）\n",
 		backupDBOnOffText(ov.Settings.AutoEnabled), ov.Settings.IntervalMinutes, ov.Settings.MaxCount, len(ov.Backups), float64(ov.TotalCompressedBytes)/(1<<20))
+	_, _ = fmt.Fprintf(out, "持续监控: 状态=%s · 点查=%d ms · 近5分钟异常(522=%d, 非DB=%d, 损坏=%d)（aih backup db monitor 查看详情）\n",
+		ov.Monitor.Level, ov.Monitor.ProbeMS, ov.Monitor.Window5m.IO522, ov.Monitor.Window5m.NotDB26, ov.Monitor.Window5m.Corrupt)
 	if ov.PendingRestore != nil {
 		_, _ = fmt.Fprintf(out, "待应用恢复: %s（下次服务重启时自动应用，可执行 aih backup db cancel-restore 取消）\n", ov.PendingRestore.ID)
 	}

@@ -292,8 +292,9 @@ func parseBackupTokens(arguments []string) ([]string, map[string]string, error) 
 		"--recovery-token": true, "--attempt-token": true,
 		"--out": true, "--dir": true, "--target": true, "--note": true,
 		"--keep": true, "--auto": true, "--max-count": true,
+		"--sample-seconds": true, "--health-interval": true, "--wal-warn-mb": true, "--latency-warn-ms": true, "--limit": true,
 	}
-	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true, "--json": true, "--yes": true}
+	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true, "--json": true, "--yes": true, "--watch": true, "--enable": true, "--disable": true}
 	positionals := make([]string, 0)
 	flags := map[string]string{}
 	for index := 0; index < len(arguments); index++ {

@@ -26,10 +26,26 @@ type Service struct {
 
 	healthMu   sync.Mutex
 	lastHealth Health
+
+	monitor *monitorRuntime
+
+	settingsMu      sync.Mutex
+	settingsCache   Settings
+	settingsCacheAt time.Time
+
+	subMu sync.Mutex
+	subs  map[chan struct{}]struct{}
 }
 
+// NewService 按数据根目录返回进程内唯一实例：自动备份、手动备份、健康自检与监控共享同一互斥与状态。
 func NewService(aiHomeDir string) *Service {
-	return &Service{aiHomeDir: filepath.Clean(strings.TrimSpace(aiHomeDir))}
+	cleaned := filepath.Clean(strings.TrimSpace(aiHomeDir))
+	if v, ok := servicesByDir.Load(cleaned); ok {
+		return v.(*Service)
+	}
+	svc := &Service{aiHomeDir: cleaned, monitor: newMonitorRuntime()}
+	actual, _ := servicesByDir.LoadOrStore(cleaned, svc)
+	return actual.(*Service)
 }
 
 // RootDir 返回唯一受管备份目录（<AIH_HOME>/backups/database）。
@@ -93,6 +109,11 @@ func (s *Service) SaveSettings(ctx context.Context, next Settings) (Settings, er
 	err = appstate.UpdateKV(ctx, dbPath, settingsKVKey, func(_ string, _ bool) (string, error) {
 		return string(encoded), nil
 	})
+	s.settingsMu.Lock()
+	s.settingsCache = st
+	s.settingsCacheAt = time.Now()
+	s.settingsMu.Unlock()
+	s.notifySubs()
 	return st, err
 }
 
@@ -184,6 +205,7 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 		TotalUncompressedSize: totalRaw,
 		Settings:              st,
 		Health:                health,
+		Monitor:               s.MonitorSnapshot(),
 		Backups:               backups,
 		ActiveJob:             active,
 		LastJob:               last,
@@ -227,6 +249,7 @@ func (s *Service) Delete(id string) error {
 		return err
 	}
 	syncDirBestEffort(s.RootDir())
+	s.notifySubs()
 	return nil
 }
 
@@ -268,6 +291,7 @@ func (s *Service) cleanupStaleTemps() {
 // StartJob 启动一个后台任务（同一时刻只允许一个备份/校验/恢复暂存任务）。
 func (s *Service) StartJob(kind, targetID, note string, sources ...string) (*Job, error) {
 	s.jobMu.Lock()
+	defer s.notifySubs()
 	defer s.jobMu.Unlock()
 	if s.current != nil && s.current.State == "running" {
 		return nil, ErrJobBusy
@@ -293,6 +317,7 @@ func (s *Service) StartJob(kind, targetID, note string, sources ...string) (*Job
 
 func (s *Service) updateJob(id string, mutate func(*Job)) {
 	s.jobMu.Lock()
+	defer s.notifySubs()
 	defer s.jobMu.Unlock()
 	if s.current == nil || s.current.ID != id {
 		return
@@ -303,6 +328,7 @@ func (s *Service) updateJob(id string, mutate func(*Job)) {
 func (s *Service) finishJob(id string, err error, resultMsg string, backupID string) {
 	now := time.Now()
 	s.jobMu.Lock()
+	defer s.notifySubs()
 	defer s.jobMu.Unlock()
 	if s.current == nil || s.current.ID != id {
 		return

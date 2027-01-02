@@ -119,20 +119,21 @@ type PendingMarker struct {
 
 // Overview 汇总备份目录、设置、健康状态、任务与备份列表。
 type Overview struct {
-	OK                    bool           `json:"ok"`
-	Directory             string         `json:"directory"`
-	DBPath                string         `json:"dbPath"`
-	DBSize                int64          `json:"dbSize"`
-	DBWALSize             int64          `json:"dbWalSize"`
-	FreeBytes             int64          `json:"freeBytes"`
-	TotalCompressedBytes  int64          `json:"totalCompressedBytes"`
-	TotalUncompressedSize int64          `json:"totalUncompressedBytes"`
-	Settings              Settings       `json:"settings"`
-	Health                Health         `json:"health"`
-	Backups               []Manifest     `json:"backups"`
-	ActiveJob             *Job           `json:"activeJob,omitempty"`
-	LastJob               *Job           `json:"lastJob,omitempty"`
-	PendingRestore        *PendingMarker `json:"pendingRestore,omitempty"`
+	OK                    bool            `json:"ok"`
+	Directory             string          `json:"directory"`
+	DBPath                string          `json:"dbPath"`
+	DBSize                int64           `json:"dbSize"`
+	DBWALSize             int64           `json:"dbWalSize"`
+	FreeBytes             int64           `json:"freeBytes"`
+	TotalCompressedBytes  int64           `json:"totalCompressedBytes"`
+	TotalUncompressedSize int64           `json:"totalUncompressedBytes"`
+	Settings              Settings        `json:"settings"`
+	Health                Health          `json:"health"`
+	Monitor               MonitorSnapshot `json:"monitor"`
+	Backups               []Manifest      `json:"backups"`
+	ActiveJob             *Job            `json:"activeJob,omitempty"`
+	LastJob               *Job            `json:"lastJob,omitempty"`
+	PendingRestore        *PendingMarker  `json:"pendingRestore,omitempty"`
 }
 
 func validateID(id string) (string, error) {

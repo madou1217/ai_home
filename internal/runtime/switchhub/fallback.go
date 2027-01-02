@@ -206,7 +206,8 @@ func RestartPaneWithAccount(
 		return errors.New("读取会话 registry 失败，拒绝重启")
 	}
 	receiptPath := regPath + ".exit"
-	_, hasReceipt := os.Stat(receiptPath)
+	_, statErr := os.Stat(receiptPath)
+	hasReceipt := statErr == nil
 	origRom, _ := runTmux(ctx, socket, "show-options", "-p", "-t", chosenPaneID, "-v", "remain-on-exit")
 	if strings.TrimSpace(origRom) == "" {
 		origRom = "off"

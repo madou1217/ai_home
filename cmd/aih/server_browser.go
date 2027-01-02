@@ -170,6 +170,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 								model.editing = false
 								model.finder = newOFFinder(buildDefaultFinderItems(newPickerPalette(), ofSidebarSummary{}, model.entries))
 							} else if hit.Req.View != ofViewServers {
+								ofPrepareNavTransition(runtime.stdout, hit.Req)
 								terminal.close()
 								return runOFNavLoop(ctx, runtime, hit.Req)
 							}
@@ -177,6 +178,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 							if idx, ok := model.finder.rowHits[mouse.y]; ok {
 								model.finder.selected = idx
 								if chosen, closed := model.finder.handleKey("enter"); closed && chosen != nil && chosen.Req.View != ofViewServers {
+									ofPrepareNavTransition(runtime.stdout, chosen.Req)
 									terminal.close()
 									return runOFNavLoop(ctx, runtime, chosen.Req)
 								}
@@ -197,6 +199,7 @@ func runServerViewBrowser(ctx context.Context, home string, runtime commandRunti
 				}
 				if model.finder != nil && model.finder.open {
 					if chosen, closed := model.finder.handleKey(ev.key); closed && chosen != nil && chosen.Req.View != ofViewServers {
+						ofPrepareNavTransition(runtime.stdout, chosen.Req)
 						terminal.close()
 						return runOFNavLoop(ctx, runtime, chosen.Req)
 					}

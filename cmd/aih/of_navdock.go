@@ -241,7 +241,13 @@ func runOFNavLoop(ctx context.Context, runtime commandRuntime, firstReq ofNavReq
 		current = nil
 		// 若尚未启动过渡页，立即启动 AI HOME 流光过渡加载舞台；首次目标视图 Draw() 会自动原子接管。
 		ofEnsureTransitionRunning(runtime.stdout, req)
-		err := dispatchOFNavInProcess(ctx, runtime, req)
+		// 此时旧视图已同步停止读键协程；启动过渡期 stdin 静默吸收协程，吞掉加载期间的误点/连点，
+		// 绝不回显 ^[[<0;...M 导致屏抖，也不把过期点击重放进新视图；同时保留 Ctrl+C 即时中断能力。
+		viewCtx, viewCancel := context.WithCancel(ctx)
+		ofStartTransitionDrain(runtime.stdin, viewCancel)
+		err := dispatchOFNavInProcess(viewCtx, runtime, req)
+		ofStopTransitionDrain()
+		viewCancel()
 		if nextReq, jumped := ofExtractNavJump(err); jumped {
 			r := nextReq
 			current = &r
@@ -250,6 +256,9 @@ func runOFNavLoop(ctx context.Context, runtime commandRuntime, firstReq ofNavReq
 		if err != nil {
 			ofStopActiveTransitionImmediate()
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || isSilentCode(err) {
+				if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+					return lsExitCode(130)
+				}
 				return err
 			}
 			// 某子视图缺配置/无数据（如 models 未配管理密钥）时，不把用户踢出统一终端，

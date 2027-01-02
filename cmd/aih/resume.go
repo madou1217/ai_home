@@ -136,6 +136,7 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 			return true, &cliExitError{code: 1}
 		}
 	}
+	ofReleaseTerminalLeaseForExec(runtime.stdout)
 	launchArgs := []string{picked.Provider}
 	if options.account != "" {
 		launchArgs = append(launchArgs, options.account)

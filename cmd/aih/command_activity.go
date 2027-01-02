@@ -114,6 +114,9 @@ func (activity *commandActivity) liveStatus(mark, message string, color [3]int) 
 }
 
 func (activity *commandActivity) write(mark, message string, color [3]int, live bool) {
+	if ofIsAltScreenHeld() {
+		return
+	}
 	width := maxInt(1, activity.width-2)
 	text := mark + " " + strings.TrimSpace(stripANSI(message))
 	rendered := "  " + ofInk(activity.palette, stripANSI(ofCut(text, width)), color)
@@ -173,7 +176,7 @@ func (activity *commandActivity) result(label string, warning bool) {
 }
 
 func (activity *commandActivity) clearLiveForOutput() {
-	if activity == nil {
+	if activity == nil || ofIsAltScreenHeld() {
 		return
 	}
 	activity.mu.Lock()

@@ -5,8 +5,6 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-
-	"golang.org/x/term"
 )
 
 const errTerminalInputClosed = lsExitCode(0)
@@ -29,8 +27,10 @@ func openTerminalSessionInput(runtime commandRuntime, inputOptions pickerInputOp
 	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return nil, nil
 	}
+	// 先同步停止过渡期的 stdin 吸收协程，保证全进程同一时刻最多只有一个 reader 读取 stdin。
+	ofStopTransitionDrain()
 	runtime.activity.handoff()
-	previous, err := term.MakeRaw(int(stdin.Fd()))
+	releaseRaw, err := ofTerminalRawAcquire(stdin)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func openTerminalSessionInput(runtime commandRuntime, inputOptions pickerInputOp
 			stop()
 			signal.Stop(signals)
 			screen.Close()
-			_ = term.Restore(int(stdin.Fd()), previous)
+			releaseRaw()
 		})
 	}}, nil
 }

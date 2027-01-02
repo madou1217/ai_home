@@ -1236,11 +1236,6 @@ func (m *clipStudioModel) frame(width, height int) []string {
 	m.actionHits = nil
 	m.rowHits = map[int]string{}
 
-	lines := []string{""}
-	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, "剪贴板", s.avail, 3, 2)
-	m.navHits = navHits
-	lines = append(lines, s.row(navLine), s.row(ruleLine))
-
 	var txtCnt, urlCnt, imgCnt, fileCnt, pinCnt int
 	for _, it := range m.items {
 		if it.Pinned {
@@ -1256,6 +1251,20 @@ func (m *clipStudioModel) frame(width, height int) []string {
 		default:
 			txtCnt++
 		}
+	}
+
+	topStats := []ofStat{
+		{dot: ofPink, words: fmt.Sprintf("%d 条", len(m.items))},
+	}
+	if pinCnt > 0 {
+		topStats = append(topStats, ofStat{dot: ofWarn, words: fmt.Sprintf("★ %d 置顶", pinCnt)})
+	}
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, "剪贴板", s.avail, 3, 2)
+	m.navHits = navHits
+	lines := []string{
+		s.row(ofTopBar(p, s.avail, "剪贴板", topStats)),
+		s.row(navLine),
+		s.row(ruleLine),
 	}
 
 	now := time.Now()

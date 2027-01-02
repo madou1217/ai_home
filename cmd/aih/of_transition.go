@@ -26,19 +26,27 @@ const (
 )
 
 type ofTransitionSession struct {
-	mu      sync.Mutex
-	output  io.Writer
-	req     ofNavRequest
-	started time.Time
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	stopped bool
+	mu         sync.Mutex
+	output     io.Writer
+	req        ofNavRequest
+	started    time.Time
+	stopCh     chan struct{}
+	doneCh     chan struct{}
+	stopped    bool
+	completing bool
 }
 
 var (
 	ofActiveTransMu sync.Mutex
 	ofActiveTrans   *ofTransitionSession
 )
+
+func ofIsTransitionActive() bool {
+	ofActiveTransMu.Lock()
+	active := ofActiveTrans != nil
+	ofActiveTransMu.Unlock()
+	return active
+}
 
 // ofTransitionMeta 根据目标导航请求解析优雅的中文标题、英文副标与活跃顶栏匹配信息。
 func ofTransitionMeta(req ofNavRequest) (view ofViewID, pageTag, titleCN, titleEN, statusHint string) {
@@ -166,20 +174,29 @@ func ofStartTransition(output io.Writer, req ofNavRequest) {
 
 // ofCompleteActiveTransition 由目标视图首次 terminalScreen.Draw() 自动触发：
 // 确保过渡动效至少完成一次从容优雅的流光扫影（~260ms），随后同步停止动画协程，让首帧原子接管。
+// 在整个过渡驻留期间保持 ofIsTransitionActive()==true，确保鼠标误点全部静默丢弃不穿透。
 func ofCompleteActiveTransition() {
 	ofActiveTransMu.Lock()
 	sess := ofActiveTrans
-	ofActiveTrans = nil
-	ofActiveTransMu.Unlock()
-	if sess == nil {
+	if sess == nil || sess.completing {
+		ofActiveTransMu.Unlock()
 		return
 	}
+	sess.completing = true
+	ofActiveTransMu.Unlock()
+
 	if terminalMotionEnabled() {
 		if remain := ofTransitionMinHold - time.Since(sess.started); remain > 0 && remain <= ofTransitionMinHold {
 			time.Sleep(remain)
 		}
 	}
 	sess.stop()
+
+	ofActiveTransMu.Lock()
+	if ofActiveTrans == sess {
+		ofActiveTrans = nil
+	}
+	ofActiveTransMu.Unlock()
 }
 
 // ofStopActiveTransitionImmediate 立即终止任何活跃过渡动画（用于退出、报错或切入静态输出前）。
@@ -227,7 +244,7 @@ func (t *ofTransitionSession) paintFrame(frame int) {
 		fmt.Fprintf(&body, "\x1b[%d;1H\x1b[0m\x1b[K", i+1)
 	}
 	body.WriteString("\x1b[?2026l")
-	_, _ = io.WriteString(t.output, body.String())
+	_ = ofTermWrite(t.output, body.String())
 }
 
 // renderAnimatedHeroLogo 渲染带斜向流光扫影（Glaze Sheen）的 3D 立体「AI HOME」艺术字。

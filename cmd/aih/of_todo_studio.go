@@ -1292,11 +1292,6 @@ func (m *todoStudioModel) frame(width, height int) []string {
 	m.actionHits = nil
 	m.rowHits = map[int]string{}
 
-	lines := []string{""}
-	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, "待办清单", s.avail, 3, 2)
-	m.navHits = navHits
-	lines = append(lines, s.row(navLine), s.row(ruleLine))
-
 	total := len(m.snap.Tasks)
 	doneCnt := 0
 	for _, t := range m.snap.Tasks {
@@ -1308,6 +1303,17 @@ func (m *todoStudioModel) frame(width, height int) []string {
 	pct := 0
 	if total > 0 {
 		pct = doneCnt * 100 / total
+	}
+	topStats := []ofStat{
+		{dot: ofWarn, words: fmt.Sprintf("%d 待办", openCnt), hot: openCnt > 0},
+		{dot: ofGood, words: fmt.Sprintf("%d%% 完成", pct)},
+	}
+	navLine, ruleLine, navHits := ofRenderNavDockWithRule(p, ofViewCommand, "待办清单", s.avail, 3, 2)
+	m.navHits = navHits
+	lines := []string{
+		s.row(ofTopBar(p, s.avail, "待办清单", topStats)),
+		s.row(navLine),
+		s.row(ruleLine),
 	}
 	now := time.Now()
 	reveal, _ := ofRevealProgress(m.revealAt, now, 280*time.Millisecond)

@@ -144,7 +144,7 @@ func staticCommandPalette(stdin io.Reader, stdout io.Writer) pickerPalette {
 	}
 	// A process has one terminal theme. Do not repeat a 90ms OSC probe for
 	// every help/HUD component and again when its viewport takes ownership.
-	if pickerBackgroundResolved() {
+	if pickerBackgroundResolved() || ofIsAltScreenHeld() {
 		return newPickerPalette()
 	}
 	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {

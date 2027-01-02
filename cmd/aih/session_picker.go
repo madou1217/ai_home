@@ -754,14 +754,15 @@ func runSessionPicker(
 	if !ok || !terminalInteractive(runtime.stdin, runtime.stdout) {
 		return fmt.Errorf("%w: 交互选择需要真实终端", errInvalidCommand)
 	}
+	ofStopTransitionDrain()
 	runtime.activity.handoff()
 	state := newPickerState(rows)
 	state.labels = labels
-	previous, err := term.MakeRaw(int(file.Fd()))
+	releaseRaw, err := ofTerminalRawAcquire(file)
 	if err != nil {
 		return err
 	}
-	restore := func() { _ = term.Restore(int(file.Fd()), previous) }
+	restore := releaseRaw
 
 	// 先探测终端真实底色（OSC 11，带短超时与 COLORFGBG 兜底），同进程内已探测则直接复用避免切屏延迟。
 	var earlyKeys []byte
@@ -938,6 +939,7 @@ func runSessionPicker(
 					continue
 				}
 				cleanupTerminal()
+				ofReleaseTerminalLeaseForExec(runtime.stdout)
 				if row.NativeOnly {
 					return launchNativeSession(ctx, *row, runtime)
 				}

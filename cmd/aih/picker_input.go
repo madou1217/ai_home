@@ -571,6 +571,10 @@ func startPickerInputOptions(file *os.File, initial []byte, options pickerInputO
 			dec.buf = append(dec.buf, initial...)
 		}
 		pumpPickerInput(file, stopCh, dec, func(ev pickerInputEvent) bool {
+			// 过渡动画遮罩仍在屏幕上时，静默丢弃鼠标点击/滚轮，防止未渲染新视图被提前误触。
+			if ev.mouse != nil && ofIsTransitionActive() {
+				return true
+			}
 			select {
 			case out <- ev:
 				return true

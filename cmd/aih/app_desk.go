@@ -20,8 +20,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/term"
-
 	"github.com/madou1217/ai_home/internal/runtime/applaunch"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyhealth"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
@@ -282,8 +280,9 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 	if !ok {
 		return errors.New("交互看台需要真实终端")
 	}
+	ofStopTransitionDrain()
 	runtime.activity.handoff()
-	previous, err := term.MakeRaw(int(file.Fd()))
+	releaseRaw, err := ofTerminalRawAcquire(file)
 	if err != nil {
 		return err
 	}
@@ -306,7 +305,7 @@ func runAppDeskInteractive(ctx context.Context, runtime commandRuntime, store *a
 			if state.screen != nil {
 				state.screen.Close()
 			}
-			_ = term.Restore(int(file.Fd()), previous)
+			releaseRaw()
 		})
 	}
 	defer cleanup()

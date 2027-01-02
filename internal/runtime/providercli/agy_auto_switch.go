@@ -1215,6 +1215,9 @@ func (proxy *agyAutoSwitchProxy) evaluateStoreOverview(
 	if !strings.EqualFold(strings.TrimSpace(row.AuthKind()), "oauth") {
 		return agyAutoSwitchAccount{}, time.Time{}, false, false
 	}
+	if !proxy.accountSupportsModel(ctx, account.Ref(), model) {
+		return agyAutoSwitchAccount{}, time.Time{}, false, false
+	}
 	binding, err := proxy.store.GetCredentialBinding(ctx, account.Ref())
 	if err != nil || !binding.IsValid() ||
 		binding.ProviderID() != providerID || binding.AccountRef() != account.Ref() {

@@ -35,6 +35,45 @@ type agyInvalidAccount struct {
 	observedAt  time.Time
 }
 
+// agyAccountModelLister is implemented by the concrete account store; keeping
+// it optional lets lightweight test/alternate stores omit model catalogs.
+type agyAccountModelLister interface {
+	ListAccountModels(ctx context.Context, accountRef accountcore.AccountRef) ([]accountapp.AccountModel, error)
+}
+
+// accountSupportsModel reports whether the account's persisted model catalog
+// allows the requested model. Accounts can expose different model subsets
+// (for example agy #2 lacks gemini-4-neon-*, claude-* and orchestrator models),
+// so auto-switch must not fail over to an account that cannot serve the model.
+// Empty/unknown catalogs stay permissive.
+func (proxy *agyAutoSwitchProxy) accountSupportsModel(
+	ctx context.Context,
+	ref accountcore.AccountRef,
+	model string,
+) bool {
+	trimmed := strings.TrimSpace(model)
+	if proxy == nil || proxy.store == nil || trimmed == "" {
+		return true
+	}
+	lister, ok := proxy.store.(agyAccountModelLister)
+	if !ok {
+		return true
+	}
+	models, err := lister.ListAccountModels(ctx, ref)
+	if err != nil || len(models) == 0 {
+		return true
+	}
+	for _, entry := range models {
+		if !entry.Effective() {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(string(entry.ModelID())), trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
 func agyAccountModelQuota(
 	row accountapp.AccountOverview,
 	model string,
@@ -120,6 +159,9 @@ func (proxy *agyAutoSwitchProxy) accountUnavailable(
 	now time.Time,
 ) bool {
 	if proxy.accountBlockedInMemory(ref, model) {
+		return true
+	}
+	if !proxy.accountSupportsModel(ctx, ref, model) {
 		return true
 	}
 	proxy.mu.RLock()

@@ -25,17 +25,33 @@ type CallbackUiCopy = {
   emptyWarning: string;
   submitSuccess: string;
   requiresAwaitingCode: boolean;
+  /** 原生 CLI 浏览器登录后由 CLI 自动收尾（如 CodeBuddy / WorkBuddy / Qoder / Kimi），默认不展示手动粘贴框。 */
+  autoCompleteWithoutInput?: boolean;
 };
 
 export function getCallbackUiCopy(provider?: string, authStrategy = ''): CallbackUiCopy {
+  const normalizedProvider = String(provider || '').trim().toLowerCase();
+  const providerLabel = (normalizedProvider && (providerNames as Record<string, string>)[normalizedProvider]) || normalizedProvider || '当前供应商';
   if (authStrategy === 'native-cli') {
+    if (normalizedProvider === 'agy') {
+      return {
+        hint: '授权后如果页面显示 authorization code，把完整授权码粘贴到这里，系统会写回 Antigravity CLI。',
+        placeholder: '粘贴 Google 授权页返回的完整授权码',
+        submitLabel: '提交授权码',
+        emptyWarning: '请粘贴授权码',
+        submitSuccess: '授权码已提交，正在确认授权结果',
+        requiresAwaitingCode: true,
+        autoCompleteWithoutInput: false
+      };
+    }
     return {
-      hint: '授权后如果页面显示 authorization code，把完整授权码粘贴到这里，系统会写回 Antigravity CLI。',
-      placeholder: '粘贴 Google 授权页返回的完整授权码',
+      hint: `请在浏览器打开上方授权链接并完成 ${providerLabel} 登录；授权成功后系统会自动接收登录状态，无需粘贴授权码或回调地址。`,
+      placeholder: `如果 ${providerLabel} CLI 提示输入授权码，请粘贴到这里`,
       submitLabel: '提交授权码',
       emptyWarning: '请粘贴授权码',
       submitSuccess: '授权码已提交，正在确认授权结果',
-      requiresAwaitingCode: true
+      requiresAwaitingCode: true,
+      autoCompleteWithoutInput: true
     };
   }
   if (authStrategy === 'aih-google-oauth') {
@@ -45,10 +61,11 @@ export function getCallbackUiCopy(provider?: string, authStrategy = ''): Callbac
       submitLabel: '提交回调地址',
       emptyWarning: '请粘贴完整回调地址',
       submitSuccess: '回调地址已提交，正在确认授权结果',
-      requiresAwaitingCode: false
+      requiresAwaitingCode: false,
+      autoCompleteWithoutInput: false
     };
   }
-  if (provider === 'zcode') {
+  if (normalizedProvider === 'zcode') {
     // 自定义协议回调由 ZCode Desktop 接管；aih 不再抢占 zcode: scheme，
     // 否则桌面端升级会把 scheme 抢回去，登录任务收不到回调。
     return {
@@ -57,19 +74,21 @@ export function getCallbackUiCopy(provider?: string, authStrategy = ''): Callbac
       submitLabel: '提交回调',
       emptyWarning: '请粘贴回调地址',
       submitSuccess: '回调已提交，正在确认授权结果',
-      requiresAwaitingCode: false
+      requiresAwaitingCode: false,
+      autoCompleteWithoutInput: false
     };
   }
   // kiro 只有 refresh_token 这一种认证方式会用到这个「粘贴并提交」入口
   // （设备码方式由服务端直接透出验证码，不需要粘贴），所以 provider 级别的文案就足够精确。
-  if (provider === 'kiro') {
+  if (normalizedProvider === 'kiro') {
     return {
       hint: 'Kiro Desktop / Google / GitHub 账号：从 Kiro IDE 的 ~/.aws/sso/cache/kiro-auth-token.json 取出 refreshToken 粘贴到这里。',
       placeholder: 'refresh_token',
       submitLabel: '导入账号',
       emptyWarning: '请粘贴 refresh_token',
       submitSuccess: 'refresh_token 已提交，正在导入账号',
-      requiresAwaitingCode: false
+      requiresAwaitingCode: false,
+      autoCompleteWithoutInput: false
     };
   }
   return {
@@ -80,7 +99,8 @@ export function getCallbackUiCopy(provider?: string, authStrategy = ''): Callbac
     submitLabel: '提交回调',
     emptyWarning: '请粘贴回调地址',
     submitSuccess: '回调已提交，正在确认授权结果',
-    requiresAwaitingCode: false
+    requiresAwaitingCode: false,
+    autoCompleteWithoutInput: false
   };
 }
 
@@ -538,12 +558,19 @@ export function AuthProgressModal({
             </Card>
           )}
 
-          {addJob.authMode === 'oauth-browser' && !addJob.installRequired && (
+          {addJob.authMode === 'oauth-browser' && !addJob.installRequired && (() => {
+            const jobIdentity = getAuthJobIdentity(addJob, subjectLabel);
+            const isEmailIdentity = jobIdentity.includes('@');
+            const callbackCopy = getCallbackUiCopy(addJob.provider, addJob.authStrategy);
+            const nativeCliAutoComplete = Boolean(
+              callbackCopy.autoCompleteWithoutInput && addJob.authProgressState !== 'awaiting_code'
+            );
+            return (
             <Card size="small" title="浏览器授权" className="hud-panel hud-panel--sm aih-overlay-section">
               {renderAuthDetail(
-                '邮箱',
-                getAuthJobIdentity(addJob, subjectLabel),
-                { copyMessage: '已复制邮箱' }
+                isEmailIdentity ? '邮箱' : '账号',
+                jobIdentity,
+                { copyMessage: isEmailIdentity ? '已复制邮箱' : '已复制账号' }
               )}
               {renderAuthDetail(
                 '授权链接',
@@ -576,26 +603,36 @@ export function AuthProgressModal({
                 </InlineNote>
               ) : null}
               {addJob.status === 'running' && !addJob.pluginLogin && !sessionFlow ? (
-                <Space direction="vertical" style={{ width: '100%' }} size="small">
-                  <Text type="secondary" className="aih-overlay-hint">{getCallbackUiCopy(addJob.provider, addJob.authStrategy).hint}</Text>
-                  <Input.TextArea
-                    value={authCallbackUrl}
-                    onChange={(event) => onCallbackUrlChange(event.target.value)}
-                    placeholder={getCallbackUiCopy(addJob.provider, addJob.authStrategy).placeholder}
-                    autoSize={{ minRows: 2, maxRows: 4 }}
-                  />
-                  <Button
-                    type="primary"
-                    onClick={onSubmitBrowserCallback}
-                    loading={authCallbackSubmitting}
-                    disabled={!canSubmitCallback}
+                nativeCliAutoComplete ? (
+                  <InlineNote
+                    tone="info"
+                    description={callbackCopy.hint}
                   >
-                    {getCallbackUiCopy(addJob.provider, addJob.authStrategy).submitLabel}
-                  </Button>
-                </Space>
+                    无需粘贴回调，浏览器完成登录后自动完成
+                  </InlineNote>
+                ) : (
+                  <Space direction="vertical" style={{ width: '100%' }} size="small">
+                    <Text type="secondary" className="aih-overlay-hint">{callbackCopy.hint}</Text>
+                    <Input.TextArea
+                      value={authCallbackUrl}
+                      onChange={(event) => onCallbackUrlChange(event.target.value)}
+                      placeholder={callbackCopy.placeholder}
+                      autoSize={{ minRows: 2, maxRows: 4 }}
+                    />
+                    <Button
+                      type="primary"
+                      onClick={onSubmitBrowserCallback}
+                      loading={authCallbackSubmitting}
+                      disabled={!canSubmitCallback}
+                    >
+                      {callbackCopy.submitLabel}
+                    </Button>
+                  </Space>
+                )
               ) : null}
             </Card>
-          )}
+            );
+          })()}
 
           {localImportSource && addJob.status === 'running' ? (
             <Card size="small" title="从本机导入" className="hud-panel hud-panel--sm aih-overlay-section">

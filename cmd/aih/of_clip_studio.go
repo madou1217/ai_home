@@ -754,11 +754,11 @@ func runClipStatusWorkbench(ctx context.Context, runtime commandRuntime, service
 				Icon:     tIcon,
 				IconRGB:  tRGB,
 				Title:    "传输通道 · " + lbl,
-				Subtitle: nonEmptyOr(t.BinaryPath, nonEmptyOr(t.Reason, "系统默认通道")),
+				Subtitle: nonEmptyOr(t.Detail, "系统内置传输通道"),
 				Badge:    tBadge,
 				BadgeRGB: tRGB,
 				Category: "transport",
-				CopyText: nonEmptyOr(t.BinaryPath, lbl),
+				CopyText: nonEmptyOr(t.Detail, lbl),
 				Tone:     tTone,
 				Detail: func(p pickerPalette, w int) []string {
 					return []string{
@@ -766,8 +766,7 @@ func runClipStatusWorkbench(ctx context.Context, runtime commandRuntime, service
 						"",
 						ofEnds(ofDimText(p, "可用状态"), ofInk(p, tBadge, tRGB), w),
 						ofEnds(ofDimText(p, "通道标识"), t.Name, w),
-						ofEnds(ofDimText(p, "依赖路径"), ofDimText(p, nonEmptyOr(t.BinaryPath, "内置")), w),
-						ofEnds(ofDimText(p, "说明"), ofDimText(p, nonEmptyOr(t.Reason, "—")), w),
+						ofEnds(ofDimText(p, "通道详情"), ofDimText(p, nonEmptyOr(t.Detail, "内置")), w),
 					}
 				},
 			})

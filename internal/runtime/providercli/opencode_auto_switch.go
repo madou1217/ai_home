@@ -3,6 +3,7 @@ package providercli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/opencodeoauth"
+	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/opencode/authdb"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
@@ -971,68 +973,49 @@ func (proxy *opencodeAutoSwitchProxy) loadCandidates(
 	now time.Time,
 	excluded map[string]bool,
 ) ([]openCodeAccount, time.Time, error) {
-	after := accountcore.AccountRef("")
-	usable := make([]openCodeAccount, 0, 8)
-	var earliest time.Time
-	for {
-		query, err := accountapp.NewOverviewQuery(after, autoSwitchOverviewLimit)
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		rows, err := proxy.store.ListAccountOverviews(ctx, query)
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		if len(rows) == 0 {
-			break
-		}
-		for _, row := range rows {
-			acc := row.Account()
-			ref := acc.Ref()
-			if excluded[ref.String()] || strings.ToLower(strings.TrimSpace(acc.ProviderID())) != "opencode" ||
-				!acc.Enabled() || !row.HasCredential() ||
-				!strings.EqualFold(strings.TrimSpace(row.AuthKind()), "oauth") {
-				continue
-			}
-			if proxy.accountUnavailable(ctx, ref, model, now) {
-				// track earliest cooldown from inMemory for short waits
-				proxy.mu.RLock()
-				cd := proxy.inMemory[autoSwitchCooldownKey(ref, model)].until
-				proxy.mu.RUnlock()
-				if cd.After(now) && (earliest.IsZero() || cd.Before(earliest)) {
-					earliest = cd
-				}
-				continue
-			}
-			binding, bErr := proxy.store.GetCredentialBinding(ctx, ref)
-			if bErr != nil || !binding.IsValid() {
-				continue
-			}
-			f, ok := parseOpenCodeTokenFields(binding.Credential())
-			if !ok {
-				continue
-			}
-			cand := openCodeAccount{
-				ref:        ref,
-				displayID:  acc.CLIAccountID().String(),
-				upstreamID: f.AccountID,
-				orgID:      f.OrgID,
-			}
-			proxy.mu.RLock()
-			cand.lastUsed = proxy.lastUsed[ref.String()]
-			proxy.mu.RUnlock()
-			usable = append(usable, cand)
-		}
-		if len(rows) < autoSwitchOverviewLimit {
-			break
-		}
-		next := rows[len(rows)-1].Account().Ref()
-		if next == after {
-			break
-		}
-		after = next
+	facts, err := listEnabledOpenCodeAccounts(ctx, proxy.aiHomeDir)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
-	// Sort by least recently used, then numeric CLI id.
+	usable := make([]openCodeAccount, 0, len(facts))
+	var earliest time.Time
+	for _, item := range facts {
+		ref := accountcore.AccountRef(item.ref)
+		if excluded[ref.String()] {
+			continue
+		}
+		if proxy.accountUnavailable(ctx, ref, model, now) {
+			proxy.mu.RLock()
+			cd := proxy.inMemory[autoSwitchCooldownKey(ref, model)].until
+			proxy.mu.RUnlock()
+			if cd.After(now) && (earliest.IsZero() || cd.Before(earliest)) {
+				earliest = cd
+			}
+			continue
+		}
+		binding, bErr := proxy.store.GetCredentialBinding(ctx, ref)
+		if bErr != nil || !binding.IsValid() {
+			continue
+		}
+		native, isNative := binding.Credential().(*accountcore.NativeCredential)
+		if !isNative || native == nil || !strings.EqualFold(strings.TrimSpace(native.AuthKind()), "oauth") {
+			continue
+		}
+		f, ok := parseOpenCodeTokenFields(binding.Credential())
+		if !ok {
+			continue
+		}
+		cand := openCodeAccount{
+			ref:        ref,
+			displayID:  item.cliID,
+			upstreamID: f.AccountID,
+			orgID:      f.OrgID,
+		}
+		proxy.mu.RLock()
+		cand.lastUsed = proxy.lastUsed[ref.String()]
+		proxy.mu.RUnlock()
+		usable = append(usable, cand)
+	}
 	sort.SliceStable(usable, func(i, j int) bool {
 		if usable[i].lastUsed != usable[j].lastUsed {
 			return usable[i].lastUsed < usable[j].lastUsed
@@ -1045,6 +1028,79 @@ func (proxy *opencodeAutoSwitchProxy) loadCandidates(
 		return usable[i].ref.String() < usable[j].ref.String()
 	})
 	return usable, earliest, nil
+}
+
+type openCodeBasicAccount struct {
+	ref      string
+	provider string
+	cliID    string
+	enabled  bool
+	hasCred  bool
+	authKind string
+}
+
+func openOpenCodeBasicDB(ctx context.Context, aiHomeDir string) (*sql.DB, error) {
+	dbPath, err := appstate.DatabasePath(strings.TrimSpace(aiHomeDir))
+	if err != nil {
+		return nil, err
+	}
+	return appstate.OpenReadOnly(ctx, dbPath)
+}
+
+func listEnabledOpenCodeAccounts(ctx context.Context, aiHomeDir string) ([]openCodeBasicAccount, error) {
+	db, err := openOpenCodeBasicDB(ctx, aiHomeDir)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx,
+		"SELECT account_ref, provider_id, COALESCE(cli_account_id, 0), enabled FROM accounts WHERE provider_id = 'opencode' AND enabled = 1")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []openCodeBasicAccount
+	for rows.Next() {
+		var ref, provider string
+		var cliRaw, enRaw int64
+		if scanErr := rows.Scan(&ref, &provider, &cliRaw, &enRaw); scanErr != nil {
+			continue
+		}
+		cli := ""
+		if cliRaw != 0 {
+			cli = strconv.FormatInt(cliRaw, 10)
+		}
+		out = append(out, openCodeBasicAccount{ref: ref, provider: provider, cliID: cli, enabled: enRaw != 0})
+	}
+	return out, rows.Err()
+}
+
+func queryOpenCodeBasicAccount(ctx context.Context, aiHomeDir, accountRef string) (openCodeBasicAccount, error) {
+	db, err := openOpenCodeBasicDB(ctx, aiHomeDir)
+	if err != nil {
+		return openCodeBasicAccount{}, err
+	}
+	defer db.Close()
+	var ref, provider string
+	var cliRaw, enRaw int64
+	err = db.QueryRowContext(ctx,
+		"SELECT a.account_ref, a.provider_id, COALESCE(a.cli_account_id, 0), a.enabled FROM accounts a WHERE a.account_ref = ?",
+		accountRef).Scan(&ref, &provider, &cliRaw, &enRaw)
+	if err == sql.ErrNoRows {
+		return openCodeBasicAccount{}, errors.New("目标 OpenCode 账号不存在")
+	}
+	if err != nil {
+		return openCodeBasicAccount{}, err
+	}
+	cli := ""
+	if cliRaw != 0 {
+		cli = strconv.FormatInt(cliRaw, 10)
+	}
+	item := openCodeBasicAccount{ref: ref, provider: provider, cliID: cli, enabled: enRaw != 0}
+	if cErr := db.QueryRowContext(ctx, "SELECT COALESCE(auth_kind, '') FROM account_credentials WHERE account_ref = ?", ref).Scan(&item.authKind); cErr == nil {
+		item.hasCred = strings.TrimSpace(item.authKind) != ""
+	}
+	return item, nil
 }
 
 func (proxy *opencodeAutoSwitchProxy) trySwitch(
@@ -1192,13 +1248,12 @@ func (proxy *opencodeAutoSwitchProxy) switchManualAccount(
 	cancelInflight bool,
 ) (manualSwitchOutcome, error) {
 	ref := accountcore.AccountRef(strings.TrimSpace(accountRef))
-	row, err := findOverviewByRef(ctx, proxy.store, ref)
+	facts, err := queryOpenCodeBasicAccount(ctx, proxy.aiHomeDir, ref.String())
 	if err != nil {
 		return manualSwitchOutcome{}, err
 	}
-	acc := row.Account()
-	if strings.ToLower(strings.TrimSpace(acc.ProviderID())) != "opencode" || !acc.Enabled() || !row.HasCredential() ||
-		!strings.EqualFold(strings.TrimSpace(row.AuthKind()), "oauth") {
+	if strings.ToLower(strings.TrimSpace(facts.provider)) != "opencode" || !facts.enabled || !facts.hasCred ||
+		!strings.EqualFold(strings.TrimSpace(facts.authKind), "oauth") {
 		return manualSwitchOutcome{}, errors.New("目标 OpenCode 账号已停用或不是 OAuth 凭据")
 	}
 	// Never switch manually to an account blocked by reauthentication_required.
@@ -1221,7 +1276,7 @@ func (proxy *opencodeAutoSwitchProxy) switchManualAccount(
 	}
 	target := openCodeAccount{
 		ref:        ref,
-		displayID:  acc.CLIAccountID().String(),
+		displayID:  facts.cliID,
 		upstreamID: f.AccountID,
 		orgID:      f.OrgID,
 	}

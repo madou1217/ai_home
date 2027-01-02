@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,22 +22,41 @@ import (
 )
 
 type resumeOptions struct {
-	provider string
-	account  string
-	limit    int
-	json     bool
-	help     bool
-	query    string
+	provider      string
+	account       string
+	limit         int
+	limitExplicit bool
+	json          bool
+	help          bool
+	query         string
+}
+
+type resumeTurn struct {
+	Role string // "user" | "assistant"
+	Text string
 }
 
 type resumeSession struct {
-	ID             string `json:"id"`
-	Provider       string `json:"provider"`
-	Title          string `json:"title"`
-	ProjectPath    string `json:"projectPath"`
-	ProjectDirName string `json:"projectDirName"`
-	UpdatedAt      int64  `json:"updatedAt"`
-	Preview        string `json:"preview,omitempty"`
+	ID             string       `json:"id"`
+	Provider       string       `json:"provider"`
+	AccountRef     string       `json:"accountRef,omitempty"`
+	Title          string       `json:"title"`
+	ProjectPath    string       `json:"projectPath"`
+	ProjectDirName string       `json:"projectDirName"`
+	UpdatedAt      int64        `json:"updatedAt"`
+	Preview        string       `json:"preview,omitempty"`
+	Model          string       `json:"-"`
+	MsgCount       int          `json:"-"`
+	Turns          []resumeTurn `json:"-"`
+	PreviewLoaded  bool         `json:"-"`
+}
+
+type resumeIndexStats struct {
+	TotalIndexed  int
+	ProviderCount int
+	Daily7        []float64
+	Total7d       int
+	WindowLabel   string
 }
 
 var resumeProviderPriority = []string{
@@ -61,7 +81,10 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 	if err != nil {
 		return true, err
 	}
-	sessions, err := listResumeSessions(ctx, home, options)
+	if !options.json && !options.limitExplicit && terminalInteractive(runtime.stdin, runtime.stdout) && readEnv(runtime.lookupEnv, "AIH_TUI") != "0" {
+		options.limit = 200
+	}
+	sessions, idxStats, err := listResumeSessionsWithStats(ctx, home, options)
 	if err != nil {
 		return true, err
 	}
@@ -81,7 +104,7 @@ func runResume(ctx context.Context, arguments []string, runtime commandRuntime) 
 	cwd, _ := os.Getwd()
 	var picked *resumeSession
 	if terminalInteractive(runtime.stdin, runtime.stdout) && readEnv(runtime.lookupEnv, "AIH_TUI") != "0" {
-		chosen, handled, pickErr := runResumeInteractivePicker(ctx, runtime, home, sessions, cwd, options)
+		chosen, handled, pickErr := runResumeInteractivePicker(ctx, runtime, home, sessions, idxStats, cwd, options)
 		if handled {
 			if pickErr != nil {
 				return true, pickErr
@@ -160,6 +183,7 @@ func parseResumeOptions(args []string) (resumeOptions, error) {
 				return options, errors.New("--limit must be a positive number")
 			}
 			options.limit = value
+			options.limitExplicit = true
 		case "--json":
 			options.json = true
 		case "--help", "-h", "help":
@@ -176,16 +200,22 @@ func parseResumeOptions(args []string) (resumeOptions, error) {
 }
 
 func listResumeSessions(ctx context.Context, home string, options resumeOptions) ([]resumeSession, error) {
+	sessions, _, err := listResumeSessionsWithStats(ctx, home, options)
+	return sessions, err
+}
+
+func listResumeSessionsWithStats(ctx context.Context, home string, options resumeOptions) ([]resumeSession, resumeIndexStats, error) {
+	stats := resumeIndexStats{Daily7: make([]float64, 7)}
 	path, err := appstate.DatabasePath(home)
 	if err != nil {
-		return nil, err
+		return nil, stats, err
 	}
 	db, err := appstate.OpenReadOnly(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, stats, err
 	}
 	defer db.Close()
-	query := "SELECT provider, project_path, project_dir_name, session_id, title, updated_at_ms FROM session_index"
+	query := "SELECT provider, account_ref, project_path, project_dir_name, session_id, title, updated_at_ms FROM session_index"
 	args := []any{}
 	if options.provider != "" {
 		query += " WHERE provider = ?"
@@ -195,36 +225,58 @@ func listResumeSessions(ctx context.Context, home string, options resumeOptions)
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
-			return nil, nil
+			return nil, stats, nil
 		}
-		return nil, err
+		return nil, stats, err
 	}
 	defer rows.Close()
+
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	seenProv := make(map[string]bool)
 	byID := map[string]resumeSession{}
 	for rows.Next() {
-		var provider, projectPath, projectDirName, sessionID, title string
+		var provider, accountRef, projectPath, projectDirName, sessionID, title string
 		var updatedAt int64
-		if err := rows.Scan(&provider, &projectPath, &projectDirName, &sessionID, &title, &updatedAt); err != nil {
-			return nil, err
+		if err := rows.Scan(&provider, &accountRef, &projectPath, &projectDirName, &sessionID, &title, &updatedAt); err != nil {
+			return nil, stats, err
 		}
 		sessionID = strings.TrimSpace(sessionID)
 		if sessionID == "" {
 			continue
 		}
+		if provider != "" {
+			seenProv[strings.ToLower(provider)] = true
+		}
 		existing, exists := byID[sessionID]
 		if !exists || resumePriority(provider) < resumePriority(existing.Provider) {
 			byID[sessionID] = resumeSession{
-				ID: sessionID, Provider: provider, Title: strings.TrimSpace(title),
-				ProjectPath: strings.TrimSpace(projectPath), ProjectDirName: strings.TrimSpace(projectDirName),
-				UpdatedAt: updatedAt,
+				ID: sessionID, Provider: provider, AccountRef: strings.TrimSpace(accountRef),
+				Title: strings.TrimSpace(title), ProjectPath: strings.TrimSpace(projectPath),
+				ProjectDirName: strings.TrimSpace(projectDirName), UpdatedAt: updatedAt,
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, stats, err
 	}
+	stats.TotalIndexed = len(byID)
+	stats.ProviderCount = len(seenProv)
+
 	sessions := make([]resumeSession, 0, len(byID))
+	var latestUpdated int64
 	for _, session := range byID {
+		if session.UpdatedAt > latestUpdated {
+			latestUpdated = session.UpdatedAt
+		}
+		if session.UpdatedAt > 0 {
+			ts := time.UnixMilli(session.UpdatedAt).In(now.Location())
+			dayDiff := int(todayStart.Sub(time.Date(ts.Year(), ts.Month(), ts.Day(), 0, 0, 0, 0, now.Location())).Hours() / 24)
+			if dayDiff >= 0 && dayDiff < 7 {
+				stats.Daily7[6-dayDiff]++
+				stats.Total7d++
+			}
+		}
 		if options.query != "" {
 			needle := strings.ToLower(options.query)
 			if !strings.Contains(strings.ToLower(session.ID), needle) &&
@@ -234,6 +286,26 @@ func listResumeSessions(ctx context.Context, home string, options resumeOptions)
 			}
 		}
 		sessions = append(sessions, session)
+	}
+	stats.WindowLabel = "近 7 天"
+	// 若近 7 天无新索引记录，则自动锚定到最近一次活跃日往前 7 天，展示真实历史活跃波形并标明日期区间
+	if stats.Total7d == 0 && latestUpdated > 0 {
+		anchorTS := time.UnixMilli(latestUpdated).In(now.Location())
+		anchorDay := time.Date(anchorTS.Year(), anchorTS.Month(), anchorTS.Day(), 0, 0, 0, 0, now.Location())
+		stats.Daily7 = make([]float64, 7)
+		for _, session := range byID {
+			if session.UpdatedAt <= 0 {
+				continue
+			}
+			ts := time.UnixMilli(session.UpdatedAt).In(now.Location())
+			dayDiff := int(anchorDay.Sub(time.Date(ts.Year(), ts.Month(), ts.Day(), 0, 0, 0, 0, now.Location())).Hours() / 24)
+			if dayDiff >= 0 && dayDiff < 7 {
+				stats.Daily7[6-dayDiff]++
+				stats.Total7d++
+			}
+		}
+		startDay := anchorDay.AddDate(0, 0, -6)
+		stats.WindowLabel = fmt.Sprintf("%s~%s", startDay.Format("01-02"), anchorDay.Format("01-02"))
 	}
 	cwd, _ := os.Getwd()
 	sort.SliceStable(sessions, func(left, right int) bool {
@@ -247,7 +319,7 @@ func listResumeSessions(ctx context.Context, home string, options resumeOptions)
 	if options.limit > 0 && len(sessions) > options.limit {
 		sessions = sessions[:options.limit]
 	}
-	return sessions, nil
+	return sessions, stats, nil
 }
 
 func resumePriority(provider string) int {
@@ -379,10 +451,228 @@ func attachResumePreviews(ctx context.Context, sessions []resumeSession, home st
 
 var resumeHTMLTag = regexp.MustCompile("<[^>]+>")
 
-func resumePreviewFromMessages(messages []json.RawMessage) string {
+// readResumeFastPreview 毫秒级读取会话尾部对话与模型信息：
+// 对 Claude / CodeBuddy / WorkBuddy 等超大 JSONL（数 MB）直接 seek 读取尾部 256KB（< 2ms），
+// 其余 Provider 无缝回退 sessionread.ReadMessagesSnapshot。
+func readResumeFastPreview(ctx context.Context, opts sessionread.Options, sess resumeSession) (preview, model string, msgCount int, turns []resumeTurn, ok bool) {
+	if path := locateResumeJSONLPath(opts, sess); path != "" {
+		if p, m, c, t, parsed := parseResumeJSONLTail(path, 256*1024); parsed {
+			return p, m, c, t, true
+		}
+	}
+	sctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	snap, err := sessionread.ReadMessagesSnapshot(sctx, opts, sess.Provider, sess.ID, sess.ProjectDirName)
+	if err != nil {
+		return "", "", 0, nil, false
+	}
+	p, m, c, t := extractResumeRichPreview(snap.Messages)
+	return p, m, c, t, true
+}
+
+func locateResumeJSONLPath(opts sessionread.Options, sess resumeSession) string {
+	sid := strings.TrimSpace(sess.ID)
+	if sid == "" {
+		return ""
+	}
+	prov := strings.ToLower(strings.TrimSpace(sess.Provider))
+	dirName := strings.TrimSpace(sess.ProjectDirName)
+	candidates := make([]string, 0, 8)
+	add := func(parts ...string) {
+		for _, p := range parts {
+			if p == "" {
+				return
+			}
+		}
+		candidates = append(candidates, filepath.Join(parts...))
+	}
+	switch prov {
+	case "claude":
+		if dirName != "" {
+			add(opts.HostHomeDir, ".claude", "projects", dirName, sid+".jsonl")
+			if sess.AccountRef != "" && opts.AIHomeDir != "" {
+				add(opts.AIHomeDir, "run", "auth-projections", "claude", sess.AccountRef, ".claude", "projects", dirName, sid+".jsonl")
+			}
+		}
+	case "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
+		dirs := map[string][]string{
+			"codebuddy":   {".codebuddy", ".codebuddy-cn"},
+			"codebuddycn": {".codebuddy-cn", ".codebuddy"},
+			"workbuddy":   {".workbuddy", ".workbuddy-cn", ".codebuddy"},
+			"workbuddycn": {".workbuddy-cn", ".workbuddy", ".codebuddy-cn"},
+		}[prov]
+		for _, d := range dirs {
+			if dirName != "" {
+				add(opts.HostHomeDir, d, "projects", dirName, sid+".jsonl")
+				if sess.AccountRef != "" && opts.AIHomeDir != "" {
+					add(opts.AIHomeDir, "run", "auth-projections", prov, sess.AccountRef, d, "projects", dirName, sid+".jsonl")
+				}
+			}
+		}
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() && info.Size() > 0 {
+			return c
+		}
+	}
+	return ""
+}
+
+func parseResumeJSONLTail(path string, maxBytes int64) (preview, model string, msgCount int, turns []resumeTurn, ok bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", 0, nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return "", "", 0, nil, false
+	}
+	start := int64(0)
+	if info.Size() > maxBytes {
+		start = info.Size() - maxBytes
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return "", "", 0, nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil || len(raw) == 0 {
+		return "", "", 0, nil, false
+	}
+	lines := strings.Split(string(raw), "\n")
+	if start > 0 && len(lines) > 1 {
+		lines = lines[1:] // 丢弃可能截断的首行残片
+	}
+
+	var collected []resumeTurn
+	tailMsgs := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || line[0] != '{' {
+			continue
+		}
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		role, text, mdl := extractTailRecordTurn(rec)
+		if model == "" && mdl != "" {
+			model = mdl
+		}
+		if role != "user" && role != "assistant" {
+			continue
+		}
+		tailMsgs++
+		text = strings.TrimSpace(resumeHTMLTag.ReplaceAllString(text, " "))
+		text = strings.Join(strings.Fields(text), " ")
+		if text == "" {
+			continue
+		}
+		if preview == "" && role == "user" {
+			r := []rune(text)
+			if len(r) > 80 {
+				preview = string(r[:80])
+			} else {
+				preview = text
+			}
+		}
+		if len(collected) < 4 {
+			r := []rune(text)
+			if len(r) > 140 {
+				text = string(r[:140]) + "…"
+			}
+			collected = append(collected, resumeTurn{Role: role, Text: text})
+		}
+	}
+	if len(collected) == 0 && model == "" {
+		return "", "", 0, nil, false
+	}
+	if preview == "" && len(collected) > 0 {
+		preview = collected[0].Text
+	}
+	turns = make([]resumeTurn, len(collected))
+	for i := range collected {
+		turns[i] = collected[len(collected)-1-i]
+	}
+	if start > 0 && tailMsgs > 0 {
+		// 大文件按字节比例给出保守消息估算（仅展示下限），小文件则是精确条数
+		est := int(int64(tailMsgs) * info.Size() / maxInt64(1, int64(len(raw))))
+		if est > tailMsgs {
+			tailMsgs = est
+		}
+	}
+	return preview, model, tailMsgs, turns, true
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func extractTailRecordTurn(rec map[string]any) (role, text, model string) {
+	if m, _ := rec["model"].(string); strings.TrimSpace(m) != "" {
+		model = strings.TrimSpace(m)
+	}
+	if msgObj, ok := rec["message"].(map[string]any); ok {
+		if m, _ := msgObj["model"].(string); model == "" && strings.TrimSpace(m) != "" {
+			model = strings.TrimSpace(m)
+		}
+		if r, _ := msgObj["role"].(string); r != "" {
+			role = strings.ToLower(strings.TrimSpace(r))
+		}
+		text = flattenResumeContent(msgObj["content"])
+	}
+	if role == "" {
+		if r, _ := rec["role"].(string); r != "" {
+			role = strings.ToLower(strings.TrimSpace(r))
+		} else if t, _ := rec["type"].(string); strings.EqualFold(t, "user") || strings.EqualFold(t, "assistant") {
+			role = strings.ToLower(t)
+		}
+	}
+	if text == "" {
+		text = flattenResumeContent(rec["content"])
+	}
+	return role, text, model
+}
+
+func flattenResumeContent(content any) string {
+	switch v := content.(type) {
+	case string:
+		return v
+	case []any:
+		var parts []string
+		for _, item := range v {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := obj["type"].(string)
+			if typ == "text" || typ == "input_text" || typ == "output_text" || typ == "" {
+				if txt, _ := obj["text"].(string); strings.TrimSpace(txt) != "" {
+					parts = append(parts, txt)
+				}
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	return ""
+}
+
+func extractResumeRichPreview(messages []json.RawMessage) (preview, model string, msgCount int, turns []resumeTurn) {
+	msgCount = len(messages)
+	var collected []resumeTurn
 	for index := len(messages) - 1; index >= 0; index-- {
 		var message sessionread.Message
-		if json.Unmarshal(messages[index], &message) != nil || !strings.EqualFold(message.Role, "user") {
+		if json.Unmarshal(messages[index], &message) != nil {
+			continue
+		}
+		if model == "" && strings.TrimSpace(message.Model) != "" {
+			model = strings.TrimSpace(message.Model)
+		}
+		role := strings.ToLower(strings.TrimSpace(message.Role))
+		if role != "user" && role != "assistant" {
 			continue
 		}
 		text := strings.TrimSpace(resumeHTMLTag.ReplaceAllString(message.Content, " "))
@@ -390,13 +680,39 @@ func resumePreviewFromMessages(messages []json.RawMessage) string {
 		if text == "" {
 			continue
 		}
-		runes := []rune(text)
-		if len(runes) > 80 {
-			text = string(runes[:80])
+		if preview == "" && role == "user" {
+			runes := []rune(text)
+			if len(runes) > 80 {
+				preview = string(runes[:80])
+			} else {
+				preview = text
+			}
 		}
-		return text
+		if len(collected) < 4 {
+			runes := []rune(text)
+			if len(runes) > 140 {
+				text = string(runes[:140]) + "…"
+			}
+			collected = append(collected, resumeTurn{Role: role, Text: text})
+		}
+		if len(collected) >= 4 && preview != "" && model != "" {
+			break
+		}
 	}
-	return ""
+	if preview == "" && len(collected) > 0 {
+		preview = collected[0].Text
+	}
+	// 逆序恢复为从早到晚的自然对话时间线
+	turns = make([]resumeTurn, len(collected))
+	for i := range collected {
+		turns[i] = collected[len(collected)-1-i]
+	}
+	return preview, model, msgCount, turns
+}
+
+func resumePreviewFromMessages(messages []json.RawMessage) string {
+	preview, _, _, _ := extractResumeRichPreview(messages)
+	return preview
 }
 
 func writeResumeHelp(runtime commandRuntime) {

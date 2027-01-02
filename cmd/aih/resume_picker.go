@@ -13,34 +13,51 @@ import (
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
-// resume_picker.go：OpenFactory 风格的交互式跨 Provider 历史会话续聊选择器（替代旧式回车编号输入）。
-// 毫秒级打开（预览文本后台异步补齐）、支持 / 实时多词筛选、Tab 按 Provider 切换、
-// 宽屏 ofBeside 左右双圆角卡片（列表 + 详情预览）、鼠标选择/双击续聊、y 复制续聊命令、Enter 交还终端并续聊。
+// resume_picker.go：OpenFactory × 宋瓷美学「历史续聊工作室 · Resume Studio」。
+// 毫秒级加载 200+ 跨 Provider 历史会话、4 格实时 KPI 瓦片 + 近 7 日 Braille 活跃波形、
+// 本项目/全部项目一键切换（f）、账号身份自动映射、按需惰性读取完整「我 / AI」多轮对话时间线 + 模型徽章 + 消息数、
+// 支持「列表+时间线预览」与「2 列整页卡片网格」双视图切换（v / 鼠标直点）、/ 多词实时检索、y 复制续聊命令与顶栏零退出互跳。
+
+type resumeCardHit struct {
+	x, y, width, height int
+	id                  string
+}
 
 type resumePickerModel struct {
 	sessions       []resumeSession
+	indexStats     resumeIndexStats
+	accountLabels  map[string]string
 	cwd            string
 	account        string
-	providers      []string // "" 表示全部，其余为实际存在的 Provider
+	providers      []string // "" 表示全部
+	providerCounts map[string]int
 	tab            int
+	onlyCurrentDir bool
+	cardMode       bool
 	query          string
 	editing        bool
+	selectedID     string
 	selected       int
 	offset         int
 	pageSize       int
+	gridCols       int
+	cardPages      [][]string
+	cardPage       int
+	cardTotalPages int
 	detail         bool
-	detailOffset   int
 	help           bool
 	loadingPreview bool
 	animFrame      int
+	growStart      time.Time
 	toast          string
 	toastUntil     time.Time
-	lastClickIdx   int
+	lastClickID    string
 	lastClickAt    time.Time
 	navHits        []ofNavDockHit
 	finder         *ofFinderModel
 	hits           []terminalActionHit
-	rowHits        map[int]int
+	cardHits       []resumeCardHit
+	rowHits        map[int]string
 }
 
 func runResumeInteractivePicker(
@@ -48,6 +65,7 @@ func runResumeInteractivePicker(
 	runtime commandRuntime,
 	home string,
 	sessions []resumeSession,
+	idxStats resumeIndexStats,
 	cwd string,
 	options resumeOptions,
 ) (*resumeSession, bool, error) {
@@ -58,30 +76,37 @@ func runResumeInteractivePicker(
 	defer terminal.close()
 
 	if providerTerminalTitleEnabled(runtime) {
-		terminaltitle.Write(runtime.stdout, "aih · 历史续聊")
+		terminaltitle.Write(runtime.stdout, "aih · 历史续聊工作室")
 	}
 
-	// 收集实际存在的 Provider 标签页
-	seen := map[string]bool{}
+	provCounts := make(map[string]int)
 	providers := []string{""}
+	seen := map[string]bool{}
 	for _, s := range sessions {
 		p := strings.ToLower(strings.TrimSpace(s.Provider))
-		if p != "" && !seen[p] {
-			seen[p] = true
-			providers = append(providers, p)
+		if p != "" {
+			provCounts[p]++
+			if !seen[p] {
+				seen[p] = true
+				providers = append(providers, p)
+			}
 		}
 	}
 
 	model := &resumePickerModel{
 		sessions:       append([]resumeSession(nil), sessions...),
+		indexStats:     idxStats,
+		accountLabels:  make(map[string]string),
 		cwd:            cwd,
 		account:        options.account,
 		providers:      providers,
+		providerCounts: provCounts,
 		query:          options.query,
 		loadingPreview: true,
-		lastClickIdx:   -1,
-		rowHits:        make(map[int]int),
+		growStart:      time.Now(),
+		rowHits:        make(map[int]string),
 	}
+	model.ensureSelection()
 
 	width, height := terminalSize(runtime.stdout)
 	draw := func() error {
@@ -91,63 +116,102 @@ func runResumeInteractivePicker(
 		return nil, true, err
 	}
 
-	// 后台按条渐进流式加载会话预览（优先首条，每条独立 2s 超时），绝不因单条超大 JSONL 卡住首屏
-	type resumePreviewItem struct {
-		index   int
-		preview string
-	}
-	previewItemCh := make(chan resumePreviewItem, maxInt(1, len(sessions)))
-	previewDoneCh := make(chan struct{}, 1)
+	// 异步加载账号身份映射（< 5ms）
+	acctCh := make(chan map[string]string, 1)
 	go func() {
-		defer func() {
-			select {
-			case previewDoneCh <- struct{}{}:
-			case <-ctx.Done():
-			}
-		}()
-		if len(sessions) == 0 {
+		labels := loadAppAccountLabels(ctx, runtime)
+		select {
+		case acctCh <- labels:
+		case <-ctx.Done():
+		}
+	}()
+
+	// 按需优先 + 首页预热：当前选中会话立即读取完整多轮对话脉络与模型名，避免全量扫 200 个 JSONL 卡顿
+	type previewResult struct {
+		id       string
+		preview  string
+		model    string
+		msgCount int
+		turns    []resumeTurn
+	}
+	previewCh := make(chan previewResult, 16)
+	priorityCh := make(chan resumeSession, 8)
+	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
+	if hostHome == "" {
+		hostHome, _ = runtime.userHomeDir()
+	}
+	readOpts := sessionread.Options{HostHomeDir: hostHome, AIHomeDir: home}
+	var fetchedMu sync.Mutex
+	fetchedIDs := make(map[string]bool)
+
+	fetchSession := func(sess resumeSession) {
+		fetchedMu.Lock()
+		if fetchedIDs[sess.ID] {
+			fetchedMu.Unlock()
 			return
 		}
-		hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
-		if hostHome == "" {
-			hostHome, _ = runtime.userHomeDir()
+		fetchedIDs[sess.ID] = true
+		fetchedMu.Unlock()
+
+		prev, mdl, cnt, turns, ok := readResumeFastPreview(ctx, readOpts, sess)
+		if !ok {
+			select {
+			case previewCh <- previewResult{id: sess.ID}:
+			case <-ctx.Done():
+			}
+			return
 		}
-		readOpts := sessionread.Options{HostHomeDir: hostHome, AIHomeDir: home}
-		fetchOne := func(i int) {
-			sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			snap, err := sessionread.ReadMessagesSnapshot(sctx, readOpts, sessions[i].Provider, sessions[i].ID, sessions[i].ProjectDirName)
-			if err != nil {
+		select {
+		case previewCh <- previewResult{id: sess.ID, preview: prev, model: mdl, msgCount: cnt, turns: turns}:
+		case <-ctx.Done():
+		}
+	}
+
+	// 优先响应用户光标移动，同时后台预热前 8 条
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
 				return
-			}
-			if text := resumePreviewFromMessages(snap.Messages); text != "" {
-				select {
-				case previewItemCh <- resumePreviewItem{index: i, preview: text}:
-				case <-ctx.Done():
-				}
+			case sess := <-priorityCh:
+				fetchSession(sess)
 			}
 		}
-		// 首条同步优先，让当前选中项百毫秒级出预览
-		fetchOne(0)
-		sem := make(chan struct{}, 4)
+	}()
+	go func() {
+		sem := make(chan struct{}, 3)
 		var wg sync.WaitGroup
-		for i := 1; i < len(sessions); i++ {
+		limit := minInt(10, len(sessions))
+		for i := 0; i < limit; i++ {
 			if ctx.Err() != nil {
 				break
 			}
 			wg.Add(1)
 			sem <- struct{}{}
-			go func(idx int) {
+			go func(s resumeSession) {
 				defer func() { <-sem; wg.Done() }()
-				fetchOne(idx)
-			}(i)
+				fetchSession(s)
+			}(sessions[i])
 		}
 		wg.Wait()
 	}()
 
+	requestSelectedPreview := func() {
+		if cur := model.currentSession(); cur != nil && !cur.PreviewLoaded {
+			select {
+			case priorityCh <- *cur:
+			default:
+			}
+		}
+	}
+	requestSelectedPreview()
+
 	copyCh := make(chan string, 1)
-	ticker := time.NewTicker(120 * time.Millisecond)
-	defer ticker.Stop()
+	frameTicker := time.NewTicker(40 * time.Millisecond)
+	defer frameTicker.Stop()
+	spinTicker := time.NewTicker(120 * time.Millisecond)
+	defer spinTicker.Stop()
+
 	jumpTo := func(req ofNavRequest) (*resumeSession, bool, error) {
 		terminal.close()
 		return nil, true, runOFNavLoop(ctx, runtime, req)
@@ -159,15 +223,33 @@ func runResumeInteractivePicker(
 			return nil, true, ctx.Err()
 		case <-terminal.signals:
 			return nil, true, errTerminalInputClosed
-		case item := <-previewItemCh:
-			if item.index >= 0 && item.index < len(model.sessions) {
-				model.sessions[item.index].Preview = item.preview
-				if err := draw(); err != nil {
-					return nil, true, err
+		case labels := <-acctCh:
+			model.accountLabels = labels
+			if err := draw(); err != nil {
+				return nil, true, err
+			}
+		case res := <-previewCh:
+			for i := range model.sessions {
+				if model.sessions[i].ID == res.id {
+					model.sessions[i].PreviewLoaded = true
+					if res.preview != "" {
+						model.sessions[i].Preview = res.preview
+					}
+					if res.model != "" {
+						model.sessions[i].Model = res.model
+					}
+					if res.msgCount > 0 {
+						model.sessions[i].MsgCount = res.msgCount
+					}
+					if len(res.turns) > 0 {
+						model.sessions[i].Turns = res.turns
+					}
+					break
 				}
 			}
-		case <-previewDoneCh:
-			model.loadingPreview = false
+			if cur := model.currentSession(); cur != nil && cur.PreviewLoaded {
+				model.loadingPreview = false
+			}
 			if err := draw(); err != nil {
 				return nil, true, err
 			}
@@ -186,7 +268,9 @@ func runResumeInteractivePicker(
 					model.finder.appendPaste(ev.text)
 				} else if model.editing {
 					model.query = terminalAppendQuery(model.query, ev.text)
-					model.selected, model.offset = 0, 0
+					model.cardPage, model.offset = 0, 0
+					model.ensureSelection()
+					requestSelectedPreview()
 				}
 				if err := draw(); err != nil {
 					return nil, true, err
@@ -203,11 +287,16 @@ func runResumeInteractivePicker(
 					if model.finder != nil && model.finder.open {
 						continue
 					}
-					visible := model.visible()
-					if len(visible) > 0 {
-						model.selected = maxInt(0, minInt(len(visible)-1, model.selected+mouse.wheel))
-						model.detailOffset = 0
+					if model.cardMode && !model.detail && !model.help && len(model.cardPages) > 1 {
+						if mouse.wheel > 0 {
+							model.stepCardPage(1)
+						} else {
+							model.stepCardPage(-1)
+						}
+					} else {
+						model.move(mouse.wheel)
 					}
+					requestSelectedPreview()
 					if err := draw(); err != nil {
 						return nil, true, err
 					}
@@ -242,16 +331,45 @@ func runResumeInteractivePicker(
 					}
 					if action := terminalHitAction(model.hits, mouse); action != "" {
 						switch {
-						case strings.HasPrefix(action, "tab:"):
-							var idx int
-							_, _ = fmt.Sscanf(action, "tab:%d", &idx)
-							if idx >= 0 && idx < len(model.providers) {
-								model.tab, model.selected, model.offset, model.detailOffset = idx, 0, 0, 0
+						case action == "toggle-dir":
+							key = "f"
+						case action == "mode-studio":
+							if model.cardMode {
+								model.cardMode = false
+								model.offset, model.cardPage = 0, 0
+								model.growStart = time.Now()
 							}
 							if err := draw(); err != nil {
 								return nil, true, err
 							}
 							continue
+						case action == "mode-cards":
+							if !model.cardMode {
+								model.cardMode = true
+								model.offset, model.cardPage = 0, 0
+								model.growStart = time.Now()
+							}
+							if err := draw(); err != nil {
+								return nil, true, err
+							}
+							continue
+						case strings.HasPrefix(action, "tab:"):
+							var idx int
+							_, _ = fmt.Sscanf(action, "tab:%d", &idx)
+							if idx >= 0 && idx < len(model.providers) {
+								model.tab, model.cardPage, model.offset = idx, 0, 0
+								model.growStart = time.Now()
+								model.ensureSelection()
+								requestSelectedPreview()
+							}
+							if err := draw(); err != nil {
+								return nil, true, err
+							}
+							continue
+						case action == "prev-page":
+							key = "pgup"
+						case action == "next-page":
+							key = "pgdown"
 						case action == "resume":
 							key = "enter"
 						case action == "search":
@@ -264,21 +382,39 @@ func runResumeInteractivePicker(
 							key = "?"
 						case action == "quit":
 							key = "q"
+						default:
+							key = action
 						}
-					} else if idx, ok := model.rowHits[mouse.y]; ok {
-						now := time.Now()
-						if idx == model.lastClickIdx && now.Sub(model.lastClickAt) >= 50*time.Millisecond && now.Sub(model.lastClickAt) <= 450*time.Millisecond {
-							model.selected = idx
-							key = "enter"
-						} else {
-							model.selected = idx
-							model.detailOffset = 0
-							model.lastClickIdx = idx
-							model.lastClickAt = now
-							if err := draw(); err != nil {
-								return nil, true, err
+					} else if !model.help {
+						clickedID := ""
+						for _, ch := range model.cardHits {
+							if mouse.y >= ch.y && mouse.y < ch.y+ch.height && mouse.x >= ch.x && mouse.x < ch.x+ch.width {
+								clickedID = ch.id
+								break
 							}
-							continue
+						}
+						if clickedID == "" {
+							clickedID = model.rowHits[mouse.y]
+						}
+						if clickedID != "" {
+							now := time.Now()
+							if clickedID == model.lastClickID && now.Sub(model.lastClickAt) >= 50*time.Millisecond && now.Sub(model.lastClickAt) <= 450*time.Millisecond {
+								model.selectedID = clickedID
+								model.ensureSelection()
+								key = "enter"
+							} else {
+								model.selectedID = clickedID
+								model.ensureSelection()
+								model.lastClickID = clickedID
+								model.lastClickAt = now
+								requestSelectedPreview()
+								if err := draw(); err != nil {
+									return nil, true, err
+								}
+								continue
+							}
+							model.lastClickID = clickedID
+							model.lastClickAt = now
 						}
 					}
 				}
@@ -303,12 +439,15 @@ func runResumeInteractivePicker(
 				case "enter":
 					model.editing = false
 				case "esc":
-					model.editing = false
-					model.query = ""
-					model.selected, model.offset = 0, 0
+					model.editing, model.query = false, ""
+					model.cardPage, model.offset = 0, 0
+					model.ensureSelection()
+					requestSelectedPreview()
 				case "ctrl-u":
 					model.query = ""
-					model.selected, model.offset = 0, 0
+					model.cardPage, model.offset = 0, 0
+					model.ensureSelection()
+					requestSelectedPreview()
 				case "backspace":
 					if model.query != "" {
 						_, sz := utf8.DecodeLastRuneInString(model.query)
@@ -316,12 +455,16 @@ func runResumeInteractivePicker(
 							sz = 1
 						}
 						model.query = model.query[:len(model.query)-sz]
-						model.selected, model.offset = 0, 0
+						model.cardPage, model.offset = 0, 0
+						model.ensureSelection()
+						requestSelectedPreview()
 					}
 				default:
 					if len([]rune(key)) == 1 {
 						model.query = terminalAppendQuery(model.query, key)
-						model.selected, model.offset = 0, 0
+						model.cardPage, model.offset = 0, 0
+						model.ensureSelection()
+						requestSelectedPreview()
 					}
 				}
 				if err := draw(); err != nil {
@@ -329,7 +472,7 @@ func runResumeInteractivePicker(
 				}
 				continue
 			}
-			visible := model.visible()
+
 			switch key {
 			case "ctrl-k":
 				model.help = false
@@ -358,7 +501,7 @@ func runResumeInteractivePicker(
 				if !model.help {
 					return jumpTo(ofNavRequest{View: ofViewApps})
 				}
-			case "v":
+			case "V":
 				if !model.help {
 					return jumpTo(ofNavRequest{View: ofViewServers})
 				}
@@ -378,10 +521,16 @@ func runResumeInteractivePicker(
 					model.help = false
 				case model.detail:
 					model.detail = false
-					model.detailOffset = 0
 				case model.query != "":
 					model.query = ""
-					model.selected, model.offset = 0, 0
+					model.cardPage, model.offset = 0, 0
+					model.ensureSelection()
+					requestSelectedPreview()
+				case model.onlyCurrentDir:
+					model.onlyCurrentDir = false
+					model.cardPage, model.offset = 0, 0
+					model.ensureSelection()
+					requestSelectedPreview()
 				default:
 					return nil, true, nil
 				}
@@ -390,49 +539,96 @@ func runResumeInteractivePicker(
 			case "/":
 				model.help = false
 				model.editing = true
+			case "f":
+				model.onlyCurrentDir = !model.onlyCurrentDir
+				model.cardPage, model.offset = 0, 0
+				model.growStart = time.Now()
+				model.ensureSelection()
+				requestSelectedPreview()
+			case "v":
+				if !model.help && !model.detail {
+					model.cardMode = !model.cardMode
+					model.cardPage, model.offset = 0, 0
+					model.growStart = time.Now()
+				}
 			case "d":
 				model.detail = !model.detail
-				model.detailOffset = 0
 			case "tab":
 				if len(model.providers) > 1 {
 					model.tab = (model.tab + 1) % len(model.providers)
-					model.selected, model.offset, model.detailOffset = 0, 0, 0
+					model.cardPage, model.offset = 0, 0
+					model.growStart = time.Now()
+					model.ensureSelection()
+					requestSelectedPreview()
 				}
 			case "shift-tab":
 				if len(model.providers) > 1 {
 					model.tab = (model.tab - 1 + len(model.providers)) % len(model.providers)
-					model.selected, model.offset, model.detailOffset = 0, 0, 0
+					model.cardPage, model.offset = 0, 0
+					model.growStart = time.Now()
+					model.ensureSelection()
+					requestSelectedPreview()
 				}
 			case "up", "k":
-				if len(visible) > 0 && model.selected > 0 {
-					model.selected--
-					model.detailOffset = 0
+				step := 1
+				if model.cardMode && !model.detail && model.gridCols == 2 {
+					step = 2
 				}
+				model.move(-step)
+				requestSelectedPreview()
 			case "down", "j":
-				if len(visible) > 0 && model.selected < len(visible)-1 {
-					model.selected++
-					model.detailOffset = 0
+				step := 1
+				if model.cardMode && !model.detail && model.gridCols == 2 {
+					step = 2
 				}
-			case "pgup", "left":
-				model.selected = maxInt(0, model.selected-maxInt(1, model.pageSize))
-				model.detailOffset = 0
-			case "pgdown", "right", " ":
-				if len(visible) > 0 {
-					model.selected = minInt(len(visible)-1, model.selected+maxInt(1, model.pageSize))
-					model.detailOffset = 0
+				model.move(step)
+				requestSelectedPreview()
+			case "left":
+				if model.cardMode && !model.detail && model.gridCols == 2 {
+					model.move(-1)
+				} else {
+					model.move(-maxInt(1, model.pageSize))
 				}
+				requestSelectedPreview()
+			case "right":
+				if model.cardMode && !model.detail && model.gridCols == 2 {
+					model.move(1)
+				} else {
+					model.move(maxInt(1, model.pageSize))
+				}
+				requestSelectedPreview()
+			case "pgup", "[":
+				if model.cardMode && !model.detail && len(model.cardPages) > 0 {
+					model.stepCardPage(-1)
+				} else {
+					model.move(-maxInt(1, model.pageSize))
+				}
+				requestSelectedPreview()
+			case "pgdown", "]", " ":
+				if model.cardMode && !model.detail && len(model.cardPages) > 0 {
+					model.stepCardPage(1)
+				} else {
+					model.move(maxInt(1, model.pageSize))
+				}
+				requestSelectedPreview()
 			case "home":
-				model.selected = 0
-				model.detailOffset = 0
+				if vis := model.visible(); len(vis) > 0 {
+					model.selectedID = vis[0].ID
+					model.selected, model.offset, model.cardPage = 0, 0, 0
+					requestSelectedPreview()
+				}
 			case "end":
-				if len(visible) > 0 {
-					model.selected = len(visible) - 1
-					model.detailOffset = 0
+				if vis := model.visible(); len(vis) > 0 {
+					model.selected = len(vis) - 1
+					model.selectedID = vis[model.selected].ID
+					if len(model.cardPages) > 0 {
+						model.cardPage = len(model.cardPages) - 1
+					}
+					requestSelectedPreview()
 				}
 			case "y", "Y", "ctrl-y":
-				if len(visible) > 0 && model.selected < len(visible) {
-					picked := visible[model.selected]
-					cmdText := resumeCommandPreview(picked, model.account)
+				if picked := model.currentSession(); picked != nil {
+					cmdText := resumeCommandPreview(*picked, model.account)
 					go func(text string) {
 						msg := "已复制 " + text
 						if err := copyTerminalText(ctx, text); err != nil {
@@ -447,30 +643,39 @@ func runResumeInteractivePicker(
 			case "enter":
 				if model.help {
 					model.help = false
-				} else if len(visible) > 0 && model.selected >= 0 && model.selected < len(visible) {
-					picked := visible[model.selected]
-					return &picked, true, nil
+				} else if picked := model.currentSession(); picked != nil {
+					copyPicked := *picked
+					return &copyPicked, true, nil
 				}
 			}
 			if err := draw(); err != nil {
 				return nil, true, err
 			}
-		case <-ticker.C:
+		case <-frameTicker.C:
 			nw, nh := terminalSize(runtime.stdout)
-			need := false
 			if nw != width || nh != height {
 				width, height = nw, nh
-				need = true
+				if err := draw(); err != nil {
+					return nil, true, err
+				}
+				continue
 			}
-			if terminalMotionEnabled() && model.loadingPreview {
-				model.animFrame++
-				need = true
+			if _, growing := ofGrowFactor(model.growStart, time.Now()); growing {
+				if err := draw(); err != nil {
+					return nil, true, err
+				}
 			}
 			if model.toast != "" && !time.Now().Before(model.toastUntil) {
 				model.toast = ""
-				need = true
+				if err := draw(); err != nil {
+					return nil, true, err
+				}
 			}
-			if need {
+		case <-spinTicker.C:
+			cur := model.currentSession()
+			needSpin := cur != nil && !cur.PreviewLoaded
+			if terminalMotionEnabled() && needSpin {
+				model.animFrame++
 				if err := draw(); err != nil {
 					return nil, true, err
 				}
@@ -494,11 +699,17 @@ func (m *resumePickerModel) visible() []resumeSession {
 	words := strings.Fields(strings.ToLower(strings.TrimSpace(m.query)))
 	out := make([]resumeSession, 0, len(m.sessions))
 	for _, s := range m.sessions {
+		if m.onlyCurrentDir && !sameResumePath(s.ProjectPath, m.cwd) {
+			continue
+		}
 		if prov != "" && !strings.EqualFold(s.Provider, prov) {
 			continue
 		}
 		if len(words) > 0 {
-			hay := strings.ToLower(s.Provider + " " + s.Title + " " + s.ProjectPath + " " + s.ID + " " + s.Preview)
+			acct := m.accountLabels[strings.TrimSpace(s.AccountRef)]
+			hay := strings.ToLower(strings.Join([]string{
+				s.Provider, s.Title, s.ProjectPath, s.ID, s.Preview, s.Model, acct,
+			}, " "))
 			matched := true
 			for _, w := range words {
 				if !strings.Contains(hay, w) {
@@ -515,26 +726,100 @@ func (m *resumePickerModel) visible() []resumeSession {
 	return out
 }
 
+func (m *resumePickerModel) ensureSelection() {
+	vis := m.visible()
+	if len(vis) == 0 {
+		m.selected = 0
+		m.selectedID = ""
+		return
+	}
+	if m.selectedID != "" {
+		for i, s := range vis {
+			if s.ID == m.selectedID {
+				m.selected = i
+				return
+			}
+		}
+	}
+	m.selected = maxInt(0, minInt(m.selected, len(vis)-1))
+	m.selectedID = vis[m.selected].ID
+}
+
+func (m *resumePickerModel) currentSession() *resumeSession {
+	vis := m.visible()
+	if len(vis) == 0 {
+		return nil
+	}
+	m.ensureSelection()
+	if m.selected < 0 || m.selected >= len(vis) {
+		return nil
+	}
+	s := vis[m.selected]
+	return &s
+}
+
+func (m *resumePickerModel) move(delta int) {
+	vis := m.visible()
+	if len(vis) == 0 {
+		return
+	}
+	m.ensureSelection()
+	next := maxInt(0, minInt(len(vis)-1, m.selected+delta))
+	m.selected = next
+	m.selectedID = vis[next].ID
+}
+
+func (m *resumePickerModel) stepCardPage(delta int) {
+	if len(m.cardPages) == 0 {
+		return
+	}
+	next := maxInt(0, minInt(len(m.cardPages)-1, m.cardPage+delta))
+	if next == m.cardPage {
+		return
+	}
+	m.cardPage = next
+	if len(m.cardPages[next]) > 0 {
+		m.selectedID = m.cardPages[next][0]
+		m.ensureSelection()
+	}
+	m.growStart = time.Now()
+}
+
+func (m *resumePickerModel) currentDirCount() int {
+	n := 0
+	for _, s := range m.sessions {
+		if sameResumePath(s.ProjectPath, m.cwd) {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 	p := newPickerPalette()
 	m.hits = nil
 	m.navHits = nil
-	m.rowHits = make(map[int]int)
+	m.cardHits = nil
+	m.rowHits = make(map[int]string)
 	if width < 28 || height < 10 {
 		return []string{"  " + ofCut("历史续聊 · 请放大终端窗口", maxInt(1, width-3)), "  q 退出"}
 	}
 	s := newOFScreen(p, width)
+	grow, _ := ofGrowFactor(m.growStart, now)
 	visible := m.visible()
-	if m.selected >= len(visible) {
-		m.selected = maxInt(0, len(visible)-1)
+	m.ensureSelection()
+	hereCount := m.currentDirCount()
+	cwdName := filepath.Base(m.cwd)
+	if cwdName == "" || cwdName == "." || cwdName == "/" {
+		cwdName = "当前目录"
 	}
 
 	stats := []ofStat{
-		{dot: ofPink, words: fmt.Sprintf("%d 条会话", len(visible))},
-		{dot: ofDeep, words: fmt.Sprintf("%d Provider", maxInt(0, len(m.providers)-1))},
+		{dot: ofPink, words: fmt.Sprintf("%d 近期", len(visible))},
+		{dot: ofDeep, words: fmt.Sprintf("%d Provider", maxInt(1, m.indexStats.ProviderCount))},
 	}
-	if m.loadingPreview {
-		stats = append(stats, ofStat{dot: ofGood, words: "读取预览中"})
+	if hereCount > 0 {
+		stats = append(stats, ofStat{dot: ofGood, words: fmt.Sprintf("本项目 %d", hereCount)})
 	}
 	navLine, navHits := ofRenderNavDock(p, ofViewResume, "", s.avail, 3, 2)
 	m.navHits = navHits
@@ -543,206 +828,535 @@ func (m *resumePickerModel) frame(width, height int, now time.Time) []string {
 		s.row(navLine),
 	}
 
-	// 页头 + Provider 标签页 + 搜索框
-	rightPill := ""
-	if m.toast != "" && now.Before(m.toastUntil) {
-		rightPill = ofPill(p, "· "+m.toast, ofGood)
-	} else if m.loadingPreview {
-		rightPill = ofDimText(p, ofSpinner(p, m.animFrame)+" 同步最近消息")
+	// Row 3: 标题 + 右侧「仅看本项目 / 全部项目」切换胶囊
+	dirBtnText := fmt.Sprintf("◇ 全部项目 · 本项目 %d  f", hereCount)
+	dirTone := ofDeep
+	if m.onlyCurrentDir {
+		dirBtnText = fmt.Sprintf("◆ 仅看本项目: %s  f", ofCut(cwdName, 16))
+		dirTone = ofGood
 	}
-	lines = append(lines, s.row(ofEnds(ofBold(p, "选择要续聊的历史会话"), rightPill, s.avail)))
+	rightPill := ofPill(p, dirBtnText, dirTone)
+	if m.toast != "" && now.Before(m.toastUntil) {
+		rightPill = ofPill(p, "· "+ofCut(m.toast, maxInt(16, s.avail/2)), ofGood)
+	} else {
+		rw := ofSize(rightPill)
+		m.hits = append(m.hits, terminalActionHit{x: 3 + s.avail - rw, y: 3, width: rw, action: "toggle-dir"})
+	}
+	lines = append(lines, s.row(ofEnds(ofBold(p, "历史续聊工作室 · Resume Studio"), rightPill, s.avail)))
 
+	// Row 4: 副标题 + 右侧可点击 [ 分栏 ] 卡片 v 切换
+	totalIdx := maxInt(len(m.sessions), m.indexStats.TotalIndexed)
+	sub := fmt.Sprintf("索引共 %s 条 · 展示近期 %d 条 · Enter / 双击立即续聊", formatCommaInt64(int64(totalIdx)), len(visible))
+	useCards := m.cardMode && s.avail >= 74 && !m.help && !m.detail && (m.finder == nil || !m.finder.open)
+	modeSwitch := ""
+	if !m.help && !m.detail && (m.finder == nil || !m.finder.open) && s.avail >= 74 {
+		sBtn := ofDimText(p, " 分栏 ")
+		cBtn := ofDimText(p, " 卡片 ")
+		if !useCards {
+			sBtn = ofPill(p, "分栏", ofPink)
+		} else {
+			cBtn = ofPill(p, "卡片", ofPink)
+		}
+		modeSwitch = sBtn + " " + cBtn + " " + ofDimText(p, "v")
+		totW := ofSize(modeSwitch)
+		sW, cW := ofSize(sBtn), ofSize(cBtn)
+		sx := 3 + s.avail - totW
+		m.hits = append(m.hits,
+			terminalActionHit{x: sx, y: 4, width: sW, action: "mode-studio"},
+			terminalActionHit{x: sx + sW + 1, y: 4, width: cW + 2, action: "mode-cards"},
+		)
+	}
+	lines = append(lines, s.row(ofEnds(ofDimText(p, ofCut(sub, maxInt(16, s.avail-ofSize(modeSwitch)-2))), modeSwitch, s.avail)))
+
+	// Row 5: Provider 标签页 + 搜索输入条
 	var tabParts []string
 	tx := 3
 	for i, prov := range m.providers {
-		lbl := "全部"
+		lbl := fmt.Sprintf("全部 %d", len(m.sessions))
 		if prov != "" {
-			lbl = ofBrandOf(prov).name
+			lbl = fmt.Sprintf("%s %d", ofBrandOf(prov).name, m.providerCounts[prov])
 		}
 		text := ofDimText(p, " "+lbl+" ")
 		if i == m.tab {
 			text = ofPill(p, lbl, ofPink)
 		}
-		if tx+ofSize(text) <= s.avail+3 {
-			m.hits = append(m.hits, terminalActionHit{x: tx, y: 4, width: ofSize(text), action: fmt.Sprintf("tab:%d", i)})
-			tx += ofSize(text) + 2
+		sw := ofSize(text)
+		if tx+sw <= 3+s.avail {
+			m.hits = append(m.hits, terminalActionHit{x: tx, y: 5, width: sw, action: fmt.Sprintf("tab:%d", i)})
+			tx += sw + 2
 			tabParts = append(tabParts, text)
 		}
 	}
 	tabLine := strings.Join(tabParts, "  ")
 	if m.editing {
-		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-26))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认  Esc 清空"), s.avail)
+		tabLine = ofEnds(ofInk(p, "❯ ", ofPink)+truncateInputTail(m.query, maxInt(6, s.avail-26))+ofInk(p, "▏", ofPink), ofDimText(p, "Enter 确认 · Esc 清空"), s.avail)
 	} else if m.query != "" {
 		tabLine = ofEnds(tabLine, ofDimText(p, "筛选 ")+ofBold(p, ofCut(m.query, 24)), s.avail)
 	}
-	lines = append(lines, s.row(tabLine), s.row(""))
+	lines = append(lines, s.row(tabLine))
 
-	bodyRoom := maxInt(4, height-len(lines)-2)
-	cardBodyRoom := maxInt(2, bodyRoom-2)
-	m.pageSize = maxInt(1, cardBodyRoom/2)
-	if m.selected < m.offset {
-		m.offset = m.selected
-	}
-	if m.selected >= m.offset+m.pageSize {
-		m.offset = m.selected - m.pageSize + 1
-	}
-	m.offset = maxInt(0, minInt(m.offset, maxInt(0, len(visible)-m.pageSize)))
-
-	if m.finder != nil && m.finder.open {
-		for _, l := range m.finder.render(p, s.avail, maxInt(10, bodyRoom), len(lines)+1) {
-			lines = append(lines, s.row(l))
-		}
-	} else if m.help {
-		helpLines := []string{
-			ofPad(ofInk(p, "↑↓ / j k", ofText), 16) + ofDimText(p, "选择历史会话"),
-			ofPad(ofInk(p, "Enter / 双击", ofText), 16) + ofDimText(p, "退出选择器并直接续聊选中会话"),
-			ofPad(ofInk(p, "Tab / Shift+Tab", ofText), 16) + ofDimText(p, "按 Provider 过滤"),
-			ofPad(ofInk(p, "/", ofText), 16) + ofDimText(p, "按标题、项目、ID、预览实时搜索"),
-			ofPad(ofInk(p, "y / Ctrl+Y", ofText), 16) + ofDimText(p, "复制完整续聊命令"),
-			ofPad(ofInk(p, "d", ofText), 16) + ofDimText(p, "窄屏切换详情预览"),
-			ofPad(ofInk(p, "Esc / q", ofText), 16) + ofDimText(p, "取消并退出（不启动任何会话）"),
-		}
-		for _, l := range ofCard(p, "键位", helpLines, s.avail, ofTonePink) {
-			lines = append(lines, s.row(l))
-		}
-	} else {
-		var current *resumeSession
-		if len(visible) > 0 && m.selected >= 0 && m.selected < len(visible) {
-			cur := visible[m.selected]
-			current = &cur
-		}
-
-		listSpec := ofCardSpec{
-			Title:    fmt.Sprintf("历史会话, %d", len(visible)),
-			Selected: !m.detail,
-			Lines: func(w int) []string {
-				if len(visible) == 0 {
-					return []string{ofDimText(p, "没有匹配的历史会话 · Esc 清空筛选")}
-				}
-				end := minInt(len(visible), m.offset+m.pageSize)
-				rows := make([]string, 0, cardBodyRoom)
-				for idx := m.offset; idx < end; idx++ {
-					sess := visible[idx]
-					sel := idx == m.selected
-					title := strings.TrimSpace(sess.Title)
-					if title == "" {
-						title = shortSessionID(sess.ID)
-					}
-					age := relativeTimeLabel(sess.UpdatedAt, now)
-					lead := ofCursor(p, sel) + ofMark(p, sess.Provider) + " "
-					tStyled := ofCut(lsCleanLine(title), maxInt(8, w-ofSize(lead)-ofSize(age)-2))
-					if sel {
-						tStyled = ofBold(p, tStyled)
-					}
-					line1 := ofEnds(lead+tStyled, ofDimText(p, age), w)
-
-					proj := strings.TrimSpace(sess.ProjectPath)
-					if proj != "" {
-						proj = filepath.Base(proj)
-					} else {
-						proj = sess.ProjectDirName
-					}
-					subLeft := "    " + ofDimText(p, ofCut(lsCleanLine(sess.Preview), maxInt(6, w-ofSize(proj)-16)))
-					if strings.TrimSpace(sess.Preview) == "" {
-						subLeft = "    " + ofDimText(p, ofBrandOf(sess.Provider).name)
-					}
-					subRight := ofDimText(p, ofCut(proj+" · "+shortSessionID(sess.ID), maxInt(8, w/2)))
-					line2 := ofEnds(subLeft, subRight, w)
-
-					rowY := len(lines) + 1 + len(rows) + 1
-					m.rowHits[rowY] = idx
-					m.rowHits[rowY+1] = idx
-					rows = append(rows, ofPick(sel, line1), ofPick(sel, line2))
-				}
-				for len(rows) < cardBodyRoom {
-					rows = append(rows, "")
-				}
-				return rows
-			},
-		}
-
-		detailSpec := ofCardSpec{
-			Title: "会话详情与最近消息",
-			Tone:  ofTonePink,
-			Lines: func(w int) []string {
-				if current == nil {
-					return []string{ofDimText(p, "未选中会话")}
-				}
-				b := ofBrandOf(current.Provider)
-				out := []string{
-					ofMark(p, current.Provider) + " " + ofBold(p, b.name) + "  " + ofDimText(p, shortSessionID(current.ID)),
-					"",
-					ofDimText(p, "标题"),
-				}
-				title := strings.TrimSpace(current.Title)
-				if title == "" {
-					title = "（无标题）"
-				}
-				for _, wl := range terminalWrap(lsCleanLine(title), w) {
-					out = append(out, ofBold(p, wl))
-				}
-				if current.ProjectPath != "" {
-					out = append(out, "", ofDimText(p, "项目目录"))
-					for _, wl := range terminalWrap(ofTildePath(current.ProjectPath), w) {
-						out = append(out, ofInk(p, wl, ofText))
-					}
-				}
-				out = append(out, "", ofDimText(p, "会话 ID"), ofDimText(p, ofCut(current.ID, w)))
-				if current.UpdatedAt > 0 {
-					out = append(out, "", ofDimText(p, "最后活跃"), time.UnixMilli(current.UpdatedAt).Format("2006-01-02 15:04")+" · "+relativeTimeLabel(current.UpdatedAt, now))
-				}
-				if strings.TrimSpace(current.Preview) != "" {
-					out = append(out, "", ofDimText(p, "最近消息"))
-					for _, wl := range terminalWrap(lsCleanLine(current.Preview), w) {
-						out = append(out, ofInk(p, wl, ofText))
-					}
-				}
-				out = append(out, "", ofDimText(p, "续聊命令"), ofInk(p, ofCut(resumeCommandPreview(*current, m.account), w), ofPink))
-				if len(out) > cardBodyRoom {
-					out = out[:cardBodyRoom]
-				}
-				for len(out) < cardBodyRoom {
-					out = append(out, "")
-				}
-				return out
-			},
-		}
-
-		var cardRows []string
-		switch {
-		case width >= 100 && !m.detail:
-			cardRows = ofBeside(p, s.avail, listSpec, detailSpec)
-		case m.detail:
-			cardRows = ofBeside(p, s.avail, detailSpec)
-		default:
-			cardRows = ofBeside(p, s.avail, listSpec)
-		}
-		for _, r := range cardRows {
-			lines = append(lines, s.row(r))
-		}
-	}
-
-	for len(lines) < height-2 {
+	switch {
+	case m.finder != nil && m.finder.open:
 		lines = append(lines, s.row(""))
+		for _, l := range m.finder.render(p, s.avail, maxInt(10, height-len(lines)-2), len(lines)+1) {
+			lines = append(lines, s.row(l))
+		}
+	case m.help:
+		lines = append(lines, s.row(""))
+		for _, l := range m.renderHelpCard(p, s.avail) {
+			lines = append(lines, s.row(l))
+		}
+	default:
+		// 4 格紧凑 KPI 瓦片（含近 7 天真实活跃曲线）
+		if height >= 28 && !m.detail {
+			lines = append(lines, s.row(""))
+			winLbl := nonEmptyOr(m.indexStats.WindowLabel, "近 7 天")
+			actWave := ofDimText(p, winLbl)
+			if len(m.indexStats.Daily7) == 7 && m.indexStats.Total7d > 0 {
+				wRows := ofCurve(p, m.indexStats.Daily7, 14, 1, ofDeep, ofPink, grow, 0)
+				if len(wRows) > 0 {
+					actWave = wRows[0] + " " + ofDimText(p, winLbl)
+				}
+			}
+			tiles := []ofTileSpec{
+				{Title: "历史总索引", Value: formatCommaInt64(int64(totalIdx)), Sub: ofDimText(p, fmt.Sprintf("已载入近期 %d 条", len(m.sessions))), ValueRGB: ofPink, HasColor: true},
+				{Title: "当前项目 · f", Value: fmt.Sprint(hereCount), Sub: ofDimText(p, ofCut(cwdName, 18)), ValueRGB: ofGood, HasColor: true},
+				{Title: "覆盖 Provider", Value: fmt.Sprint(maxInt(1, m.indexStats.ProviderCount)), Sub: ofDimText(p, "Tab 切换厂商"), ValueRGB: ofDeep, HasColor: true},
+				{Title: "活跃窗口 · " + winLbl, Value: fmt.Sprint(m.indexStats.Total7d), Sub: actWave, ValueRGB: [3]int{56, 189, 248}, HasColor: true},
+			}
+			for _, tl := range ofTileRow(p, s.avail, tiles) {
+				lines = append(lines, s.row(tl))
+			}
+		}
+
+		lines = append(lines, s.row(""))
+		bodyRoom := maxInt(6, height-len(lines)-2)
+		cardBodyRoom := maxInt(4, bodyRoom-2)
+
+		if useCards {
+			bodyY := len(lines) + 1
+			rows, hits, cols, pages, activeP := m.renderCardsPaged(p, visible, s.avail, bodyRoom, bodyY, now)
+			m.cardHits = hits
+			m.gridCols = cols
+			m.cardPages = pages
+			m.cardPage = activeP
+			m.cardTotalPages = len(pages)
+			for _, r := range rows {
+				lines = append(lines, s.row(r))
+			}
+		} else {
+			m.cardPages, m.cardTotalPages = nil, 0
+			m.gridCols = 1
+			m.pageSize = maxInt(1, cardBodyRoom/2)
+			if m.selected < m.offset {
+				m.offset = m.selected
+			}
+			if m.selected >= m.offset+m.pageSize {
+				m.offset = m.selected - m.pageSize + 1
+			}
+			m.offset = maxInt(0, minInt(m.offset, maxInt(0, len(visible)-m.pageSize)))
+			current := m.currentSession()
+			listYStart := len(lines) + 1
+
+			listSpec := ofCardSpec{
+				Title:    fmt.Sprintf("历史会话, %d", len(visible)),
+				Selected: !m.detail,
+				Lines: func(w int) []string {
+					if len(visible) == 0 {
+						return []string{ofDimText(p, "没有匹配的历史会话 · 按 f 切换项目范围或 Esc 清空搜索")}
+					}
+					end := minInt(len(visible), m.offset+m.pageSize)
+					rows := make([]string, 0, cardBodyRoom)
+					for idx := m.offset; idx < end; idx++ {
+						sess := visible[idx]
+						sel := sess.ID == m.selectedID
+						title := strings.TrimSpace(sess.Title)
+						if title == "" {
+							title = shortSessionID(sess.ID)
+						}
+						age := relativeTimeLabel(sess.UpdatedAt, now)
+						hereBadge := ""
+						if sameResumePath(sess.ProjectPath, m.cwd) {
+							hereBadge = ofInk(p, "◆ ", ofGood)
+						}
+						lead := ofCursor(p, sel) + ofMark(p, sess.Provider) + " " + hereBadge
+						tStyled := ofCut(lsCleanLine(title), maxInt(8, w-ofSize(lead)-displayWidth(age)-2))
+						if sel {
+							tStyled = ofBold(p, tStyled)
+						}
+						line1 := ofEnds(lead+tStyled, ofDimText(p, age), w)
+
+						proj := strings.TrimSpace(sess.ProjectPath)
+						if proj != "" {
+							proj = filepath.Base(proj)
+						} else {
+							proj = sess.ProjectDirName
+						}
+						metaLeft := ""
+						if acct := m.accountLabels[strings.TrimSpace(sess.AccountRef)]; acct != "" {
+							metaLeft = ofCut(acct, 18)
+						} else {
+							metaLeft = ofBrandOf(sess.Provider).name
+						}
+						if strings.TrimSpace(sess.Preview) != "" {
+							metaLeft += " · " + lsCleanLine(sess.Preview)
+						} else if sess.Model != "" && w >= 50 {
+							metaLeft += " · " + ofCut(sess.Model, 24)
+						}
+						subRight := proj + " · " + shortSessionID(sess.ID)
+						subLeft := "    " + ofDimText(p, ofCut(metaLeft, maxInt(8, w-displayWidth(subRight)-6)))
+						line2 := ofEnds(subLeft, ofDimText(p, ofCut(subRight, maxInt(8, w/2))), w)
+
+						rowY := listYStart + 1 + len(rows)
+						m.rowHits[rowY] = sess.ID
+						m.rowHits[rowY+1] = sess.ID
+						rows = append(rows, ofPick(sel, line1), ofPick(sel, line2))
+					}
+					for len(rows) < cardBodyRoom {
+						rows = append(rows, "")
+					}
+					return rows
+				},
+			}
+
+			detailSpec := ofCardSpec{
+				Title: "对话脉络与续聊详情",
+				Tone:  ofTonePink,
+				Lines: func(w int) []string {
+					return m.renderTimelineDetail(p, current, w, cardBodyRoom, now)
+				},
+			}
+
+			var cardRows []string
+			switch {
+			case width >= 98 && !m.detail:
+				// 黄金比例分栏：左 46% 会话列表 + 右 54% 对话时间线预览
+				leftW := minInt(64, maxInt(42, s.avail*46/100))
+				rightW := s.avail - leftW - ofCardGap
+				lBody := listSpec.Lines(maxInt(12, leftW-4))
+				rBody := detailSpec.Lines(maxInt(12, rightW-4))
+				maxH := maxInt(len(lBody), len(rBody))
+				for len(lBody) < maxH {
+					lBody = append(lBody, "")
+				}
+				for len(rBody) < maxH {
+					rBody = append(rBody, "")
+				}
+				lc := ofCardMeta(p, listSpec.Title, "", lBody, leftW, ofToneDim)
+				dc := ofCardMeta(p, detailSpec.Title, "Enter 续聊", rBody, rightW, ofTonePink)
+				gap := strings.Repeat(" ", ofCardGap)
+				cardRows = make([]string, len(lc))
+				for i := range lc {
+					cardRows[i] = ofPad(lc[i], leftW) + gap + ofPad(dc[i], rightW)
+				}
+			case m.detail:
+				cardRows = ofBeside(p, s.avail, detailSpec)
+			default:
+				cardRows = ofBeside(p, s.avail, listSpec)
+			}
+			for _, r := range cardRows {
+				lines = append(lines, s.row(r))
+			}
+		}
 	}
+
 	actions := []terminalAction{
 		{"Enter", "续聊", "resume"},
 		{"↑↓", "选择", ""},
-		{"Tab", "Provider", ""},
+		{"v", "分栏/卡片", "v"},
+		{"f", "本项目", "toggle-dir"},
+		{"Tab", "Provider", "tab"},
 		{"/", "搜索", "search"},
 		{"y", "复制命令", "copy"},
+		{"Ctrl+K", "菜单", "ctrl-k"},
 		{"?", "键位", "help"},
 		{"q", "退出", "quit"},
 	}
-	if width < 100 {
-		actions = append(actions[:4], append([]terminalAction{{"d", "详情", "detail"}}, actions[4:]...)...)
+	switch {
+	case m.finder != nil && m.finder.open:
+		actions = []terminalAction{{"↑↓", "选择", ""}, {"Enter", "跳转", "enter"}, {"Esc", "关闭菜单", "esc"}}
+	case m.editing:
+		actions = []terminalAction{{"Enter", "确认", "enter"}, {"Ctrl+U", "清空", "ctrl-u"}, {"Esc", "取消", "esc"}}
+	case m.help:
+		actions = []terminalAction{{"Esc", "返回", "esc"}, {"?", "关闭", "?"}, {"q", "退出", "q"}}
 	}
+
 	right := fmt.Sprintf("%d/%d", minInt(len(visible), m.selected+1), len(visible))
+	hasPager := false
+	if useCards && m.cardTotalPages > 1 {
+		right = fmt.Sprintf("‹ %d/%d ›", m.cardPage+1, m.cardTotalPages)
+		hasPager = true
+	} else if !useCards && m.pageSize > 0 && len(visible) > m.pageSize {
+		totalP := (len(visible) + m.pageSize - 1) / m.pageSize
+		curP := minInt(totalP, m.offset/m.pageSize+1)
+		right = fmt.Sprintf("‹ %d/%d ›", curP, totalP)
+		hasPager = true
+	}
+	if hasPager {
+		rw := ofSize(right)
+		px := 3 + s.avail - rw
+		half := maxInt(2, rw/2)
+		m.hits = append(m.hits,
+			terminalActionHit{x: px, y: height, width: half, action: "prev-page"},
+			terminalActionHit{x: px + half, y: height, width: maxInt(2, rw-half), action: "next-page"},
+		)
+	}
+	for len(lines) < height-2 {
+		lines = append(lines, s.row(""))
+	}
+	if len(lines) > height-2 {
+		lines = lines[:height-2]
+	}
 	footBar, footHits := terminalActionBar(p, actions, right, s.avail, 3, height)
 	m.hits = append(m.hits, footHits...)
 	lines = append(lines, s.row(""), s.row(footBar))
-	if len(lines) > height {
-		lines = lines[:height]
-	}
 	return lines
+}
+
+func (m *resumePickerModel) renderTimelineDetail(p pickerPalette, current *resumeSession, w, room int, now time.Time) []string {
+	if current == nil {
+		out := make([]string, room)
+		out[0] = ofDimText(p, "未选中会话")
+		return out
+	}
+	b := ofBrandOf(current.Provider)
+	headLeft := ofMark(p, current.Provider) + " " + ofBold(p, b.name)
+	var tailBadges []string
+	if current.MsgCount > 0 {
+		tailBadges = append(tailBadges, ofDimText(p, fmt.Sprintf("%d 条消息", current.MsgCount)))
+	}
+	if sameResumePath(current.ProjectPath, m.cwd) {
+		tailBadges = append(tailBadges, ofPill(p, "本项目", ofGood))
+	}
+	var badges []string
+	if current.Model != "" {
+		tailW := ofSize(strings.Join(tailBadges, " "))
+		modelCap := maxInt(16, w-ofSize(headLeft)-tailW-6)
+		badges = append(badges, ofPill(p, ofCut(current.Model, modelCap), ofDeep))
+	}
+	badges = append(badges, tailBadges...)
+	out := []string{
+		ofEnds(headLeft, strings.Join(badges, " "), w),
+		"",
+	}
+	title := strings.TrimSpace(current.Title)
+	if title == "" {
+		title = "（无标题会话）"
+	}
+	for i, wl := range terminalWrap(lsCleanLine(title), w) {
+		if i >= 2 {
+			break
+		}
+		out = append(out, ofBold(p, wl))
+	}
+	metaParts := []string{}
+	if acct := m.accountLabels[strings.TrimSpace(current.AccountRef)]; acct != "" {
+		metaParts = append(metaParts, acct)
+	}
+	if current.ProjectPath != "" {
+		metaParts = append(metaParts, ofTildePath(current.ProjectPath))
+	}
+	if len(metaParts) > 0 {
+		out = append(out, ofDimText(p, ofCut(strings.Join(metaParts, " · "), w)))
+	}
+	whenStr := shortSessionID(current.ID)
+	if current.UpdatedAt > 0 {
+		ts := time.UnixMilli(current.UpdatedAt).In(now.Location())
+		clockStr := formatChineseDayPeriodClock(ts, now)
+		relStr := relativeTimeLabel(current.UpdatedAt, now)
+		if relStr != "" && !strings.Contains(clockStr, relStr) {
+			whenStr = fmt.Sprintf("%s · %s · %s", clockStr, relStr, shortSessionID(current.ID))
+		} else {
+			whenStr = fmt.Sprintf("%s · %s", clockStr, shortSessionID(current.ID))
+		}
+	}
+	out = append(out, ofDimText(p, ofCut(whenStr, w)), "")
+
+	// 最近多轮对话时间线（保留底部 3 行给续聊命令）
+	turnBudget := maxInt(2, room-len(out)-3)
+	out = append(out, ofInk(p, "最近对话脉络", ofPink))
+	turnBudget--
+	switch {
+	case !current.PreviewLoaded:
+		out = append(out, ofSpinner(p, m.animFrame)+" "+ofDimText(p, "正在读取最近对话记录与模型信息…"))
+	case len(current.Turns) > 0:
+		for _, t := range current.Turns {
+			if turnBudget <= 0 {
+				break
+			}
+			tag := ofPill(p, "AI", ofGood)
+			if t.Role == "user" {
+				tag = ofPill(p, "我", ofPink)
+			}
+			tagW := ofSize(tag) + 1
+			wrapped := terminalWrap(lsCleanLine(t.Text), maxInt(10, w-tagW))
+			maxLines := minInt(2, turnBudget)
+			for wi := 0; wi < minInt(len(wrapped), maxLines); wi++ {
+				if wi == 0 {
+					out = append(out, tag+" "+ofInk(p, wrapped[wi], ofText))
+				} else {
+					out = append(out, strings.Repeat(" ", tagW)+ofDimText(p, wrapped[wi]))
+				}
+				turnBudget--
+			}
+		}
+	case strings.TrimSpace(current.Preview) != "":
+		for i, wl := range terminalWrap(lsCleanLine(current.Preview), w) {
+			if i >= turnBudget {
+				break
+			}
+			out = append(out, ofInk(p, wl, ofText))
+		}
+	default:
+		out = append(out, ofDimText(p, "（暂无可解析的消息文本，仍可直接按 Enter 续聊）"))
+	}
+
+	// 底部固定放续聊命令条
+	cmdLine := ofInk(p, "❯ "+ofCut(resumeCommandPreview(*current, m.account), maxInt(10, w-2)), ofPink)
+	for len(out) < room-2 {
+		out = append(out, "")
+	}
+	if len(out) > room-2 {
+		out = out[:room-2]
+	}
+	out = append(out, "", cmdLine)
+	return out
+}
+
+func (m *resumePickerModel) renderCardsPaged(
+	p pickerPalette,
+	vis []resumeSession,
+	width, room, startY int,
+	now time.Time,
+) (lines []string, hits []resumeCardHit, cols int, pages [][]string, activePage int) {
+	cols = 1
+	if width >= ofGridMinTwoCols {
+		cols = 2
+	}
+	const cardH = 6
+	rowsPerPage := maxInt(1, (room+1)/(cardH+1))
+	perPage := rowsPerPage * cols
+
+	for i := 0; i < len(vis); i += perPage {
+		end := minInt(len(vis), i+perPage)
+		ids := make([]string, 0, end-i)
+		for j := i; j < end; j++ {
+			ids = append(ids, vis[j].ID)
+			if vis[j].ID == m.selectedID {
+				activePage = len(pages)
+			}
+		}
+		pages = append(pages, ids)
+	}
+	if len(pages) == 0 {
+		return ofCard(p, "历史会话", []string{ofDimText(p, "没有匹配的历史会话 · Esc 清空筛选")}, width, ofToneDim), nil, cols, nil, 0
+	}
+	byID := make(map[string]resumeSession, len(vis))
+	for _, s := range vis {
+		byID[s.ID] = s
+	}
+	pageIDs := pages[activePage]
+	halfW := (width - ofCardGap) / 2
+
+	makeSpec := func(sess resumeSession) ofCardSpec {
+		sel := sess.ID == m.selectedID
+		here := sameResumePath(sess.ProjectPath, m.cwd)
+		tone := ofToneDim
+		if here {
+			tone = ofToneGood
+		}
+		return ofCardSpec{
+			Selected: sel,
+			Tone:     tone,
+			Lines: func(w int) []string {
+				b := ofBrandOf(sess.Provider)
+				lead := ofCursor(p, sel) + ofMark(p, sess.Provider) + " " + ofBold(p, b.name)
+				right1 := ofDimText(p, relativeTimeLabel(sess.UpdatedAt, now))
+				if here {
+					right1 = ofPill(p, "本项目", ofGood) + " " + right1
+				}
+				if sess.Model != "" {
+					modelCap := maxInt(12, w-ofSize(lead)-ofSize(right1)-3)
+					lead += " " + ofDimText(p, ofCut(sess.Model, modelCap))
+				}
+				l1 := ofEnds(ofCut(lead, maxInt(10, w-ofSize(right1)-2)), right1, w)
+
+				title := strings.TrimSpace(sess.Title)
+				if title == "" {
+					title = shortSessionID(sess.ID)
+				}
+				l2 := "  " + ofBold(p, ofCut(lsCleanLine(title), maxInt(8, w-2)))
+
+				snippet := strings.TrimSpace(sess.Preview)
+				if snippet == "" {
+					if !sess.PreviewLoaded {
+						snippet = "读取最近消息中…"
+					} else {
+						snippet = "按 Enter 立即续聊"
+					}
+				}
+				l3 := "  " + ofDimText(p, ofCut(lsCleanLine(snippet), maxInt(8, w-2)))
+
+				proj := filepath.Base(sess.ProjectPath)
+				if proj == "" || proj == "." || proj == "/" {
+					proj = sess.ProjectDirName
+				}
+				left4 := proj
+				if acct := m.accountLabels[strings.TrimSpace(sess.AccountRef)]; acct != "" {
+					left4 = ofCut(acct, 22) + " · " + proj
+				}
+				right4 := shortSessionID(sess.ID)
+				if sess.MsgCount > 0 {
+					right4 = fmt.Sprintf("%d条 · %s", sess.MsgCount, right4)
+				}
+				l4 := ofEnds("  "+ofDimText(p, ofCut(left4, maxInt(8, w-displayWidth(right4)-4))), ofDimText(p, right4), w)
+				return []string{l1, l2, l3, l4}
+			},
+		}
+	}
+
+	for i := 0; i < len(pageIDs); i += cols {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		rowY := startY + len(lines)
+		if cols == 2 && i+1 < len(pageIDs) {
+			s1, s2 := byID[pageIDs[i]], byID[pageIDs[i+1]]
+			rendered := ofBeside(p, width, makeSpec(s1), makeSpec(s2))
+			lines = append(lines, rendered...)
+			hits = append(hits,
+				resumeCardHit{x: 3, y: rowY, width: halfW, height: len(rendered), id: s1.ID},
+				resumeCardHit{x: 3 + halfW + ofCardGap, y: rowY, width: width - halfW - ofCardGap, height: len(rendered), id: s2.ID},
+			)
+		} else {
+			s1 := byID[pageIDs[i]]
+			cw := width
+			if cols == 2 && len(pageIDs) > 1 {
+				cw = halfW
+			}
+			rendered := ofBeside(p, cw, makeSpec(s1))
+			lines = append(lines, rendered...)
+			hits = append(hits, resumeCardHit{x: 3, y: rowY, width: cw, height: len(rendered), id: s1.ID})
+		}
+	}
+	return lines, hits, cols, pages, activePage
+}
+
+func (m *resumePickerModel) renderHelpCard(p pickerPalette, width int) []string {
+	keys := [][2]string{
+		{"↑↓ / j k", "选择历史会话（即时加载多轮对话脉络）"},
+		{"Enter / 双击", "退出选择器并直接续聊选中会话"},
+		{"v", "切换 分栏时间线 / 2 列卡片网格 视图"},
+		{"f", "一键切换 仅看当前目录项目 / 全部项目"},
+		{"Tab / Shift+Tab", "按 Provider 过滤（含各厂商会话数）"},
+		{"/", "按标题、项目、账号、模型、ID、摘要多词搜索"},
+		{"y / Ctrl+Y", "复制完整 aih <provider> resume <id> 命令"},
+		{"Ctrl+K / 顶栏", "零退出直达 概览/账号/会话/用量/代理/应用"},
+		{"Esc / q", "清空过滤 / 取消并退出"},
+	}
+	lines := make([]string, 0, len(keys))
+	for _, kv := range keys {
+		lines = append(lines, ofPad(ofInk(p, kv[0], ofText), 20)+ofDimText(p, kv[1]))
+	}
+	return ofCard(p, "历史续聊键位", lines, width, ofTonePink)
 }

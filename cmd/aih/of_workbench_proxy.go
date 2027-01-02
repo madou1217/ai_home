@@ -175,8 +175,7 @@ func runProxyPoolWorkbench(ctx context.Context, runtime commandRuntime, view *ma
 	if !canRunOFWorkbench(runtime) {
 		return false, nil
 	}
-	spec := buildProxyPoolWorkbenchSpec(runtime, view)
-	return true, runOFWorkbench(ctx, runtime, spec)
+	return true, runProxyCenter(ctx, runtime, view)
 }
 
 func runProxyRegionsWorkbench(

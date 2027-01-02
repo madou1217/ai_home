@@ -20,6 +20,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
 
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

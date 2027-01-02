@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -23,6 +24,16 @@ type DedupeReport struct {
 	Linked     int      `json:"linked"`
 	SavedBytes int64    `json:"savedBytes"`
 	Errors     []string `json:"errors"`
+}
+
+func isSQLiteStorageFile(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".sqlite3", ".sqlite3-wal", ".sqlite3-shm"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Dedupe 在同一卷内把内容完全相同的文件合并成硬链接。
@@ -52,6 +63,10 @@ func Dedupe(roots []string, opts DedupeOptions) DedupeReport {
 				return nil
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			if isSQLiteStorageFile(entry.Name()) {
+				// SQLite 主库与 WAL/SHM 绝不能硬链接合并：不同目录各有独立 -wal/-shm，硬链接共享主库 inode 会导致多 WAL 交叉写同一主库。
 				return nil
 			}
 			info, err := entry.Info()

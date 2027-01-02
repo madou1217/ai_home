@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"golang.org/x/crypto/pbkdf2"
 	_ "modernc.org/sqlite"
 )

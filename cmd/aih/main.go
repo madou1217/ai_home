@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
@@ -26,6 +27,10 @@ var runCLI = run
 
 // main 为 Go CLI 建立可取消进程生命周期并统一输出根错误。
 func main() {
+	if err := sqlitemutex.EnsureInstalled(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "[aih] SQLite 进程内互斥锁未生效: %v\n", err)
+		os.Exit(1)
+	}
 	memtune.ApplyCLIDefaults()
 	if len(os.Args) > 1 && os.Args[1] == tmuxPaneCommand {
 		os.Exit(runTmuxPane(os.Args[2:]))

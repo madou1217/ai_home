@@ -20,6 +20,7 @@ import (
 	"github.com/madou1217/ai_home/core/accounts/kiro"
 	"github.com/madou1217/ai_home/internal/adapters/accountauth/oauthutil"
 
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

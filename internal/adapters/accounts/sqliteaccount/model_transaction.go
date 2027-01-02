@@ -9,6 +9,7 @@ import (
 	"time"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"modernc.org/sqlite"
 )
 

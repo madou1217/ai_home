@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"

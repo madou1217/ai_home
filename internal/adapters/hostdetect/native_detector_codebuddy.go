@@ -25,6 +25,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/sharedrouting"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"golang.org/x/crypto/pbkdf2"
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	_ "modernc.org/sqlite"
 )
 

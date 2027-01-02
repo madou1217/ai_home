@@ -328,6 +328,12 @@ func (report *Report) removeSnapshots(root string, opts Options, held map[string
 		if err != nil || info.Size() < 10*1024*1024 {
 			return nil
 		}
+		// 有伴随 -wal / -shm / -journal 的库视为正在使用或脏关闭中的库，绝不作为离线快照删除。
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			if _, sideErr := os.Stat(path + suffix); sideErr == nil {
+				return nil
+			}
+		}
 		age := opts.Now.Sub(info.ModTime()).Hours()
 		if age < opts.SnapshotMaxAge.Hours() {
 			return nil
@@ -438,10 +444,9 @@ func containsSourceMarker(dir string) bool {
 }
 
 func isSnapshotName(name string) bool {
-	if !(strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".db-wal") || strings.HasSuffix(name, ".db-shm") || strings.HasSuffix(name, ".sqlite") || strings.HasSuffix(name, ".sqlite-wal") || strings.HasSuffix(name, ".sqlite-shm")) {
-		return false
-	}
-	return true
+	// 绝不直接删除 WAL/SHM/journal 侧车文件：运行中的连接仍持有旧 fd/-shm 映射时，
+	// 删除 -wal/-shm 会让新打开者创建第二套 WAL，直接打坏主库（522 / NOTADB / MALFORMED）。
+	return strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".sqlite")
 }
 
 // maxAgeHours 返回目录自身与直接子项里最新的修改时间距今小时数。

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/madou1217/ai_home/internal/adapters/sqlitemutex"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )

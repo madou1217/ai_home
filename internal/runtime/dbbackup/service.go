@@ -266,7 +266,7 @@ func (s *Service) cleanupStaleTemps() {
 }
 
 // StartJob 启动一个后台任务（同一时刻只允许一个备份/校验/恢复暂存任务）。
-func (s *Service) StartJob(kind, targetID, note string) (*Job, error) {
+func (s *Service) StartJob(kind, targetID, note string, sources ...string) (*Job, error) {
 	s.jobMu.Lock()
 	defer s.jobMu.Unlock()
 	if s.current != nil && s.current.State == "running" {
@@ -282,7 +282,11 @@ func (s *Service) StartJob(kind, targetID, note string) (*Job, error) {
 		StartedAt: now,
 	}
 	s.current = job
-	go s.runJob(job.ID, kind, targetID, note)
+	source := "manual"
+	if len(sources) > 0 && strings.TrimSpace(sources[0]) != "" {
+		source = strings.TrimSpace(sources[0])
+	}
+	go s.runJob(job.ID, kind, targetID, note, source)
 	cp := *job
 	return &cp, nil
 }
@@ -320,7 +324,7 @@ func (s *Service) finishJob(id string, err error, resultMsg string, backupID str
 	s.current = nil
 }
 
-func (s *Service) runJob(id, kind, targetID, note string) {
+func (s *Service) runJob(id, kind, targetID, note, source string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	setStage := func(stage string) {
@@ -328,7 +332,7 @@ func (s *Service) runJob(id, kind, targetID, note string) {
 	}
 	switch kind {
 	case "create":
-		m, err := s.Create(ctx, CreateOptions{Note: note, Source: "manual", OnStage: setStage})
+		m, err := s.Create(ctx, CreateOptions{Note: note, Source: source, OnStage: setStage})
 		msg := "备份已创建并通过完整性校验"
 		if err == nil {
 			msg += "（压缩后 " + formatBytes(m.CompressedSize) + "）"

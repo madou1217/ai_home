@@ -134,7 +134,7 @@ func maybeAutoBackup(ctx context.Context, svc *Service) {
 	if !latest.IsZero() && time.Since(latest) < time.Duration(st.IntervalMinutes)*time.Minute {
 		return
 	}
-	job, err := svc.StartJob("create", "", "自动定时备份")
+	job, err := svc.StartJob("create", "", "自动定时备份", "auto")
 	if err != nil {
 		return
 	}

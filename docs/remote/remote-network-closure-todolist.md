@@ -1,6 +1,6 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-03 02:54:43 CST。owner：Main。
+更新时间：2027-01-03 03:20:29 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
@@ -8,7 +8,7 @@
 
 **本机磁盘清理已完成并提交推送，现已转回项目推进**：冷 Go cache 已实际删 12.509 GiB；已合 clean 临时实体 worktree 清 3、失效登记清 16、已合临时 branch 清 17。yibi 第一段纯缓存/旧 Java 中间物实际删 1.536 GiB；用户随后明确本机 APK/HAP、截图、日志和验收包也可删，第二段已实际删 83.011 GiB（31,556 叶），另清生成报告 0.334 GiB（3,384 叶）；yibi 合计 84.882 GiB。删除前后 Git/dirty/index 不变，输入 fixture 保留；Data 盘样本可用约 125.09 GiB、使用率 72%。不是只盘点或待许可。明细及边界见 `docs/remote/local-disk-recovery-20270102.md`；不递归清空 `.runtime`、不把剩余源/数据库/SDK/Git 当垃圾、不动远端。
 
-清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前推进 **W4-09 的 Mac dial→Linux accept 单方向**：既有原件保持；2027-01-03已fresh核Linux原制品SHA、HOME真实盘容量、wlp3s0源IP与物理描述，新私有Unix worker/driver f86e315f 已审后真实调用一次，原80503 wait1全收；stage-create因aih-build父目录0775在mkdir前拒绝，0Linux setup/probe，不给业务PASS。原件与claim保留，下一全新be219c18 scope已在HOME0750父目录实际运行，原91209 wait0全收、两端各64KiB/ACK/EOF/sameSocket，独立actual PASS（`a45be5b8…`）仅本格；不降门槛或重放。不重放旧once、不在本机build。本轮Mac→Linux明细见 `docs/remote/2027-01-03-linux-native-pair-checkpoint.md`。前一阶段Linux真机资格及两方向Mac/Windows结果如下：Linux真机已使用现有Go1.27.5完成c85精确源码远端资格构建，原compiler一次wait0/40.397s，Main原工具全收；独立actual PASS，未运行Linux网络或签矩阵；同一W4-09新scope已实际Windows dial→Mac accept，两端各64KiB、原工具全收，独立actual PASS（本reverse SHA `d454f7e35b895bf5e688bd3c16131af57ee6e5a1d8fdf07cc9b0a10d1a85c06e`）。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；原临时Edge后来不可连，最新Linux备注未成功同步UI，常用Edge Default同步仍缺。
+清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前推进 **W4-09 的 Mac dial→Linux accept 单方向**：既有原件保持；2027-01-03已fresh核Linux原制品SHA、HOME真实盘容量、wlp3s0源IP与物理描述，新私有Unix worker/driver f86e315f 已审后真实调用一次，原80503 wait1全收；stage-create因aih-build父目录0775在mkdir前拒绝，0Linux setup/probe，不给业务PASS。原件与claim保留，下一全新be219c18 scope已在HOME0750父目录实际运行，原91209 wait0全收、两端各64KiB/ACK/EOF/sameSocket，独立actual PASS（`a45be5b8…`）仅本格，已scoped commit/push `087b9b45f`；随后新3e4be92f Linuxdial→Macaccept原37566 wait0全收、独立actual PASS（`d753ca74…`），不降门槛或重放。不重放旧once、不在本机build。本轮Mac→Linux明细见 `docs/remote/2027-01-03-linux-native-pair-checkpoint.md`，Linux→Mac见 `docs/remote/2027-01-03-linux-native-reverse-checkpoint.md`。前一阶段Linux真机资格及两方向Mac/Windows结果如下：Linux真机已使用现有Go1.27.5完成c85精确源码远端资格构建，原compiler一次wait0/40.397s，Main原工具全收；独立actual PASS，未运行Linux网络或签矩阵；同一W4-09新scope已实际Windows dial→Mac accept，两端各64KiB、原工具全收，独立actual PASS（本reverse SHA `d454f7e35b895bf5e688bd3c16131af57ee6e5a1d8fdf07cc9b0a10d1a85c06e`）。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；原临时Edge后来不可连，最新Linux备注未成功同步UI，常用Edge Default同步仍缺。
 
 分组执行顺序：W4 → W7 → W8 → W9 → 环境/同步与历史边界复核 → 最终清理；环境硬依赖在对应任务前核实，不以顺序为由空等。每个子项完成后同步真实证据、WebUI任务和本总账。
 
@@ -40,7 +40,7 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 - [x] W4-06 · 限定完成 · 29a 原生入口及原工具流/owner 收尾已实际独审
 - [x] W4-07 · 限定完成 · c85 原绑定及本次严格资源准入，非最新 Main 资格
 - [x] W4-08 · 限定完成 · Windows accept / Mac dial 双向64KiB原生QUIC实证
-- [ ] W4-09 · 进行中 · 3/6发起方向已actual，余3方向及三物理/NAT待验
+- [ ] W4-09 · 进行中 · 4/6发起方向已actual，余2方向及三物理/NAT待验
 - [ ] W4-10 · 待处理 · 同一业务 direct → relay → direct 恢复和续传
 - [ ] W4-11 · 待处理 · 统一产品入口、发现/身份与路径证据
 - [ ] W4-12 · 待验收 · 按原退出条件签收完整 W4
@@ -71,18 +71,20 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 
 ## W4-09：六个独立发起方向
 
-此表是 W4-09 内部拆分，不增加 37 项总数。每格必须独立发起；一次连接内的双向收发不能算两格。**当前 3 / 6 格已有限独立实际 PASS，3 格未验收**，三物理与网络/NAT归属仍另有证据缺口。
+此表是 W4-09 内部拆分，不增加 37 项总数。每格必须独立发起；一次连接内的双向收发不能算两格。**当前 4 / 6 格已有限独立实际 PASS，2 格未验收**，三物理与网络/NAT归属仍另有证据缺口。
 
 | 发起 → 接收 | 状态 | 已有证据 / 下一动作 |
 |---|---|---|
 | Mac → Windows | 有限 actual PASS | 29a once；两端各 65536 B、ACK/EOF/sameSocket；Faraday `812261f3…`。 |
 | Windows → Mac | 有限 actual PASS | 3a545374 once；两端各 65536 B、ACK/EOF/sameSocket；Faraday `d454f7e3…`。 |
 | Mac → Linux | 有限 actual PASS | 新be219c18原91209 wait0；两端各65536B/ACK/EOF/sameSocket，17本地child/34raw、Linux5+1/12raw及两原owner release齐；Faraday `a45be5b8…`。首轮f86安全拒绝原件保留。 |
-| Linux → Mac | 待处理 | 不复用上一格成功；须新的发起角色、原始工具及 actual 证据。 |
+| Linux → Mac | 有限 actual PASS | 新3e4be92f原37566 wait0，Linux真实dial/Macaccept，各65536B/ACK/EOF/sameSocket、全部原工具和两Linux owner release齐；Ramanujan `d753ca74…`，不由前向双向payload推定。 |
 | Windows → Linux | 待处理 | Linux 与 Windows 目前同 `192.168.3.x`；成功也不等于异 NAT 验收。 |
 | Linux → Windows | 待处理 | 须独立发起，不能由 Windows → Linux 的双向 payload 推定通过。 |
 
 新 Linux 运行 root 将放 `/home/model/aih-w4-linux-pair-<newUUID>`，父目录HOME已核uid1000/mode0750且实盘空间充足；`aih-build`共享父目录0775不满足guard，不chmod它，也不放容量不足的远端 `/tmp`；直接只读复用已核资格制品，不本机编译、不重标最新 Main。Mac loopback coordinator 和 SSH 反向隧道仅承载控制，不是第三物理节点或原生数据转发证明。当前 WebUI 无可连接浏览器会话，最新正文尚未同步到常用 Edge；未重复导入或直接写浏览器数据库。
+
+下一 Windows→Linux 的source-only接线计划已留证（`next-windows-linux-source-plan.darwin.json`，SHA `9bf12024…`），**未实现/未运行**。两远端各需独立原setup身份bootstrap与控制route，Windows旧收尾/超时及raw返回仍需有限改造；不能直接拼接旧已消费脚本。Linux/Windows同LAN的srflx/hairpin与原distinct-public gate范围须明确，不静默删安全/验收门禁，也不把同LAN成功称作异NAT通过。
 
 ## 各项完成条件
 
@@ -97,7 +99,7 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 | W4-06 | Main | 限定完成 | 29a原native48213 wait0，17原子工具双EOF/close与34raw pins核齐；其中coordinator预期SIGINT wait130不改为0；Windows两原owner release/journal close均收齐。原b154失败不升级、不重放。 |
 | W4-07 | Main | 限定完成 | 原c85两制品/source/bound保持，freshfree134344028160B/final134342205440B满足35836133376B gate/34628173824B floor；本次无新build，不签最新Main或远端新资格，不承诺未来容量。 |
 | W4-08 | Main | 限定完成 | Windows accept/Mac dial同一原生认证QUIC两端各收发65536B，同SHA、32B确认/EOF；Mac dial正常关闭true，Windows accept该字段false原值保留，符合冻结合同。812261f3独审PASS仅此once，非反向角色/完整三节点矩阵。 |
-| W4-09 | Main | 进行中，未完成 | Mac↔Windows两个独立发起cell已实际独审；Linux c85真机build资格已签。当前Mac dial→Linux accept新HOME私有root scope原91209 exit0、两端字节与原工具已收齐，独立actual PASS；首轮共享parent0775拒绝原件保持；还缺Linux→Mac、Windows→Linux、Linux→Windows三方向及三物理与网络/NAT归属完整证据，不把不同私网或公网出口直接视为不同NAT。 |
+| W4-09 | Main | 进行中，未完成 | Mac↔Windows两个独立发起cell已实际独审；Linux c85真机build资格已签。当前Mac dial→Linux accept新HOME私有root scope原91209 exit0、两端字节与原工具已收齐，独立actual PASS；首轮共享parent0775拒绝原件保持；Linux→Mac新3e亦独立actual PASS；还缺Windows→Linux、Linux→Windows两方向及三物理与网络/NAT归属完整证据，不把不同私网或公网出口直接视为不同NAT。 |
 | W4-10 | Main | 待处理 | 限定同操作故障/恢复，保留身份/路径/应用字节与生命周期证据，不用分开的成功拼成连续恢复。 |
 | W4-11 | Main | 待处理 | 让真实业务使用Fabric统一调用及身份/授权边界，不把独立探针等同完整产品接入。 |
 | W4-12 | Main | 待验收 | 前序真实矩阵和异常收尾全部通过并审查，代码提交/push、文档和资源清单一致；目前W4 OPEN。 |

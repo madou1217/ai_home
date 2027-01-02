@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/scheduledtasks"
 	"github.com/madou1217/ai_home/internal/runtime/taskhub"
+	"github.com/madou1217/ai_home/internal/runtime/todolist"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/transport/http/failureprovenanceapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountoutcomesapi"
@@ -26,6 +27,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuischeduledtasksapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiserverrestartapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuitasksapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuitodolistapi"
 )
 
 // webuiOpsMiscPorts 允许组合根或测试注入共享作业池与外部端口。
@@ -329,6 +331,27 @@ func buildWebUIOpsMiscRoutesWithPorts(
 			webuiRoute{Pattern: "PUT " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-auto", Handler: codexResetHandler},
 			webuiRoute{Pattern: "POST " + webuicodexresetcreditapi.ListPatternPrefix + "{accountRef}/reset-auto/run", Handler: codexResetHandler},
 		)
+	}
+
+	if aiHome != "" {
+		if todoStore, todoErr := todolist.New(aiHome); todoErr == nil {
+			if todoHandler, todoHandlerErr := webuitodolistapi.NewHandler(webuitodolistapi.Dependencies{
+				Authorizer: dependencies.Authorizer,
+				Store:      todoStore,
+			}); todoHandlerErr == nil {
+				routes = append(routes,
+					webuiRoute{Pattern: "GET " + webuitodolistapi.BasePath, Handler: todoHandler},
+					webuiRoute{Pattern: "POST " + webuitodolistapi.SyncPath, Handler: todoHandler},
+					webuiRoute{Pattern: "POST " + webuitodolistapi.TasksPath, Handler: todoHandler},
+					webuiRoute{Pattern: "PATCH " + webuitodolistapi.TaskPrefix + "{id}", Handler: todoHandler},
+					webuiRoute{Pattern: "PUT " + webuitodolistapi.TaskPrefix + "{id}", Handler: todoHandler},
+					webuiRoute{Pattern: "DELETE " + webuitodolistapi.TaskPrefix + "{id}", Handler: todoHandler},
+					webuiRoute{Pattern: "POST " + webuitodolistapi.GroupsPath, Handler: todoHandler},
+					webuiRoute{Pattern: "DELETE " + webuitodolistapi.GroupPrefix + "{id}", Handler: todoHandler},
+					webuiRoute{Pattern: "GET " + webuitodolistapi.WatchPath, Handler: todoHandler},
+				)
+			}
+		}
 	}
 
 	return routes, nil

@@ -4,6 +4,7 @@ import {
   LoadingOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import { createTasks, setTaskDone, type MarkdownTask } from './markdown-tasks';
+import { subscribeTodoListServerSync } from './markdown-task-sync';
 import { parseTaskChecklist } from './markdown-task-exchange';
 import type { TaskRequirementSync } from './use-task-requirement-sync';
 import MarkdownTaskDetail, { type TaskRequirementIntent } from './MarkdownTaskDetail';
@@ -77,6 +78,7 @@ function TaskList({ workspace, selectedTaskId, onSelectTask, onOpenDocument, syn
     const timer = window.setTimeout(() => setFeedback(''), 6500);
     return () => window.clearTimeout(timer);
   }, [feedback]);
+  useEffect(() => subscribeTodoListServerSync(), []);
   useEffect(() => () => { window.clearTimeout(leaveTimer.current); window.clearTimeout(closeTimer.current); }, []);
   function select(id: string) {
     window.clearTimeout(closeTimer.current);

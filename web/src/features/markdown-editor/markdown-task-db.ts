@@ -61,7 +61,12 @@ export function subscribeTasks(listener: () => void) {
     }
   };
 }
-export function notifyTaskCommit() {
+const localCommitHooks = new Set<() => void>();
+export function registerLocalTaskCommitHook(hook: () => void) {
+  localCommitHooks.add(hook);
+  return () => { localCommitHooks.delete(hook); };
+}
+export function notifyTaskCommit(origin: 'local' | 'server' = 'local') {
   const shared = sharedChannel();
   try {
     if (shared) shared.postMessage(null);
@@ -71,6 +76,9 @@ export function notifyTaskCommit() {
     // All readers also refresh on focus. The IndexedDB commit has succeeded.
   }
   notify();
+  if (origin === 'local') {
+    localCommitHooks.forEach(hook => { try { hook(); } catch { /* ignore */ } });
+  }
 }
 
 // The read and the write run under the same IndexedDB transaction across windows.

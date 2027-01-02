@@ -86,7 +86,8 @@ func renderRootHelpHUD(runtime commandRuntime) bool {
 			{Key: "aih agy usage", Value: ofDimText(p, "某个 Provider 的账号额度")},
 			{Key: "aih doctor", Value: ofDimText(p, "宿主 / 数据库 / 网络体检")},
 			{Key: "aih server status", Value: ofDimText(p, "网关端口、PID 与自启")},
-			{Key: "aih clip ls", Value: ofDimText(p, "剪贴板历史")},
+			{Key: "aih clip", Value: ofDimText(p, "剪贴板工作台（ls/show/pick）")},
+			{Key: "aih todo", Value: ofDimText(p, "待办清单（与 WebUI 实时同步）")},
 			{Key: "aih <cmd> --proxy", Value: ofDimText(p, "经出口代理执行命令")},
 		})
 

@@ -224,7 +224,8 @@ func buildDefaultFinderItems(p pickerPalette, snap ofSidebarSummary, servers []s
 		{Sign: ofInk(p, "⚿", ofWarn), Title: "客户端密钥 Client Keys", Sub: "本地网关 API Key 列表、限额与轮换", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"client-keys", "list"}}},
 		{Sign: ofInk(p, "◐", ofWarn), Title: "上游失败策略 Failure Policy", Sub: "错误语义分类、熔断动作与匹配模式", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"failure-policy", "list"}}},
 		{Sign: ofInk(p, "⚙", ofDeep), Title: "网关配置 Server Config", Sub: "本机网关监听、并发、代理与安全参数", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"server", "config", "list"}}},
-		{Sign: ofInk(p, "▤", ofPink), Title: "剪贴板历史 Clip Pick", Sub: "跨设备剪贴板实时搜索、预览与粘贴", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"clip", "pick"}}},
+		{Sign: ofInk(p, "✓", ofGood), Title: "待办清单 TodoList", Sub: "aih todo · 与 WebUI Markdown 编辑器双向实时同步", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"todo"}}},
+		{Sign: ofInk(p, "▤", ofPink), Title: "剪贴板工作台 Clip Studio", Sub: "aih clip · 跨设备剪贴板实时预览、置顶与一键复制", Kind: "工作台", KindTone: ofToneGood, Req: ofNavRequest{View: ofViewCommand, Args: []string{"clip"}}},
 	}
 	for _, srv := range servers {
 		if srv.local {

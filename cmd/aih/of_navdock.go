@@ -46,6 +46,8 @@ var ofNavDockCatalog = []ofNavDockItem{
 	{View: ofViewApps, Label: "应用", Key: "p", Req: ofNavRequest{View: ofViewApps}, Priority: 1},
 	{View: ofViewServers, Label: "Server", Key: "v", Req: ofNavRequest{View: ofViewServers}, Priority: 2},
 	{View: ofViewCommand, PageTag: "代理池", Label: "代理", Key: "g", Req: ofNavRequest{View: ofViewCommand, Args: []string{"proxy", "pool"}}, Priority: 1},
+	{View: ofViewCommand, PageTag: "待办", Label: "待办", Key: "", Req: ofNavRequest{View: ofViewCommand, Args: []string{"todo"}}, Priority: 2},
+	{View: ofViewCommand, PageTag: "剪贴板", Label: "剪贴板", Key: "", Req: ofNavRequest{View: ofViewCommand, Args: []string{"clip"}}, Priority: 2},
 	{View: ofViewDoctor, Label: "诊断", Key: "D", Req: ofNavRequest{View: ofViewDoctor}, Priority: 2},
 	{View: ofViewResume, Label: "续聊", Key: "", Req: ofNavRequest{View: ofViewResume}, Priority: 2},
 }

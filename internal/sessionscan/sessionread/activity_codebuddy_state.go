@@ -1,6 +1,7 @@
 package sessionread
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -10,12 +11,20 @@ import (
 	"time"
 )
 
-const codebuddyStateLogTailBytes = 512 << 10
+// codebuddyStateLogTailBytes is the fast-path window. Compaction runs quietly
+// for many minutes (COMPACT_STARTED -> COMPACT_ENDED/FAILED can take 20m) while
+// other sessions keep appending megabytes to the shared project log, pushing
+// the last transition for this session well past a 512KB tail. When the fast
+// window finds no transition for the session we fall back to 16MB, which covers
+// an entire rotated CodeBuddy .log file (~10MB).
+const codebuddyStateLogTailBytes = 2 << 20
+const codebuddyStateLogFullTailBytes = 16 << 20
 const codebuddyStateLogMaxAge = 30 * time.Minute
 
 var (
-	codebuddyStateDateRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	codebuddyStateLineMark = "[SessionRunStateMachine] transition |"
+	codebuddyStateDateRe     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	codebuddyStateLineMark   = "[SessionRunStateMachine] transition |"
+	codebuddyStateLineMarker = []byte(codebuddyStateLineMark)
 )
 
 // codebuddyRunState is the deterministic run-state the CodeBuddy CLI exports in
@@ -98,29 +107,46 @@ func recentCodebuddyStateLogFiles(logsRoot string, now time.Time) []string {
 
 func scanCodebuddyStateLog(path, sessionID string) (codebuddyRunState, bool) {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || sessionID == "" {
 		return codebuddyRunState{}, false
 	}
-	raw, err := readFileTail(path, codebuddyStateLogTailBytes)
+	sid := []byte(sessionID)
+	for _, maxBytes := range []int64{codebuddyStateLogTailBytes, codebuddyStateLogFullTailBytes} {
+		state, ok := scanCodebuddyStateLogTail(path, info.Size(), maxBytes, sid)
+		if ok || info.Size() <= maxBytes {
+			return state, ok
+		}
+	}
+	return codebuddyRunState{}, false
+}
+
+func scanCodebuddyStateLogTail(path string, size, maxBytes int64, sid []byte) (codebuddyRunState, bool) {
+	if maxBytes <= 0 {
+		return codebuddyRunState{}, false
+	}
+	raw, err := readFileTail(path, maxBytes)
 	if err != nil || len(raw) == 0 {
 		return codebuddyRunState{}, false
 	}
-	lines := strings.Split(string(raw), "\n")
-	if info.Size() > codebuddyStateLogTailBytes && len(lines) > 1 {
+	lines := bytes.Split(raw, []byte{'\n'})
+	if size > maxBytes && len(lines) > 1 {
 		// The tail window may start mid-line; drop the partial first line.
 		lines = lines[1:]
 	}
 	best := codebuddyRunState{}
 	for _, line := range lines {
-		idx := strings.Index(line, codebuddyStateLineMark)
+		if !bytes.Contains(line, sid) {
+			continue
+		}
+		idx := bytes.Index(line, codebuddyStateLineMarker)
 		if idx < 0 {
 			continue
 		}
-		fields := parseCodebuddyStateFields(line[idx+len(codebuddyStateLineMark):])
-		if fields["sessionId"] != sessionID || fields["to"] == "" {
+		fields := parseCodebuddyStateFields(string(line[idx+len(codebuddyStateLineMarker):]))
+		if fields["sessionId"] != string(sid) || fields["to"] == "" {
 			continue
 		}
-		since := parseCodebuddyStateLogTime(line[:idx])
+		since := parseCodebuddyStateLogTime(string(line[:idx]))
 		if !since.IsZero() && !best.Since.IsZero() && since.Before(best.Since) {
 			continue
 		}
@@ -186,18 +212,24 @@ func codebuddyRunStateActivity(state codebuddyRunState) (Activity, bool) {
 
 // mergeCodebuddyLiveState keeps concrete transcript activity (a running tool
 // or the latest reasoning summary, mirroring Codex reasoning summaries) and
-// only uses the live run-state label to replace the generic "思考中" placeholder
-// while the model is being awaited/streamed.
+// uses the live run-state label to replace generic thinking/streaming labels.
+// Context compaction is the exception: transcript records do not advance while
+// compacting, so pre-compact tool/reasoning records are stale and must not hide
+// the live compacting state.
 func mergeCodebuddyLiveState(ctx context.Context, opts Options, provider, sessionID string, transcript Activity) Activity {
+	state, ok := readCodebuddyRunState(ctx, opts, provider, sessionID)
+	if ok && state.State == "compacting" {
+		if live, active := codebuddyRunStateActivity(state); active {
+			return live
+		}
+	}
 	if transcript.Active && transcript.Kind != "thinking" {
 		return transcript
 	}
-	state, ok := readCodebuddyRunState(ctx, opts, provider, sessionID)
-	if !ok {
-		return transcript
-	}
-	if live, active := codebuddyRunStateActivity(state); active {
-		return live
+	if ok {
+		if live, active := codebuddyRunStateActivity(state); active {
+			return live
+		}
 	}
 	return transcript
 }

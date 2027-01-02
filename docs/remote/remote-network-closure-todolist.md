@@ -1,6 +1,6 @@
 # 远程网络总交接 · 执行待办总账
 
-更新时间：2027-01-02 21:18:03 CST。owner：Main。
+更新时间：2027-01-02 21:36:35 CST。owner：Main。
 
 **总交接未完成：W4 / W7 / W8 / W9 四包 OPEN。原件只有 W1–W9，没有 W10–W12。**
 
@@ -8,7 +8,7 @@
 
 **本机磁盘清理已完成并提交推送，现已转回项目推进**：冷 Go cache 已实际删 12.509 GiB；已合 clean 临时实体 worktree 清 3、失效登记清 16、已合临时 branch 清 17。yibi 第一段纯缓存/旧 Java 中间物实际删 1.536 GiB；用户随后明确本机 APK/HAP、截图、日志和验收包也可删，第二段已实际删 83.011 GiB（31,556 叶），另清生成报告 0.334 GiB（3,384 叶）；yibi 合计 84.882 GiB。删除前后 Git/dirty/index 不变，输入 fixture 保留；Data 盘样本可用约 125.09 GiB、使用率 72%。不是只盘点或待许可。明细及边界见 `docs/remote/local-disk-recovery-20270102.md`；不递归清空 `.runtime`、不把剩余源/数据库/SDK/Git 当垃圾、不动远端。
 
-清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前已转 **W4-09 三物理节点矩阵**：Linux真机已使用现有Go1.27.5完成c85精确源码远端资格构建，原compiler一次wait0/40.397s，Main原工具全收；独立actual PASS，未运行Linux网络或签矩阵。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；原临时Edge后来不可连，最新Linux备注未成功同步UI，常用Edge Default同步仍缺。
+清盘后已实际执行已审29a原生入口：**W4-06/07/08 三个有限子项已独立实际 PASS**，Windows accept/Mac dial 两向各64KiB、同SHA/确认/EOF，Mac侧normal-close按冻结合同通过；原48213 wait0，17本地子工具含coordinator预期wait130，Windows两原owner release真实收齐。c85旧制品不重标最新Main或远端新构建；用户决定的后续构建只走remote，清盘后未在本机编译。当前已转 **W4-09 三物理节点矩阵**：Linux真机已使用现有Go1.27.5完成c85精确源码远端资格构建，原compiler一次wait0/40.397s，Main原工具全收；独立actual PASS，未运行Linux网络或签矩阵；同一W4-09新scope已实际Windows dial→Mac accept，两端各64KiB、原工具全收，独立actual PASS（本reverse SHA `d454f7e35b895bf5e688bd3c16131af57ee6e5a1d8fdf07cc9b0a10d1a85c06e`）。明细见 `docs/remote/2027-01-02-native-windows-mac-actual-checkpoint.md`。W7原C3产品接入缺口、W4/W7/W8/W9仍OPEN，24/48h未开始。原37项现13完成/历史限定、24未完成，7Group保持；原临时Edge后来不可连，最新Linux备注未成功同步UI，常用Edge Default同步仍缺。
 
 分组执行顺序：W4 → W7 → W8 → W9 → 环境/同步与历史边界复核 → 最终清理；环境硬依赖在对应任务前核实，不以顺序为由空等。每个子项完成后同步真实证据、WebUI任务和本总账。
 
@@ -149,7 +149,12 @@ WebUI真实路由为 `/ui/studio/markdown-editor`，待办参数 `markdownView=t
 
 - 新检查点 `docs/remote/2027-01-02-linux-remote-qualification-checkpoint.md`：r2 因独立 `/tmp` 容量门槛、r3 因真实 peer producer 均拒绝且0 compiler；两原失败保留，新 HOME r4 在 fresh Go0 后只执行一次 compiler，原5185 wait0及全部原流收齐。
 - c85 Linux/amd64 产物 SHA `e993367ec11d92f6f7b753f3e9fbcf939142bbc1e8d4593e79561ab286ef2b23`；不重标最新Main、不把build升级成Linux runtime或三节点通过。独立actual PASS（SHA `6d15006f52d832640792affd90cbe47c05369fd39dbd4ce7f5efe29cd1baadb8`），临时源回收实际在 `/proc` 保护检查 PermissionError13 时删除前安全停止，原76438 exit1；actions/removed均空，0删除，保留待办，不绕权限。
-- 角色反转 Windows dial→Mac accept 新候选已冻结、runtime_binding=null，待独审，0运行；不勾矩阵。原37项/7组/13/24不变。原Edge临时连接已不可用、Default扩展式attach原30s超时；本轮最新Linux备注只先写仓库总账，未成功更新UI，不伪称已完成永久留存或同步。
+- 角色反转 Windows dial→Mac accept 新scope已source/bound独审且实际原79514 exit0、各64KiB、两原owner release全收，独立actual PASS（本reverse SHA `d454f7e35b895bf5e688bd3c16131af57ee6e5a1d8fdf07cc9b0a10d1a85c06e`）；原source runtime_binding=null仍冻结不改，新bound与原实际另存，不勾矩阵。原37项/7组/13/24不变。原Edge临时连接已不可用、Default扩展式attach原30s超时；本轮最新Linux备注只先写仓库总账，未成功更新UI，不伪称已完成永久留存或同步。
+
+## Windows 发起 / Mac 接收实际追加
+
+- 新检查点 `docs/remote/2027-01-02-native-reverse-actual-checkpoint.md`：原3a545374 once原79514 exit0，Windows dial/Mac accept各65536B、同SHA/ACK32/EOF、sameSocket原生QUIC；normal-close仅Windowsdial true、Macaccept false。17本地原child为16wait0+coord预期130，两Windows原owner release均收齐。
+- 已有Mac→Windows及Windows→Mac两个独立发起方向证据，不把双向payload补格或把Mac coordinator当第三物理机。当前独立actual PASS（本reverse SHA `d454f7e35b895bf5e688bd3c16131af57ee6e5a1d8fdf07cc9b0a10d1a85c06e`），W4-09及全部四包仍OPEN，任务计数不变；本轮最新内容未成功同步当前UI。
 
 ## 后续维护纪律
 

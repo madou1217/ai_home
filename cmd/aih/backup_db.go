@@ -72,7 +72,7 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 		return nil
 
 	case "verify":
-		id := firstPositional(positionals)
+		id := backupFirstPositional(positionals)
 		if id == "" {
 			return errors.New("用法：aih backup db verify <备份ID> [--json]")
 		}
@@ -101,7 +101,7 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 		return nil
 
 	case "delete", "remove", "rm":
-		id := firstPositional(positionals)
+		id := backupFirstPositional(positionals)
 		if id == "" {
 			return errors.New("用法：aih backup db delete <备份ID>")
 		}
@@ -179,7 +179,7 @@ func runBackupDB(ctx context.Context, home string, arguments []string, runtime c
 		return nil
 
 	case "restore":
-		id := firstPositional(positionals)
+		id := backupFirstPositional(positionals)
 		if id == "" {
 			return errors.New("用法：aih backup db restore <备份ID> [--dry-run] [--yes] [--json]")
 		}
@@ -295,7 +295,7 @@ func rejectExtraPositionals(p []string) error {
 	return nil
 }
 
-func firstPositional(p []string) string {
+func backupFirstPositional(p []string) string {
 	if len(p) == 0 {
 		return ""
 	}

@@ -60,7 +60,7 @@ type ofImageFrameKey struct {
 	maxRows int
 	mode    ofImageRenderMode
 	lightBG bool
-	depth   pickerColorDepth
+	depth   pickerDepth
 }
 
 type ofImageRendered struct {
